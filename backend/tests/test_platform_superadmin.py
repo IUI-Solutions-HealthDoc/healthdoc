@@ -62,6 +62,9 @@ async def test_platform_lists_only_facility_metadata(db) -> None:
         # public availability page. A facility setting the superadmin toggles,
         # not a count and not patient or clinical data.
         "publish_availability",
+        # 0105: whether the facility publishes its pharmacy stock on the
+        # public QR page. Also a facility setting, not patient or clinical data.
+        "publish_pharmacy_stock",
     }
 
 
