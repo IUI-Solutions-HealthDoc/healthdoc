@@ -35,6 +35,8 @@ MODULES = [
     "consent",
     "departments",
     "diagnoses",
+    "diagnostics",
+    "doctor_view",
     "dietary",
     "dpdp",
     "emergency",

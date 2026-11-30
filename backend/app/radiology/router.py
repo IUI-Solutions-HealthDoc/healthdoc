@@ -19,6 +19,7 @@ from app.auth.deps import CurrentDbUser, require_roles
 from app.common.accession import RADIOLOGY, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import get_db
+from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.files.minio_client import ensure_bucket, get_minio_client
 from app.files.service import MAX_FILE_SIZE_BYTES, sniff_content_type
@@ -144,6 +145,9 @@ async def create_radiology_order_item(
     accession_number = await allocate_accession_number(
         db, prefix=RADIOLOGY, facility_id=current_db_user.facility_id
     )
+    site = await resolve_processing(
+        db, current_db_user.facility_id, category="radiology", code=payload.test_code, name=payload.scan_type,
+    )
     item = RadiologyOrderItem(
         order_id=order_id,
         accession_number=accession_number,
@@ -151,6 +155,8 @@ async def create_radiology_order_item(
         scan_type=payload.scan_type,
         machine_id=payload.machine_id,
         status="placed",
+        processing=site.processing,
+        partner_lab=site.partner_lab,
         created_by=current_db_user.id,
     )
     db.add(item)

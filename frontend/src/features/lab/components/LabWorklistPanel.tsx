@@ -34,6 +34,7 @@ import { ApiError, formatDateTime } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
+import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 import StructuredResultForm from "./StructuredResultForm";
 
 const STATUS_FILTERS: { value: string; labelKey: MessageKey }[] = [
@@ -518,7 +519,10 @@ export function LabWorklistPanel() {
                     <tr key={row.id} className="border-b border-border last:border-none">
                       <td className="px-4 py-3 font-mono">{row.accession_number}</td>
                       <td className="px-4 py-3"><PatientIdentityCell row={row} /></td>
-                      <td className="px-4 py-3 font-medium">{row.test_name}</td>
+                      <td className="px-4 py-3 font-medium">
+                        {row.test_name}
+                        <OutsourcedBadge processing={row.processing} partner={row.partner_lab} />
+                      </td>
                       <td className="px-4 py-3">{row.sample_type}</td>
                       <td className="px-4 py-3">{row.barcode ?? t("lab.notCollected")}</td>
                       <td className="px-4 py-3">

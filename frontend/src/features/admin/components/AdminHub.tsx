@@ -12,6 +12,48 @@ import { adminPanelSx } from "../panelSx";
 import { AdminPageHeader } from "./AdminPageHeader";
 
 const LINKS: { href: string; titleKey: MessageKey; subtitleKey: MessageKey }[] = [
+  // Hospital operations first (30 Nov 2026): everything the administrator
+  // enters day to day, one click from the overview.
+  {
+    href: "/admin/beds",
+    titleKey: "admin.hub.ops.bedsTitle",
+    subtitleKey: "admin.hub.ops.bedsSubtitle",
+  },
+  {
+    href: "/housekeeping",
+    titleKey: "admin.hub.ops.housekeepingTitle",
+    subtitleKey: "admin.hub.ops.housekeepingSubtitle",
+  },
+  {
+    href: "/kitchen",
+    titleKey: "admin.hub.ops.kitchenTitle",
+    subtitleKey: "admin.hub.ops.kitchenSubtitle",
+  },
+  {
+    href: "/laundry",
+    titleKey: "admin.hub.ops.laundryTitle",
+    subtitleKey: "admin.hub.ops.laundrySubtitle",
+  },
+  {
+    href: "/equipment",
+    titleKey: "admin.hub.ops.equipmentTitle",
+    subtitleKey: "admin.hub.ops.equipmentSubtitle",
+  },
+  {
+    href: "/admin/roster",
+    titleKey: "admin.hub.ops.rosterTitle",
+    subtitleKey: "admin.hub.ops.rosterSubtitle",
+  },
+  {
+    href: "/admin/diagnostics",
+    titleKey: "admin.hub.ops.diagnosticsTitle",
+    subtitleKey: "admin.hub.ops.diagnosticsSubtitle",
+  },
+  {
+    href: "/admin/doctor-activity",
+    titleKey: "admin.hub.ops.doctorsTitle",
+    subtitleKey: "admin.hub.ops.doctorsSubtitle",
+  },
   {
     href: "/admin/users",
     titleKey: "admin.hub.usersTitle",

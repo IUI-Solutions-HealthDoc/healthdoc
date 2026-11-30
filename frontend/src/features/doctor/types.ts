@@ -317,6 +317,8 @@ export interface DraftOrder {
   /** procedure only — procedures.procedure_name + setting. */
   procedure_name?: string;
   setting?: ProcedureSetting;
+  /** lab/radiology picked from the hospital's test list (0106): decides in-house or outsourced. */
+  test_code?: string;
 }
 
 /**
@@ -347,6 +349,7 @@ export interface CreateRadiologyOrderItemInput {
   modality: Modality;
   scan_type: string;
   machine_id?: string;
+  test_code?: string;
 }
 
 /** POST /procedures — procedure_records. */

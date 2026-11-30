@@ -174,6 +174,7 @@ export async function placeOrder(
             order_id: header.id,
             test_name: label,
             sample_type: draft.sample_type ?? "",
+            ...(draft.test_code ? { test_code: draft.test_code } : {}),
           },
           `${idempotencyKey}:detail`,
         )
@@ -183,6 +184,7 @@ export async function placeOrder(
               order_id: header.id,
               modality: draft.modality ?? "xray",
               scan_type: label,
+              ...(draft.test_code ? { test_code: draft.test_code } : {}),
             },
             `${idempotencyKey}:detail`,
           )

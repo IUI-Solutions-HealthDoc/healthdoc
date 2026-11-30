@@ -25,6 +25,8 @@ class RadiologyOrderItemCreate(BaseModel):
     modality: str = Field(min_length=1, max_length=30)
     scan_type: str = Field(min_length=1, max_length=500)
     machine_id: MachineId | None = None
+    #: Code on the hospital's diagnostic test list (0106); decides in-house or outsourced.
+    test_code: str | None = Field(default=None, max_length=30)
 
 
 class RadiologyOrderItemOut(BaseModel):
@@ -39,6 +41,8 @@ class RadiologyOrderItemOut(BaseModel):
     scan_completed_at: datetime | None = None
     status: str
     created_at: datetime
+    processing: str = "in_house"
+    partner_lab: str | None = None
     # Joined for the worklist (app.common.patient_brief); absent on writes.
     patient_id: uuid.UUID | None = None
     patient_name: str | None = None
