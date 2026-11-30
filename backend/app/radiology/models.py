@@ -17,6 +17,9 @@ class RadiologyOrderItem(Base, UUIDPk, Timestamps, Blame):
     scheduled_at = Column(DateTime(timezone=True), nullable=True)
     scan_completed_at = Column(DateTime(timezone=True), nullable=True)  # TAT baseline
     status = Column(String(50), nullable=False, server_default="placed")
+    # 0106: done here or at a partner imaging centre; see pathology.LabOrderItem.
+    processing = Column(String(50), nullable=False, server_default="in_house")
+    partner_lab = Column(String(160), nullable=True)
 
 
 class RadiologyReport(Base, UUIDPk, Timestamps):

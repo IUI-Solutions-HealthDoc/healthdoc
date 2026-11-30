@@ -30,6 +30,8 @@ class LabOrderItemOut(BaseModel):
     status: str
     estimated_minutes: int | None
     created_at: datetime
+    processing: str = "in_house"
+    partner_lab: str | None = None
     specimen_status: str = "pending_collection"
     rejection_reason: str | None = None
     recollected_from_id: uuid.UUID | None = None

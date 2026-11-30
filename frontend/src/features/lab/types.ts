@@ -14,6 +14,9 @@ export interface LabOrderItem {
   rejection_reason?: string | null;
   recollected_from_id?: string | null;
   created_at: string;
+  /** 0106: in_house, or outsourced to partner_lab. */
+  processing?: "in_house" | "outsourced" | string;
+  partner_lab?: string | null;
   patient_id?: string | null;
   patient_name?: string | null;
   patient_uhid?: string | null;

@@ -39,6 +39,7 @@ from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_
 from app.common.accession import LAB, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import SessionLocal, get_db
+from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
 from app.pathology.models import CriticalAlert, LabAnalyte, LabOrderItem, LabResult, LabSpecimenEvent
@@ -156,6 +157,9 @@ async def create_lab_order_item(
     accession_number = await allocate_accession_number(
         db, prefix=LAB, facility_id=current_db_user.facility_id
     )
+    site = await resolve_processing(
+        db, current_db_user.facility_id, category="pathology", code=payload.test_code, name=payload.test_name,
+    )
     item = LabOrderItem(
         order_id=order_id,
         accession_number=accession_number,
@@ -165,6 +169,8 @@ async def create_lab_order_item(
         department_id=payload.department_id,
         estimated_minutes=payload.estimated_minutes,
         status="placed",
+        processing=site.processing,
+        partner_lab=site.partner_lab,
         created_by=current_db_user.id,
     )
     db.add(item)
@@ -387,6 +393,9 @@ async def specimen_recollect(
         specimen_status="pending_collection",
         recollected_from_id=item.id,
         estimated_minutes=item.estimated_minutes,
+        # A recollection goes where the first sample went.
+        processing=item.processing,
+        partner_lab=item.partner_lab,
         created_by=current_db_user.id,
     )
     db.add(new_item)

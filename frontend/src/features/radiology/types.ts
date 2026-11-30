@@ -23,6 +23,9 @@ export interface RadiologyOrderItem {
   scan_completed_at: string | null;
   status: RadiologyStatus | string;
   created_at: string;
+  /** 0106: in_house, or outsourced to partner_lab. */
+  processing?: "in_house" | "outsourced" | string;
+  partner_lab?: string | null;
   patient_id?: string | null;
   patient_name?: string | null;
   patient_uhid?: string | null;
