@@ -55,7 +55,7 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
   [ROLES.BILLING]: ["/billing", "/reports"],
   // The backend accepts admin on some HOD reads for operational support, but
   // that does not make a department-operating dashboard part of the admin UI.
-  [ROLES.ADMIN]: ["/admin", "/billing", "/reports", "/audit-viewer", "/ot", "/programs", "/immunization", "/blood-bank", "/forms", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
+  [ROLES.ADMIN]: ["/admin", "/pharmacy/stock-qr", "/billing", "/reports", "/audit-viewer", "/ot", "/programs", "/immunization", "/blood-bank", "/forms", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
   // /inventory is NOT decoration here. Indent approval is gated
   // `require_roles("hod")` — HOD ONLY — and the approve/reject buttons live on
   // Inventory -> Indents. Without this prefix the one action only a department
@@ -79,8 +79,11 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
  *
  * `/availability` is the public bed and blood page: counts for facilities that
  * opted in, no patient or staff data, read from the 15-minute capture.
+ *
+ * `/pharmacy-stock` is what the QR code at a pharmacy counter opens: medicine
+ * names and quantities for a facility that opted in, nothing about patients.
  */
-const PUBLIC_PREFIXES: readonly string[] = ["/login", "/queue-display", "/availability"];
+const PUBLIC_PREFIXES: readonly string[] = ["/login", "/queue-display", "/availability", "/pharmacy-stock"];
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC_PREFIXES.some(

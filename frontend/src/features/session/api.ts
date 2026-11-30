@@ -25,6 +25,7 @@ export interface CurrentUser {
     name: string;
     name_hi?: string | null;
     timezone: string;
+    publish_pharmacy_stock?: boolean;
   };
   /**
    * The caller's home department, or null.

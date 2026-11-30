@@ -41,6 +41,11 @@ class Facility(Base, UUIDPk, Timestamps):
     publish_availability: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    #: 0105: list this facility's pharmacy stock on the public
+    #: /pharmacy-stock/<facility id> page the counter's QR code opens.
+    publish_pharmacy_stock: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     __table_args__ = (
         CheckConstraint(

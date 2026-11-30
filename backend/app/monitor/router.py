@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, require_roles
 from app.common.db import get_db
-from app.monitor import activity, service
+from app.monitor import activity, analytics, service
 
 log = logging.getLogger(__name__)
 
@@ -366,4 +366,51 @@ async def get_facility_activity(
         patients=len({e.patient for e in events}),
         counts=counts, truncated=truncated,
         events=[ActivityEventOut(**e.__dict__) for e in events],
+    )
+
+
+# ------------------------------------------------------------------ analytics
+
+
+class AnalyticsOut(BaseModel):
+    start: date
+    end: date
+    small_cell_below: int = service.SMALL_CELL
+    totals: dict
+    daily: list[dict]
+    facilities: list[dict]
+    wards: list[dict]
+    top_diagnoses: list[dict]
+    age_sex: list[dict]
+    departments: list[dict]
+    pharmacy: dict
+
+
+@router.get("/analytics", response_model=AnalyticsOut)
+async def get_analytics(
+    user: AuthUser = Depends(require_roles("monitor")),
+    db: AsyncSession = Depends(get_db),
+    days: int = Query(90, ge=7, le=analytics.MAX_DAYS),
+    district: str | None = Query(None, max_length=100),
+    facility_id: uuid.UUID | None = None,
+) -> AnalyticsOut:
+    """Daily trends, per-facility comparison, diagnoses, demographics and
+    pharmacy for the officer's area. Aggregates only; small cells withheld."""
+    areas = await service.scope_for(db, user.sub)
+    if not areas:
+        raise HTTPException(
+            403,
+            {"code": "monitor_scope_missing", "message": "No state or district has been granted to this account."},
+        )
+    if facility_id is not None:
+        # 404, never 403, for a facility outside the grant.
+        if await service.facility_in_scope(db, areas, facility_id) is None:
+            raise HTTPException(404, {"code": "facility_not_found", "message": "Facility not found"})
+    today = service.utcnow().astimezone(service.IST).date()
+    result = await analytics.analytics(db, areas, today=today, days=days, district=district, facility_id=facility_id)
+    log.info("monitor analytics read", extra={"monitor_sub": user.sub, "district": district, "days": days})
+    return AnalyticsOut(
+        start=result.start, end=result.end, totals=result.totals, daily=result.daily,
+        facilities=result.facilities, wards=result.wards, top_diagnoses=result.top_diagnoses,
+        age_sex=result.age_sex, departments=result.departments, pharmacy=result.pharmacy,
     )

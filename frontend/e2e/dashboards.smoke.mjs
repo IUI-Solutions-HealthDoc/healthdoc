@@ -195,6 +195,7 @@ const ROLE_DASHBOARDS = [
       { path: "/pharmacy/prescription-queue", expectCalls: true },
       { path: "/pharmacy/dispense", expectCalls: true },
       { path: "/pharmacy/returns", expectCalls: true },
+      { path: "/pharmacy/stock-qr", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/users/me" }] },
       // Loads reorder alerts and the expiry tracker on mount; the five stock
       // tabs are separate components and are not exercised by a page load.
       { path: "/inventory", expectCalls: true },
@@ -267,6 +268,7 @@ const ROLE_DASHBOARDS = [
     username: "dev.admin",
     landingPath: "/admin",
     dashboards: [
+      { path: "/pharmacy/stock-qr", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/users/me" }] },
       { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },
       { path: "/laundry", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/laundry/batches" }] },
