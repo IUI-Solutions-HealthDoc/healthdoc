@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, require_roles
 from app.common.db import get_db
-from app.monitor import activity, analytics, operations, service
+from app.monitor import activity, analytics, operations, records, service
 
 log = logging.getLogger(__name__)
 
@@ -460,4 +460,152 @@ async def get_operations(
     return OperationsOut(
         start=result.start, end=result.end, today=result.today, doctors=result.doctors,
         attendance_daily=result.attendance_daily, timings=result.timings,
+    )
+
+
+# ------------------------------------------------------------------ patient records, diagnostics, services
+
+
+def _scope_or_403(areas):
+    if not areas:
+        raise HTTPException(
+            403,
+            {"code": "monitor_scope_missing", "message": "No state or district has been granted to this account."},
+        )
+
+
+async def _one_facility(db: AsyncSession, areas, facility_id: uuid.UUID | None):
+    """The facility asked for, or the only one in the area; a choice is needed otherwise."""
+    if facility_id is not None:
+        found = await service.facility_in_scope(db, areas, facility_id)
+        if found is None:
+            raise HTTPException(404, {"code": "facility_not_found", "message": "Facility not found"})
+        return found[0]
+    in_area = await records.facilities_in_area(db, areas, None, None)
+    if len(in_area) != 1:
+        raise HTTPException(422, {"code": "facility_required", "message": "Choose a facility"})
+    found = await service.facility_in_scope(db, areas, next(iter(in_area)))
+    return found[0]
+
+
+class FacilityChoiceOut(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class PatientRecordsOut(BaseModel):
+    facility_id: uuid.UUID
+    facility_name: str
+    date_from: date
+    date_to: date
+    facilities: list[FacilityChoiceOut]
+    doctors: list[dict]
+    summary: dict
+    records: list[dict]
+    truncated: bool
+    #: False on a control-room server whose database role cannot read patients:
+    #: patients then appear as masked references.
+    named: bool = True
+
+
+@router.get("/records", response_model=PatientRecordsOut)
+async def get_patient_records(
+    user: AuthUser = Depends(require_roles("monitor")),
+    db: AsyncSession = Depends(get_db),
+    facility_id: uuid.UUID | None = None,
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
+    doctor_user_id: uuid.UUID | None = None,
+    q: str | None = Query(None, max_length=100),
+) -> PatientRecordsOut:
+    """Each patient's visit: times, doctor, diagnosis, medicines and dispensing,
+    lab results and imaging reports. Read only; every read is audited."""
+    areas = await service.scope_for(db, user.sub)
+    _scope_or_403(areas)
+    facility = await _one_facility(db, areas, facility_id)
+    today = service.utcnow().astimezone(service.IST).date()
+    date_to = date_to or today
+    date_from = date_from or date_to
+    if date_from > date_to or date_to > today:
+        raise HTTPException(422, {"code": "bad_range", "message": "Choose a range that ends today or earlier"})
+    if (date_to - date_from).days >= records.MAX_RECORD_DAYS:
+        raise HTTPException(422, {"code": "range_too_long", "message": f"At most {records.MAX_RECORD_DAYS} days at a time"})
+    result = await records.patient_records(
+        db, facility.id, day_from=date_from, day_to=date_to, doctor_user_id=doctor_user_id, query=q,
+    )
+    await write_audit_log(
+        db, facility_id=facility.id, action="read", resource_type="monitor_patient_records", role="monitor",
+        new_value={"monitor_sub": user.sub, "monitor_username": user.username, "date_from": date_from.isoformat(),
+                   "date_to": date_to.isoformat(), "doctor_user_id": str(doctor_user_id) if doctor_user_id else None,
+                   "search": bool(q), "records": len(result["records"])},
+    )
+    in_area = await records.facilities_in_area(db, areas, None, None)
+    return PatientRecordsOut(
+        facility_id=facility.id, facility_name=facility.name, date_from=date_from, date_to=date_to,
+        facilities=[FacilityChoiceOut(id=i, name=n) for i, n in in_area.items()], **result,
+    )
+
+
+class DiagnosticsOut(BaseModel):
+    start: date
+    end: date
+    totals: dict
+    by_category: dict
+    by_modality: dict
+    by_partner: dict
+    top_tests: list[dict]
+    facilities: list[dict]
+    daily: list[dict]
+    turnaround: dict
+
+
+@router.get("/diagnostics", response_model=DiagnosticsOut)
+async def get_diagnostics(
+    user: AuthUser = Depends(require_roles("monitor")),
+    db: AsyncSession = Depends(get_db),
+    days: int = Query(30, ge=1, le=records.MAX_DIAGNOSTIC_DAYS),
+    district: str | None = Query(None, max_length=100),
+    facility_id: uuid.UUID | None = None,
+) -> DiagnosticsOut:
+    """Pathology and imaging by category, in-house or outsourced, partner and turnaround."""
+    areas = await service.scope_for(db, user.sub)
+    _scope_or_403(areas)
+    if facility_id is not None and await service.facility_in_scope(db, areas, facility_id) is None:
+        raise HTTPException(404, {"code": "facility_not_found", "message": "Facility not found"})
+    today = service.utcnow().astimezone(service.IST).date()
+    start = today - timedelta(days=days - 1)
+    result = await records.diagnostics(
+        db, await records.facilities_in_area(db, areas, district, facility_id), day_from=start, day_to=today,
+    )
+    return DiagnosticsOut(start=start, end=today, **result)
+
+
+class ServicesOut(BaseModel):
+    facility_id: uuid.UUID
+    facility_name: str
+    facilities: list[FacilityChoiceOut]
+    wards: list[dict]
+    housekeeping: dict
+    kitchen: dict
+    laundry_last_7_days: dict
+    equipment: list[dict]
+    roster_today: list[dict]
+
+
+@router.get("/services", response_model=ServicesOut)
+async def get_services(
+    user: AuthUser = Depends(require_roles("monitor")),
+    db: AsyncSession = Depends(get_db),
+    facility_id: uuid.UUID | None = None,
+) -> ServicesOut:
+    """Beds by ward, cleaning, kitchen, laundry, equipment and today's roster for one facility."""
+    areas = await service.scope_for(db, user.sub)
+    _scope_or_403(areas)
+    facility = await _one_facility(db, areas, facility_id)
+    now = service.utcnow()
+    result = await records.services(db, facility.id, today=now.astimezone(service.IST).date(), now=now)
+    in_area = await records.facilities_in_area(db, areas, None, None)
+    return ServicesOut(
+        facility_id=facility.id, facility_name=facility.name,
+        facilities=[FacilityChoiceOut(id=i, name=n) for i, n in in_area.items()], **result,
     )

@@ -392,6 +392,9 @@ const ROLE_DASHBOARDS = [
       { path: "/monitor/doctors", expectCalls: true, expectedText: "Doctor attendance and workload" },
       { path: "/monitor/pharmacy", expectCalls: true, expectedText: "Public stock QR codes" },
       { path: "/monitor/diseases", expectCalls: true, expectedText: "Disease trends" },
+      { path: "/monitor/records", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/monitor/records" }] },
+      { path: "/monitor/diagnostics", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/monitor/diagnostics" }] },
+      { path: "/monitor/services", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/monitor/services" }] },
     ],
   },
 ];
