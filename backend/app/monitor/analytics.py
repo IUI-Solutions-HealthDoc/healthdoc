@@ -32,6 +32,7 @@ from app.users.models import Facility
 
 MAX_DAYS = 180
 TOP_DIAGNOSES = 10
+SHORT_ITEMS = 40
 AGE_BANDS = [(0, 4, "0-4"), (5, 14, "5-14"), (15, 29, "15-29"), (30, 44, "30-44"), (45, 59, "45-59"),
              (60, 74, "60-74"), (75, 200, "75+")]
 EXPIRY_BUCKETS = [("expired", None, 0), ("0-30 days", 0, 30), ("31-90 days", 31, 90),
@@ -294,15 +295,16 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
         .subquery()
     )
     per_item = (await db.execute(
-        select(InventoryItem.form, InventoryItem.reorder_level, func.sum(batches.c.usable),
+        select(InventoryItem.name, InventoryItem.form, InventoryItem.reorder_level, func.sum(batches.c.usable),
                func.sum(batches.c.usable * func.coalesce(batches.c.issue_rate_mrp, 0)))
         .join(batches, batches.c.item_id == InventoryItem.id)
-        .group_by(InventoryItem.id, InventoryItem.form, InventoryItem.reorder_level)
+        .group_by(InventoryItem.id, InventoryItem.name, InventoryItem.form, InventoryItem.reorder_level)
     )).all()
     by_form: dict[str, dict] = {}
     below = out_of_stock = 0
     value = 0.0
-    for form, reorder, qty, val in per_item:
+    short: list[dict] = []
+    for name, form, reorder, qty, val in per_item:
         qty, val = float(qty or 0), float(val or 0)
         label = (form or "other").replace("_", " ")
         slot = by_form.setdefault(label, {"form": label, "items": 0, "value": 0.0})
@@ -313,6 +315,10 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
             out_of_stock += 1
         elif reorder and qty < float(reorder):
             below += 1
+        if qty <= 0 or (reorder and qty < float(reorder)):
+            short.append({"name": name, "form": label, "available": round(qty, 2),
+                          "reorder_level": float(reorder) if reorder is not None else None,
+                          "status": "out" if qty <= 0 else "low"})
     expiry = []
     for label, lo, hi in EXPIRY_BUCKETS:
         cond = [batches.c.quantity > 0]
@@ -331,4 +337,7 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
         "out_of_stock": out_of_stock,
         "by_form": sorted(({**v, "value": round(v["value"], 2)} for v in by_form.values()), key=lambda r: -r["value"]),
         "expiry": expiry,
+        # Out of stock first, then the lowest against its reorder level.
+        "short_items": sorted(short, key=lambda r: (r["status"] != "out", r["available"] / (r["reorder_level"] or 1),
+                                                   r["name"]))[:SHORT_ITEMS],
     }

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, require_roles
 from app.common.db import get_db
-from app.monitor import activity, analytics, service
+from app.monitor import activity, analytics, operations, service
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,8 @@ class FacilityRowOut(BaseModel):
     staff_rostered_today: int | None
     equipment_down: int | None
     critical_equipment_down: int | None
+    #: The facility publishes a public pharmacy-stock page, so the board can show its QR.
+    publish_pharmacy_stock: bool = False
     #: Today's digital-adoption counts (registrations, abha_linked, scan_share,
     #: prescriptions, abdm_records); None when the facility is not reporting.
     adoption: dict[str, int] | None = None
@@ -108,6 +110,7 @@ def _row(facility, pulse, *, now: datetime) -> FacilityRowOut:
         name=facility.name,
         district=facility.district,
         facility_type=facility.facility_type,
+        publish_pharmacy_stock=bool(getattr(facility, "publish_pharmacy_stock", False)),
         status=status,
         reasons=reasons,
         captured_at=pulse.captured_at if pulse is not None else None,
@@ -413,4 +416,48 @@ async def get_analytics(
         start=result.start, end=result.end, totals=result.totals, daily=result.daily,
         facilities=result.facilities, wards=result.wards, top_diagnoses=result.top_diagnoses,
         age_sex=result.age_sex, departments=result.departments, pharmacy=result.pharmacy,
+    )
+
+
+# ------------------------------------------------------------------ operations
+
+
+class OperationsOut(BaseModel):
+    start: date
+    end: date
+    today: dict
+    doctors: list[dict]
+    attendance_daily: list[dict]
+    timings: dict
+
+
+@router.get("/operations", response_model=OperationsOut)
+async def get_operations(
+    user: AuthUser = Depends(require_roles("monitor")),
+    db: AsyncSession = Depends(get_db),
+    days: int = Query(90, ge=7, le=analytics.MAX_DAYS),
+    district: str | None = Query(None, max_length=100),
+    facility_id: uuid.UUID | None = None,
+) -> OperationsOut:
+    """Doctors' attendance against the roster, and patient waiting,
+    consultation and stay times, for the officer's area."""
+    areas = await service.scope_for(db, user.sub)
+    if not areas:
+        raise HTTPException(
+            403,
+            {"code": "monitor_scope_missing", "message": "No state or district has been granted to this account."},
+        )
+    if facility_id is not None:
+        # 404, never 403, for a facility outside the grant.
+        if await service.facility_in_scope(db, areas, facility_id) is None:
+            raise HTTPException(404, {"code": "facility_not_found", "message": "Facility not found"})
+    now = service.utcnow()
+    today = now.astimezone(service.IST).date()
+    result = await operations.operations(
+        db, areas, today=today, days=days, district=district, facility_id=facility_id, now=now
+    )
+    log.info("monitor operations read", extra={"monitor_sub": user.sub, "district": district, "days": days})
+    return OperationsOut(
+        start=result.start, end=result.end, today=result.today, doctors=result.doctors,
+        attendance_daily=result.attendance_daily, timings=result.timings,
     )

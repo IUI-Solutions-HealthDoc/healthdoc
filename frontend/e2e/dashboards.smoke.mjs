@@ -383,6 +383,10 @@ const ROLE_DASHBOARDS = [
         expectCalls: true,
         expectedText: "Facilities reporting",
       },
+      { path: "/monitor/patients", expectCalls: true, expectedText: "OPD waiting time trend" },
+      { path: "/monitor/doctors", expectCalls: true, expectedText: "Doctor attendance and workload" },
+      { path: "/monitor/pharmacy", expectCalls: true, expectedText: "Public stock QR codes" },
+      { path: "/monitor/diseases", expectCalls: true, expectedText: "Disease trends" },
     ],
   },
 ];
