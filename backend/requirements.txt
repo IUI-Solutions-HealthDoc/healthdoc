@@ -41,3 +41,8 @@ python-multipart>=0.0.32
 starlette>=1.6.0
 
 prometheus-client==0.26.*
+
+# Read by scripts/seed_shantideep.py, which runs inside the deployed backend
+# container to import a hospital's Excel registers. Without it here the script
+# only works after a hand install that the next redeploy wipes.
+openpyxl==3.1.*
