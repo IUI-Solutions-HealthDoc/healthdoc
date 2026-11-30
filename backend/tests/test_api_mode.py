@@ -36,6 +36,7 @@ def test_the_control_room_server_serves_exactly_the_control_room():
         "/api/v1/monitor/board",
         "/api/v1/monitor/trends",
         "/api/v1/monitor/analytics",
+        "/api/v1/monitor/operations",
         "/api/v1/monitor/facilities/{facility_id}",
         "/api/v1/monitor/facilities/{facility_id}/activity",
     }

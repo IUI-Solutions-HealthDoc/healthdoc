@@ -1,26 +1,23 @@
 "use client";
 
 /**
- * State / district control room.
- *
- * Reads 15-minute captures, so the page refreshes every minute to pick up the
- * next capture without hammering anything: the board query never touches the
- * hospitals' clinical tables. A failed refresh keeps the last good board on
- * screen and says it is stale, rather than blanking a wall display.
+ * Control room, Overview tab: the live board (reads 15-minute captures, never
+ * the hospitals' clinical tables), each facility's public pharmacy QR, and the
+ * headline figures and patient flow for the chosen window. The deeper views are
+ * the other tabs; see ControlRoomShell.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import QRCode from "react-qr-code";
+import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import { ApiError, formatDateTime } from "@/lib/api";
+import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
-import { Analytics } from "./Analytics";
+import type { MonitorFacilityRow, MonitorStatus } from "./api";
+import { C, Loading, Panel, Stat, StatGrid, compactRupees, rolling, rupees, shortDay, whole } from "./charts";
+import { useControlRoom } from "./ControlRoomContext";
 import { DigitalAdoption } from "./DigitalAdoption";
-import { DiseaseTrends } from "./DiseaseTrends";
-import { MaternalCare } from "./MaternalCare";
 import { FacilityDetail } from "./FacilityDetail";
-import { getMonitorBoard, type MonitorBoard, type MonitorFacilityRow, type MonitorStatus } from "./api";
-
-const REFRESH_MS = 60_000;
 
 const STATUS_STYLE: Record<MonitorStatus, string> = {
   red: "bg-red-100 text-red-800 border-red-300",
@@ -38,177 +35,197 @@ const STATUS_LABEL = {
   grey: "monitor.status.grey",
 } as const satisfies Record<MonitorStatus, string>;
 
-function Tile({ label, value, tone }: { label: string; value: number | string; tone?: string }) {
-  return (
-    <div className="rounded border border-border p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={`mt-1 text-2xl font-semibold tabular-nums ${tone ?? ""}`}>{value}</p>
-    </div>
-  );
-}
-
 function n(value: number | null): string {
   return value === null ? "—" : String(value);
 }
 
-function latestCapture(board: MonitorBoard): string | null {
-  const times = board.facilities.map((f) => f.captured_at).filter((v): v is string => Boolean(v));
-  return times.length ? times.reduce((a, b) => (a > b ? a : b)) : null;
+/** The public stock page for a facility, on this deployment's own address. */
+export function stockUrl(facilityId: string): string {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  return `${origin}/pharmacy-stock/${facilityId}`;
 }
 
 export function ControlRoom() {
   const { t } = useLocale();
-  const [district, setDistrict] = useState<string | null>(null);
-  const [board, setBoard] = useState<MonitorBoard | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { board, analytics } = useControlRoom();
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setBoard(await getMonitorBoard(district));
-      setError(null);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("monitor.errLoad"));
-    }
-  }, [district, t]);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
   const rows = useMemo(() => {
-    const all = board?.facilities ?? [];
+    const all = board.data?.facilities ?? [];
     const shown = onlyProblems ? all.filter((row) => row.status !== "green") : all;
     return [...shown].sort(
       (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name),
     );
-  }, [board, onlyProblems]);
+  }, [board.data, onlyProblems]);
 
-  if (!board) {
-    return (
-      <div className="space-y-2 p-6">
-        <h1 className="text-xl font-semibold">{t("monitor.title")}</h1>
-        <p className={error ? "text-sm text-danger" : "text-sm text-muted-foreground"} role={error ? "alert" : undefined}>
-          {error ?? t("common.loading")}
-        </p>
-      </div>
-    );
-  }
+  const daily = useMemo(() => {
+    const data = analytics.data;
+    if (!data) return [];
+    const opdAvg = rolling(data.daily.map((d) => d.opd_visits));
+    return data.daily.map((d, i) => ({ ...d, label: shortDay(d.day), opd_avg: opdAvg[i] }));
+  }, [analytics.data]);
 
-  const area = board.areas
-    .map((a) => (a.district ? `${a.district}, ${a.state_code}` : `${a.state_code} (${t("monitor.wholeState")})`))
-    .join(" · ");
-  const totals = board.totals;
+  if (!board.data) return null;
+  const data = board.data;
+  const totals = data.totals;
+  const an = analytics.data;
 
   return (
-    <div className="space-y-5 p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">{t("monitor.title")}</h1>
-          <p className="text-sm text-muted-foreground">
-            {/* The time of the data, not of the page load: "updated 3:37 pm"
-                over a 3:33 pm capture overstated how fresh it was (QA 16 Oct 2026). */}
-            {area} · {t("monitor.dataFrom")}{" "}
-            {latestCapture(board) ? formatDateTime(latestCapture(board) as string) : t("monitor.never")}
-          </p>
-          {error ? (
-            <p className="text-sm text-danger" role="alert">
-              {t("monitor.stale")} {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="text-sm">
-            <span className="mr-2 text-muted-foreground">{t("monitor.district")}</span>
-            <select
-              value={district ?? ""}
-              onChange={(event) => setDistrict(event.target.value || null)}
-              className="rounded-md border border-border px-2 py-1.5 text-sm"
-            >
-              <option value="">{t("monitor.allDistricts")}</option>
-              {board.districts.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
+    <div className="space-y-5">
+      <section className="space-y-3" aria-labelledby="monitor-now">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="monitor-now" className="text-lg font-semibold">
+            {t("monitor.nowTitle")}
+          </h2>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={onlyProblems} onChange={(event) => setOnlyProblems(event.target.checked)} />
             {t("monitor.onlyProblems")}
           </label>
         </div>
-      </div>
+        <StatGrid>
+          <Stat label={t("monitor.facilities")} value={`${totals.reporting}/${totals.facilities}`} />
+          <Stat label={t("monitor.red")} value={totals.red} tone="text-red-700" />
+          <Stat label={t("monitor.amber")} value={totals.amber} tone="text-amber-700" />
+          <Stat label={t("monitor.notReporting")} value={totals.grey} tone="text-slate-600" />
+          <Stat label={t("monitor.opdToday")} value={totals.opd_today} />
+          <Stat label={t("monitor.emergencyNow")} value={totals.emergency_open} />
+          <Stat
+            label={t("monitor.admittedBeds")}
+            value={`${totals.admitted_now}/${totals.beds_total}`}
+            hint={totals.beds_total ? `${Math.round((100 * totals.admitted_now) / totals.beds_total)}%` : undefined}
+          />
+          <Stat label={t("monitor.stockShort")} value={totals.stock_below_reorder} />
+          <Stat label={t("monitor.machinesDown")} value={totals.equipment_down} />
+        </StatGrid>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5 lg:grid-cols-9">
-        <Tile label={t("monitor.facilities")} value={`${totals.reporting}/${totals.facilities}`} />
-        <Tile label={t("monitor.red")} value={totals.red} tone="text-red-700" />
-        <Tile label={t("monitor.amber")} value={totals.amber} tone="text-amber-700" />
-        <Tile label={t("monitor.notReporting")} value={totals.grey} tone="text-slate-600" />
-        <Tile label={t("monitor.opdToday")} value={totals.opd_today} />
-        <Tile label={t("monitor.emergencyNow")} value={totals.emergency_open} />
-        <Tile label={t("monitor.admittedBeds")} value={`${totals.admitted_now}/${totals.beds_total}`} />
-        <Tile label={t("monitor.stockShort")} value={totals.stock_below_reorder} />
-        <Tile label={t("monitor.machinesDown")} value={totals.equipment_down} />
-      </div>
-
-      <div className="overflow-x-auto rounded border border-border">
-        <table className="min-w-full text-sm">
-          <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-            <tr>
-              <th className="px-3 py-2">{t("monitor.colStatus")}</th>
-              <th className="px-3 py-2">{t("monitor.colFacility")}</th>
-              <th className="px-3 py-2">{t("monitor.district")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.opdToday")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.colWaiting")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.emergencyNow")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.colBeds")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.colLab")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.stockShort")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.colExpiring")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.colStaff")}</th>
-              <th className="px-3 py-2 text-right">{t("monitor.machinesDown")}</th>
-              <th className="px-3 py-2">{t("monitor.colLastReport")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
+        <div className="overflow-x-auto rounded border border-border">
+          <table className="min-w-full text-sm">
+            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
-                <td colSpan={13} className="px-3 py-6 text-center text-muted-foreground">
-                  {onlyProblems ? t("monitor.noProblems") : t("monitor.noFacilities")}
-                </td>
+                <th className="px-3 py-2">{t("monitor.colStatus")}</th>
+                <th className="px-3 py-2">{t("monitor.colFacility")}</th>
+                <th className="px-3 py-2">{t("monitor.colStockQr")}</th>
+                <th className="px-3 py-2">{t("monitor.district")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.opdToday")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.colWaiting")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.emergencyNow")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.colBeds")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.colLab")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.stockShort")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.colExpiring")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.colStaff")}</th>
+                <th className="px-3 py-2 text-right">{t("monitor.machinesDown")}</th>
+                <th className="px-3 py-2">{t("monitor.colLastReport")}</th>
               </tr>
-            ) : (
-              rows.map((row) => (
-                <FacilityRow key={row.facility_id} row={row} onOpen={() => setSelected(row.facility_id)} />
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={14} className="px-3 py-6 text-center text-muted-foreground">
+                    {onlyProblems ? t("monitor.noProblems") : t("monitor.noFacilities")}
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => (
+                  <FacilityRow key={row.facility_id} row={row} onOpen={() => setSelected(row.facility_id)} />
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        {selected ? <FacilityDetail facilityId={selected} onClose={() => setSelected(null)} /> : null}
+      </section>
 
-      {selected ? <FacilityDetail facilityId={selected} onClose={() => setSelected(null)} /> : null}
+      <section className="space-y-3" aria-labelledby="monitor-window">
+        <div>
+          <h2 id="monitor-window" className="text-lg font-semibold">
+            {t("monitor.an.title")}
+          </h2>
+          {an ? <p className="text-xs text-muted-foreground">{t("monitor.an.window", { start: an.start, end: an.end })}</p> : null}
+        </div>
+        {!an ? (
+          <Loading error={analytics.error} loading={t("common.loading")} />
+        ) : (
+          <>
+            <StatGrid>
+              <Stat label={t("monitor.an.admissions")} value={whole.format(an.totals.admissions)} />
+              <Stat label={t("monitor.an.discharges")} value={whole.format(an.totals.discharges)} />
+              <Stat label={t("monitor.an.opdVisits")} value={whole.format(an.totals.opd_visits)} />
+              <Stat label={t("monitor.an.patientsSeen")} value={whole.format(an.totals.patients_seen)} />
+              <Stat
+                label={t("monitor.an.avgStay")}
+                value={an.totals.average_stay_days === null ? "—" : t("monitor.an.daysValue", { n: an.totals.average_stay_days })}
+              />
+              <Stat
+                label={t("monitor.an.occupancy")}
+                value={an.totals.beds_total ? `${Math.round((100 * an.totals.admitted_now) / an.totals.beds_total)}%` : "—"}
+                hint={`${an.totals.admitted_now}/${an.totals.beds_total}`}
+              />
+              <Stat
+                label={t("monitor.an.stockValue")}
+                value={compactRupees(an.pharmacy.stock_value)}
+                title={rupees.format(an.pharmacy.stock_value)}
+                hint={t("monitor.an.items", { n: an.pharmacy.items })}
+              />
+              <Stat
+                label={t("monitor.an.stockShort")}
+                value={whole.format(an.pharmacy.below_reorder)}
+                hint={t("monitor.an.outOfStock", { n: an.pharmacy.out_of_stock })}
+              />
+            </StatGrid>
+            <Panel title={t("monitor.an.flowTitle")} note={t("monitor.an.flowNote")} tall>
+              <ResponsiveContainer>
+                <ComposedChart data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
+                  <YAxis yAxisId="ipd" tick={{ fontSize: 11 }} allowDecimals={false} />
+                  <YAxis yAxisId="opd" orientation="right" tick={{ fontSize: 11 }} allowDecimals={false} />
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar yAxisId="ipd" dataKey="admissions" name={t("monitor.an.admissions")} fill={C.blue} />
+                  <Bar yAxisId="ipd" dataKey="discharges" name={t("monitor.an.discharges")} fill={C.orange} />
+                  <Line yAxisId="opd" type="monotone" dataKey="opd_visits" name={t("monitor.an.opdVisits")} stroke={C.sky} dot={false} strokeWidth={1} />
+                  <Line yAxisId="opd" type="monotone" dataKey="opd_avg" name={t("monitor.an.opdAvg")} stroke={C.green} dot={false} strokeWidth={2.5} connectNulls />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </Panel>
+          </>
+        )}
+      </section>
 
-      <Analytics district={district} />
-
-      <DiseaseTrends district={district} />
-
-      <MaternalCare board={board} />
-
-      <DigitalAdoption board={board} />
+      <DigitalAdoption board={data} />
 
       <p className="text-xs text-muted-foreground">
         {t("monitor.thresholds", {
-          bedAmber: board.thresholds.bed_amber_percent,
-          bedRed: board.thresholds.bed_red_percent,
-          stockRed: board.thresholds.stock_red_items,
-          minutes: board.thresholds.not_reporting_after_minutes,
+          bedAmber: data.thresholds.bed_amber_percent,
+          bedRed: data.thresholds.bed_red_percent,
+          stockRed: data.thresholds.stock_red_items,
+          minutes: data.thresholds.not_reporting_after_minutes,
         })}
       </p>
     </div>
+  );
+}
+
+function StockQr({ row }: { row: MonitorFacilityRow }) {
+  const { t } = useLocale();
+  if (!row.publish_pharmacy_stock) {
+    return <span className="text-xs text-muted-foreground">{t("monitor.qrOff")}</span>;
+  }
+  const url = stockUrl(row.facility_id);
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex flex-col items-center gap-1 rounded border border-border bg-white p-1 text-[10px] text-black hover:border-primary"
+      title={t("monitor.qrOpen", { name: row.name })}
+      aria-label={t("monitor.qrOpen", { name: row.name })}
+    >
+      <QRCode value={url} size={64} />
+      <span>{t("monitor.qrScan")}</span>
+    </a>
   );
 }
 
@@ -232,11 +249,14 @@ function FacilityRow({ row, onOpen }: { row: MonitorFacilityRow; onOpen: () => v
         </button>
         <p className="text-xs text-muted-foreground">{[row.code, row.facility_type].filter(Boolean).join(" · ")}</p>
       </td>
+      <td className="px-3 py-2">
+        <StockQr row={row} />
+      </td>
       <td className="px-3 py-2">{row.district ?? "—"}</td>
       <td className="px-3 py-2 text-right tabular-nums">{n(row.opd_today)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{n(row.queue_waiting)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{n(row.emergency_open)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{beds}</td>
+      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{beds}</td>
       <td className="px-3 py-2 text-right tabular-nums">{n(row.lab_pending)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{n(row.stock_below_reorder)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{n(row.batches_expiring_30d)}</td>

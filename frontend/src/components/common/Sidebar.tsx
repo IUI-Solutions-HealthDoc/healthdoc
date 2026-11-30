@@ -97,6 +97,11 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/housekeeping", labelKey: "sidebar.housekeeping", icon: Sparkles, area: "clinical", roles: [ROLES.NURSE, ROLES.ADMIN, ROLES.HOD, ROLES.SUPERVISOR] },
   // A state/district officer is not a platform administrator (QA 12 Oct 2026).
   { href: "/monitor", labelKey: "sidebar.controlRoom", icon: LayoutDashboard, area: "monitoring", roles: [ROLES.MONITOR] },
+  // Control-room tabs (QA 30 Nov 2026): one screen per question instead of one long page.
+  { href: "/monitor/patients", labelKey: "monitor.tab.patients", icon: Users, area: "monitoring", roles: [ROLES.MONITOR] },
+  { href: "/monitor/doctors", labelKey: "monitor.tab.doctors", icon: Stethoscope, area: "monitoring", roles: [ROLES.MONITOR] },
+  { href: "/monitor/pharmacy", labelKey: "monitor.tab.pharmacy", icon: Pill, area: "monitoring", roles: [ROLES.MONITOR] },
+  { href: "/monitor/diseases", labelKey: "monitor.tab.diseases", icon: BarChart3, area: "monitoring", roles: [ROLES.MONITOR] },
   { href: "/hod", labelKey: "sidebar.hodDashboard", icon: LayoutDashboard, area: "clinical", roles: [ROLES.HOD] },
   { href: "/receptionist/registration", labelKey: "sidebar.registration", icon: UserRound, area: "front_desk", roles: [ROLES.RECEPTIONIST] },
   { href: "/receptionist/appointments", labelKey: "sidebar.appointments", icon: Calendar, area: "front_desk", roles: [ROLES.RECEPTIONIST] },

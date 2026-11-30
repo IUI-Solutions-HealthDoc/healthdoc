@@ -30,6 +30,8 @@ export interface MonitorFacilityRow {
   staff_rostered_today: number | null;
   equipment_down: number | null;
   critical_equipment_down: number | null;
+  /** The facility publishes its public pharmacy-stock page (and QR). */
+  publish_pharmacy_stock?: boolean;
   adoption?: Partial<Record<AdoptionKey, number>> | null;
   mch?: Partial<Record<MchKey, number>> | null;
 }
@@ -177,6 +179,7 @@ export interface MonitorAnalytics {
     out_of_stock: number;
     by_form: { form: string; items: number; value: number }[];
     expiry: { bucket: string; batches: number }[];
+    short_items?: { name: string; form: string; available: number; reorder_level: number | null; status: "low" | "out" }[];
   };
 }
 
@@ -184,4 +187,68 @@ export function getMonitorAnalytics(district: string | null, days: number): Prom
   const query = new URLSearchParams({ days: String(days) });
   if (district) query.set("district", district);
   return api<MonitorAnalytics>(`/monitor/analytics?${query.toString()}`);
+}
+
+export interface MonitorDoctor {
+  user_id: string;
+  name: string;
+  designation: string | null;
+  facility: string | null;
+  department: string | null;
+  rostered_days: number;
+  present_days: number;
+  extra_days: number;
+  absent_days: number;
+  attendance_percent: number | null;
+  patients_seen: number;
+  patients_per_day: number | null;
+  median_wait_minutes: number | null;
+  on_duty_today: boolean;
+  shift_today: string | null;
+  present_today: boolean;
+  last_active: string | null;
+}
+
+export interface MonitorOperations {
+  start: string;
+  end: string;
+  today: {
+    staff_on_roster: number;
+    doctors_on_duty: number;
+    doctors_present: number;
+    doctors_not_seen: number;
+    doctors_listed: number;
+    attendance_percent: number | null;
+    as_of: string;
+  };
+  doctors: MonitorDoctor[];
+  attendance_daily: {
+    day: string;
+    rostered: number;
+    present: number;
+    absent: number;
+    extra: number;
+    median_wait_minutes: number | null;
+    p90_wait_minutes: number | null;
+  }[];
+  timings: {
+    opd_visits: number;
+    timed_visits: number;
+    still_waiting_today: number;
+    median_wait_minutes: number | null;
+    p90_wait_minutes: number | null;
+    average_wait_minutes: number | null;
+    median_consult_minutes: number | null;
+    median_stay_days: number | null;
+    wait_distribution: { bucket: string; visits: number }[];
+    by_hour: { hour: number; label: string; arrivals: number; median_wait_minutes: number | null }[];
+    stay_distribution: { bucket: string; discharges: number }[];
+    truncated: boolean;
+  };
+}
+
+export function getMonitorOperations(district: string | null, days: number): Promise<MonitorOperations> {
+  const query = new URLSearchParams({ days: String(days) });
+  if (district) query.set("district", district);
+  return api<MonitorOperations>(`/monitor/operations?${query.toString()}`);
 }
