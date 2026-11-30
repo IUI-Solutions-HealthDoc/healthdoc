@@ -114,3 +114,47 @@ async def test_running_the_file_twice_is_safe(db):
     await _create_role(db)
     roles = (await db.execute(sa.text("SELECT count(*) FROM pg_roles WHERE rolname = :r"), {"r": ROLE})).scalar_one()
     assert roles == 1
+
+
+async def test_the_new_tabs_run_as_the_role_with_patients_masked(db):
+    """Patient records, diagnostics and services (1 Dec 2026) on the separate
+    control-room server: the reads work under the role, and patients appear as
+    masked references because the role has no grant on patients."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from app.monitor import records
+    from app.opd.models import Encounter, Visit
+    from app.patients.models import Patient
+    from app.users.models import Facility, User
+
+    facility = Facility(id=uuid.uuid4(), code=f"R{uuid.uuid4().hex[:5]}", name="Role Test", state_code="UP")
+    doctor = User(id=uuid.uuid4(), keycloak_sub=str(uuid.uuid4()), username=f"r{uuid.uuid4().hex[:6]}",
+                  full_name="Dr. Role", facility_id=facility.id, is_active=True)
+    db.add_all([facility, doctor])
+    await db.flush()
+    patient = Patient(id=uuid.uuid4(), facility_id=facility.id, full_name="Hidden Name", sex="male", age_years=40,
+                      uhid=f"IN-R-{uuid.uuid4().hex[:8]}", identity_path="demographics_only", created_by=doctor.id)
+    now = datetime.now(UTC) - timedelta(minutes=5)
+    visit = Visit(id=uuid.uuid4(), facility_id=facility.id, patient_id=patient.id, visit_number=f"V{uuid.uuid4().hex[:8]}",
+                  visit_type="opd", visit_date=now, created_by=doctor.id)
+    db.add(patient)
+    await db.flush()
+    db.add(visit)
+    await db.flush()
+    db.add(Encounter(id=uuid.uuid4(), visit_id=visit.id, facility_id=facility.id, provider_user_id=doctor.id,
+                     started_at=now, created_by=doctor.id))
+    await db.flush()
+    today = now.astimezone(service.IST).date()
+
+    assert await records.can_read_patient_names(db) is True
+    await _create_role(db)
+    await db.execute(sa.text(f"SET ROLE {ROLE}"))
+    out = await records.patient_records(db, facility.id, day_from=today, day_to=today)
+    await records.diagnostics(db, {facility.id: facility.name}, day_from=today, day_to=today)
+    await records.services(db, facility.id, today=today, now=datetime.now(UTC))
+    await db.execute(sa.text("RESET ROLE"))
+    [row] = out["records"]
+    assert out["named"] is False
+    assert row["patient_name"].startswith("P-") and row["patient_uhid"] is None
+    assert row["doctors"] == ["Dr. Role"]
