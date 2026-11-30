@@ -224,6 +224,7 @@ do not merge out of order.**
 | 0103 | mch_records | CREATE mch_pregnancies, mch_anc_visits, mch_deliveries, mch_newborns | Maternal and child health, record only (owner decision 10 Oct 2026): no schedule, computed due date or inferred risk. High risk is a clinician's flag with a reason. Range checks catch mistyped values; they are not clinical thresholds. The control room counts these per facility. |
 | 0104 | dietary_laundry_housekeeping | CREATE diet_orders, meal_services, linen_batches, linen_batch_items, linen_batch_events, housekeeping_tasks; ALTER beds: status gains cleaning | Kitchen, laundry and housekeeping for admitted patients. One active diet order per admission; each meal recorded once as served, refused or not served (a nil-by-mouth patient cannot be recorded as served). Linen is counted out of a ward and back, with condemned and missing counts. Discharge and transfer put the vacated bed in `cleaning` with a bed turnover task; completing the turnover (linen changed, mattress and surfaces disinfected) returns it to vacant. |
 | 0105 | publish_pharmacy_stock | ALTER facilities ADD publish_pharmacy_stock boolean NOT NULL DEFAULT false | A facility may publish its pharmacy stock on the public /pharmacy-stock/<facility id> page that the counter's QR code opens: medicine names, usable unexpired quantity, nearest expiry and MRP, nothing about patients or purchase prices. Off unless the owner turns it on, like publish_availability (0101). |
+| 0106 | diagnostic_tests | CREATE diagnostic_tests; ALTER lab_order_items, radiology_order_items ADD processing, partner_lab | The hospital's list of pathology tests and imaging studies (X-ray, ultrasound, CT, MRI, mammography), each in_house or outsourced to a named partner lab or imaging centre. A lab or radiology item copies processing and partner_lab from the list when placed (matched on code, then name); a test not on the list is in_house. Existing items are in_house. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -951,6 +952,8 @@ collected_at timestamptz NULL                    -- sample collection time (0020
 specimen_status varchar(50) NOT NULL DEFAULT 'pending_collection' -- pending_collection, collected, received, rejected, recollected (0077)
 rejection_reason varchar(50) NULL                -- hemolyzed, clotted, insufficient_volume, wrong_tube, etc. (0077)
 recollected_from_id UUID NULL → lab_order_items  -- previous rejected specimen link (0077)
+processing varchar(50) NOT NULL DEFAULT 'in_house' -- in_house|outsourced, copied from diagnostic_tests when placed (0106)
+partner_lab varchar(160) NULL                    -- who has it when outsourced (0106)
 ```
 
 **lab_results** — append-only, versioned (corrections = new row)
@@ -978,6 +981,8 @@ pacs_study_uid varchar(100)                      -- Orthanc StudyInstanceUID
 scheduled_at timestamptz
 scan_completed_at timestamptz                    -- TAT baseline for reporting (0020b)
 status varchar(50) NOT NULL DEFAULT 'placed'     -- RadiologyOrderStatus: placed|scheduled|scanned|reporting|released|cancelled (0020c)
+processing varchar(50) NOT NULL DEFAULT 'in_house' -- in_house|outsourced (0106)
+partner_lab varchar(160) NULL                    -- the imaging centre when outsourced (0106)
 ```
 
 **radiology_reports** — append-only, versioned; same shape as lab_results but
@@ -2441,6 +2446,24 @@ UNIQUE (bed_id) WHERE task_type = 'bed_turnover' AND status IN ('pending','in_pr
 INDEX (facility_id, status) and one per foreign key
 ```
 Audited. A turnover or terminal clean completes only with linen changed and mattress and surfaces disinfected; completing or cancelling a turnover returns a `cleaning` bed to vacant. An admin setting a cleaning bed's status cancels its open turnover with the admin's reason.
+
+**diagnostic_tests** (0106) — the hospital's list of tests and imaging studies
+```
+facility_id UUID NOT NULL → facilities
+code varchar(30) NOT NULL                          -- upper case; matches lab_order_items.test_code
+name varchar(160) NOT NULL
+category varchar(50) NOT NULL                      -- pathology|radiology
+modality varchar(50)                               -- xray|ct|mri|usg|mammo for radiology; NULL for pathology (CHECK)
+sample_type varchar(50)                            -- pathology only
+processing varchar(50) NOT NULL DEFAULT 'in_house' -- in_house|outsourced
+partner_lab varchar(160)                           -- required when outsourced (CHECK)
+turnaround_hours integer                           -- 1..720
+price numeric(10,2)                                -- >= 0; decimal string on the wire
+is_active boolean NOT NULL DEFAULT true
+created_by UUID NOT NULL → users · updated_by UUID → users
+UNIQUE (facility_id, code); INDEX (facility_id, category), (created_by), (updated_by)
+```
+Audited (resource type `diagnostic_tests`). Admin keeps the list; every ordering and bench role reads it. Changing an entry does not change items already placed.
 
 **abdm_care_context_links** (0055) — an ABHA address's claim on those contexts
 ```

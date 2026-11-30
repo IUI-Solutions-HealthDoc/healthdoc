@@ -56,6 +56,12 @@ FORBIDDEN = [
     ("/dietary/board", {"receptionist", "patient", "billing", "pharmacist", "auditor"}),
     ("/laundry/batches", {"receptionist", "patient", "billing", "auditor"}),
     ("/housekeeping/tasks", {"receptionist", "patient", "billing", "auditor"}),
+    # 0106. The diagnostic register names patients and ordering doctors; the
+    # doctor view lists a doctor's patients and prescriptions. Neither is for
+    # the front desk, the portal, billing or the pharmacy.
+    ("/diagnostics/register", {"receptionist", "patient", "billing", "pharmacist", "auditor", "doctor", "nurse"}),
+    ("/doctor-view", {"receptionist", "patient", "billing", "pharmacist", "auditor", "nurse", "lab_tech"}),
+    ("/queue/rosters/facility", {"receptionist", "patient", "billing", "pharmacist", "doctor", "nurse"}),
 ]
 
 

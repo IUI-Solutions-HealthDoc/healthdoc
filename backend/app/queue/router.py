@@ -495,7 +495,7 @@ async def queue_display_stream(department_id: uuid.UUID, request: Request) -> St
 @router.post(
     "/rosters",
     status_code=201,
-    dependencies=[Depends(require_roles("hod"))],
+    dependencies=[Depends(require_roles("hod", "admin"))],
 )
 async def create_roster_entry(
     payload: RosterCreate,
@@ -524,7 +524,7 @@ async def create_roster_entry(
 # ---------------- ROSTER: ACTIVE DEPARTMENT STAFF ----------------
 @router.get(
     "/roster-candidates",
-    dependencies=[Depends(require_roles("hod"))],
+    dependencies=[Depends(require_roles("hod", "admin"))],
 )
 async def list_roster_candidates(
     department_id: uuid.UUID,
@@ -550,6 +550,29 @@ async def list_roster_candidates(
     }
  
  
+# ---------------- ROSTER: WHOLE FACILITY (admin; hod sees own department) ----------------
+@router.get(
+    "/rosters/facility",
+    dependencies=[Depends(require_roles("hod", "admin"))],
+)
+async def list_facility_roster(
+    roster_date: date,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Every roster entry on one day with staff and department names.
+
+    The admin roster screen. Admin and HOD may already assign rosters
+    (create_roster_entry); before this read the only list was one department
+    at a time with bare staff ids, so nobody could see the hospital's day.
+    """
+    department_id = None if "admin" in current_db_user.roles else current_db_user.department_id
+    rows = await service.list_facility_roster(
+        db, roster_date=roster_date, facility_id=current_db_user.facility_id, department_id=department_id,
+    )
+    return {"items": rows}
+
+
 # ---------------- ROSTER: LIST ----------------
 @router.get(
     "/rosters",
@@ -573,7 +596,7 @@ async def list_roster(
 # ---------------- ROSTER: AVAILABILITY (hod/admin only) ----------------
 @router.patch(
     "/rosters/{roster_id}/availability",
-    dependencies=[Depends(require_roles("hod"))],
+    dependencies=[Depends(require_roles("hod", "admin"))],
 )
 async def update_roster_availability(
     roster_id: uuid.UUID,

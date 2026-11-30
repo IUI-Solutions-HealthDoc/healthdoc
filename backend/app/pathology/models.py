@@ -36,6 +36,11 @@ class LabOrderItem(Base, UUIDPk, Timestamps, Blame):
         nullable=False,
         server_default=text("'pending_collection'")
     )
+    # 0106: run here or sent out, copied from the diagnostic test list when the
+    # item is placed. partner_lab names who has it when outsourced.
+    processing = Column(String(50), nullable=False, server_default=text("'in_house'"))
+    partner_lab = Column(String(160), nullable=True)
+
     rejection_reason = Column(String(50), nullable=True)
     recollected_from_id = Column(
         UUID(as_uuid=True),

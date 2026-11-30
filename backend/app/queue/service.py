@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1235,6 +1235,40 @@ async def list_roster_candidates(
  
  
 # ---------------- ROSTER: LIST ----------------
+async def list_facility_roster(
+    db: AsyncSession,
+    *,
+    roster_date: date,
+    facility_id: uuid.UUID,
+    department_id: uuid.UUID | None,
+) -> list[dict]:
+    """One day's roster across the facility (or one department), named."""
+    stmt = (
+        select(Roster, User.full_name, User.designation, Department.name)
+        .join(Department, Department.id == Roster.department_id)
+        .join(User, User.id == Roster.staff_user_id)
+        .where(Department.facility_id == facility_id, Roster.roster_date == roster_date)
+    )
+    if department_id is not None:
+        stmt = stmt.where(Roster.department_id == department_id)
+    order = case({"morning": 0, "evening": 1, "night": 2}, value=Roster.shift, else_=3)
+    rows = (await db.execute(stmt.order_by(Department.name, order, User.full_name))).all()
+    return [
+        {
+            "id": str(entry.id),
+            "staff_user_id": str(entry.staff_user_id),
+            "staff_name": name,
+            "designation": designation,
+            "department_id": str(entry.department_id),
+            "department_name": department_name,
+            "shift": entry.shift,
+            "roster_date": entry.roster_date.isoformat(),
+            "is_available": entry.is_available,
+        }
+        for entry, name, designation, department_name in rows
+    ]
+
+
 async def list_roster(
     db: AsyncSession,
     department_id: uuid.UUID,
