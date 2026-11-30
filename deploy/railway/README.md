@@ -69,8 +69,12 @@ What each piece replaces from the local compose stack:
   command, which replaces the `migrate` and `minio-init` containers. A failed
   migration stops the deploy, and the old version keeps serving.
 - `minio` is the same pinned source build as `infra/minio/Dockerfile.source`.
-- The control room, Prometheus and Grafana are not part of this setup. The
-  control room needs its own server and private TLS link, which comes later.
+- The command centre (control room) is served on the same address here:
+  `backend` runs with `API_MODE=all`, and the edge does not block `/monitor`.
+  Officers sign in through the `healthdoc` realm with the `monitor` role. This
+  suits test data only. Production keeps it on its own server, address and
+  login (`infra/docker-compose.control-room.yml`).
+- Prometheus and Grafana are not part of this setup.
 
 Note on the `backend` volume: the prod image runs as uid 10001, and Railway
 volumes mount as root. To keep the audit fallback log across redeploys, attach

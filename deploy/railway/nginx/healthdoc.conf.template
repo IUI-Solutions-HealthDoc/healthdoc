@@ -51,7 +51,9 @@ server {
         proxy_read_timeout 3600s;
     }
 
-    location /monitor { return 404; }
+    # The command centre (/monitor) is served here on Railway, which holds
+    # test data only. The Indian production setup keeps it on its own server
+    # and login (infra/nginx/prod-conf.d blocks it); see deploy/railway/README.
     location /auth/realms/healthdoc-control/ { return 404; }
 
     # WASA W1: the admin console and master realm are not served on the public
