@@ -130,3 +130,58 @@ export function getMonitorActivity(facilityId: string, day: string | null): Prom
   if (day) query.set("day", day);
   return api<MonitorActivity>(`/monitor/facilities/${facilityId}/activity?${query.toString()}`);
 }
+
+export interface MonitorAnalytics {
+  start: string;
+  end: string;
+  small_cell_below: number;
+  totals: {
+    admissions: number;
+    discharges: number;
+    opd_visits: number;
+    emergency_visits: number;
+    admitted_now: number;
+    beds_total: number;
+    average_stay_days: number | null;
+    patients_seen: number;
+  };
+  daily: {
+    day: string;
+    admissions: number;
+    discharges: number;
+    opd_visits: number;
+    emergency_visits: number;
+    census: number;
+    occupancy_percent: number | null;
+  }[];
+  facilities: {
+    facility_id: string;
+    name: string;
+    admissions: number;
+    discharges: number;
+    average_stay_days: number | null;
+    opd_visits: number;
+    admitted_now: number;
+    beds_total: number;
+    occupancy_percent: number | null;
+  }[];
+  wards: { facility: string; ward: string; beds: number; occupied: number }[];
+  /** patients is null when under small_cell_below: withheld, not zero. */
+  top_diagnoses: { icd_code: string; title: string | null; patients: number | null }[];
+  age_sex: { band: string; male: number | null; female: number | null; other: number | null }[];
+  departments: { department: string; opd: number; ipd: number; other: number }[];
+  pharmacy: {
+    items: number;
+    stock_value: number;
+    below_reorder: number;
+    out_of_stock: number;
+    by_form: { form: string; items: number; value: number }[];
+    expiry: { bucket: string; batches: number }[];
+  };
+}
+
+export function getMonitorAnalytics(district: string | null, days: number): Promise<MonitorAnalytics> {
+  const query = new URLSearchParams({ days: String(days) });
+  if (district) query.set("district", district);
+  return api<MonitorAnalytics>(`/monitor/analytics?${query.toString()}`);
+}

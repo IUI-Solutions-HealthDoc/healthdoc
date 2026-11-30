@@ -56,6 +56,8 @@ class FacilityOut(BaseModel):
     name: str
     name_hi: str | None = None
     timezone: str
+    #: Whether the counter's stock QR code leads anywhere (0105).
+    publish_pharmacy_stock: bool = False
 
 
 class DepartmentOut(BaseModel):

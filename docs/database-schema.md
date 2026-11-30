@@ -223,6 +223,7 @@ do not merge out of order.**
 | 0102 | appointment_requests | CREATE appointment_requests | Patient-portal appointment requests: department, day, morning or afternoon, in person or teleconsultation. Reception confirms (creating a normal appointment through the desk's checks) or declines with a reason the patient reads. No clock-time slots: HealthDoc records shift names, not clinic hours. |
 | 0103 | mch_records | CREATE mch_pregnancies, mch_anc_visits, mch_deliveries, mch_newborns | Maternal and child health, record only (owner decision 10 Oct 2026): no schedule, computed due date or inferred risk. High risk is a clinician's flag with a reason. Range checks catch mistyped values; they are not clinical thresholds. The control room counts these per facility. |
 | 0104 | dietary_laundry_housekeeping | CREATE diet_orders, meal_services, linen_batches, linen_batch_items, linen_batch_events, housekeeping_tasks; ALTER beds: status gains cleaning | Kitchen, laundry and housekeeping for admitted patients. One active diet order per admission; each meal recorded once as served, refused or not served (a nil-by-mouth patient cannot be recorded as served). Linen is counted out of a ward and back, with condemned and missing counts. Discharge and transfer put the vacated bed in `cleaning` with a bed turnover task; completing the turnover (linen changed, mattress and surfaces disinfected) returns it to vacant. |
+| 0105 | publish_pharmacy_stock | ALTER facilities ADD publish_pharmacy_stock boolean NOT NULL DEFAULT false | A facility may publish its pharmacy stock on the public /pharmacy-stock/<facility id> page that the counter's QR code opens: medicine names, usable unexpired quantity, nearest expiry and MRP, nothing about patients or purchase prices. Off unless the owner turns it on, like publish_availability (0101). |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -332,6 +333,7 @@ timezone        varchar(50) NOT NULL DEFAULT 'Asia/Kolkata'  -- IANA tz; drives 
                                                  -- must land before 0004. (Found v3.15.)
 is_active       boolean NOT NULL DEFAULT true
 publish_availability boolean NOT NULL DEFAULT false  -- 0101: list free beds and blood on public /availability
+publish_pharmacy_stock boolean NOT NULL DEFAULT false  -- 0105: list pharmacy stock on public /pharmacy-stock/<facility id>
 ```
 
 **users** (credentials live in Keycloak — this row is the app-side profile)

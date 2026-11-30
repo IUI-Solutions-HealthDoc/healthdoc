@@ -179,6 +179,16 @@ export function FacilityOnboarding({ facilities, onChanged }: {
                 }, t("platform.errPublish"));
               }} />{t("platform.publishAvailability")}</label>
 
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(target.publish_pharmacy_stock)} disabled={busy}
+              onChange={(e) => {
+                const publish = e.target.checked;
+                void run(async () => {
+                  await updatePlatformFacility(target.id, { publish_pharmacy_stock: publish });
+                  return `${t("platform.publishPharmacyStock")}: ${publish ? t("common.yes") : t("common.no")}`;
+                }, t("platform.errPublish"));
+              }} />{t("platform.publishPharmacyStock")}</label>
+
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="space-y-1">
               <input aria-label={t("platform.adminUsername")} placeholder={t("platform.adminUsername")} className={input} value={admin.username}
