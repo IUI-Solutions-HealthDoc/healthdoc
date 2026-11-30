@@ -196,7 +196,13 @@ async def test_published_stock_lists_usable_quantities_only(db):
     assert rows["Tab Short"].status == "low"
     assert (rows["Tab Expired"].available, rows["Tab Expired"].status, rows["Tab Expired"].nearest_expiry) == (0, "out", None)
     assert (out.in_stock, out.low, out.out) == (1, 1, 1)
-    assert "9.99" not in out.model_dump_json()  # purchase price never leaves
+    # The purchase price never leaves: assert the exact field set and the
+    # price values, not a substring of the JSON, which a timestamp such as
+    # "...:49.99" can contain (CI on main, 30 Nov 2026).
+    dumped = out.model_dump()
+    assert {key for item in dumped["items"] for key in item} == {
+        "name", "form", "available", "status", "nearest_expiry", "mrp"}
+    assert {item["mrp"] for item in dumped["items"]} <= {Decimal("12.50"), None}
 
 
 async def test_unpublished_or_unknown_stock_is_404(db):
