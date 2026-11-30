@@ -10,14 +10,17 @@ public page costs the hospitals nothing.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.db import get_db
+from app.inventory.models import InventoryBatch, InventoryItem, StockLocation
 from app.monitor import service as monitor
 from app.monitor.models import FacilityPulse
 from app.users.models import Facility
@@ -127,3 +130,82 @@ async def public_availability(
             )
         )
     return AvailabilityOut(state_code=state_code, district=district, generated_at=now, facilities=out)
+
+
+# ------------------------------------------------------------------ pharmacy stock (QR at the counter)
+
+#: Bounded like the facility listing: a public endpoint must not return the world.
+STOCK_ITEM_LIMIT = 3000
+
+
+class StockItemOut(BaseModel):
+    name: str
+    form: str | None
+    available: int
+    #: "in_stock", "low" (below the reorder level) or "out".
+    status: str
+    nearest_expiry: date | None
+    mrp: Decimal | None
+
+
+class PharmacyStockOut(BaseModel):
+    facility_id: uuid.UUID
+    name: str
+    district: str | None
+    generated_at: datetime
+    items: list[StockItemOut]
+    in_stock: int
+    low: int
+    out: int
+    note: str = "Stock changes through the day. Ask at the pharmacy counter before relying on it."
+
+
+@router.get("/pharmacy-stock/{facility_id}", response_model=PharmacyStockOut)
+async def public_pharmacy_stock(facility_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> PharmacyStockOut:
+    """What the facility's pharmacy can dispense now, for the QR code at its counter.
+
+    Only for a facility whose owner turned publish_pharmacy_stock on; any other
+    id is 404, the same as one that does not exist. Medicine names, usable
+    quantity, nearest expiry and MRP: no patient, prescriber or purchase price.
+    """
+    facility = await db.get(Facility, facility_id)
+    if facility is None or not facility.is_active or not facility.publish_pharmacy_stock:
+        raise HTTPException(404, {"code": "not_published", "message": "This pharmacy does not publish its stock."})
+    today = datetime.now(ZoneInfo(facility.timezone)).date()
+    # Expired stock cannot be dispensed, so it is neither available nor the "nearest expiry".
+    live = InventoryBatch.expiry_date >= today
+    usable = case((live, InventoryBatch.quantity - InventoryBatch.reserved_quantity), else_=0)
+    rows = (
+        await db.execute(
+            select(
+                InventoryItem.name,
+                InventoryItem.form,
+                InventoryItem.reorder_level,
+                func.coalesce(func.sum(usable), 0),
+                func.min(case((and_(live, InventoryBatch.quantity > InventoryBatch.reserved_quantity),
+                               InventoryBatch.expiry_date))),
+                func.max(InventoryBatch.issue_rate_mrp),
+            )
+            .join(InventoryBatch, InventoryBatch.item_id == InventoryItem.id)
+            .join(StockLocation, StockLocation.id == InventoryBatch.stock_location_id)
+            .where(
+                StockLocation.facility_id == facility.id,
+                StockLocation.location_type == "pharmacy",
+                InventoryItem.is_active.is_(True),
+            )
+            .group_by(InventoryItem.id, InventoryItem.name, InventoryItem.form, InventoryItem.reorder_level)
+            .order_by(InventoryItem.name)
+            .limit(STOCK_ITEM_LIMIT)
+        )
+    ).all()
+    items = []
+    for name, form, reorder, available, expiry, mrp in rows:
+        qty = int(available or 0)
+        status = "out" if qty <= 0 else "low" if reorder and qty < reorder else "in_stock"
+        items.append(StockItemOut(name=name, form=form, available=max(qty, 0), status=status,
+                                  nearest_expiry=expiry, mrp=mrp))
+    return PharmacyStockOut(
+        facility_id=facility.id, name=facility.name, district=facility.district, generated_at=datetime.now(UTC),
+        items=items, in_stock=sum(i.status == "in_stock" for i in items), low=sum(i.status == "low" for i in items),
+        out=sum(i.status == "out" for i in items),
+    )

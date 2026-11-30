@@ -93,8 +93,22 @@ when the audit store is unreachable.
 ### 2. Create the services
 
 Add the four database templates first, then the repo services from the table.
-For each repo service, set **Root Directory** and **Config File Path** in its
-Settings. Paste each block of `variables.example.env` into the matching
+For each repo service, set **Root Directory** in its Settings.
+
+Railway no longer accepts a config-file path for new services (it answers
+"Config as Code is deprecated"). So the files in `services/*.json` serve as the
+**record of each service's settings**: copy their Dockerfile path, start command,
+pre-deploy command, health check, restart policy and watch paths into the
+service's Settings by hand, or through Railway's API.
+
+The backend has **no Railway health check**. Its start command listens on
+`::` so Railway's private network (IPv6) reaches it, but that socket refuses
+IPv4, and Railway's health probe uses IPv4. With the health check set, a
+healthy backend fails every deploy. The edge service still health-checks
+`/api/v1/health` through the backend, so a broken backend still fails the
+edge deploy.
+
+Paste each block of `variables.example.env` into the matching
 service's Raw Editor and fill every blank.
 
 **Copy the secrets marked COPY from the PC's `.env` exactly.** If

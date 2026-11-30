@@ -13,6 +13,7 @@ export type PlatformFacility = {
   is_active: boolean;
   /** Listed on the public /availability page. */
   publish_availability?: boolean;
+  publish_pharmacy_stock?: boolean;
 };
 
 export type PlatformFacilityList = {
@@ -39,7 +40,7 @@ export function createPlatformFacility(body: PlatformFacilityCreate): Promise<Pl
 }
 
 export function updatePlatformFacility(
-  id: string, body: { hfr_facility_id?: string | null; name?: string; is_active?: boolean; publish_availability?: boolean },
+  id: string, body: { hfr_facility_id?: string | null; name?: string; is_active?: boolean; publish_availability?: boolean; publish_pharmacy_stock?: boolean },
 ): Promise<PlatformFacility> {
   return api<PlatformFacility>(`/platform/facilities/${id}`, { method: "PATCH", body: JSON.stringify(body) });
 }

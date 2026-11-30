@@ -52,6 +52,7 @@ class PlatformFacilityOut(BaseModel):
     timezone: str
     is_active: bool
     publish_availability: bool = False
+    publish_pharmacy_stock: bool = False
 
 
 class PlatformFacilityListOut(BaseModel):
@@ -129,6 +130,8 @@ class PlatformFacilityUpdate(BaseModel):
     is_active: bool | None = None
     #: List free beds and blood stock on the public /availability page.
     publish_availability: bool | None = None
+    #: List pharmacy stock on the public page the counter's QR code opens.
+    publish_pharmacy_stock: bool | None = None
 
 
 class PlatformAdminCreate(BaseModel):

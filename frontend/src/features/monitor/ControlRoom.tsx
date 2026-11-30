@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
+import { Analytics } from "./Analytics";
 import { DigitalAdoption } from "./DigitalAdoption";
 import { DiseaseTrends } from "./DiseaseTrends";
 import { MaternalCare } from "./MaternalCare";
@@ -190,6 +191,8 @@ export function ControlRoom() {
       </div>
 
       {selected ? <FacilityDetail facilityId={selected} onClose={() => setSelected(null)} /> : null}
+
+      <Analytics district={district} />
 
       <DiseaseTrends district={district} />
 

@@ -32,6 +32,7 @@ import {
   type LucideIcon,
   Wrench,
   Baby,
+  QrCode,
 } from "lucide-react";
 
 import { ROLES, type Role } from "@/config/roles";
@@ -125,6 +126,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/pharmacy/prescription-queue", labelKey: "sidebar.pharmacyQueue", icon: Pill, area: "clinical", roles: [ROLES.PHARMACIST] },
   { href: "/pharmacy/dispense", labelKey: "sidebar.dispense", icon: Package, area: "clinical", roles: [ROLES.PHARMACIST] },
   { href: "/pharmacy/returns", labelKey: "sidebar.medicineReturns", icon: RotateCcw, area: "clinical", roles: [ROLES.PHARMACIST] },
+  { href: "/pharmacy/stock-qr", labelKey: "sidebar.stockQr", icon: QrCode, area: "clinical", roles: [ROLES.PHARMACIST, ROLES.ADMIN] },
   { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical", roles: [ROLES.PHARMACIST, ROLES.HOD] },
   { href: "/billing", labelKey: "sidebar.billing", icon: Receipt, area: "finance", roles: [ROLES.BILLING, ROLES.ADMIN] },
   { href: "/billing/tariffs", labelKey: "sidebar.tariffCatalogue", icon: Receipt, area: "finance", roles: [ROLES.BILLING, ROLES.ADMIN] },
