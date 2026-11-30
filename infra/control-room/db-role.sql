@@ -44,12 +44,19 @@ TO healthdoc_control_room;
 GRANT SELECT ON
     visits, encounters, departments, wards, admissions, discharges,
     orders, prescription_items, lab_order_items, lab_results,
-    pharmacy_dispenses, pharmacy_dispense_items, ot_schedules, ot_records
+    pharmacy_dispenses, pharmacy_dispense_items, ot_schedules, ot_records,
+    -- Patient records, diagnostics and ward services tabs (1 Dec 2026):
+    diagnoses, prescriptions, radiology_order_items, radiology_reports, diagnostic_tests,
+    beds, housekeeping_tasks, diet_orders, meal_services, linen_batches, equipment, rosters
 TO healthdoc_control_room;
+-- Deliberately no grant on patients: a separate control-room server shows the
+-- Patient records tab with masked references (app/monitor/records.py). Granting
+-- SELECT on patients' identity columns here is what would show names; that is
+-- an owner decision for the production control room, not a default.
 -- Staff appear by name. The sign-in check reads the account columns so that a
 -- token from anyone but an officer is refused (403), not an error; email and
 -- mobile stay out of reach.
-GRANT SELECT (id, keycloak_sub, username, full_name, facility_id, department_id, is_active)
+GRANT SELECT (id, keycloak_sub, username, full_name, designation, facility_id, department_id, is_active)
 ON users TO healthdoc_control_room;
 
 -- Opening a trail is audited. audit_logs is append-only (its trigger refuses

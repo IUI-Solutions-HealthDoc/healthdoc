@@ -21,6 +21,9 @@ export const MONITOR_TABS: { href: string; labelKey: MessageKey; usesWindow: boo
   { href: "/monitor/doctors", labelKey: "monitor.tab.doctors", usesWindow: true },
   { href: "/monitor/pharmacy", labelKey: "monitor.tab.pharmacy", usesWindow: false },
   { href: "/monitor/diseases", labelKey: "monitor.tab.diseases", usesWindow: true },
+  { href: "/monitor/records", labelKey: "monitor.tab.records", usesWindow: false },
+  { href: "/monitor/diagnostics", labelKey: "monitor.tab.diagnostics", usesWindow: true },
+  { href: "/monitor/services", labelKey: "monitor.tab.services", usesWindow: false },
 ];
 
 function latestCapture(board: MonitorBoard): string | null {

@@ -458,6 +458,50 @@ async def add_diagnostics(db: AsyncSession, ctx: Ctx, today: date, days: int, rn
                 {"i": order_id, "t": ordered_at + timedelta(hours=8), "u": labtech if kind == "pathology" else radtech})
 
 
+def _doses_per_day(frequency: str | None) -> int:
+    digits = [int(c) for c in (frequency or "") if c.isdigit()]
+    return max(sum(digits), 1) if digits else 1
+
+
+async def add_dispensing(db: AsyncSession, ctx: Ctx, today: date, days: int) -> None:
+    """The pharmacy's record of handing over each prescription. Records only:
+    stock is not moved, so this does not change the on-hand quantities."""
+    fid = ctx.facility_id
+    pharmacist = ctx.users["ph.deepak.goyal"]
+    now = datetime.now(UTC)
+    rxs = (await db.execute(text(
+        "SELECT p.id, e.visit_id, p.created_at FROM prescriptions p JOIN encounters e ON e.id = p.encounter_id"
+        " WHERE p.facility_id = :f AND p.created_at >= :s"
+        "   AND NOT EXISTS (SELECT 1 FROM pharmacy_dispenses d WHERE d.prescription_id = p.id)"
+        " ORDER BY p.created_at, p.id"), {"f": fid, "s": _at(today - timedelta(days=days), 0)})).all()
+    for rx_id, visit_id, created in rxs:
+        r = random.Random(f"{SEED}:dispense:{rx_id}")
+        items = (await db.execute(text(
+            "SELECT id, frequency, duration_days FROM prescription_items WHERE prescription_id = :p"), {"p": rx_id})).all()
+        if not items:
+            continue
+        at = created + timedelta(minutes=r.randint(15, 70))
+        if at > now or ((now - created) < timedelta(hours=3) and r.random() < 0.3):
+            continue  # still at the counter
+        partial = r.random() < 0.07
+        dispense_id = _id("dispense", rx_id)
+        added = await _exec(db, (
+            "INSERT INTO pharmacy_dispenses (id, prescription_id, visit_id, status, dispensed_by, version, is_current,"
+            " created_at, updated_at) VALUES (:i,:p,:v,:s,:u,1,true,:t,:t) ON CONFLICT DO NOTHING"),
+            {"i": dispense_id, "p": rx_id, "v": visit_id, "s": "partially_dispensed" if partial else "dispensed",
+             "u": pharmacist, "t": at}, "dispenses", ctx)
+        if not added:
+            continue
+        for n, (item_id, frequency, duration) in enumerate(items):
+            qty = min(_doses_per_day(frequency) * (duration or 5), 120)
+            given = qty if not (partial and n == 0) else max(qty // 2, 1)
+            await _exec(db, (
+                "INSERT INTO pharmacy_dispense_items (id, dispense_id, prescription_item_id, quantity_prescribed,"
+                " quantity_dispensed, created_at, updated_at) VALUES (:i,:d,:it,:qp,:qd,:t,:t) ON CONFLICT DO NOTHING"),
+                {"i": _id("dispense-item", item_id), "d": dispense_id, "it": item_id, "qp": Decimal(qty),
+                 "qd": Decimal(given), "t": at}, "dispense_items", ctx)
+
+
 async def ensure_rosters(db: AsyncSession, ctx: Ctx, today: date) -> None:
     """Three shifts. Wards and ICU need nurses round the clock; the ICU and
     emergency doctors rotate; consultants hold the day clinic and are on call
@@ -742,6 +786,7 @@ async def main() -> int:
         await ensure_departments(db, ctx)
         await ensure_test_list(db, ctx)
         await add_diagnostics(db, ctx, today, args.days, rng)
+        await add_dispensing(db, ctx, today, args.days)
         await ensure_rosters(db, ctx, today)
         await ensure_equipment(db, ctx, today)
         await ensure_ward_services(db, ctx, today, rng)
