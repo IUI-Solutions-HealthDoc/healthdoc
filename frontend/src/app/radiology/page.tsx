@@ -1,5 +1,6 @@
 "use client";
 
+import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -389,7 +390,10 @@ function RadiologyPageContent() {
                     <td className="px-4 py-3 font-mono text-xs">{item.accession_number}</td>
                     <td className="px-4 py-3 text-sm"><PatientIdentityCell row={item} /></td>
                     <td className="px-4 py-3">
-                      <div className="text-sm font-medium">{item.scan_type}</div>
+                      <div className="text-sm font-medium">
+                        {item.scan_type}
+                        <OutsourcedBadge processing={item.processing} partner={item.partner_lab} />
+                      </div>
                       <div className="text-xs uppercase text-muted-foreground">
                         {item.modality}
                         {item.machine_id ? ` · ${item.machine_id}` : ""}

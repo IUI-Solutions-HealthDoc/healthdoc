@@ -110,6 +110,7 @@ const ROLE_DASHBOARDS = [
       { path: "/doctor/orders", expectCalls: true },
       { path: "/doctor/prescriptions", expectCalls: true },
       { path: "/doctor/results", expectCalls: true },
+      { path: "/doctor/my-patients", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/doctor-view/patients" }] },
       {
         path: "/doctor/abdm",
         // Patient-scoped reads start only after an explicit patient search.
@@ -239,6 +240,7 @@ const ROLE_DASHBOARDS = [
     username: "dev.hod",
     landingPath: "/hod",
     dashboards: [
+      { path: "/hod/doctors", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/doctor-view/doctors" }] },
       { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },
       { path: "/laundry", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/laundry/batches" }] },
@@ -277,6 +279,9 @@ const ROLE_DASHBOARDS = [
       { path: "/admin/users", expectCalls: true },
       { path: "/admin/departments", expectCalls: true },
       { path: "/admin/beds", expectCalls: true },
+      { path: "/admin/roster", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/queue/rosters/facility" }] },
+      { path: "/admin/diagnostics", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/diagnostics/register" }] },
+      { path: "/admin/doctor-activity", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/doctor-view/doctors" }] },
       { path: "/admin/permissions", expectCalls: true },
       { path: "/admin/account-requests", expectCalls: true },
       {

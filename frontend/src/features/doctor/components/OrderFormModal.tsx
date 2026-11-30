@@ -17,6 +17,7 @@ import {
   SAMPLE_TYPE_OPTIONS,
 } from "../constants";
 import { doctorButtonSx } from "../panelSx";
+import { listDiagnosticTests, type DiagnosticTest } from "@/features/diagnostics/api";
 import type {
   DraftOrder,
   Modality,
@@ -84,6 +85,33 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
   const [modality, setModality] = React.useState<Modality>("xray");
   const [procedureSetting, setProcedureSetting] = React.useState<ProcedureSetting>("opd_minor");
   const [idempotencyKey, setIdempotencyKey] = React.useState(() => crypto.randomUUID());
+  // The hospital's test list (0106). Optional: free text still works, and a
+  // failed load only hides the picker (ordering never depends on the list).
+  const [catalogue, setCatalogue] = React.useState<DiagnosticTest[]>([]);
+  const [testCode, setTestCode] = React.useState("");
+
+  React.useEffect(() => {
+    if (!open) return;
+    let live = true;
+    listDiagnosticTests()
+      .then((rows) => { if (live) setCatalogue(rows); })
+      .catch(() => { if (live) setCatalogue([]); });
+    return () => { live = false; };
+  }, [open]);
+
+  const listed = catalogue.filter((test) =>
+    orderType === "lab" ? test.category === "pathology" : orderType === "radiology" ? test.category === "radiology" : false,
+  );
+  const picked = listed.find((test) => test.code === testCode) ?? null;
+
+  const pick = (code: string) => {
+    setTestCode(code);
+    const test = listed.find((row) => row.code === code);
+    if (!test) return;
+    setItem(test.name);
+    if (test.category === "pathology" && test.sample_type) setSampleType(test.sample_type as SampleType);
+    if (test.category === "radiology" && test.modality) setModality(test.modality as Modality);
+  };
 
   const reset = () => {
     setOrderType("lab");
@@ -92,6 +120,7 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
     setSampleType("blood");
     setModality("xray");
     setProcedureSetting("opd_minor");
+    setTestCode("");
     setIdempotencyKey(crypto.randomUUID());
   };
 
@@ -112,6 +141,7 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
           : orderType === "radiology"
             ? { scan_type: label, modality }
             : { procedure_name: label, setting: procedureSetting }),
+        ...(picked && picked.name === label ? { test_code: picked.code } : {}),
       },
       idempotencyKey,
     );
@@ -162,6 +192,7 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
           onChange={(event) => {
             setOrderType(event.target.value as OrderType);
             setItem("");
+            setTestCode("");
           }}
           size="small"
         >
@@ -171,6 +202,31 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
             </MenuItem>
           ))}
         </TextField>
+
+        {listed.length > 0 ? (
+          <TextField
+            select
+            label={t("diagnostics.pickFromList")}
+            value={testCode}
+            onChange={(event) => pick(event.target.value)}
+            size="small"
+            helperText={
+              picked
+                ? picked.processing === "outsourced"
+                  ? t("diagnostics.goesTo", { partner: picked.partner_lab ?? "" })
+                  : t("diagnostics.doneInHouse")
+                : t("diagnostics.pickHint")
+            }
+          >
+            <MenuItem value="">{t("diagnostics.typeInstead")}</MenuItem>
+            {listed.map((test) => (
+              <MenuItem key={test.id} value={test.code}>
+                {test.name}
+                {test.processing === "outsourced" ? ` (${t("diagnostics.outsourced")})` : ""}
+              </MenuItem>
+            ))}
+          </TextField>
+        ) : null}
 
         <TextField
           label={itemLabel}
