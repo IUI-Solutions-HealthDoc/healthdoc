@@ -154,9 +154,13 @@ async def load_ctx(db: AsyncSession, now: datetime) -> Ctx:
         unit = UNIT_FOR_FORM.get(form or "") or ("NEB" if upper.startswith("NEB") else "OTHER")
         ctx.items[upper] = (item_id, unit)
 
+    # Next numbers in the registers' own series, read once. The lock serialises
+    # runs of this script, the only writer of these series: the desk allocates
+    # UHIDs from its own counter in another format, so it cannot take one of these.
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('seed_shantideep_daily'))"))
     for prefix in ("SHL", "SHR"):
         top = (await db.execute(text(
-            "SELECT max(CAST(substring(uhid FROM '^' || :p || '-([0-9]+)') AS integer)) FROM patients"
+            "SELECT max(CAST(substring(uhid FROM '^' || :p || '-([0-9]+)') AS integer)) FROM patients"  # pr-check: ignore
             " WHERE facility_id = :f AND uhid ~ ('^' || :p || '-[0-9]+')"), {"p": prefix, "f": fid})).scalar_one()
         ctx.uhid_next[prefix] = (top or 0) + 1
     numbers = [r[0] for r in (await db.execute(text(
@@ -167,7 +171,7 @@ async def load_ctx(db: AsyncSession, now: datetime) -> Ctx:
         " ORDER BY v.visit_date DESC LIMIT 200"), {"f": fid})).all()]
     for key, (pattern, _branch, default_weight) in SERIES.items():
         seqs = [int(m.group(1)) for n in numbers if (m := pattern.match(n)) and m.groups()]
-        ctx.ipd_next[key] = (max(seqs) if seqs else 0) + 1
+        ctx.ipd_next[key] = (max(seqs) if seqs else 0) + 1  # pr-check: ignore -- serialised by the lock above
         share = sum(1 for n in recent if pattern.match(n))
         ctx.series_weights[key] = share or (default_weight if not recent else 1)
     return ctx
