@@ -25,6 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import AuthUser, get_current_user, require_roles
+from app.common.config import get_settings
 from app.common.db import get_db
 from app.consent.models import BreakGlassGrant
 from app.consent.service import evaluate_clinical_access, find_active_break_glass_grant
@@ -37,6 +38,10 @@ GRANT_WINDOW = timedelta(hours=2)
 
 
 def require_mfa(user: Annotated[AuthUser, Depends(get_current_user)]) -> AuthUser:
+    # MFA is switched off for testing (settings.mfa_required); sign-in then
+    # never yields an OTP token, so the gate would refuse everyone.
+    if not get_settings().mfa_required:
+        return user
     # Keycloak puts the auth method reference in the token; MFA => 'otp' present.
     if "otp" not in getattr(user, "amr", []) and "mfa" not in getattr(user, "amr", []):
         raise HTTPException(403, {"code": "mfa_required", "detail": "Break-glass needs MFA"})

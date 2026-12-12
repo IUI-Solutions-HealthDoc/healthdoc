@@ -234,3 +234,16 @@ def test_production_never_imports_the_dev_accounts(tmp_path: Path) -> None:
     out = tmp_path / "staff.json"
     renderer.render(REAL_REALM, out, "https://hims.health.example")
     assert "users" not in json.loads(out.read_text())
+
+
+def test_mfa_off_render_keeps_totp_available_but_unforced(tmp_path: Path) -> None:
+    """Testing phase: --mfa off. Users are not sent to authenticator
+    enrolment, but the action and OTP policy stay so MFA can come back."""
+    destination = tmp_path / "realm.json"
+    renderer.render(_source(tmp_path), destination, "https://healthdoc.example.org",
+                    mfa_required=False)
+    rendered = json.loads(destination.read_text(encoding="utf-8"))
+    totp = [a for a in rendered["requiredActions"] if a["alias"] == "CONFIGURE_TOTP"]
+    assert totp and totp[0]["enabled"] is True and totp[0]["defaultAction"] is False
+    assert rendered["otpPolicyType"] == "totp"
+    assert rendered["passwordPolicy"] == renderer._PRODUCTION_PASSWORD_POLICY

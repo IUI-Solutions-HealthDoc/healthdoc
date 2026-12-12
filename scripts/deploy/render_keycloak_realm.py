@@ -61,8 +61,14 @@ _PRODUCTION_PASSWORD_POLICY = (
 )
 
 
-def _harden(realm: dict) -> None:
-    """Production-only settings. Every one of these breaks or annoys dev."""
+def _harden(realm: dict, *, mfa_required: bool = True) -> None:
+    """Production-only settings. Every one of these breaks or annoys dev.
+
+    `mfa_required=False` is the testing-phase switch (December 2026): the
+    realm is otherwise hardened as usual, but new users are not sent to OTP
+    enrolment. The source realm must still carry the TOTP action and policy, so
+    turning MFA back on is a flag, not a realm edit.
+    """
     # MFA. The realm already defines the TOTP policy; this makes it mandatory.
     forced = set(_FORCED_REQUIRED_ACTIONS)
     seen = set()
@@ -70,7 +76,7 @@ def _harden(realm: dict) -> None:
         alias = action.get("alias")
         if alias in forced:
             action["enabled"] = True
-            action["defaultAction"] = True
+            action["defaultAction"] = mfa_required
             seen.add(alias)
     missing = forced - seen
     if missing:
@@ -112,6 +118,7 @@ def render(
     *,
     client_id: str = "healthdoc-frontend",
     own_frontend_url: bool = False,
+    mfa_required: bool = True,
 ) -> None:
     """Render one realm for production.
 
@@ -134,7 +141,7 @@ def render(
     clients[0]["webOrigins"] = [base]
     if own_frontend_url:
         realm.setdefault("attributes", {})["frontendUrl"] = f"{base}/auth"
-    _harden(realm)
+    _harden(realm, mfa_required=mfa_required)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(realm, indent=2) + "\n", encoding="utf-8")
 
@@ -149,8 +156,14 @@ if __name__ == "__main__":
         "--own-frontend-url", action="store_true",
         help="serve this realm's login at --public-base-url (the control-room realm)",
     )
+    parser.add_argument(
+        "--mfa", choices=("on", "off"), default="off",
+        help="force authenticator (TOTP) enrolment for every user. Default off "
+        "while HealthDoc is being tested; pass --mfa on to bring MFA back",
+    )
     args = parser.parse_args()
     render(
         args.source, args.destination, args.public_base_url,
         client_id=args.client_id, own_frontend_url=args.own_frontend_url,
+        mfa_required=args.mfa == "on",
     )

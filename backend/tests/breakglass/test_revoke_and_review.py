@@ -13,6 +13,7 @@ access opened on the wrong patient could not be cut short.
 """
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -34,7 +35,12 @@ class _Caller:
         self.amr = ["otp"]
 
 
-async def test_mfa_gate_rejects_a_password_only_token():
+@pytest.fixture
+def mfa_on(monkeypatch):
+    monkeypatch.setattr(bg, "get_settings", lambda: SimpleNamespace(mfa_required=True))
+
+
+async def test_mfa_gate_rejects_a_password_only_token(mfa_on):
     caller = _Caller("password-only")
     caller.amr = ["pwd"]
 
@@ -45,8 +51,15 @@ async def test_mfa_gate_rejects_a_password_only_token():
     assert caught.value.detail["code"] == "mfa_required"
 
 
-async def test_mfa_gate_accepts_an_otp_token():
+async def test_mfa_gate_accepts_an_otp_token(mfa_on):
     caller = _Caller("otp-user")
+    assert bg.require_mfa(caller) is caller
+
+
+async def test_mfa_gate_lets_a_password_token_through_while_mfa_is_off(monkeypatch):
+    monkeypatch.setattr(bg, "get_settings", lambda: SimpleNamespace(mfa_required=False))
+    caller = _Caller("password-only")
+    caller.amr = ["pwd"]
     assert bg.require_mfa(caller) is caller
 
 

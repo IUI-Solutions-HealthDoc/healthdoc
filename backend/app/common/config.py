@@ -70,6 +70,14 @@ class Settings(BaseSettings):
     #: hospital staff never share a login (as BHAVYA's command centre). Unset,
     #: officers are created in keycloak_realm: development's single-host stack.
     keycloak_monitor_realm: str | None = None
+    #: Whether in-app actions that demand an MFA session (break-glass access, a
+    #: HOD's admin_override queue priority) check for an OTP in the token.
+    #:
+    #: OFF while the product is being tested (Ritik, December 2026): sign-in
+    #: asks for no authenticator code, so no token carries `amr=otp` and these
+    #: actions could never be used. Set MFA_REQUIRED=true when MFA comes back,
+    #: together with `scripts/deploy/keycloak_mfa.py on` for the live realms.
+    mfa_required: bool = False
     keycloak_admin: str = "admin"
     keycloak_admin_password: str = "change-me"
 
