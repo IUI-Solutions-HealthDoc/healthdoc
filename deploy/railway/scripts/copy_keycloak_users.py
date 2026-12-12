@@ -16,8 +16,9 @@ it is given, so the restored HealthDoc rows keep matching.
 WHAT IS NOT COPIED, ON PURPOSE
 Passwords. The PC's accounts use `devpass`, which cannot go onto a public
 address. Each copied user gets a random temporary password, written only to
-the local file named by --passwords-out (mode 0600), and must change it and
-enrol TOTP at first sign-in.
+the local file named by --passwords-out (mode 0600), and must change it at
+first sign-in, and enrol TOTP too when exported with --mfa on (off by default
+while HealthDoc is being tested).
 
     # 1. On the Mac, read-only against the local Keycloak:
     python3 copy_keycloak_users.py export \
@@ -108,7 +109,8 @@ def export(args: argparse.Namespace) -> None:
         record = {k: user[k] for k in _USER_FIELDS if k in user}
         record["realmRoles"] = realm_roles
         record["credentials"] = [{"type": "password", "value": temp, "temporary": True}]
-        record["requiredActions"] = ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]
+        record["requiredActions"] = ["UPDATE_PASSWORD"] + (
+            ["CONFIGURE_TOTP"] if args.mfa == "on" else [])
         out_users.append(record)
         passwords.append(f"{user['username']}\t{temp}")
 
@@ -148,6 +150,8 @@ def main() -> None:
     exp.add_argument("--admin-user", default="admin")
     exp.add_argument("--out", required=True)
     exp.add_argument("--passwords-out", required=True)
+    exp.add_argument("--mfa", choices=("on", "off"), default="off",
+                     help="make copied users enrol an authenticator (off while testing)")
     exp.set_defaults(func=export)
     imp = sub.add_parser("import")
     imp.add_argument("--target", required=True, help="e.g. https://<temporary keycloak domain>/auth")

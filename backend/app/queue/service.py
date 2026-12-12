@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.business_date import get_business_date
+from app.common.config import get_settings
 from app.common.enums import OrderStatus, QueuePriority, QueueTokenStatus, VisitType
 from app.common.redis import department_channel, queue_channel
 from app.departments.models import Department, Room
@@ -963,7 +964,7 @@ async def elevate_priority(
                 raise HTTPException(403, "admin_override may only be set by hod")
             if caller_department_id != queue.department_id:
                 raise HTTPException(403, "hod may only act within their own department")
-            if "otp" not in caller_amr:
+            if get_settings().mfa_required and "otp" not in caller_amr:
                 raise HTTPException(403, "admin_override requires an active MFA session")
     else:
         # Demoting -- only hod, regardless of target tier.

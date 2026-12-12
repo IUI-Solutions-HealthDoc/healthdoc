@@ -113,9 +113,9 @@ services:
     command:
       - >-
         python /tools/render_keycloak_realm.py /source/realm-healthdoc.json /import/realm-healthdoc.json
-        --public-base-url https://${PUBLIC_HOST:?required} &&
+        --public-base-url https://${PUBLIC_HOST:?required} --mfa ${KEYCLOAK_MFA:-off} &&
         python /tools/render_keycloak_realm.py /source/realm-healthdoc-control.json /import/realm-healthdoc-control.json
-        --public-base-url https://${CONTROL_ROOM_HOST:?required} --client-id healthdoc-control-frontend --own-frontend-url
+        --public-base-url https://${CONTROL_ROOM_HOST:?required} --client-id healthdoc-control-frontend --own-frontend-url --mfa ${KEYCLOAK_MFA:-off}
     volumes:
       - ./keycloak/realm-healthdoc.json:/source/realm-healthdoc.json:ro
       - ./keycloak/realm-healthdoc-control.json:/source/realm-healthdoc-control.json:ro
@@ -209,6 +209,9 @@ services:
       CORS_ORIGINS: https://${PUBLIC_HOST}
       DATA_ACCESS_LOG_FALLBACK_PATH: /var/log/healthdoc/data_access_log_fallback.jsonl
       ABDM_CALLBACK_EVIDENCE_ENABLED: ${ABDM_CALLBACK_EVIDENCE_ENABLED:-true}
+      # MFA is off while HealthDoc is being tested; true brings back the OTP
+      # check on break-glass and admin_override (pair it with KEYCLOAK_MFA=on).
+      MFA_REQUIRED: ${MFA_REQUIRED:-false}
     volumes: [audit-fallback-data:/var/log/healthdoc]
     depends_on:
       migrate: {condition: service_completed_successfully}
