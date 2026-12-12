@@ -8,6 +8,7 @@ audit trail).
 Run with: pytest tests/test_queue_service.py -v
 """
 import uuid
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -331,7 +332,11 @@ async def test_elevate_priority_doctor_recall_requires_own_doctor(db, queue, see
     assert updated.priority == "doctor_recall"
 
 
-async def test_elevate_priority_admin_override_requires_hod_and_mfa(db, queue, hod_in_department, opd_visit):
+async def test_elevate_priority_admin_override_requires_hod_and_mfa(
+    db, queue, hod_in_department, opd_visit, monkeypatch,
+):
+    # The OTP check applies only with MFA switched on (settings.mfa_required).
+    monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(mfa_required=True))
     tok = await service.create_token(db, queue.id, (await opd_visit()).id, "normal", queue.facility_id)
 
     # hod, right department, but NO MFA -- rejected.
@@ -525,3 +530,18 @@ def test_an_unknown_age_is_not_zero():
 
     assert service._patient_age(None, None, date(2026, 10, 14)) is None
     assert service._patient_age(None, 0, date(2026, 10, 14)) == 0
+
+
+async def test_elevate_priority_admin_override_needs_no_otp_while_mfa_is_off(
+    db, queue, hod_in_department, opd_visit, monkeypatch,
+):
+    """MFA is off during testing: sign-in yields no OTP token, so the hod's
+    admin_override must not depend on one. Every other rule still applies."""
+    monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(mfa_required=False))
+    tok = await service.create_token(db, queue.id, (await opd_visit()).id, "normal", queue.facility_id)
+    updated = await service.elevate_priority(
+        db, tok.id, "admin_override", "VIP protocol per facility policy",
+        caller_sub=hod_in_department.keycloak_sub, caller_roles=["hod"],
+        caller_amr=[], caller_facility_id=queue.facility_id,
+    )
+    assert updated.priority == "admin_override"

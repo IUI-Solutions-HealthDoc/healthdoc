@@ -64,7 +64,8 @@ What each piece replaces from the local compose stack:
 - `keycloak` bakes the realm and the login theme into the image, because
   Railway cannot bind-mount files. The realm is rendered by
   `scripts/deploy/render_keycloak_realm.py` for `https://$PUBLIC_HOST`, so
-  TOTP and the strong password policy are forced.
+  the strong password policy is forced. TOTP (MFA) is **off while HealthDoc
+  is being tested**; see "Turning MFA off and on" below.
 - `backend` runs `alembic upgrade head` and bucket creation as its pre-deploy
   command, which replaces the `migrate` and `minio-init` containers. A failed
   migration stops the deploy, and the old version keeps serving.
@@ -175,8 +176,8 @@ Turn the TCP proxies off when done.
 
 Deploy `keycloak` now (it needs only `KeycloakDB`). The PC's Keycloak runs in `start-dev`, so its users are stored in an embedded
 H2 file inside the container, not in a database you can dump. On Railway,
-`keycloak` starts with the hardened realm baked into its image (TOTP forced,
-strong password policy, redirects only to `https://$PUBLIC_HOST`). Users are
+`keycloak` starts with the hardened realm baked into its image (strong
+password policy, TOTP off for testing, redirects only to `https://$PUBLIC_HOST`). Users are
 then copied across with
 [`scripts/copy_keycloak_users.py`](scripts/copy_keycloak_users.py), which:
 
@@ -186,7 +187,8 @@ then copied across with
   id, so the restored Postgres rows still match. New ids would make every
   signed-in call return 401;
 - does **not** copy `devpass`. Each user gets a random temporary password and
-  must set a new one and enrol TOTP at first sign-in.
+  must set a new one at first sign-in (and enrol TOTP, if exported with
+  `--mfa on`).
 
 ```bash
 export KEYCLOAK_ADMIN_PASSWORD='<the PC keycloak admin password, from .env>'
@@ -283,3 +285,24 @@ To keep it down, don't deploy the two ABDM runners until they're needed (−$4),
 and set a usage limit under Workspace → Usage so a mistake cannot run up a
 bill. Check the usage page after the first week and replace these guesses with
 real figures.
+
+## Turning MFA off and on
+
+MFA (authenticator codes at sign-in) is **off while HealthDoc is being
+tested** (December 2026). Three places carry the switch, and all three must
+agree:
+
+| Where | Off (now) | On (later) |
+|---|---|---|
+| Live realms (`healthdoc`, `healthdoc-control`) | `python keycloak_mfa.py off` | `python keycloak_mfa.py on` |
+| Realm baked into a new Keycloak image | `MFA` build variable unset or `off` | `MFA=on` on the `keycloak` service |
+| API (break-glass, HOD `admin_override`) | `MFA_REQUIRED` unset or `false` | `MFA_REQUIRED=true` on `backend` |
+
+[`scripts/deploy/keycloak_mfa.py`](../../scripts/deploy/keycloak_mfa.py)
+changes a running realm through the admin API, which this deployment only
+serves on the private network, so run it from a service inside the project
+(for example `railway ssh --service backend`) with `KEYCLOAK_URL` set to the
+internal Keycloak address and `KEYCLOAK_ADMIN_PASSWORD`. `off` disables the
+OTP step of the sign-in flow and clears pending authenticator enrolment; it
+**keeps** every authenticator already set up, so `on` brings them back
+without anyone scanning a new QR code. `status` shows the current state.
