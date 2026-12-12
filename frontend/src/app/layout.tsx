@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { fontVariables } from "@/styles/fonts";
+import "@/styles/fonts";
 import { Providers } from "@/components/providers";
 import MainLayout from "@/components/common/MainLayout";
 import "@/styles/globals.css";
@@ -39,7 +39,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={fontVariables}>
+    <html lang="en">
       <body>
         <Providers>
           <MainLayout>{children}</MainLayout>
