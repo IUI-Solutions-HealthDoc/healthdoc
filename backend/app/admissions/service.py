@@ -674,6 +674,7 @@ async def create_clinical_disposition(
     recommended_department_id: UUID | None = None,
     reason: str | None = None,
     notes: str | None = None,
+    require_ward: bool = True,
 ) -> ClinicalDisposition:
     # Lock the visit row so two saves of the same visit serialise: without it
     # both could see "no pending order" and the To Admit queue showed the
@@ -693,7 +694,9 @@ async def create_clinical_disposition(
     if disposition_type == "admit":
         # An admission order with no ward and no indication reaches nursing as
         # a bed request they cannot act on.
-        if recommended_ward_id is None:
+        # require_ward=False is the emergency board's admit: triage records the
+        # decision and the bed manager picks the ward, so none exists yet.
+        if recommended_ward_id is None and require_ward:
             raise DispositionInvalid("ward_required", "Select the ward to admit the patient to.")
         if reason is None:
             raise DispositionInvalid("reason_required", "Enter the admission indication.")
