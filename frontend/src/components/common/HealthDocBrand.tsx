@@ -31,6 +31,11 @@ export function HealthDocBrand({
         width={size}
         height={size}
         preload={preload}
+        // Served as the static file, not through /_next/image. In production
+        // the optimizer's w=128 variant of this mark hung for 25 s to 2 min
+        // and returned 504, holding up every page's load event (QA, 15 Dec
+        // 2026). The file is small and cached; resizing it buys nothing.
+        unoptimized
         className={`shrink-0 rounded-[22%] object-contain ${imageClassName}`}
       />
       {showName ? (

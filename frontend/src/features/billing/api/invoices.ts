@@ -145,15 +145,61 @@ export async function listInvoices(
   };
 }
 
-/** GET /billing/invoices/{id} — the invoice with its lines, receipts and balance. */
-export async function getInvoice(invoiceId: string): Promise<InvoiceWithItems> {
-  const detail = await api<InvoiceDetail>(`/billing/invoices/${invoiceId}`);
-  return toInvoiceWithItems(detail);
+/**
+ * One read of an invoice serves every panel that asks for it at the same
+ * moment. Selecting an invoice mounts the detail, payments and preview views
+ * together, and each used to send its own identical GET (QA, 15 Dec 2026).
+ *
+ * A read is shared only while it is in flight, so the views that mount (or
+ * refresh after one mutation) together send one request. A settled read is
+ * never handed out: selecting an invoice again must show it loading and then
+ * current data, not an answer from a moment ago. Every billing write calls
+ * `invalidateInvoiceReads()` when it completes, so a read that started before
+ * the write is never shared with a caller asking after it.
+ */
+type SharedRead = { epoch: number; promise: Promise<InvoiceDetail> };
+const sharedReads = new Map<string, SharedRead>();
+let readEpoch = 0;
+
+export function invalidateInvoiceReads(): void {
+  readEpoch += 1;
+  sharedReads.clear();
+}
+
+/** Runs a billing write, then drops every shared invoice read (success or failure). */
+export async function afterInvoiceWrite<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } finally {
+    invalidateInvoiceReads();
+  }
 }
 
 /** The raw detail, when the caller needs balance_due / total_paid as well. */
 export function getInvoiceDetail(invoiceId: string): Promise<InvoiceDetail> {
-  return api<InvoiceDetail>(`/billing/invoices/${invoiceId}`);
+  const hit = sharedReads.get(invoiceId);
+  if (hit && hit.epoch === readEpoch) return hit.promise;
+  const forget = () => {
+    if (sharedReads.get(invoiceId)?.promise === promise) sharedReads.delete(invoiceId);
+  };
+  const promise = api<InvoiceDetail>(`/billing/invoices/${invoiceId}`).then(
+    (detail) => {
+      forget();
+      return detail;
+    },
+    (error: unknown) => {
+      forget();
+      throw error;
+    },
+  );
+  sharedReads.set(invoiceId, { epoch: readEpoch, promise });
+  return promise;
+}
+
+/** GET /billing/invoices/{id} — the invoice with its lines, receipts and balance. */
+export async function getInvoice(invoiceId: string): Promise<InvoiceWithItems> {
+  const detail = await getInvoiceDetail(invoiceId);
+  return toInvoiceWithItems(detail);
 }
 
 /**
@@ -168,10 +214,10 @@ export async function issueInvoice(
   invoiceId: string,
   rowVersion: number,
 ): Promise<InvoiceWithItems> {
-  const issued = await api<InvoiceListRow>(`/billing/invoices/${invoiceId}/issue`, {
+  const issued = await afterInvoiceWrite(api<InvoiceListRow>(`/billing/invoices/${invoiceId}/issue`, {
     method: "POST",
     ifMatch: rowVersion,
     idempotencyKey: null, // the row_version check is the concurrency guard
-  });
+  }));
   return getInvoice(issued.id);
 }

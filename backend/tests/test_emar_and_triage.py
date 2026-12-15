@@ -566,3 +566,21 @@ async def test_census_counts_an_arrival_before_triage_and_door_time_runs_from_ar
     assert metrics["active_census"] == 1
     assert metrics["awaiting_triage_count"] == 0
     assert metrics["avg_door_to_clinician_minutes"] >= 19
+
+
+async def test_recently_disposed_lists_the_last_day_of_dispositions_only(db):
+    from app.emergency.service import RECENTLY_DISPOSED
+
+    facility, _, doctor, _, visit, triage = await _triaged(db, acuity="non_urgent")
+    assert await list_active_triages(db, facility.id, status_filter=RECENTLY_DISPOSED) == []
+    await update_triage(
+        db, triage.id, EmergencyTriageUpdate(disposition="discharge"),
+        facility_id=facility.id, updated_by=doctor.id,
+    )
+    recent = await list_active_triages(db, facility.id, status_filter=RECENTLY_DISPOSED)
+    assert [row["visit_id"] for row in recent] == [visit.id]
+    assert await list_active_triages(db, facility.id) == []
+
+    triage.disposition_at = datetime.now(timezone.utc) - timedelta(hours=25)
+    await db.flush()
+    assert await list_active_triages(db, facility.id, status_filter=RECENTLY_DISPOSED) == []

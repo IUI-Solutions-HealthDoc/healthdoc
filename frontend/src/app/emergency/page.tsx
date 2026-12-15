@@ -115,12 +115,15 @@ export default function Page() {
       } as const)[status] ?? "emergency.statusWaiting",
     );
 
-  const [activeTab, setActiveTab] = useState<"board" | "registration">("board");
+  const [activeTab, setActiveTab] = useState<"board" | "registration" | "recent">("board");
 
   // Registration states
   const [form, setForm] = useState<RegistrationDraft>(initial);
   const [showFormErrors, setShowFormErrors] = useState(false);
   const formErrors = draftErrors(form);
+  // A minus sign or letter is reported as soon as it is typed; an empty age
+  // waits for Register so the form does not open in an error state.
+  const ageErrorShown = Boolean(formErrors.age && (showFormErrors || /[^\d\s]/.test(form.age)));
   const [created, setCreated] = useState<EmergencyPatient | null>(null);
   const [createdVisit, setCreatedVisit] = useState<EmergencyVisitResult | null>(null);
   const [worklist, setWorklist] = useState<EmergencyWorklistItem[]>([]);
@@ -134,6 +137,19 @@ export default function Page() {
 
   // Triage board & Metrics states (HD-18)
   const [triages, setTriages] = useState<EmergencyTriageOut[]>([]);
+  // null: not loaded yet; a failed read is shown as a failure, never as "none".
+  const [recentDisposed, setRecentDisposed] = useState<EmergencyTriageOut[] | null>(null);
+  const [recentLoading, setRecentLoading] = useState(false);
+  const [recentError, setRecentError] = useState<string | null>(null);
+  // Arrivals already on the board get a badge and Re-triage instead of a
+  // second "Triage Patient" the server would refuse (QA Dec 2026).
+  const activeTriageByVisit = useMemo(() => {
+    const byVisit = new Map<string, EmergencyTriageOut>();
+    for (const tr of triages) {
+      if (tr.status === "waiting" || tr.status === "in_treatment") byVisit.set(tr.visit_id, tr);
+    }
+    return byVisit;
+  }, [triages]);
   const [metrics, setMetrics] = useState<EmergencyMetricsOut | null>(null);
   const [boardLoading, setBoardLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,6 +196,22 @@ export default function Page() {
       setBoardLoading(false);
     }
   }, [t]);
+
+  const loadRecentDisposed = useCallback(async () => {
+    setRecentLoading(true);
+    setRecentError(null);
+    try {
+      setRecentDisposed(await listEmergencyTriages("recently_disposed"));
+    } catch (err) {
+      setRecentError(err instanceof ApiError ? err.message : t("emergency.errLoadRecent"));
+    } finally {
+      setRecentLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    if (activeTab === "recent") void loadRecentDisposed();
+  }, [activeTab, loadRecentDisposed]);
 
   async function loadWorklist() {
     setWorklistLoading(true);
@@ -418,6 +450,17 @@ export default function Page() {
           >
             {t("emergency.tabRegistration")}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("recent")}
+            className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
+              activeTab === "recent"
+                ? "bg-primary text-white shadow-sm"
+                : "bg-muted text-foreground hover:bg-muted/80"
+            }`}
+          >
+            {t("emergency.tabRecent")}
+          </button>
         </div>
       </div>
 
@@ -609,6 +652,75 @@ export default function Page() {
       )}
 
       {/* Tab 2: Fast-track Registration & Arrivals */}
+      {activeTab === "recent" && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-lg font-semibold">{t("emergency.recentTitle")}</h3>
+              <p className="text-xs text-muted-foreground">{t("emergency.recentSubtitle")}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadRecentDisposed()}
+              disabled={recentLoading}
+              className="text-xs text-primary underline hover:text-primary/80"
+            >
+              {recentLoading ? t("emergency.refreshingArrivals") : t("emergency.refreshArrivals")}
+            </button>
+          </div>
+          {recentError ? (
+            <div role="alert" className="rounded-md bg-danger/10 border border-danger/30 p-3 text-sm text-danger">
+              {recentError}
+            </div>
+          ) : recentDisposed === null || recentDisposed.length === 0 ? (
+            <div className="surface-card p-6 text-center text-sm text-muted-foreground">
+              {recentDisposed === null ? t("emergency.loadingArrivals") : t("emergency.recentEmpty")}
+            </div>
+          ) : (
+            <div className="surface-card overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-4 py-2">{t("emergency.recentPatient")}</th>
+                    <th scope="col" className="px-4 py-2">{t("emergency.acuityLevel")}</th>
+                    <th scope="col" className="px-4 py-2">{t("emergency.recentOutcome")}</th>
+                    <th scope="col" className="px-4 py-2">{t("emergency.recentDisposedAt")}</th>
+                    <th scope="col" className="px-4 py-2">{t("emergency.dispositionNotes")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {recentDisposed.map((tr) => {
+                    const acuityInfo = acuityStyles[tr.acuity_level] ?? acuityStyles.urgent;
+                    return (
+                      <tr key={tr.id}>
+                        <td className="px-4 py-2">
+                          <div className="font-medium">{tr.patient_name ?? t("mch.sex.unknown")}</div>
+                          {tr.patient_identifier && (
+                            <div className="font-mono text-xs text-muted-foreground">{tr.patient_identifier}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2">
+                          <span className={`rounded px-2 py-0.5 text-[11px] ${acuityInfo.badge}`}>{acuityInfo.label}</span>
+                        </td>
+                        <td className="px-4 py-2">
+                          {tr.disposition === "transfer" ? t("emergency.dispTransfer") : statusLabel(tr.status)}
+                        </td>
+                        <td className="px-4 py-2 whitespace-nowrap">
+                          {tr.disposition_at
+                            ? new Date(tr.disposition_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+                            : "—"}
+                        </td>
+                        <td className="px-4 py-2 text-xs text-muted-foreground">{tr.disposition_notes || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
       {activeTab === "registration" && (
         <div className="mx-auto max-w-3xl space-y-8">
           <div>
@@ -677,6 +789,9 @@ export default function Page() {
               <label className="block space-y-1 text-sm">
                 <span className="text-muted-foreground">{t("emergency.nameOptional")}</span>
                 <input
+                  id="ed-full-name"
+                  name="full_name"
+                  autoComplete="off"
                   className="w-full rounded-md border border-border px-3 py-2 text-foreground bg-background"
                   value={form.full_name}
                   onChange={(event) => setForm((current) => ({ ...current, full_name: event.target.value }))}
@@ -686,6 +801,8 @@ export default function Page() {
                 <label className="block space-y-1 text-sm">
                   <span className="text-muted-foreground">{t("field.sex")}</span>
                   <select
+                    id="ed-sex"
+                    name="sex"
                     className="w-full rounded-md border border-border px-3 py-2 text-foreground bg-background"
                     value={form.sex}
                     onChange={(event) =>
@@ -706,15 +823,19 @@ export default function Page() {
                   <input
                     type="text"
                     inputMode="numeric"
-                    aria-invalid={showFormErrors && formErrors.age ? true : undefined}
-                    aria-describedby={showFormErrors && formErrors.age ? "ed-age-error" : undefined}
-                    className={fieldClass(Boolean(showFormErrors && formErrors.age))}
+                    id="ed-age"
+                    name="age_years"
+                    aria-invalid={ageErrorShown ? true : undefined}
+                    aria-describedby={ageErrorShown ? "ed-age-error" : undefined}
+                    className={fieldClass(ageErrorShown)}
                     value={form.age}
                     onChange={(event) =>
-                      setForm((current) => ({ ...current, age: event.target.value.replace(/[^\d]/g, "").slice(0, 3) }))
+                      // Keep what was typed: stripping "-5" to "5" silently registered a
+                      // five-year-old (QA Dec 2026). draftErrors refuses it inline.
+                      setForm((current) => ({ ...current, age: event.target.value.slice(0, 4) }))
                     }
                   />
-                  {showFormErrors && formErrors.age && (
+                  {ageErrorShown && (
                     <span id="ed-age-error" className="block text-xs text-danger">{t("emergency.errAgeRequired")}</span>
                   )}
                 </label>
@@ -722,6 +843,8 @@ export default function Page() {
               <label className="block space-y-1 text-sm">
                 <span className="text-muted-foreground">{t("emergency.mobileOptional")}</span>
                 <input
+                  id="ed-mobile"
+                  name="mobile"
                   type="tel"
                   inputMode="numeric"
                   aria-invalid={showFormErrors && formErrors.mobile ? true : undefined}
@@ -781,13 +904,32 @@ export default function Page() {
                       <p className="text-xs text-muted-foreground mt-0.5">{t("emergency.ui.visitVisitNumberArrivedValue", { visit_number: item.visit_number, value: new Date(item.arrival_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenTriage(item)}
-                        className="rounded-md bg-amber-600 text-white px-3 py-1.5 text-xs font-medium hover:bg-amber-700"
-                      >
-                        {t("emergency.triagePatient")}
-                      </button>
+                      {activeTriageByVisit.get(item.visit_id) ? (
+                        <>
+                          <span
+                            className={`rounded px-2 py-1 text-[11px] ${(acuityStyles[activeTriageByVisit.get(item.visit_id)!.acuity_level] ?? acuityStyles.urgent).badge}`}
+                          >
+                            {t("emergency.triagedBadge", {
+                              acuity: (acuityStyles[activeTriageByVisit.get(item.visit_id)!.acuity_level] ?? acuityStyles.urgent).label,
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRetriage(activeTriageByVisit.get(item.visit_id)!)}
+                            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                          >
+                            {t("emergency.reTriage")}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenTriage(item)}
+                          className="rounded-md bg-amber-600 text-white px-3 py-1.5 text-xs font-medium hover:bg-amber-700"
+                        >
+                          {t("emergency.triagePatient")}
+                        </button>
+                      )}
                       {canConsult ? (
                         <Link
                           href={`/doctor/consultation?visit_id=${item.visit_id}`}
@@ -818,7 +960,7 @@ export default function Page() {
                   {nameWithIdentifier(triageTargetArrival.full_name, triageTargetArrival.thid ?? triageTargetArrival.uhid)}
                 </p>
               </div>
-              <button type="button" onClick={() => setTriageModalOpen(false)} className="text-muted-foreground hover:text-foreground">✕</button>
+              <button type="button" onClick={() => setTriageModalOpen(false)} aria-label={t("common.close")} title={t("common.close")} className="text-muted-foreground hover:text-foreground"><span aria-hidden="true">✕</span></button>
             </div>
 
             <form onSubmit={handleSubmitTriage} noValidate className="space-y-4 text-sm">
@@ -826,6 +968,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.acuityLevel")}</span>
                 <select
+                  id="ed-triage-acuity"
+                  name="acuity_level"
                   className={fieldClass(Boolean(triageError && !triageAcuity))}
                   aria-invalid={triageError && !triageAcuity ? true : undefined}
                   value={triageAcuity}
@@ -842,6 +986,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.chiefComplaint")}</span>
                 <input
+                  id="ed-triage-complaint"
+                  name="chief_complaint"
                   type="text"
                   required
                   maxLength={500}
@@ -857,6 +1003,8 @@ export default function Page() {
                 <label className="block space-y-1">
                   <span className="font-medium text-foreground">{t("emergency.assignedBay")}</span>
                   <input
+                  id="ed-triage-bay"
+                  name="assigned_bay"
                     type="text"
                     placeholder={t("emergency.placeholderBay")}
                     className="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground"
@@ -869,6 +1017,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.triageNotesOptional")}</span>
                 <textarea
+                  id="ed-triage-notes"
+                  name="triage_notes"
                   rows={3}
                   placeholder={t("emergency.placeholderTriageNotes")}
                   className="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground"
@@ -910,7 +1060,7 @@ export default function Page() {
                   <span className="font-semibold">{(acuityStyles[retriageTarget.acuity_level] ?? acuityStyles.urgent).label}</span>
                 </p>
               </div>
-              <button type="button" onClick={() => setRetriageModalOpen(false)} className="text-muted-foreground hover:text-foreground">✕</button>
+              <button type="button" onClick={() => setRetriageModalOpen(false)} aria-label={t("common.close")} title={t("common.close")} className="text-muted-foreground hover:text-foreground"><span aria-hidden="true">✕</span></button>
             </div>
 
             <form onSubmit={handleSubmitRetriage} noValidate className="space-y-4 text-sm">
@@ -918,6 +1068,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.newAcuityLevel")}</span>
                 <select
+                  id="ed-retriage-acuity"
+                  name="acuity_level"
                   className={fieldClass(Boolean(retriageError && !retriageAcuity))}
                   aria-invalid={retriageError && !retriageAcuity ? true : undefined}
                   value={retriageAcuity}
@@ -937,6 +1089,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.retriageJustification")}</span>
                 <textarea
+                  id="ed-retriage-reason"
+                  name="reason"
                   rows={3}
                   required
                   placeholder={t("emergency.placeholderRetriageJustification")}
@@ -980,7 +1134,7 @@ export default function Page() {
                 <h3 className="text-lg font-semibold">{t("emergency.dispositionModalTitle")}</h3>
                 <p className="text-xs text-muted-foreground">{t("emergency.dispositionModalSubtitle")}</p>
               </div>
-              <button type="button" onClick={() => setDispositionModalOpen(false)} className="text-muted-foreground hover:text-foreground">✕</button>
+              <button type="button" onClick={() => setDispositionModalOpen(false)} aria-label={t("common.close")} title={t("common.close")} className="text-muted-foreground hover:text-foreground"><span aria-hidden="true">✕</span></button>
             </div>
 
             <form onSubmit={handleSubmitDisposition} noValidate className="space-y-4 text-sm">
@@ -992,6 +1146,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.dispositionDecision")}</span>
                 <select
+                  id="ed-disposition"
+                  name="disposition"
                   className={fieldClass(Boolean(dispositionError && !dispositionType))}
                   aria-invalid={dispositionError && !dispositionType ? true : undefined}
                   value={dispositionType}
@@ -1012,6 +1168,8 @@ export default function Page() {
                 (dispositionTarget.acuity_level === "resuscitation" || dispositionTarget.acuity_level === "emergent") && (
                   <label className="flex items-start gap-2 rounded-md border border-danger/40 bg-danger/5 p-3">
                     <input
+                  id="ed-disposition-confirm"
+                  name="confirm_high_acuity_discharge"
                       type="checkbox"
                       className="mt-0.5"
                       checked={dispositionConfirmed}
@@ -1024,6 +1182,8 @@ export default function Page() {
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("emergency.dispositionNotes")}</span>
                 <textarea
+                  id="ed-disposition-notes"
+                  name="disposition_notes"
                   rows={3}
                   placeholder={t("emergency.placeholderDispositionNotes")}
                   className="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground"

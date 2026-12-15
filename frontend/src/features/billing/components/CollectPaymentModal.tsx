@@ -122,16 +122,24 @@ export function CollectPaymentModal({
           error={Boolean(fieldErrors.amount)}
           helperText={fieldErrors.amount || translate("billing.msg.balanceDueValue", undefined, { value: balanceDue.toFixed(2) })}
           onChange={(e) => {
-            setAmount(Number(e.target.value) || 0);
+            const next = Number(e.target.value) || 0;
+            setAmount(next);
             if (fieldErrors.amount) {
               setFieldErrors((prev) => ({ ...prev, amount: "" }));
             }
+            // The banner repeats the amount error; once the amount is back
+            // within the balance it must go too, not linger until submit.
+            if (next > 0 && next <= balanceDue + 0.001) setErrorMessage(null);
           }}
-          slotProps={{ htmlInput: { min: 0, step: 1, max: balanceDue } }}
+          id="collect-payment-amount"
+          name="amount"
+          slotProps={{ htmlInput: { min: 0, step: 0.01, max: balanceDue } }}
           fullWidth
         />
         <TextField
           select
+          id="collect-payment-mode"
+          name="mode"
           label={t("billing.collect.modeLabel")}
           size="small"
           value={mode}

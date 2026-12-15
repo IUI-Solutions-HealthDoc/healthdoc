@@ -6,6 +6,7 @@ import { Printer, Scan, Check } from "lucide-react";
 import { PatientAvatar } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
+import { sexLabel } from "@/lib/sex-label";
 
 import { searchPatients } from "./api";
 import {
@@ -193,6 +194,8 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
         <div className="flex-1 flex gap-2">
           <input
             type="text"
+            name="scan_value"
+            aria-label={t("patient.scanBarcode")}
             className="flex-1 rounded-md border border-border bg-card px-3 py-1.5 font-mono text-sm uppercase placeholder:normal-case placeholder:font-sans"
             placeholder={t("patient.scanHint")}
             value={scanValue}
@@ -220,6 +223,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t("field.name")}</span>
             <input
+              name="full_name"
               className={inputClass(nameInvalid)}
               aria-invalid={nameInvalid}
               value={criteria.full_name ?? ""}
@@ -230,6 +234,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
 
           <div className="space-y-1 text-sm">
             <select
+              name="age_mode"
               aria-label={`${t("field.dob")} / ${t("field.age")}`}
               className="bg-transparent text-muted-foreground"
               value={ageMode}
@@ -241,6 +246,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
             {ageMode === "dob" ? (
               <input
                 type="date"
+                name="dob"
                 aria-label={t("field.dob")}
                 className={inputClass(nameNeedsDob)}
                 aria-invalid={nameNeedsDob}
@@ -251,6 +257,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
               />
             ) : (
               <input
+                name="age_years"
                 inputMode="numeric"
                 maxLength={3}
                 placeholder={t("receptionist.ui.aboutHowOldYears")}
@@ -266,6 +273,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t("field.mobile")}</span>
             <input
+              name="mobile"
               className={inputClass(mobileInvalid)}
               aria-invalid={mobileInvalid}
               value={criteria.mobile ?? ""}
@@ -280,6 +288,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t("field.uhidThid")}</span>
             <input
+              name="uhid"
               className={inputClass(uhidInvalid)}
               aria-invalid={uhidInvalid}
               value={criteria.uhid ?? ""}
@@ -292,6 +301,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t("field.abha")}</span>
             <input
+              name="abha_number"
               className={inputClass(abhaInvalid)}
               aria-invalid={abhaInvalid}
               value={criteria.abha_number ?? ""}
@@ -388,8 +398,8 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
                       <p className="font-mono text-sm text-muted-foreground font-semibold">
                         {exactMatch.uhid ?? exactMatch.thid}
                       </p>
-                      <p className="text-xs text-muted-foreground capitalize">
-                        {exactMatch.sex}
+                      <p className="text-xs text-muted-foreground">
+                        {sexLabel(t, exactMatch.sex)}
                         {exactMatch.age_years !== null ? ` · ${exactMatch.age_years}y` : ""}
                         {exactMatch.dob ? ` (DOB: ${exactMatch.dob})` : ""}
                       </p>
@@ -459,7 +469,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-sm">
-                        {patient.sex}
+                        {sexLabel(t, patient.sex)}
                         {patient.age_years !== null ? ` · ${patient.age_years}y` : ""}
                         {patient.dob ? ` (DOB: ${patient.dob})` : ""}
                       </td>

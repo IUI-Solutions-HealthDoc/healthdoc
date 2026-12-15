@@ -7,7 +7,7 @@ import Typography from "@mui/material/Typography";
 import { PatientSearch } from "@/features/receptionist/PatientSearch";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
-import { takeConsentHandoff } from "../handoff";
+import { takeConsentHandoff, type ConsentHandoff } from "../handoff";
 import { useConsentDetail } from "../hooks/useConsentDetail";
 import { useConsentRecords } from "../hooks/useConsentRecords";
 import { ConsentListPanel } from "./ConsentListPanel";
@@ -27,7 +27,7 @@ export function ConsentDashboard() {
    */
   // Opened from "Record consent" at the desk: that patient, not an empty search
   // the receptionist has to fill in again (QA 12 Oct 2026).
-  const [patient, setPatient] = useState<{ id: string; full_name: string } | null>(() => takeConsentHandoff());
+  const [patient, setPatient] = useState<ConsentHandoff | null>(() => takeConsentHandoff());
   const patientRef = useRef(patient);
   patientRef.current = patient;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function ConsentDashboard() {
           <PatientSearch
             selectLabel={t("common.viewConsents")}
             onSelect={(found) => {
-              setPatient({ id: found.id, full_name: found.full_name });
+              setPatient({ id: found.id, full_name: found.full_name, uhid: found.uhid ?? found.thid ?? null });
               setSelectedId(null);
             }}
           />
@@ -91,6 +91,7 @@ export function ConsentDashboard() {
           <Box sx={{ mt: 1, mb: 1 }}>
             <Typography sx={{ fontSize: "0.875rem" }}>
               {patient.full_name}
+              {patient.uhid ? ` · ${patient.uhid}` : ""}
               {" · "}
               <button
                 type="button"
@@ -140,12 +141,16 @@ export function ConsentDashboard() {
               onQueryChange={list.setQuery}
               onStatusChange={list.setStatus}
               onSelect={setSelectedId}
+              patientName={patient.full_name}
+              patientUhid={patient.uhid ?? null}
             />
             <ConsentRecordDetail
               key={`${patient.id}:${selectedId ?? "none"}`}
               record={detail.record}
               loading={detail.loading}
               onRecordUpdated={handleRecordUpdated}
+              patientName={patient.full_name}
+              patientUhid={patient.uhid ?? null}
             />
           </Box>
         </>

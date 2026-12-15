@@ -24,12 +24,27 @@ class AppointmentServiceCreate(BaseModel):
     description: str | None = None
 
 
+class AppointmentServiceUpdate(BaseModel):
+    """Correct or retire a catalogue entry. Only the fields sent are changed;
+    ``department_id: null`` moves the service to Any department."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    name_hi: str | None = Field(default=None, max_length=100)
+    duration_minutes: int | None = Field(default=None, ge=5, le=240)
+    department_id: uuid.UUID | None = None
+    description: str | None = None
+    is_active: bool | None = None
+
+
 class AppointmentServiceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     facility_id: uuid.UUID
     department_id: uuid.UUID | None = None
+    #: Shown beside the name: two "OPD Consultation" rows are otherwise
+    #: indistinguishable in the catalogue and the booking dropdown.
+    department_name: str | None = None
     name: str
     name_hi: str | None = None
     duration_minutes: int

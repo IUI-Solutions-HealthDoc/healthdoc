@@ -30,7 +30,8 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy import true as sa_true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.departments.models import Department
@@ -224,12 +225,21 @@ async def find_open_visit_today(
 
     Department is part of the match: seeing medicine and then orthopaedics on
     the same morning is two visits, not a duplicate.
+
+    A visit with no department yet is a match either way. The desk creates the
+    visit first and the token then stamps it with the queue's department, so
+    "NULL only matches NULL" let the same patient get three open OPD visits,
+    three tokens and three registration invoices in General Medicine on one
+    morning (QA, 15 Dec 2026): each new request carried no department and the
+    earlier visits no longer had a NULL one. A request that names no
+    department therefore matches any open visit of the type.
     """
-    department_match = (
-        Visit.department_id.is_(None)
-        if department_id is None
-        else Visit.department_id == department_id
-    )
+    if department_id is None:
+        department_match = sa_true()
+    else:
+        department_match = or_(
+            Visit.department_id == department_id, Visit.department_id.is_(None)
+        )
     return (
         await db.execute(
             select(Visit)

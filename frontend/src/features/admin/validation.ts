@@ -12,6 +12,7 @@ export const FACILITY_STAFF_ROLES: readonly RealmRole[] = [
   "pharmacist",
   "emergency",
   "supervisor",
+  "billing",
   "admin",
   "hod",
   "auditor",

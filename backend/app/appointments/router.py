@@ -22,6 +22,7 @@ from app.appointments.schemas import (
     AppointmentOut,
     AppointmentServiceCreate,
     AppointmentServiceOut,
+    AppointmentServiceUpdate,
     AppointmentUpdate,
 )
 from app.auth.deps import CurrentDbUser, require_roles
@@ -95,9 +96,14 @@ def _service_errors() -> Iterator[None]:
 async def list_services(
     current_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
+    include_inactive: bool = Query(
+        False, description="Also list deactivated entries (catalogue maintenance)."
+    ),
 ):
-    """List active appointment services in the facility catalogue."""
-    return await service.list_services(db, current_user.facility_id)
+    """List appointment services in the facility catalogue, with department names."""
+    return await service.list_services(
+        db, current_user.facility_id, include_inactive=include_inactive
+    )
 
 
 @router.post(
@@ -120,10 +126,40 @@ async def create_service(
         return cached
 
     with _service_errors():
-        svc = await service.create_service(db, current_user.facility_id, payload)
-    res = AppointmentServiceOut.model_validate(svc)
+        res = await service.create_service(db, current_user.facility_id, payload)
     await record_idempotent_response(
         db, key, endpoint, status.HTTP_201_CREATED, res.model_dump(mode="json"), user_id=current_user.id,
+    )
+    await db.commit()
+    return res
+
+
+@router.patch(
+    "/services/{service_id}",
+    response_model=AppointmentServiceOut,
+    dependencies=[Depends(require_roles("receptionist", "admin"))],
+)
+async def update_service(
+    service_id: uuid.UUID,
+    payload: AppointmentServiceUpdate,
+    current_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Edit a catalogue entry, or deactivate it with ``is_active: false``.
+
+    Deactivation, not deletion: earlier appointments keep their service_id and
+    the snapshot of its name, and a deactivated entry can be restored."""
+    key = _require_key(idempotency_key)
+    endpoint = f"PATCH /appointments/services/{service_id}"
+    cached = await _replay(db, key, endpoint, payload, current_user.id)
+    if cached is not None:
+        return cached
+
+    with _service_errors():
+        res = await service.update_service(db, current_user.facility_id, service_id, payload)
+    await record_idempotent_response(
+        db, key, endpoint, status.HTTP_200_OK, res.model_dump(mode="json"), user_id=current_user.id,
     )
     await db.commit()
     return res

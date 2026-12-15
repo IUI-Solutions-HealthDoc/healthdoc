@@ -320,3 +320,93 @@ async def test_the_doctor_worklist_is_todays_only(db, seed, queue, opd_visit):
         db, doctor.id, queue.facility_id, ["doctor"], token_id=stale_token.id
     )
     assert [row["id"] for row in still_openable] == [stale_token.id]
+
+
+# ---------------- doctors only (QA 15 Dec 2026) ----------------
+
+def _only(*subs):
+    async def directory():
+        return frozenset(subs)
+    return directory
+
+
+async def _staff(db, facility_id, department_id, name):
+    user = User(
+        id=uuid.uuid4(), keycloak_sub=f"sub-{uuid.uuid4()}", username=f"u{uuid.uuid4().hex[:8]}",
+        full_name=name, facility_id=facility_id, department_id=department_id,
+    )
+    db.add(user)
+    await db.flush()
+    return user
+
+
+async def test_nurses_are_not_openable_queues_or_bookable_doctors(db, seed, monkeypatch):
+    dept, room, doctor = seed
+    nurse = await _staff(db, dept.facility_id, dept.id, "Sunita Devi")
+    for person in (doctor, nurse):
+        db.add(Roster(id=uuid.uuid4(), staff_user_id=person.id, department_id=dept.id,
+                      room_id=None, shift="morning", roster_date=TODAY, is_available=True))
+    await db.flush()
+    monkeypatch.setattr("app.users.directory.doctor_subs", _only(doctor.keycloak_sub))
+
+    options = await service.list_queue_opening_options(db, dept.facility_id, TODAY)
+    assert [o["staff_user_id"] for o in options] == [doctor.id]
+    providers = await service.list_bookable_providers(db, dept.facility_id, TODAY, dept.id)
+    assert [p["staff_user_id"] for p in providers] == [doctor.id]
+
+    with pytest.raises(service.HTTPException) as refused:
+        await service.create_queue(db, dept.id, nurse.id, None, None, TODAY, dept.facility_id)
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "not_a_doctor"
+
+
+async def test_two_doctors_cannot_share_a_room_in_one_shift(db, seed, monkeypatch):
+    dept, room, doctor = seed
+    doctor.department_id = dept.id
+    second = await _staff(db, dept.facility_id, dept.id, "Dr. Priya Agarwal")
+    nurse = await _staff(db, dept.facility_id, dept.id, "Pooja Singh")
+    monkeypatch.setattr("app.users.directory.doctor_subs", _only(doctor.keycloak_sub, second.keycloak_sub))
+    scope = dict(caller_facility_id=dept.facility_id, caller_roles=["admin"], caller_department_id=None)
+
+    await service.create_roster_entry(db, staff_user_id=doctor.id, department_id=dept.id, room_id=room.id,
+                                      shift="night", roster_date=TODAY, **scope)
+    with pytest.raises(service.HTTPException) as clash:
+        await service.create_roster_entry(db, staff_user_id=second.id, department_id=dept.id, room_id=room.id,
+                                          shift="night", roster_date=TODAY, **scope)
+    assert clash.value.status_code == 409
+    assert clash.value.detail["code"] == "room_already_assigned"
+    # A different shift, or a nurse in the same room, is fine.
+    await service.create_roster_entry(db, staff_user_id=second.id, department_id=dept.id, room_id=room.id,
+                                      shift="morning", roster_date=TODAY, **scope)
+    await service.create_roster_entry(db, staff_user_id=nurse.id, department_id=dept.id, room_id=room.id,
+                                      shift="night", roster_date=TODAY, **scope)
+
+
+async def test_room_can_be_added_to_an_existing_roster_row(db, seed, monkeypatch):
+    dept, room, doctor = seed
+    doctor.department_id = dept.id
+    other = await _staff(db, dept.facility_id, dept.id, "Dr. Second")
+    monkeypatch.setattr("app.users.directory.doctor_subs", _only(doctor.keycloak_sub, other.keycloak_sub))
+    scope = dict(caller_facility_id=dept.facility_id, caller_roles=["admin"], caller_department_id=None)
+    entry = await service.create_roster_entry(db, staff_user_id=doctor.id, department_id=dept.id, room_id=None,
+                                              shift="morning", roster_date=TODAY, **scope)
+    queue = await service.create_queue(db, dept.id, doctor.id, None, None, TODAY, dept.facility_id)
+
+    updated = await service.update_roster_room(db, entry.id, room.id, **scope)
+    assert updated.room_id == room.id
+    await db.refresh(queue)
+    assert queue.room_id == room.id, "an open clinic without a room picks it up"
+
+    other_entry = await service.create_roster_entry(db, staff_user_id=other.id, department_id=dept.id,
+                                                    room_id=None, shift="morning", roster_date=TODAY, **scope)
+    with pytest.raises(service.HTTPException) as clash:
+        await service.update_roster_room(db, other_entry.id, room.id, **scope)
+    assert clash.value.status_code == 409
+
+    # An HOD of another department cannot touch the row; clearing works.
+    with pytest.raises(service.HTTPException) as foreign:
+        await service.update_roster_room(db, entry.id, None, caller_facility_id=dept.facility_id,
+                                         caller_roles=["hod"], caller_department_id=uuid.uuid4())
+    assert foreign.value.status_code == 403
+    cleared = await service.update_roster_room(db, entry.id, None, **scope)
+    assert cleared.room_id is None

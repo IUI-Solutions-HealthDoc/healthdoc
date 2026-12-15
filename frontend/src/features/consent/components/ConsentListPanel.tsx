@@ -28,6 +28,10 @@ type Props = {
   onQueryChange: (q: string) => void;
   onStatusChange: (s: ConsentStatus | "all") => void;
   onSelect: (id: string) => void;
+  /** The patient this list belongs to. The records carry only patient_id,
+   *  and a raw UUID is not something the desk can read (QA 15 Dec 2026). */
+  patientName?: string;
+  patientUhid?: string | null;
 };
 
 export function ConsentListPanel({
@@ -39,6 +43,8 @@ export function ConsentListPanel({
   onQueryChange,
   onStatusChange,
   onSelect,
+  patientName,
+  patientUhid,
 }: Props) {
   const { t } = useLocale();
   return (
@@ -115,15 +121,15 @@ export function ConsentListPanel({
               >
                 <Stack direction="row" sx={{ justifyContent: "space-between", gap: 1, mb: 0.5 }}>
                   <Typography sx={{ fontWeight: 700, fontSize: "0.875rem", color: meridian.textPrimary }}>
-                    {row.patient?.name ?? row.patient_id}
+                    {row.patient?.name ?? patientName ?? t("consent.unnamedPatient")}
                   </Typography>
                   <StatusChip status={row.status} label={consentStatusLabel(t, row.status)} />
                 </Stack>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
-                  {consentPurposeLabel(t, row.purpose_code, row.purpose_label)} · {consentChannelLabel(t, row.channel)} · {row.id}
+                  {consentPurposeLabel(t, row.purpose_code, row.purpose_label)} · {consentChannelLabel(t, row.channel)}
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
-                  {row.patient?.uhid} · {t("consent.granted")} {formatDate(row.granted_at)}
+                  {row.patient?.uhid ?? patientUhid ? `${row.patient?.uhid ?? patientUhid} · ` : ""}{t("consent.granted")} {formatDate(row.granted_at)}
                   {row.expires_at ? ` · ${t("consent.expires")} ${formatDate(row.expires_at)}` : ` · ${t("consent.noExpiry")}`}
                 </Typography>
               </Button>

@@ -6,6 +6,7 @@ import type {
   AppointmentCreate,
   AppointmentService,
   AppointmentServiceCreate,
+  AppointmentServiceUpdate,
   AppointmentUpdate,
   BookableProviders,
 } from "./types";
@@ -14,9 +15,25 @@ import type {
 // first result instead of booking or checking in twice. The default only
 // covers callers that cannot retry.
 
-export async function listAppointmentServices(): Promise<AppointmentService[]> {
-  const res = await api<AppointmentService[]>("/appointments/services");
+/** Active entries; `includeInactive` adds retired ones for catalogue upkeep. */
+export async function listAppointmentServices(includeInactive = false): Promise<AppointmentService[]> {
+  const res = await api<AppointmentService[]>(
+    `/appointments/services?include_inactive=${includeInactive ? "true" : "false"}`,
+  );
   return Array.isArray(res) ? res : [];
+}
+
+/** Edit a catalogue entry, or retire/restore it with `is_active`. */
+export async function updateAppointmentService(
+  serviceId: string,
+  payload: AppointmentServiceUpdate,
+  idempotencyKey: string = newIdempotencyKey(),
+): Promise<AppointmentService> {
+  return await api<AppointmentService>(`/appointments/services/${serviceId}`, {
+    method: "PATCH",
+    idempotencyKey,
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function createAppointmentService(

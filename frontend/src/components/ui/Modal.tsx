@@ -55,6 +55,17 @@ export function Modal({
   loading = false,
 }: ModalProps) {
   const { t } = useLocale();
+  const titleId = `shared-modal-title-${React.useId().replace(/:/g, "")}`;
+  // The button that opened the dialog keeps focus while MUI marks the rest of
+  // the page aria-hidden, and Chrome then logs "Blocked aria-hidden on an
+  // element because its descendant retained focus". Release that focus first;
+  // the dialog's focus trap moves it inside once it mounts. Layout effects run
+  // before MUI's own open effect, which is what makes this ordering hold.
+  React.useLayoutEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest("[role='dialog']")) active.blur();
+  }, [open]);
   const handleClose = () => {
     if (disableClose || loading) return;
     onClose();
@@ -66,10 +77,10 @@ export function Modal({
       onClose={handleClose}
       maxWidth={size}
       fullWidth
-      aria-labelledby="shared-modal-title"
+      aria-labelledby={titleId}
     >
       <DialogTitle
-        id="shared-modal-title"
+        id={titleId}
         sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
       >
         {title}

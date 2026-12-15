@@ -129,6 +129,26 @@ async def test_second_open_visit_same_type_and_department_returns_the_first(db, 
         assert other_type.status_code == 201
 
 
+async def test_a_visit_without_a_department_is_not_a_second_open_visit(db, world):
+    """QA 15 Dec 2026: three open GENMED visits, three tokens, three invoices.
+    The desk sent no department; the token had stamped the first visit with
+    its queue's, so "NULL only matches NULL" never found it."""
+    async with _client(db, world["actor"], ["receptionist"]) as client:
+        first = await _post(client, _body(world))  # as stamped by the token
+        assert first.status_code == 201, first.text
+        again = await _post(client, _body(world, department_id=None))
+        assert again.status_code == 409
+        assert again.json()["detail"]["visit_id"] == first.json()["id"]
+
+        # And the other way round: an undepartmented open visit is continued,
+        # not duplicated, when the desk then names a department.
+        other_type_first = await _post(client, _body(world, visit_type="direct_service", department_id=None))
+        assert other_type_first.status_code == 201, other_type_first.text
+        named = await _post(client, _body(world, visit_type="direct_service"))
+        assert named.status_code == 409
+        assert named.json()["detail"]["visit_id"] == other_type_first.json()["id"]
+
+
 async def test_a_closed_or_earlier_visit_does_not_block_a_new_one(db, world):
     earlier = Visit(
         id=uuid.uuid4(), visit_number=f"V-{uuid.uuid4().hex[:8]}", patient_id=world["patient"].id,

@@ -27,6 +27,7 @@ import type {
 import { ScanShareDeskModal } from "@/features/receptionist/ScanShareDeskModal";
 import { PageHeading } from "@/components/common/PageHeading";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { workflowStatusLabel } from "@/lib/workflow-status";
 
 const QUEUE_PRIORITIES = ["normal", "senior_citizen", "pregnant", "follow_up_recall"] as const;
 
@@ -648,13 +649,13 @@ export default function Page() {
                             ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
                             : "bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300"
                         }`}>
-                          {c.current_status}
+                          {workflowStatusLabel(t, c.current_status)}
                         </span>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs">
                         {c.live_token_display ? (
                           <span className="text-amber-600 dark:text-amber-400">
-                            {c.live_token_display} ({c.live_token_status})
+                            {c.live_token_display} ({workflowStatusLabel(t, c.live_token_status)})
                           </span>
                         ) : (
                           <span className="text-muted-foreground">{t("receptionist.none")}</span>
@@ -664,7 +665,11 @@ export default function Page() {
                         {c.has_active_encounter ? (
                           <span className="text-rose-600 font-medium">{t("receptionist.inProgressNote")}</span>
                         ) : (
-                          <span className="text-muted-foreground">{t("receptionist.encounterNotesCount", { count: c.encounter_count })}</span>
+                          <span className="text-muted-foreground">
+                            {c.encounter_count === 1
+                              ? t("receptionist.encounterNoteCountOne")
+                              : t("receptionist.encounterNotesCount", { count: c.encounter_count })}
+                          </span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right text-xs font-medium">
@@ -850,7 +855,7 @@ export default function Page() {
                       </td>
                       <td className="px-5 py-3.5 text-xs">
                         <span className="inline-flex items-center rounded-full px-2.5 py-0.5 font-semibold capitalize bg-muted text-muted-foreground">
-                          {tokenRow.status.replaceAll("_", " ")}
+                          {workflowStatusLabel(t, tokenRow.status)}
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-xs">

@@ -8,6 +8,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PatientAvatar } from "@/components/ui/PatientAvatar";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
+import { sexLabel } from "@/lib/sex-label";
 import { deriveAgeFromDob } from "./patientValidation";
 
 import "./patient-card-print.css";
@@ -115,7 +116,7 @@ export function PatientCardModal({ open, onClose, patient }: PatientCardModalPro
             <div className="min-w-0 flex-1">
               <p className="truncate text-lg font-bold text-foreground">{patient.full_name}</p>
               <p className="text-xs text-muted-foreground capitalize">
-                {patient.sex} {ageDisplay ? ` · ${ageDisplay}` : ""}
+                {sexLabel(t, patient.sex)} {ageDisplay ? ` · ${ageDisplay}` : ""}
                 {patient.dob ? ` (DOB: ${patient.dob})` : ""}
               </p>
               <p className="mt-2 font-mono text-sm font-extrabold tracking-wide text-foreground">
