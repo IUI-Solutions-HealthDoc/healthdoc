@@ -50,6 +50,9 @@ class PurchaseOrderOut(BaseModel):
     expected_date: date | None
     created_at: datetime
     updated_at: datetime
+    #: Who raised it, so the screen can withhold Approve from that person.
+    created_by: UUID | None = None
+    created_by_name: str | None = None
     items: list[PurchaseOrderItemOut]
 
 

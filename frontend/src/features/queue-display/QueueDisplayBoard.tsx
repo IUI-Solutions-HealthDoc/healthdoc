@@ -107,15 +107,18 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
             size={64}
             preload
             subtitle={t("common.ui.hims")}
-            nameClassName="text-xl sm:text-2xl"
+            nameClassName="text-xl sm:text-2xl text-white"
             className="text-white"
             imageClassName="bg-white"
           />
-          <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 700 }}>
+          {/* Explicit colour: the global heading colour is dark navy, which
+              made this title almost invisible on the dark board (QA Dec 2026). */}
+          <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 700, color: "#ffffff" }}>
             {t("queueDisplay.nowServing")}
           </h1>
         </div>
 
+        {departmentId ? (
         <p
           aria-live="polite"
           style={{ margin: 0, display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "clamp(0.9rem, 1.2vw, 1.25rem)", color: "rgba(255,255,255,0.7)" }}
@@ -126,6 +129,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
           />
           {t(STATUS_KEYS[status])}
         </p>
+        ) : null}
       </header>
 
       {!departmentId ? (

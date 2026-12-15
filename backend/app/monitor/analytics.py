@@ -149,17 +149,28 @@ async def analytics(
 
     # --- per facility -----------------------------------------------------------
     los_days = func.extract("epoch", Discharge.discharged_at - Admission.admitted_at) / 86400.0
-    per_facility = {
+    admissions_by_facility = dict((await db.execute(
+        select(Ward.facility_id, func.count(Admission.id))
+        .join(Ward, Ward.id == Admission.ward_id)
+        .where(Ward.facility_id.in_(ids), Admission.admitted_at >= window_start, Admission.admitted_at < window_end)
+        .group_by(Ward.facility_id)
+    )).all())
+    # Discharges and average stay are counted by DISCHARGE date, the same rule
+    # as the summary card. Counting only patients also admitted in the window
+    # showed 275 here against 325 on the card and left long stays (admitted
+    # before the window) out of the average (QA Dec 2026).
+    discharge_stats = {
         row.facility_id: row for row in (await db.execute(
             select(
                 Ward.facility_id,
-                func.count(Admission.id).label("admissions"),
                 func.count(Discharge.id).label("discharges"),
                 func.avg(los_days).label("alos"),
             )
+            .select_from(Discharge)
+            .join(Admission, Admission.id == Discharge.admission_id)
             .join(Ward, Ward.id == Admission.ward_id)
-            .outerjoin(Discharge, Discharge.admission_id == Admission.id)
-            .where(Ward.facility_id.in_(ids), Admission.admitted_at >= window_start, Admission.admitted_at < window_end)
+            .where(Ward.facility_id.in_(ids), Discharge.discharged_at >= window_start,
+                   Discharge.discharged_at < window_end)
             .group_by(Ward.facility_id)
         )).all()
     }
@@ -181,13 +192,13 @@ async def analytics(
         .group_by(Ward.facility_id)
     )).all())
     for f in facilities:
-        row = per_facility.get(f.id)
+        row = discharge_stats.get(f.id)
         beds = int(beds_by_facility.get(f.id, 0))
         now_in = int(admitted_now.get(f.id, 0))
         out.facilities.append({
             "facility_id": str(f.id),
             "name": f.name,
-            "admissions": int(row.admissions) if row else 0,
+            "admissions": int(admissions_by_facility.get(f.id, 0)),
             "discharges": int(row.discharges) if row else 0,
             "average_stay_days": round(float(row.alos), 1) if row and row.alos is not None else None,
             "opd_visits": int(opd_by_facility.get(f.id, 0)),

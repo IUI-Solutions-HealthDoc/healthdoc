@@ -25,7 +25,9 @@ import {
 const input = "w-full rounded-md border border-border px-3 py-2 text-sm";
 const primary = "rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50";
 // Same rules the server applies (users/schemas.StaffUsername, EmailStr).
-const USERNAME = /^[A-Za-z0-9._-]{3,100}$/;
+// Officers additionally start with a letter (platform/router.OfficerUsername):
+// a bare number such as 86496 was accepted and identified nobody.
+const USERNAME = /^(?=.{3,100}$)[A-Za-z][A-Za-z0-9._-]*[A-Za-z0-9]$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const STATE = /^[A-Z]{2,5}$/;
 
@@ -157,7 +159,11 @@ export function ControlRoomOfficers({ facilities }: { facilities: PlatformFacili
             if (!canCreate) {
               setTried(true);
               setNotice(null);
-              setError(t("platform.createOfficerFields"));
+              setError(
+                problems.username
+                  ? `${t("platform.createOfficerFields")} Username must start with a letter and use only letters, digits, dot, underscore or hyphen (e.g. patna.cmo).`
+                  : t("platform.createOfficerFields"),
+              );
               return;
             }
             setTried(false);

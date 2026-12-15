@@ -23,7 +23,23 @@ export type AuthUser = {
    * unrecognised role is what this type is shaped to prevent.
    */
   role: Role | null;
+  /**
+   * Every staff workspace role held, primary first. A doctor who is also HOD
+   * needs both workspaces; `role` alone picks only the landing page.
+   */
+  roles?: Role[];
 };
+
+/** Workspace roles that never combine with another: their screens are separate worlds. */
+const SOLO_ROLES: readonly string[] = ["patient", "superadmin", "monitor"];
+
+/** Roles whose screens this user may open: the primary plus other staff roles. */
+export function workspaceRoles(user: Pick<AuthUser, "role" | "roles"> | null | undefined): Role[] {
+  if (!user?.role) return [];
+  if (SOLO_ROLES.includes(user.role)) return [user.role];
+  const extra = (user.roles ?? []).filter((r) => r !== user.role && !SOLO_ROLES.includes(r));
+  return [user.role, ...extra];
+}
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -48,9 +64,11 @@ export function hasSessionPresence(): boolean {
   return getCookie(SESSION_PRESENCE_COOKIE) === "1";
 }
 
-export function setSessionPresence(roleHint?: Role) {
+export function setSessionPresence(roleHint?: Role, otherRoles: readonly Role[] = []) {
   setCookie(SESSION_PRESENCE_COOKIE, "1");
-  if (roleHint) setCookie(SESSION_ROLE_HINT_COOKIE, roleHint);
+  // Primary first, then any other workspace roles, comma-separated: the edge
+  // guard must not bounce a doctor-and-HOD away from /doctor.
+  if (roleHint) setCookie(SESSION_ROLE_HINT_COOKIE, [roleHint, ...otherRoles.filter((r) => r !== roleHint)].join(","));
 }
 
 export function clearSessionPresence() {
@@ -63,7 +81,7 @@ export function clearSessionPresence() {
 }
 
 export function getRoleHint(): Role | null {
-  return (getCookie(SESSION_ROLE_HINT_COOKIE) as Role | null) ?? null;
+  return ((getCookie(SESSION_ROLE_HINT_COOKIE) ?? "").split(",")[0] as Role) || null;
 }
 
 /**
@@ -86,7 +104,7 @@ export function getAuthRole(): Role | null {
  * src/proxy.ts for why forging these buys a rendered shell and nothing else.
  */
 export function setAuthSession(user: AuthUser, _token?: string) {
-  setSessionPresence(user.role ?? undefined);
+  setSessionPresence(user.role ?? undefined, workspaceRoles(user));
 }
 
 export function setAuthToken(_token: string) {

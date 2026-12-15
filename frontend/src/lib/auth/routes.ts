@@ -111,3 +111,15 @@ export function canRoleAccessPath(role: Role | null, pathname: string): boolean 
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 }
+
+/**
+ * Route check for a person who holds several workspace roles.
+ *
+ * The app picks ONE primary role for the landing page, but an account can be
+ * both doctor and head of department. Checking only the primary role sent
+ * /doctor back to /hod and hid the doctor's own OPD queue (QA Dec 2026).
+ * Access is the union of what each held role may open.
+ */
+export function canRolesAccessPath(roles: readonly (Role | null)[], pathname: string): boolean {
+  return roles.some((role) => canRoleAccessPath(role, pathname));
+}

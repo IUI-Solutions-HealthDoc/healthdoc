@@ -50,6 +50,18 @@ export async function listStockLocations(): Promise<StockLocation[]> {
   return response.items;
 }
 
+/** POST /pharmacy/stock-locations — add a store (idempotent by name). */
+export async function createStockLocation(
+  name: string,
+  locationType: StockLocation["location_type"] = "pharmacy",
+): Promise<StockLocation> {
+  return api<StockLocation>("/pharmacy/stock-locations", {
+    method: "POST",
+    body: JSON.stringify({ name, location_type: locationType }),
+    idempotencyKey: null,
+  });
+}
+
 /* --------------------------------------------------------------------- GRN */
 
 /**

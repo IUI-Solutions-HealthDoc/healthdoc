@@ -46,6 +46,7 @@ class Equipment(Base, UUIDPk, Timestamps):
         UniqueConstraint("facility_id", "asset_tag", name="uq_equipment_facility_asset_tag"),
         Index("ix_equipment_facility_status", "facility_id", "status"),
         Index("ix_equipment_created_by", "created_by"),
+        Index("ix_equipment_department_id", "department_id"),
     )
 
     facility_id: Mapped[uuid.UUID] = mapped_column(
@@ -55,6 +56,11 @@ class Equipment(Base, UUIDPk, Timestamps):
     category: Mapped[str] = mapped_column(String(50), nullable=False)
     #: Where it stands: "ICU", "X-ray room 2". Free text: wards are not the only places machines live.
     location: Mapped[str | None] = mapped_column(String(120))
+    #: The department that owns it. Limits an HOD's equipment screen (0107);
+    #: null means facility-wide, seen by admin, nurse and supervisor only.
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), nullable=True
+    )
     asset_tag: Mapped[str | None] = mapped_column(String(60))
     #: A critical machine down turns the facility red, not amber (ventilator, oxygen plant, generator).
     is_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

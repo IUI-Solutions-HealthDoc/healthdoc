@@ -185,18 +185,27 @@ export async function searchTerminology(
 export interface SpecialtyTemplateField {
   name: string;
   label: string;
-  type: "text" | "number" | "select" | "multiselect" | "textarea" | "date";
+  type: "text" | "number" | "select" | "multiselect" | "textarea" | "date" | "boolean";
   required?: boolean;
   options?: Array<{ label: string; value: string }>;
   unit?: string;
   help_text?: string;
 }
 
+export interface SpecialtyTemplateSection {
+  title: string;
+  description?: string | null;
+  fields: SpecialtyTemplateField[];
+}
+
+// The API groups fields into sections (terminology/schemas.py
+// SpecialtyTemplateOut). The panel used to read a flat `fields` array that the
+// server never sends, so choosing any specialty crashed the consultation page.
 export interface SpecialtyTemplate {
   specialty_type: "pediatric" | "cardiology" | "obstetrics";
   title: string;
   description: string;
-  fields: SpecialtyTemplateField[];
+  sections: SpecialtyTemplateSection[];
 }
 
 export interface SpecialtyAssessmentRecord {
@@ -214,14 +223,11 @@ export async function getSpecialtyTemplates(): Promise<SpecialtyTemplate[]> {
   return api<SpecialtyTemplate[]>("/clinical/specialty-templates");
 }
 
+/** Every specialty assessment recorded on the encounter (the API returns a list). */
 export async function getEncounterSpecialty(
   encounterId: string,
-): Promise<SpecialtyAssessmentRecord | null> {
-  try {
-    return await api<SpecialtyAssessmentRecord>(`/clinical/encounters/${encounterId}/specialty`);
-  } catch {
-    return null;
-  }
+): Promise<SpecialtyAssessmentRecord[]> {
+  return api<SpecialtyAssessmentRecord[]>(`/clinical/encounters/${encounterId}/specialty`);
 }
 
 export async function saveEncounterSpecialty(

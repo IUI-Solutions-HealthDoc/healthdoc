@@ -1,6 +1,7 @@
 """backend/app/orders/schemas.py -- request/response models for order creation. Field names match DB columns (schema doc §4.2)."""
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
@@ -120,6 +121,15 @@ class PrescriptionItemCreate(BaseModel):
     #: Ignored if there was no conflict. Anaphylaxis can never be
     #: overridden regardless of what's passed here.
     override_reason: str | None = None
+
+    @field_validator("dosage")
+    @classmethod
+    def _dose_has_a_unit(cls, v: str | None) -> str | None:
+        # "INJ PARACIP · 45" — 45 what? A bare number on an injection can be
+        # read as mg or mL, a tenfold difference (QA Dec 2026).
+        if v is not None and re.fullmatch(r"\s*[\d.,/\s-]+\s*", v):
+            raise ValueError("Give the dose with its unit, e.g. 500 mg, 2 mL or 1 tab")
+        return v
 
 
 class PrescriptionCreate(BaseModel):

@@ -31,6 +31,32 @@ const SHIFTS: ReadonlyArray<{ value: RosterShift; labelKey: MessageKey }> = [
   { value: "night", labelKey: "hod.roster.shift.night" },
 ];
 
+/**
+ * The first staff member and shift not already on the roster for the day.
+ * The form used to default to the first person and "morning" even when that
+ * pair was rostered, so a straight click on Add answered "already rostered"
+ * (QA Dec 2026).
+ */
+function firstFreeSlot(
+  staff: readonly RosterCandidate[],
+  roster: readonly RosterEntry[],
+  preferStaff: string,
+  preferShift: RosterShift,
+): { staffId: string; shift: RosterShift } {
+  const taken = new Set(roster.map((e) => `${e.staff_user_id}|${e.shift}`));
+  const free = (id: string, sh: RosterShift) => !taken.has(`${id}|${sh}`);
+  if (preferStaff && staff.some((c) => c.staff_user_id === preferStaff)) {
+    if (free(preferStaff, preferShift)) return { staffId: preferStaff, shift: preferShift };
+    const other = SHIFTS.find((sh) => free(preferStaff, sh.value));
+    if (other) return { staffId: preferStaff, shift: other.value };
+  }
+  for (const sh of [preferShift, ...SHIFTS.map((x) => x.value).filter((v) => v !== preferShift)]) {
+    const person = staff.find((c) => free(c.staff_user_id, sh));
+    if (person) return { staffId: person.staff_user_id, shift: sh };
+  }
+  return { staffId: staff[0]?.staff_user_id ?? "", shift: preferShift };
+}
+
 function requestMessage(reason: unknown, fallback: string): string {
   if (reason instanceof ApiError && reason.code === 409) {
     return translate("hod.msg.thatStaffMemberIsAlreadyRostered");
@@ -72,11 +98,9 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
       setCandidates(staff);
       setRooms(activeRooms);
       setEntries(roster);
-      setStaffId((current) =>
-        staff.some((candidate) => candidate.staff_user_id === current)
-          ? current
-          : (staff[0]?.staff_user_id ?? ""),
-      );
+      const slot = firstFreeSlot(staff, roster, staffId, shift);
+      setStaffId(slot.staffId);
+      setShift(slot.shift);
       setRoomId((current) =>
         activeRooms.some((room) => room.id === current) ? current : "",
       );
@@ -86,11 +110,16 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
     } finally {
       setLoading(false);
     }
+    // staffId/shift are read only to keep the current choice when it is still
+    // free; re-running the load on every pick would refetch for nothing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [departmentId, rosterDate, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const alreadyRostered = entries.some((e) => e.staff_user_id === staffId && e.shift === shift);
 
   const candidateById = useMemo(
     () => new Map(candidates.map((candidate) => [candidate.staff_user_id, candidate])),
@@ -109,6 +138,10 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
     }
     if (!rosterDate || rosterDate < today) {
       setFieldError(translate("hod.msg.chooseTodayOrAFutureRoster"));
+      return;
+    }
+    if (alreadyRostered) {
+      setFieldError(translate("hod.msg.thatStaffMemberIsAlreadyRostered"));
       return;
     }
 
@@ -132,7 +165,11 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
         `${selected?.staff_name ?? translate("hod.roster.staffMember")} · ${shift}`,
       );
       setCreateKey(newIdempotencyKey());
-      setEntries(await listRoster(departmentId, rosterDate));
+      const refreshed = await listRoster(departmentId, rosterDate);
+      setEntries(refreshed);
+      const next = firstFreeSlot(candidates, refreshed, staffId, shift);
+      setStaffId(next.staffId);
+      setShift(next.shift);
     } catch (reason) {
       setError(requestMessage(reason, t("hod.roster.errAdd")));
     } finally {
@@ -214,11 +251,17 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
           <span className="text-muted-foreground">{t("monitor.shift")}</span>
           <select
             value={shift}
-            onChange={(event) => setShift(event.target.value as RosterShift)}
+            onChange={(event) => {
+              setShift(event.target.value as RosterShift);
+              setFieldError(null);
+            }}
             className="w-full rounded-md border border-border bg-background px-3 py-2"
           >
             {SHIFTS.map((item) => (
-              <option key={item.value} value={item.value}>{t(item.labelKey)}</option>
+              <option key={item.value} value={item.value}>
+                {t(item.labelKey)}
+                {entries.some((e) => e.staff_user_id === staffId && e.shift === item.value) ? " (already rostered)" : ""}
+              </option>
             ))}
           </select>
         </label>

@@ -198,11 +198,24 @@ async def test_a_turnover_cannot_be_raised_by_hand_but_a_spill_can(db, seed):
         housekeeping.TaskCreate(ward_id=ward.id, bed_id=bed.id, task_type="spill", priority="urgent", notes="Near bed 1"),
         current_db_user=caller, idempotency_key=_key(), db=db,
     )
+    assert spill.requested_by_name  # the card names who raised it, not just "staff"
+    # Nobody cleaned it: a task cannot be started or closed without a cleaner's name.
+    for attempt in (
+        lambda: housekeeping.start_task(spill.id, housekeeping.TaskStart(), current_db_user=caller,
+                                        idempotency_key=_key(), db=db),
+        lambda: housekeeping.complete_task(spill.id, housekeeping.TaskComplete(surfaces_disinfected=True),
+                                           current_db_user=caller, idempotency_key=_key(), db=db),
+    ):
+        with pytest.raises(HTTPException) as nameless:
+            await attempt()
+        assert nameless.value.detail["code"] == "cleaner_required"
     # A spill clean does not touch the bed's status: the patient is still in it.
     done = await housekeeping.complete_task(
-        spill.id, housekeeping.TaskComplete(surfaces_disinfected=True), current_db_user=caller, idempotency_key=_key(), db=db,
+        spill.id, housekeeping.TaskComplete(assigned_to_name="Ramesh", surfaces_disinfected=True),
+        current_db_user=caller, idempotency_key=_key(), db=db,
     )
     assert done.status == "done"
+    assert (done.assigned_to_name, done.completed_by_name) == ("Ramesh", spill.requested_by_name)
     await db.refresh(bed)
     assert bed.status == "occupied"
 

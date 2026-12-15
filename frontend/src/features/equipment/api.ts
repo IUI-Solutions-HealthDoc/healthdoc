@@ -17,6 +17,8 @@ export interface EquipmentItem {
   location: string | null;
   asset_tag: string | null;
   is_critical: boolean;
+  /** Owning department; limits which HOD sees it. Null = facility-wide. */
+  department_id?: string | null;
   status: EquipmentStatus;
   status_since: string;
   status_reason: string | null;
@@ -37,7 +39,14 @@ export function listEquipment(): Promise<EquipmentItem[]> {
 }
 
 export function registerEquipment(
-  payload: { name: string; category: EquipmentCategory; location: string | null; asset_tag: string | null; is_critical: boolean },
+  payload: {
+    name: string;
+    category: EquipmentCategory;
+    location: string | null;
+    asset_tag: string | null;
+    is_critical: boolean;
+    department_id: string | null;
+  },
   idempotencyKey: string,
 ): Promise<EquipmentItem> {
   return api<EquipmentItem>("/equipment", { method: "POST", idempotencyKey, body: JSON.stringify(payload) });
@@ -49,6 +58,14 @@ export function changeEquipmentStatus(
   idempotencyKey: string,
 ): Promise<EquipmentItem> {
   return api<EquipmentItem>(`/equipment/${id}/status`, { method: "POST", idempotencyKey, body: JSON.stringify(payload) });
+}
+
+/** Admin only. Idempotent by value, like a ward's department. */
+export function setEquipmentDepartment(id: string, departmentId: string | null): Promise<EquipmentItem> {
+  return api<EquipmentItem>(`/equipment/${id}/department`, {
+    method: "PATCH",
+    body: JSON.stringify({ department_id: departmentId }),
+  });
 }
 
 export function equipmentHistory(id: string): Promise<EquipmentEvent[]> {

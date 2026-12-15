@@ -93,3 +93,23 @@ export async function getPatientHistory(patientId: string): Promise<PatientHisto
 export async function listAllergies(patientId: string): Promise<Allergy[]> {
   return api<Allergy[]>(`/allergies/patients/${patientId}`);
 }
+
+export interface RecordAllergyInput {
+  patient_id: string;
+  allergen_type: Allergy["allergen_type"];
+  substance_text: string;
+  ingredient_code?: string | null;
+  inventory_item_id?: string | null;
+  reaction?: string | null;
+  severity: Allergy["severity"];
+  onset_date?: string | null;
+}
+
+/** POST /allergies — record a patient-reported or observed allergy. */
+export async function recordAllergy(input: RecordAllergyInput, idempotencyKey: string): Promise<Allergy> {
+  return api<Allergy>("/allergies", {
+    method: "POST",
+    body: JSON.stringify(input),
+    idempotencyKey,
+  });
+}

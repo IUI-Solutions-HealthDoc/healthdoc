@@ -27,6 +27,7 @@ from app.equipment.models import (
     EquipmentStatusEvent,
 )
 from app.users.models import User
+from app.wards.scope import department_filter
 
 _VIEW = ("admin", "hod", "doctor", "nurse", "lab_tech", "radiology_tech", "supervisor")
 _REPORT = ("admin", "hod", "doctor", "nurse", "lab_tech", "radiology_tech")
@@ -49,6 +50,11 @@ class EquipmentCreate(BaseModel):
     location: str | None = Field(default=None, max_length=120)
     asset_tag: str | None = Field(default=None, max_length=60)
     is_critical: bool = False
+    department_id: uuid.UUID | None = None
+
+
+class EquipmentDepartmentChange(BaseModel):
+    department_id: uuid.UUID | None = None
 
 
 class StatusChange(BaseModel):
@@ -65,6 +71,7 @@ class EquipmentOut(BaseModel):
     location: str | None
     asset_tag: str | None
     is_critical: bool
+    department_id: uuid.UUID | None = None
     status: str
     status_since: datetime
     status_reason: str | None
@@ -82,6 +89,14 @@ class StatusEventOut(BaseModel):
     changed_at: datetime
 
 
+def _ensure_in_department(user, equipment: Equipment) -> None:
+    """An HOD acts only on their department's machines; anything else is 404."""
+    if department_filter(user, Equipment.department_id) is None:
+        return
+    if user.department_id is None or equipment.department_id != user.department_id:
+        raise service.EquipmentError("equipment_not_found", "Equipment not found", 404)
+
+
 def _refused(exc: service.EquipmentError) -> HTTPException:
     return HTTPException(exc.status, {"code": exc.code, "message": exc.message})
 
@@ -95,6 +110,8 @@ async def list_equipment(
     stmt = select(Equipment).where(Equipment.facility_id == current_db_user.facility_id)
     if status:
         stmt = stmt.where(Equipment.status == status)
+    if (clause := department_filter(current_db_user, Equipment.department_id)) is not None:
+        stmt = stmt.where(clause)
     rows = (await db.execute(stmt.order_by(Equipment.status != "down", Equipment.name))).scalars().all()
     return await _with_last_service(db, current_db_user.facility_id, rows)
 
@@ -166,6 +183,7 @@ async def change_equipment_status(
         raise HTTPException(403, {"code": "admin_only", "message": "Only an admin retires a machine"})
     try:
         equipment = await service.get_scoped(db, equipment_id, current_db_user.facility_id, lock=True)
+        _ensure_in_department(current_db_user, equipment)
         await service.change_status(
             db, equipment, to_status=payload.status, reason=payload.reason, user_id=current_db_user.id
         )
@@ -185,7 +203,8 @@ async def equipment_history(
     db: AsyncSession = Depends(get_db),
 ) -> list[StatusEventOut]:
     try:
-        await service.get_scoped(db, equipment_id, current_db_user.facility_id)
+        equipment = await service.get_scoped(db, equipment_id, current_db_user.facility_id)
+        _ensure_in_department(current_db_user, equipment)
     except service.EquipmentError as exc:
         raise _refused(exc) from None
     rows = (
@@ -203,3 +222,26 @@ async def equipment_history(
         )
         for e, name in rows
     ]
+
+
+@router.patch("/{equipment_id}/department", response_model=EquipmentOut, dependencies=[Depends(require_roles("admin"))])
+async def set_equipment_department(
+    equipment_id: uuid.UUID,
+    payload: EquipmentDepartmentChange,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> EquipmentOut:
+    """Assign a machine to a department (or clear it). Idempotent by value."""
+    from app.departments.models import Department
+
+    try:
+        equipment = await service.get_scoped(db, equipment_id, current_db_user.facility_id, lock=True)
+    except service.EquipmentError as exc:
+        raise _refused(exc) from None
+    if payload.department_id is not None:
+        department = await db.get(Department, payload.department_id)
+        if department is None or department.facility_id != current_db_user.facility_id:
+            raise HTTPException(404, {"code": "department_not_found", "message": "Department not found"})
+    equipment.department_id = payload.department_id
+    await db.flush()
+    return (await _with_last_service(db, current_db_user.facility_id, [equipment]))[0]

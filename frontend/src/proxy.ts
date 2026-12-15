@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { ROLES, type Role } from "@/config/roles";
 import { SESSION_PRESENCE_COOKIE, SESSION_ROLE_HINT_COOKIE } from "@/lib/auth";
 import {
-  canRoleAccessPath,
+  canRolesAccessPath,
   getDefaultRouteForRole,
   isPublicPath,
 } from "@/lib/auth/routes";
@@ -58,11 +58,14 @@ function needsNoSession(pathname: string): boolean {
   );
 }
 
-function roleHintFrom(request: NextRequest): Role | null {
-  const raw = request.cookies.get(SESSION_ROLE_HINT_COOKIE)?.value;
+function roleHintFrom(request: NextRequest): Role[] {
+  const raw = request.cookies.get(SESSION_ROLE_HINT_COOKIE)?.value ?? "";
   // Validated against the realm role list, not trusted: this came from a
-  // cookie, and an unknown value must deny rather than be looked up.
-  return raw && KNOWN_ROLES.has(raw) ? (raw as Role) : null;
+  // cookie, and an unknown value must deny rather than be looked up. The
+  // first entry is the primary (landing) role; the rest are other workspaces
+  // the same person holds, e.g. a doctor who is also HOD.
+  const roles = raw.split(",").map((r) => r.trim()).filter((r) => KNOWN_ROLES.has(r)) as Role[];
+  return roles;
 }
 
 /**
@@ -163,7 +166,8 @@ export function proxy(request: NextRequest) {
     return withCsp(NextResponse.redirect(login), nonce, pathname);
   }
 
-  const role = roleHintFrom(request);
+  const roles = roleHintFrom(request);
+  const role = roles[0] ?? null;
 
   // No usable hint: let it through to the client, where AuthProvider holds the
   // real token and MainLayout makes the final call. Redirecting on a missing
@@ -171,7 +175,7 @@ export function proxy(request: NextRequest) {
   // slightly ahead of their Keycloak session.
   if (!role) return withCsp(forward(), nonce, pathname);
 
-  if (!canRoleAccessPath(role, pathname)) {
+  if (!canRolesAccessPath(roles, pathname)) {
     return withCsp(
       NextResponse.redirect(new URL(getDefaultRouteForRole(role), request.url)),
       nonce,

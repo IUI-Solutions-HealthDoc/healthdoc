@@ -8,8 +8,10 @@ import {
   clearAuthToken,
   setAuthSession,
   setSessionPresence,
+  workspaceRoles,
 } from "@/lib/auth";
 import {
+  heldAppRoles,
   getKeycloakSessionUser,
   initKeycloak,
   isKeycloakConfigured,
@@ -65,9 +67,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 name: session.name,
                 email: session.email,
                 role: session.role,
+                roles: heldAppRoles(session.roles),
               };
               setUser(next);
-              setSessionPresence(next.role ?? undefined);
+              setSessionPresence(next.role ?? undefined, workspaceRoles(next));
               // The audit row for "this session began". Not awaited: it is
               // evidence about the session, not a gate on entering it, and a
               // clinician must not wait on an audit write to reach a

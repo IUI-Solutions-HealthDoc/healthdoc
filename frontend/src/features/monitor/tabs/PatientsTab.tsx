@@ -74,15 +74,25 @@ export function PatientsTab() {
           value={an.totals.beds_total ? `${Math.round((100 * an.totals.admitted_now) / an.totals.beds_total)}%` : "—"}
           hint={`${an.totals.admitted_now}/${an.totals.beds_total}`}
         />
+        {/* "Registered today, not yet seen" is about waiting, so it sits with
+            the wait figures, not under consultation length (QA Dec 2026). */}
         <Stat
           label={t("monitor.ops.medianWait")}
           value={timing ? minutes(timing.median_wait_minutes, min) : "…"}
-          hint={timing?.p90_wait_minutes != null ? t("monitor.ops.p90Hint", { n: Math.round(timing.p90_wait_minutes) }) : undefined}
+          hint={
+            timing
+              ? [
+                  timing.p90_wait_minutes != null ? t("monitor.ops.p90Hint", { n: Math.round(timing.p90_wait_minutes) }) : null,
+                  t("monitor.ops.waitingNow", { n: timing.still_waiting_today }),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : undefined
+          }
         />
         <Stat
           label={t("monitor.ops.consultTime")}
           value={timing ? minutes(timing.median_consult_minutes, min) : "…"}
-          hint={timing ? t("monitor.ops.waitingNow", { n: timing.still_waiting_today }) : undefined}
         />
       </StatGrid>
       {operations.error ? (

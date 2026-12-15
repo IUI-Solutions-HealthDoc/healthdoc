@@ -225,6 +225,7 @@ do not merge out of order.**
 | 0104 | dietary_laundry_housekeeping | CREATE diet_orders, meal_services, linen_batches, linen_batch_items, linen_batch_events, housekeeping_tasks; ALTER beds: status gains cleaning | Kitchen, laundry and housekeeping for admitted patients. One active diet order per admission; each meal recorded once as served, refused or not served (a nil-by-mouth patient cannot be recorded as served). Linen is counted out of a ward and back, with condemned and missing counts. Discharge and transfer put the vacated bed in `cleaning` with a bed turnover task; completing the turnover (linen changed, mattress and surfaces disinfected) returns it to vacant. |
 | 0105 | publish_pharmacy_stock | ALTER facilities ADD publish_pharmacy_stock boolean NOT NULL DEFAULT false | A facility may publish its pharmacy stock on the public /pharmacy-stock/<facility id> page that the counter's QR code opens: medicine names, usable unexpired quantity, nearest expiry and MRP, nothing about patients or purchase prices. Off unless the owner turns it on, like publish_availability (0101). |
 | 0106 | diagnostic_tests | CREATE diagnostic_tests; ALTER lab_order_items, radiology_order_items ADD processing, partner_lab | The hospital's list of pathology tests and imaging studies (X-ray, ultrasound, CT, MRI, mammography), each in_house or outsourced to a named partner lab or imaging centre. A lab or radiology item copies processing and partner_lab from the list when placed (matched on code, then name); a test not on the list is in_house. Existing items are in_house. |
+| 0107 | equipment_department | ALTER equipment ADD department_id → departments (nullable) | The department that owns a machine. An HOD's equipment screen shows only their department's machines, as kitchen, laundry and housekeeping show only wards whose department_id is theirs. Existing machines have none (seen by admin, nurse and supervisor) until an admin assigns one; nothing is guessed from the location text. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -2337,13 +2338,14 @@ facility_id UUID NOT NULL → facilities
 name varchar(120) NOT NULL CHECK (trim(name) <> '')
 category varchar(50) NOT NULL                      -- imaging|laboratory|life_support|monitoring|surgical|sterilisation|power|cold_chain|other
 location varchar(120)
+department_id UUID NULL → departments              -- 0107: limits an HOD's view; null = facility-wide
 asset_tag varchar(60)                              -- UNIQUE (facility_id, asset_tag)
 is_critical boolean NOT NULL DEFAULT false         -- critical and not working turns the control-room row red
 status varchar(50) NOT NULL DEFAULT 'working'      -- working|down|maintenance|retired
 status_since timestamptz NOT NULL DEFAULT now()
 status_reason text                                 -- required for any status but working
 created_by UUID NOT NULL → users
-INDEX (facility_id, status); INDEX (created_by)
+INDEX (facility_id, status); INDEX (created_by); INDEX (department_id)
 ```
 Audited (resource type `equipment`). Register and retire: admin. Report down/back: admin, hod, doctor, nurse, lab_tech, radiology_tech. Retired is final.
 

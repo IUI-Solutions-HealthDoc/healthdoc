@@ -75,14 +75,16 @@ class OtRecordCreate(BaseModel):
     pre_op_diagnosis: str | None = None
     post_op_diagnosis: str | None = None
     procedure_performed: str | None = None
-    anesthesia_type: str | None = None
+    # Both columns are varchar(50); a longer free-text entry used to fail in
+    # the database as a 500 instead of a message beside the field.
+    anesthesia_type: str | None = Field(default=None, max_length=50)
     scrub_nurse: str | None = None
     circulating_nurse: str | None = None
     implants_used: list[dict[str, Any]] | dict[str, Any] | None = None
     sponge_needle_count_correct: bool = True
     specimens_sent: list[dict[str, Any]] | dict[str, Any] | None = None
     complications: str | None = None
-    recovery_status: str | None = None
+    recovery_status: str | None = Field(default=None, max_length=50)
 
 
 class OtRecordOut(BaseModel):

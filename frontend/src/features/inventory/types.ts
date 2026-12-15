@@ -165,6 +165,8 @@ export interface IndentListRow {
   status: IndentStatus;
   approved_by: string | null;
   approved_by_name: string | null;
+  created_by?: string | null;
+  created_by_name?: string | null;
   line_count: number;
   created_at: string;
 }
@@ -231,6 +233,8 @@ export interface PurchaseOrder {
   expected_date: string | null;
   created_at: string;
   updated_at: string;
+  created_by?: string | null;
+  created_by_name?: string | null;
   items: PurchaseOrderItem[];
 }
 
