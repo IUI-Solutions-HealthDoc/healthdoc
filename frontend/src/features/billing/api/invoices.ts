@@ -150,14 +150,14 @@ export async function listInvoices(
  * moment. Selecting an invoice mounts the detail, payments and preview views
  * together, and each used to send its own identical GET (QA, 15 Dec 2026).
  *
- * A read is shared while it is in flight and for a short moment after it
- * lands, so the read-backs that follow one mutation collapse into one request.
- * Every billing write calls `invalidateInvoiceReads()` when it completes: a
- * read that started before the write must never be handed to a caller asking
- * after it, or the screen would show the pre-payment balance.
+ * A read is shared only while it is in flight, so the views that mount (or
+ * refresh after one mutation) together send one request. A settled read is
+ * never handed out: selecting an invoice again must show it loading and then
+ * current data, not an answer from a moment ago. Every billing write calls
+ * `invalidateInvoiceReads()` when it completes, so a read that started before
+ * the write is never shared with a caller asking after it.
  */
-const SHARED_READ_MS = 1500;
-type SharedRead = { epoch: number; promise: Promise<InvoiceDetail>; settledAt: number | null };
+type SharedRead = { epoch: number; promise: Promise<InvoiceDetail> };
 const sharedReads = new Map<string, SharedRead>();
 let readEpoch = 0;
 
@@ -178,30 +178,21 @@ export async function afterInvoiceWrite<T>(write: Promise<T>): Promise<T> {
 /** The raw detail, when the caller needs balance_due / total_paid as well. */
 export function getInvoiceDetail(invoiceId: string): Promise<InvoiceDetail> {
   const hit = sharedReads.get(invoiceId);
-  if (
-    hit &&
-    hit.epoch === readEpoch &&
-    (hit.settledAt === null || Date.now() - hit.settledAt < SHARED_READ_MS)
-  ) {
-    return hit.promise;
-  }
-  const entry: { epoch: number; settledAt: number | null; promise?: Promise<InvoiceDetail> } = {
-    epoch: readEpoch,
-    settledAt: null,
+  if (hit && hit.epoch === readEpoch) return hit.promise;
+  const forget = () => {
+    if (sharedReads.get(invoiceId)?.promise === promise) sharedReads.delete(invoiceId);
   };
   const promise = api<InvoiceDetail>(`/billing/invoices/${invoiceId}`).then(
     (detail) => {
-      entry.settledAt = Date.now();
+      forget();
       return detail;
     },
     (error: unknown) => {
-      // A failure is never shared after the fact: the next ask retries.
-      if (sharedReads.get(invoiceId)?.promise === promise) sharedReads.delete(invoiceId);
+      forget();
       throw error;
     },
   );
-  entry.promise = promise;
-  sharedReads.set(invoiceId, entry as SharedRead);
+  sharedReads.set(invoiceId, { epoch: readEpoch, promise });
   return promise;
 }
 
