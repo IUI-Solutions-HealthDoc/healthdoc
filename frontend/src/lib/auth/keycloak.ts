@@ -217,6 +217,24 @@ export async function loginWithKeycloak(redirectUri?: string): Promise<void> {
   });
 }
 
+/**
+ * Change the signed-in user's own password on Keycloak's themed page
+ * (application-initiated action), then come back to the same screen. The app
+ * never sees either password. Nobody is forced to do this at sign-in: the
+ * owner chose a self-service link over a forced change (15 Dec 2026).
+ */
+export async function changePasswordWithKeycloak(redirectUri?: string): Promise<void> {
+  const kc = getKeycloak();
+  const authenticated = await initKeycloak();
+  if (!authenticated) {
+    throw new Error("Sign in before changing your password.");
+  }
+  await kc.login({
+    action: "UPDATE_PASSWORD",
+    redirectUri: safeReturnUrl(redirectUri ?? window.location.href, window.location.origin),
+  });
+}
+
 /** Whether the current access token proves an OTP/MFA authenticator ran. */
 export function hasKeycloakMfaSession(): boolean {
   const parsed = keycloak?.tokenParsed as { amr?: string[] } | undefined;

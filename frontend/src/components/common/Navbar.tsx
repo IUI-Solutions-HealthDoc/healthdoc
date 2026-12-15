@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Menu, LogOut, User, Languages, AlertTriangle, FlaskConical } from "lucide-react";
+import { Menu, LogOut, User, Languages, AlertTriangle, FlaskConical, KeyRound } from "lucide-react";
+import { changePasswordWithKeycloak, isKeycloakConfigured } from "@/lib/auth/keycloak";
 import { useAuth } from "@/providers/auth-provider";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useDeskCounter } from "@/features/receptionist/useDeskCounter";
@@ -211,6 +212,20 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
             </span>
           </button>
         )}
+
+        {/* Staff were handed temporary passwords with no way to change them
+            (QA Dec 2026). Keycloak's own page takes the new password. */}
+        {isKeycloakConfigured() ? (
+          <button
+            type="button"
+            onClick={() => void changePasswordWithKeycloak()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border/80 text-muted-foreground transition-all hover:bg-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
+            aria-label="Change password"
+            title="Change password"
+          >
+            <KeyRound size={16} />
+          </button>
+        ) : null}
 
         <button
           type="button"
