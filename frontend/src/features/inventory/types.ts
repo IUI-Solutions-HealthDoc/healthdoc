@@ -165,6 +165,8 @@ export interface IndentListRow {
   status: IndentStatus;
   approved_by: string | null;
   approved_by_name: string | null;
+  created_by?: string | null;
+  created_by_name?: string | null;
   line_count: number;
   created_at: string;
 }

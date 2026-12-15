@@ -7,6 +7,7 @@ import { HealthDocBrand } from "./HealthDocBrand";
 import { listCriticalAlerts } from "@/features/lab/api";
 import { CriticalAlertsModal } from "@/features/lab/components/CriticalAlertsModal";
 import type { Role } from "@/config/roles";
+import { useServerReachable } from "@/lib/useServerReachable";
 
 const ROLE_KEYS: Partial<Record<Role, MessageKey>> = {
   receptionist: "role.receptionist",
@@ -31,12 +32,15 @@ interface NavbarProps {
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
+const OFFLINE_LABEL = "Offline: cannot reach the server";
+
 export default function Navbar({ open, setOpen }: NavbarProps) {
   const { user, logout } = useAuth();
   const { locale, setLocale, t } = useLocale();
   const { counter, setDeskCounter, availableCounters } = useDeskCounter();
   const [unackAlertCount, setUnackAlertCount] = useState(0);
   const [alertModalOpen, setAlertModalOpen] = useState(false);
+  const reachable = useServerReachable();
 
   const canSeeAlerts =
     user?.role === "doctor" ||
@@ -102,15 +106,18 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
             className="text-[#001F54] shrink-0"
           />
 
-          <div className="flex items-center gap-1.5 lg:hidden" title={t("common.online")}>
-            <div className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="flex items-center gap-1.5 lg:hidden" title={reachable ? t("common.online") : OFFLINE_LABEL}>
+            <div className={`flex h-2 w-2 rounded-full ${reachable ? "bg-emerald-500 animate-pulse" : "bg-red-600"}`} />
           </div>
         </div>
 
         <div className="hidden items-center gap-2 pl-4 sm:pl-6 lg:flex shrink-0">
-          <div className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span className="text-xs font-semibold text-foreground/75 uppercase tracking-wider whitespace-nowrap">
-            {t("common.online")}
+          <div className={`flex h-2 w-2 rounded-full ${reachable ? "bg-emerald-500 animate-pulse" : "bg-red-600"}`} />
+          <span
+            role="status"
+            className={`text-xs font-semibold uppercase tracking-wider whitespace-nowrap ${reachable ? "text-foreground/75" : "text-red-700"}`}
+          >
+            {reachable ? t("common.online") : OFFLINE_LABEL}
           </span>
         </div>
       </div>

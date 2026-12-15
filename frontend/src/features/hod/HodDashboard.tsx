@@ -85,6 +85,10 @@ export function HodDashboard() {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // True only while the figures on screen came from the latest load. A failed
+  // refresh used to leave the previous counts up beside "Nothing outstanding",
+  // which read as a quiet department when nothing had loaded (QA Dec 2026).
+  const [current, setCurrent] = useState(false);
 
   const load = useCallback(async () => {
     if (!department || !user) return;
@@ -107,7 +111,9 @@ export function HodDashboard() {
       setLabOrders(labs);
       setApprovals(appr);
       setError(null);
+      setCurrent(true);
     } catch (reason) {
+      setCurrent(false);
       setError(reason instanceof ApiError ? reason.message : t("hod.errLoadDashboard"));
     } finally {
       setLoading(false);
@@ -154,10 +160,12 @@ export function HodDashboard() {
         </p>
       ) : null}
 
-      {loading && !workload ? (
+      {loading && !current ? (
         <p className="text-sm text-muted-foreground">{t("hod.loading")}</p>
       ) : null}
 
+      {current && !error ? (
+        <>
       {workload ? (
         <section className="grid gap-4 sm:grid-cols-4">
           <Stat label={t("hod.waitingNow")} value={workload.total_waiting} />
@@ -281,6 +289,9 @@ export function HodDashboard() {
           </div>
         )}
       </section>
+
+        </>
+      ) : null}
 
       <RosterManager
         departmentId={department.id}

@@ -2293,14 +2293,16 @@ async def list_indents(
                 SELECT i.id, i.department_id, d.name AS department_name,
                        d.name_hi AS department_name_hi,
                        i.status, i.approved_by, u.full_name AS approved_by_name,
+                       i.created_by, COALESCE(c.full_name, c.username) AS created_by_name,
                        COUNT(ii.id) AS line_count, i.created_at
                 FROM indents i
                 JOIN departments d ON d.id = i.department_id
                 LEFT JOIN users u ON u.id = i.approved_by
+                LEFT JOIN users c ON c.id = i.created_by
                 LEFT JOIN indent_items ii ON ii.indent_id = i.id
                 WHERE i.facility_id = :facility_id
                   AND (CAST(:status AS text) IS NULL OR i.status = CAST(:status AS text))
-                GROUP BY i.id, d.name, d.name_hi, u.full_name
+                GROUP BY i.id, d.name, d.name_hi, u.full_name, c.full_name, c.username
                 ORDER BY i.created_at DESC
                 LIMIT 200
             """),

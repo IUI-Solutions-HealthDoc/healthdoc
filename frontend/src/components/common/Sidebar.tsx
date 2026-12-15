@@ -171,8 +171,8 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const { user } = useAuth();
   const { t } = useLocale();
   const role = user?.role ?? null;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const held = useMemo(() => workspaceRoles(user), [user?.role, user?.roles?.join(",")]);
+  const heldKey = workspaceRoles(user).join(",");
+  const held = useMemo(() => (heldKey ? (heldKey.split(",") as Role[]) : []), [heldKey]);
   const roleLabel = role && ROLE_KEYS[role] ? t(ROLE_KEYS[role]!) : t("common.unassigned");
 
   useEffect(() => {

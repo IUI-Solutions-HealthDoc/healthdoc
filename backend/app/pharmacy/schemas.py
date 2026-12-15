@@ -475,6 +475,9 @@ class IndentListItem(BaseModel):
     status: str
     approved_by: UUID | None
     approved_by_name: str | None
+    #: Who raised it: the HOD's own indents are shown but not decided by them.
+    created_by: UUID | None = None
+    created_by_name: str | None = None
     line_count: int
     created_at: datetime
 
