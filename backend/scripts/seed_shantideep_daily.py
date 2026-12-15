@@ -269,6 +269,13 @@ async def _queue(db: AsyncSession, ctx: Ctx, dept: str, doctor: uuid.UUID, day: 
 # =============================================================================== OPD
 
 
+async def _desk_tokens(db: AsyncSession, select_sql: str, where: str, params: dict) -> int:
+    """An aggregate over the queue tokens of visits made in the app, not by these scripts."""
+    return (await db.execute(text(
+        f"{select_sql} FROM queue_tokens t JOIN queues q ON q.id = t.queue_id JOIN visits v ON v.id = t.visit_id"
+        f" WHERE {where} AND v.visit_number NOT LIKE 'OPD-SD-%'"), params)).scalar_one() or 0
+
+
 async def opd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
     fid, now = ctx.facility.id, ctx.now
     day_start = _at(day, 0)
@@ -283,14 +290,30 @@ async def opd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
         r = _rng("opd", day, n)
         # Morning-heavy, as an OPD is: most arrive between 9 and 1.
         minutes = int(min(max(r.gauss(11.6, 1.9), 8.75), 17.5) * 60)
-        plans.append((minutes, n, r))
+        plans.append((minutes, n, r, None))
+    # Patients booked in advance (scripts.seed_shantideep_upcoming) come in on
+    # top of the walk-ins, a little before their slot; about one in eight does not.
+    for appt in await _booked_appointments(db, ctx, day):
+        r = _rng("opd-appt", day, appt.id)
+        if r.random() < 0.12:
+            continue
+        hour, minute = (int(x) for x in appt.start_time.split(":"))
+        minutes = hour * 60 + minute - r.randint(0, 25)
+        plans.append((minutes, 100 + appt.n, r, appt))
     plans.sort(key=lambda p: (p[0], p[1]))
     seq_by_queue: dict[uuid.UUID, int] = defaultdict(int)
     token_by_dept: dict[str, int] = defaultdict(int)
-    for minutes, n, r in plans:
+    # Tokens the front desk issued in the app the same day come first; this
+    # day's generated tokens are numbered after them instead of clashing.
+    seq_offset: dict[uuid.UUID, int] = {}
+    token_offset: dict[str, int] = {}
+    for minutes, n, r, appt in plans:
         arrival = _at(day, 0) + timedelta(minutes=minutes)
-        is_new = r.random() < 0.28 or not pool
-        returning = None if is_new else pool[r.randrange(len(pool))]
+        if appt is not None:
+            is_new, returning = False, (appt.patient_id, appt.sex, appt.age, appt.uhid)
+        else:
+            is_new = r.random() < 0.28 or not pool
+            returning = None if is_new else pool[r.randrange(len(pool))]
         branch = _branch(r, ctx) if is_new else ("SHL" if (returning[3] or "").startswith("SHL") else "SHR")
         if is_new:
             sex, child, age = r.choice(["male", "female"]), r.random() < 0.14, 25
@@ -307,6 +330,9 @@ async def opd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
             dept, complaint = "PAED", f"{complaint} in a child"
         doctors = ctx.doctors_by_dept.get(dept) or ctx.doctors_by_dept["GENMED"]
         doctor = doctors[r.randrange(len(doctors))]
+        if appt is not None:
+            code, title, dept, complaint, keywords = appt.diagnosis
+            doctor = appt.doctor_id
         wait = r.randint(8, 70)
         consult = r.randint(6, 18)
         seen_at = arrival + timedelta(minutes=wait)
@@ -314,7 +340,15 @@ async def opd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
         queue_id = await _queue(db, ctx, dept, doctor, day)
         seq_by_queue[queue_id] += 1
         token_by_dept[dept] += 1
-        sequence, token_no = seq_by_queue[queue_id], token_by_dept[dept]
+        if queue_id not in seq_offset:
+            seq_offset[queue_id] = await _desk_tokens(db, "SELECT coalesce(max(t.sequence), 0)", "t.queue_id = :q",
+                                                      {"q": queue_id})
+        if dept not in token_offset:
+            token_offset[dept] = await _desk_tokens(
+                db, "SELECT count(*)", "q.department_id = :d AND q.service_date = :day",
+                {"d": ctx.departments[dept], "day": day})
+        sequence = seq_by_queue[queue_id] + seq_offset[queue_id]
+        token_no = token_by_dept[dept] + token_offset[dept]
         if arrival > now:
             continue
 
@@ -352,6 +386,12 @@ async def opd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
 
         # Move the visit on as far as the clock has reached.
         token_id = _id("daily-token", visit_id)
+        if appt is not None:
+            arrived = await db.execute(text(
+                "UPDATE appointments SET status='checked_in', visit_id=:v, token_id=:k, updated_at=:t"
+                " WHERE id=:i AND status IN ('booked','confirmed')"),
+                {"v": visit_id, "k": token_id, "t": arrival, "i": appt.id})
+            ctx.stats["appointments_arrived"] += arrived.rowcount or 0
         if now < seen_at:
             continue
         await _encounter(
@@ -367,11 +407,87 @@ async def opd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
             status, token_status = "completed", "completed"
         await db.execute(text("UPDATE visits SET status=:s, updated_at=:t WHERE id=:i AND status <> :s"),
                          {"s": status, "t": min(now, ended_at), "i": visit_id})
+        if appt is not None and token_status == "completed":
+            await db.execute(text("UPDATE appointments SET status='completed', updated_at=:t"
+                                  " WHERE id=:i AND status='checked_in'"), {"t": ended_at, "i": appt.id})
         await db.execute(text(
             "UPDATE queue_tokens SET status=:s, called_at=:c, completed_at=:done, updated_at=:c"
             " WHERE id=:i AND status <> :s"),
             {"s": token_status, "c": seen_at - timedelta(minutes=1),
              "done": ended_at if token_status == "completed" else None, "i": token_id})
+
+
+@dataclass
+class BookedAppointment:
+    id: uuid.UUID
+    n: int
+    patient_id: uuid.UUID
+    sex: str
+    age: int
+    uhid: str
+    doctor_id: uuid.UUID
+    start_time: str
+    diagnosis: tuple
+
+
+#: Most appointments a day can have; their ids are _id("upcoming-appt", day, n).
+MAX_APPOINTMENTS = 80
+
+
+def appointment_id(day: date, n: int) -> uuid.UUID:
+    return _id("upcoming-appt", day, n)
+
+
+async def _booked_appointments(db: AsyncSession, ctx: Ctx, day: date) -> list[BookedAppointment]:
+    """This script's own advance bookings for the day, with those that have already arrived."""
+    ids = {appointment_id(day, n): n for n in range(1, MAX_APPOINTMENTS + 1)}
+    rows = (await db.execute(text(
+        "SELECT a.id, a.patient_id, p.sex, p.age_years, p.uhid, a.doctor_user_id, a.department_id, a.start_time,"
+        " (SELECT d.icd_code FROM encounters e JOIN diagnoses d ON d.encounter_id = e.id"
+        "   WHERE e.visit_id = a.follow_up_from_visit_id AND d.is_primary LIMIT 1)"
+        " FROM appointments a JOIN patients p ON p.id = a.patient_id"
+        " WHERE a.id = ANY(:ids) AND a.status IN ('booked','confirmed','checked_in','completed')"
+        " ORDER BY a.start_time"),
+        {"ids": list(ids)})).all()
+    by_code = {d[0]: d for d in OPD_DIAGNOSES}
+    out = []
+    for aid, pid, sex, age, uhid, doctor, dept_id, start, icd in rows:
+        dept = ctx.dept_code.get(dept_id, "GENMED")
+        dx = by_code.get(icd or "")
+        if dx is None or dx[2] != dept:
+            dx = next((d for d in OPD_DIAGNOSES if d[2] == dept), None) or by_code["Z09"]
+            if dept == "PAED":
+                dx = ("Z09", by_code["Z09"][1], "PAED", "review of a child after treatment", by_code["Z09"][4])
+        out.append(BookedAppointment(aid, ids[aid], pid, sex, age or 0, uhid or "", doctor, start,
+                                     (dx[0], dx[1], dept, dx[3], dx[4])))
+    return out
+
+
+async def move_theatre(db: AsyncSession, ctx: Ctx, day: date) -> None:
+    """The day's theatre list moves on with the clock: under way, then done with the checklist signed."""
+    params = {"f": ctx.facility.id, "a": _at(day, 0), "b": _at(day + timedelta(days=1), 0), "now": ctx.now}
+    window = "facility_id = :f AND scheduled_start >= :a AND scheduled_start < :b"
+    await db.execute(text(
+        f"UPDATE ot_schedules SET status='in_progress', updated_at=scheduled_start WHERE {window}"
+        " AND status='scheduled' AND scheduled_start <= :now AND scheduled_end > :now"), params)
+    done = await db.execute(text(
+        "UPDATE ot_schedules SET status='completed', surgical_safety_confirmed=true, updated_at=scheduled_end,"
+        " pre_op_checklist = CAST(:checklist AS jsonb) WHERE " + window
+        + " AND status IN ('scheduled','in_progress') AND scheduled_end <= :now"),
+        {**params, "checklist": '{"sign_in": true, "time_out": true, "sign_out": true,'
+                                ' "confirmed_by_role": "circulating_nurse", "notes": null}'})
+    ctx.stats["ot_cases_done"] += done.rowcount or 0
+
+
+async def close_appointments(db: AsyncSession, ctx: Ctx, day: date) -> None:
+    """Once the clinic has closed, bookings nobody came for are no-shows."""
+    if ctx.now < _at(day, 18):
+        return
+    ids = [appointment_id(day, n) for n in range(1, MAX_APPOINTMENTS + 1)]
+    result = await db.execute(text(
+        "UPDATE appointments SET status='no_show', updated_at=:t WHERE id = ANY(:ids)"
+        " AND status IN ('booked','confirmed')"), {"t": _at(day, 18), "ids": ids})
+    ctx.stats["appointments_no_show"] += result.rowcount or 0
 
 
 # =============================================================================== IPD
@@ -506,8 +622,93 @@ async def ipd_day(db: AsyncSession, ctx: Ctx, day: date) -> None:
              "pulse": r.randint(72, 118), "rr": r.randint(14, 24), "sys": r.randint(100, 168),
              "dia": r.randint(62, 98), "spo2": r.randint(91, 99), "u": r.choice(nurse_ids)})
 
+    await admit_planned(db, ctx, day, nurse_ids)
     await discharge_day(db, ctx, day, day_rng.randint(4, 6) if sunday else day_rng.randint(7, 11))
     await ward_vitals(db, ctx, day, nurse_ids)
+
+
+def planned_note(day: date) -> str:
+    """The note on a doctor's admit decision made for ``day`` by scripts.seed_shantideep_upcoming."""
+    return f"Planned admission on {day:%d %b %Y}, morning. Report fasting with old reports."
+
+
+#: OPD diagnosis of a planned admission -> the IPD diagnosis it is admitted under.
+PLANNED_IPD_CODE = {"M17.1": "M17.1", "Z34.9": "O82", "E11.9": "E11.6"}
+ANGIOGRAPHY = ("I25.1", "Atherosclerotic heart disease", "CARDIO", None, "admitted for planned coronary angiography",
+               ["ECOSPRIN", "ATORVA", "CLOPITAB", "PAN"])
+
+
+async def admit_planned(db: AsyncSession, ctx: Ctx, day: date, nurse_ids: list[uuid.UUID]) -> None:
+    """Patients the doctors booked for admission today arrive in the morning and get their bed."""
+    fid, now = ctx.facility.id, ctx.now
+    rows = (await db.execute(text(
+        "SELECT c.id, c.patient_id, c.visit_id, c.recommended_ward_id, c.created_by, p.uhid, p.sex,"
+        " (SELECT d.icd_code FROM diagnoses d WHERE d.encounter_id = c.encounter_id AND d.is_primary LIMIT 1)"
+        " FROM clinical_dispositions c JOIN patients p ON p.id = c.patient_id"
+        " WHERE c.facility_id = :f AND c.disposition_type = 'admit' AND c.status = 'pending' AND c.notes = :n"
+        " ORDER BY c.id"), {"f": fid, "n": planned_note(day)})).all()
+    ward_key = {v: k for k, v in ctx.wards.items()}
+    by_code = {d[0]: d for d in IPD_DIAGNOSES}
+    for disp_id, pid, opd_visit, ward_id, doctor, uhid, sex, opd_code in rows:
+        r = _rng("planned", day, disp_id)
+        admitted_at = _at(day, 8) + timedelta(minutes=r.randint(0, 100))
+        if admitted_at > now:
+            continue
+        dx = ANGIOGRAPHY if opd_code == "I25.1" else by_code[PLANNED_IPD_CODE.get(opd_code or "", "E11.6")]
+        code, title, dept, _hint, complaint, keywords = dx
+        if opd_code == "Z34.9":
+            complaint = "admitted for planned caesarean section"
+        elif opd_code == "M17.1":
+            complaint = "admitted for planned knee replacement"
+        general = "FEMALE" if sex == "female" else "MALE"
+        bed = await _free_bed(db, ctx, [w for w in (ward_key.get(ward_id), general, *ctx.wards) if w])
+        if bed is None:
+            ctx.stats["admissions_no_bed"] += 1
+            continue
+        ward, bed_id = bed
+        if (uhid or "").startswith("SHL"):
+            series = "SHL"
+        else:
+            shr = [k for k in SERIES if k != "SHL"]
+            series = r.choices(shr, [ctx.series_weights[k] for k in shr])[0]
+        visit_id = _id("daily-planned-ipd", disp_id)
+        await db.execute(text(
+            "INSERT INTO visits (id, visit_number, patient_id, facility_id, department_id, visit_type, status,"
+            " visit_date, created_by, created_at, updated_at) VALUES (:i,:n,:p,:f,:d,'ipd','in_service',:t,:c,:t,:t)"),
+            {"i": visit_id, "n": _ipd_number(ctx, series, day, uhid or ""), "p": pid, "f": fid,
+             "d": ctx.departments[dept], "t": admitted_at, "c": ctx.users["rc.ankit.kumar"]})
+        admission_id = _id("admission", visit_id)
+        await db.execute(text(
+            "INSERT INTO admissions (id, visit_id, patient_id, ward_id, bed_id, admitted_at, reason, status,"
+            " created_by, created_at, updated_at) VALUES (:i,:v,:p,:w,:b,:t,:r,'admitted',:c,:t,:t)"),
+            {"i": admission_id, "v": visit_id, "p": pid, "w": ctx.wards[ward], "b": bed_id, "t": admitted_at,
+             "r": title, "c": doctor})
+        await db.execute(text("UPDATE beds SET status='occupied' WHERE id=:b"), {"b": bed_id})
+        await db.execute(text(
+            "UPDATE clinical_dispositions SET status='admitted', updated_at=:t WHERE id=:i"),
+            {"t": admitted_at, "i": disp_id})
+        # The theatre list was made against the OPD visit; it now belongs to the admission.
+        await db.execute(text(
+            "UPDATE ot_schedules SET visit_id=:v, admission_id=:a, updated_at=:t"
+            " WHERE visit_id=:opd AND facility_id=:f AND admission_id IS NULL AND status='scheduled'"),
+            {"v": visit_id, "a": admission_id, "t": admitted_at, "opd": opd_visit, "f": fid})
+        ctx.stats["admissions"] += 1
+        ctx.stats["planned_admissions_arrived"] += 1
+        seen_at = admitted_at + timedelta(minutes=r.randint(15, 45))
+        if seen_at <= now:
+            await _encounter(
+                db, ctx, visit_id=visit_id, patient_id=pid, doctor=doctor, seen_at=seen_at,
+                ended_at=seen_at + timedelta(minutes=20), complaint=complaint, code=code, title=title,
+                plan="Planned admission; pre-operative work-up and consent as advised.", kind="consultation",
+                keywords=keywords, rx_days=5, inpatient=True, dx_type="provisional")
+        await db.execute(text(
+            "INSERT INTO vitals (id, admission_id, patient_id, measured_at, temp_c, pulse_bpm, resp_rate,"
+            " bp_systolic, bp_diastolic, spo2_pct, created_by, created_at, updated_at)"
+            " VALUES (:i,:a,:p,:t,:temp,:pulse,:rr,:sys,:dia,:spo2,:u,:t,:t) ON CONFLICT (id) DO NOTHING"),
+            {"i": _id("daily-vitals", admission_id, "admit"), "a": admission_id, "p": pid,
+             "t": admitted_at + timedelta(minutes=10), "temp": Decimal(str(round(r.uniform(36.4, 37.4), 1))),
+             "pulse": r.randint(68, 96), "rr": r.randint(14, 20), "sys": r.randint(110, 150),
+             "dia": r.randint(66, 92), "spo2": r.randint(96, 99), "u": r.choice(nurse_ids)})
 
 
 async def discharge_day(db: AsyncSession, ctx: Ctx, day: date, target: int) -> None:
@@ -605,6 +806,8 @@ async def main() -> int:
         day = start
         while day <= end:
             await opd_day(db, ctx, day)
+            await close_appointments(db, ctx, day)
+            await move_theatre(db, ctx, day)
             await ipd_day(db, ctx, day)
             day += timedelta(days=1)
         if start <= end:
