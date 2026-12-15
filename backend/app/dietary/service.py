@@ -164,6 +164,7 @@ async def record_meal(
 
 async def kitchen_board(
     db: AsyncSession, facility_id: uuid.UUID, service_date: date, ward_id: uuid.UUID | None = None,
+    ward_clause=None,
 ) -> list[dict]:
     """Every patient admitted now, by ward and bed, with the diet in force and
     that day's meals. A patient with no diet order is listed too: 'no order'
@@ -179,6 +180,8 @@ async def kitchen_board(
     )
     if ward_id is not None:
         stmt = stmt.where(Admission.ward_id == ward_id)
+    if ward_clause is not None:
+        stmt = stmt.where(ward_clause)
     rows = (await db.execute(stmt)).all()
     ids = [admission.id for admission, *_ in rows]
     orders = {

@@ -35,6 +35,16 @@ therefore apply as follows:
    visible to the facility admin. **Not built until the health department's
    data-protection officer approves the purpose list.**
 
+   *Update, 15 Dec 2026 (owner decision):* the Monitor **Patients** tab,
+   added at the owner's request on 1 Dec, lists patients by name without a
+   break-glass step. QA (Dec 2026) reported this as conflicting with item 3.
+   The owner decided to keep the tab as it is and to record it as approved by
+   the data-protection officer, rather than remove it or put it behind
+   break-glass. File the DPO's written approval (date, purposes, who signed)
+   with this document; until it is filed, this note records the owner's
+   decision, not the approval itself. Item 3's break-glass rule still applies
+   to opening a full patient record from the control room.
+
 Board, drill-down and trend reads are written to the application log with the
 officer's subject; activity-trail reads (patient-level, masked) are written to the
 facility's audit table.

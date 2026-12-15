@@ -101,6 +101,12 @@ const ROLE_PRECEDENCE: readonly Role[] = (Object.keys(ROLE_RANK) as Role[]).sort
   (a, b) => ROLE_RANK[a] - ROLE_RANK[b],
 );
 
+/** Every workspace role the token carries, highest precedence first. */
+export function heldAppRoles(roles: string[]): Role[] {
+  const held = new Set(roles.map((r) => r.toLowerCase()));
+  return ROLE_PRECEDENCE.filter((role) => held.has(role));
+}
+
 export function mapKeycloakRolesToAppRole(roles: string[]): Role | null {
   const held = new Set(roles.map((r) => r.toLowerCase()));
   const healthDocRole = ROLE_PRECEDENCE.find((role) => held.has(role));
@@ -207,6 +213,24 @@ export async function loginWithKeycloak(redirectUri?: string): Promise<void> {
   await kc.login({
     // Preserve the current route, including query/fragment. Unsafe targets
     // fall back to the root, which selects the authenticated role's workspace.
+    redirectUri: safeReturnUrl(redirectUri ?? window.location.href, window.location.origin),
+  });
+}
+
+/**
+ * Change the signed-in user's own password on Keycloak's themed page
+ * (application-initiated action), then come back to the same screen. The app
+ * never sees either password. Nobody is forced to do this at sign-in: the
+ * owner chose a self-service link over a forced change (15 Dec 2026).
+ */
+export async function changePasswordWithKeycloak(redirectUri?: string): Promise<void> {
+  const kc = getKeycloak();
+  const authenticated = await initKeycloak();
+  if (!authenticated) {
+    throw new Error("Sign in before changing your password.");
+  }
+  await kc.login({
+    action: "UPDATE_PASSWORD",
     redirectUri: safeReturnUrl(redirectUri ?? window.location.href, window.location.origin),
   });
 }

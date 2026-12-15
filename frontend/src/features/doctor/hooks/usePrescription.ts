@@ -109,6 +109,13 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
       toast.error(t("doctor.toast.enterDosageFor", { name: incomplete.medicine_name }));
       return;
     }
+    // A bare number ("45") reads as mg or mL, a tenfold difference on an
+    // injection; the server refuses it too (orders/schemas.py).
+    const unitless = items.find((i) => /^[\d.,/\s-]+$/.test(i.dosage.trim()));
+    if (unitless) {
+      toast.error(`Add the unit to the dose for ${unitless.medicine_name} (e.g. 500 mg, 2 mL, 1 tab).`);
+      return;
+    }
     setSaving(true);
     try {
       await createPrescription({

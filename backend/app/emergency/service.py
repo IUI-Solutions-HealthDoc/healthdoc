@@ -575,6 +575,7 @@ async def update_triage(
                 created_by=updated_by,
                 priority="emergency" if triage.acuity_level in HIGH_ACUITY else "urgent",
                 reason=triage.disposition_notes or triage.chief_complaint,
+                require_ward=False,
             )
     elif payload.status is not None and payload.status not in ("waiting", "in_treatment"):
         # Leaving the board without a disposition hid why the patient left.

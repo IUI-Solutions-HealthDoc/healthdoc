@@ -8,12 +8,14 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { listDepartments, type Department } from "@/features/admin/api/departments";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 interface Ward {
   id: string;
   name: string;
+  department_id: string | null;
 }
 
 interface BedItem {
@@ -23,6 +25,8 @@ interface BedItem {
   occupant: unknown | null;
 }
 
+
+const BED_NUMBER = /^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$/;
 export default function Page() {
   const { t } = useLocale();
   const [wards, setWards] = useState<Ward[] | null>(null);
@@ -33,6 +37,15 @@ export default function Page() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
+
+  // A ward's department decides which HOD sees it on the kitchen, laundry
+  // and housekeeping screens (owner decision, 15 Dec 2026).
+  useEffect(() => {
+    listDepartments()
+      .then((page) => setDepartments(page.items.filter((d) => d.is_active)))
+      .catch(() => setDepartments([]));
+  }, []);
 
   useEffect(() => {
     api<Ward[]>("/wards")
@@ -90,6 +103,28 @@ export default function Page() {
     status === "maintenance" ? translate("admin.msg.bedBedNumberTakenOutOf", undefined, { bed_number: bed.bed_number }) : translate("admin.msg.bedBedNumberBackInService", undefined, { bed_number: bed.bed_number }),
   );
 
+  const ward = wards?.find((w) => w.id === wardId) ?? null;
+
+  async function setWardDepartment(departmentId: string) {
+    if (!ward) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await api<Ward>(`/wards/${ward.id}/department`, {
+        method: "PATCH",
+        body: JSON.stringify({ department_id: departmentId || null }),
+      });
+      setWards((rows) => rows?.map((w) => (w.id === updated.id ? { ...w, department_id: updated.department_id } : w)) ?? rows);
+      const name = departments.find((d) => d.id === departmentId)?.name;
+      setMessage(name ? `${ward.name} now belongs to ${name}. Its HOD will see it.` : `${ward.name} has no department. HODs will not see it.`);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "The ward's department was not saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -115,12 +150,30 @@ export default function Page() {
               </select>
             </label>
             <label className="text-sm">
+              <span className="block text-muted-foreground">Department (whose HOD sees this ward)</span>
+              <select value={ward?.department_id ?? ""} disabled={busy || !ward}
+                onChange={(e) => void setWardDepartment(e.target.value)}
+                className="mt-1 rounded-md border border-border px-2 py-2">
+                <option value="">None (nurses, admins and supervisors only)</option>
+                {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </label>
+            <label className="text-sm">
               <span className="block text-muted-foreground">{t("admin.ui.newBedNumber")}</span>
               <input value={number} maxLength={20} onChange={(e) => setNumber(e.target.value)}
                 placeholder={t("admin.ui.eG7OrA12")} className="mt-1 rounded-md border border-border px-2 py-2" />
             </label>
-            <button type="button" disabled={busy || !wardId || !/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/.test(number.trim())}
-              onClick={() => void addBed()}
+            <button type="button" disabled={busy || !wardId || !number.trim()}
+              onClick={() => {
+                // Same rule as the server (wards/router.BedCreate). Say why
+                // instead of silently greying the button out.
+                if (!BED_NUMBER.test(number.trim())) {
+                  setMessage(null);
+                  setError(`"${number.trim()}" is not a valid bed number. Use letters and digits, optionally joined by a single space, dot, slash or hyphen (e.g. 7, A-12, ICU 3).`);
+                  return;
+                }
+                void addBed();
+              }}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t("admin.ui.addBed")}</button>
           </div>
 

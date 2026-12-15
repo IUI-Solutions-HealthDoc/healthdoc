@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { canRoleAccessPath, getDefaultRouteForRole, isPublicPath } from "@/lib/auth/routes";
+import { canRolesAccessPath, getDefaultRouteForRole, isPublicPath } from "@/lib/auth/routes";
+import { workspaceRoles } from "@/lib/auth";
 import { useAuth } from "@/providers/auth-provider";
 import Sidebar from "./Sidebar";
 import Navbar from "./Navbar";
@@ -20,7 +21,7 @@ export default function MainLayout({
   const router = useRouter();
   const { user, isAuthenticated, isLoading, logout } = useAuth();
   const isPublic = isPublicPath(pathname);
-  const allowed = pathname === "/" || canRoleAccessPath(user?.role ?? null, pathname);
+  const allowed = pathname === "/" || canRolesAccessPath(workspaceRoles(user), pathname);
 
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 1024px)");

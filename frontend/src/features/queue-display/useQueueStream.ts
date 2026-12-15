@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { NowServing, QueueDisplayEvent, StreamStatus } from "./types";
+import type { NowServing, QueueDisplayEvent, StreamStatus, TokenCalledPayload } from "./types";
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1";
 
@@ -14,20 +14,45 @@ const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1";
  * cannot send an Authorization header anyway. It also reconnects on its own,
  * which is exactly what a screen left running for a fortnight needs.
  *
- * KNOWN GAP — no initial state.
- * The stream only carries events published from this moment on. There is no
- * public endpoint returning the queue's current state, so a display that
- * reboots at 3pm shows an empty board until the next token is called. The
- * screen says so rather than rendering a blank that looks like an empty
- * waiting room. Closing this properly needs a small public
- * `GET /queue/display/{department_id}` snapshot endpoint, built to the same
- * PII-free contract as the stream.
+ * Initial state comes from `GET /queue/display/{department_id}`, a public
+ * snapshot with the same PII-free fields as the stream; after that the stream
+ * carries each new call.
  */
 export function useQueueStream(departmentId: string | null) {
   const [status, setStatus] = useState<StreamStatus>("connecting");
   const [serving, setServing] = useState<Record<string, NowServing>>({});
   const [receivedAny, setReceivedAny] = useState(false);
   const sourceRef = useRef<EventSource | null>(null);
+
+  // Current state first, so a screen that was switched on or reloaded shows
+  // the board straight away rather than waiting for the next call.
+  useEffect(() => {
+    if (!departmentId) return;
+    let cancelled = false;
+    fetch(`${BASE}/queue/display/${departmentId}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { data?: { items?: TokenCalledPayload[] }; items?: TokenCalledPayload[] } | null) => {
+        if (cancelled || !body) return;
+        const items = body.data?.items ?? body.items ?? [];
+        if (items.length === 0) return;
+        setReceivedAny(true);
+        setServing((current) => {
+          const next = { ...current };
+          for (const item of items) {
+            // A live call that arrived meanwhile is newer; keep it.
+            if (!next[item.queue_id]) next[item.queue_id] = { ...item, received_at: Date.now() };
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // The stream still works without the snapshot; the board says it is
+        // showing calls from now on.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [departmentId]);
 
   useEffect(() => {
     if (!departmentId) return;

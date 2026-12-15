@@ -37,6 +37,7 @@ import {
 
 import { ROLES, type Role } from "@/config/roles";
 import { canRoleAccessPath } from "@/lib/auth/routes";
+import { workspaceRoles } from "@/lib/auth";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 import { HealthDocBrand } from "./HealthDocBrand";
@@ -170,6 +171,8 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const { user } = useAuth();
   const { t } = useLocale();
   const role = user?.role ?? null;
+  const heldKey = workspaceRoles(user).join(",");
+  const held = useMemo(() => (heldKey ? (heldKey.split(",") as Role[]) : []), [heldKey]);
   const roleLabel = role && ROLE_KEYS[role] ? t(ROLE_KEYS[role]!) : t("common.unassigned");
 
   useEffect(() => {
@@ -187,11 +190,12 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return NAV_ITEMS.filter((item) => {
-      if (!(role && item.roles.includes(role) && canRoleAccessPath(role, item.href))) return false;
+      // Every workspace the person holds (a doctor who is also HOD sees both).
+      if (!held.some((r) => item.roles.includes(r) && canRoleAccessPath(r, item.href))) return false;
       if (!q) return true;
       return t(item.labelKey).toLowerCase().includes(q);
     });
-  }, [query, role, t]);
+  }, [query, held, t]);
 
   const groups = useMemo(() => {
     const map = new Map<string, typeof filtered>();

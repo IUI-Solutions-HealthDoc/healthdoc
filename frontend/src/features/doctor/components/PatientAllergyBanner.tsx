@@ -7,7 +7,10 @@ import Typography from "@mui/material/Typography";
 
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
+import { toast } from "@/components/ui/toast";
+import { Button } from "@/components/ui/Button";
 import { listAllergies } from "../api";
+import { RecordAllergyForm } from "./RecordAllergyForm";
 import type { Allergy } from "../types";
 
 /**
@@ -26,9 +29,12 @@ export function PatientAllergyBanner({ patientId }: { patientId: string }) {
   const [loaded, setLoaded] = React.useState(false);
 
   const [error, setError] = React.useState<string | null>(null);
+  const [adding, setAdding] = React.useState(false);
+  const [reloadKey, setReloadKey] = React.useState(0);
 
   React.useEffect(() => {
     let alive = true;
+    setError(null);
     void listAllergies(patientId)
       .then((rows) => {
         if (!alive) return;
@@ -45,7 +51,27 @@ export function PatientAllergyBanner({ patientId }: { patientId: string }) {
     return () => {
       alive = false;
     };
-  }, [patientId]);
+  }, [patientId, reloadKey, t]);
+
+  // The banner sits on the doctor's consultation; POST /allergies allows
+  // doctor, nurse and admin, and the server remains the authority.
+  const action = adding ? (
+      <RecordAllergyForm
+        patientId={patientId}
+        onCancel={() => setAdding(false)}
+        onSaved={(a) => {
+          setAdding(false);
+          toast.success(`Allergy recorded: ${a.substance_text}`);
+          setReloadKey((k) => k + 1);
+        }}
+      />
+    ) : (
+      <Box sx={{ mt: 1 }}>
+        <Button variant="outlined" size="small" onClick={() => setAdding(true)}>
+          + Record allergy
+        </Button>
+      </Box>
+    );
 
   // Never render nothing: a blank space where allergies belong reads as
   // "no allergies", which is exactly the failure this banner exists to prevent.
@@ -81,6 +107,7 @@ export function PatientAllergyBanner({ patientId }: { patientId: string }) {
         <Typography sx={{ fontSize: "0.8125rem", color: meridian.textPrimary }}>
           <strong>{t("doctor.allergyLoadFailedBanner")}</strong> ({error})
         </Typography>
+        {action}
       </Box>
     );
   }
@@ -101,6 +128,7 @@ export function PatientAllergyBanner({ patientId }: { patientId: string }) {
       >
         <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
           <strong>{t("doctor.ui.noAllergiesRecorded")}</strong>{" "}{t("doctor.ui.forThisPatientConfirmWithThe")}</Typography>
+        {action}
       </Box>
     );
   }
@@ -164,6 +192,7 @@ export function PatientAllergyBanner({ patientId }: { patientId: string }) {
           <strong>{t("doctor.ui.theyCannotBeCheckedAutomaticallyWhen")}</strong>
         </Typography>
       )}
+      {action}
     </Box>
   );
 }

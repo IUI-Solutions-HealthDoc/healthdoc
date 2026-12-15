@@ -60,6 +60,10 @@ NO_SCOPE_OK = {
     # queue/service.py's _advance_queue(): department_id, queue_id, doctor_name,
     # room_number, token_display. No patient name, no UHID.
     "queue_display_stream",
+    # Its opening snapshot (Dec 2026): the same PII-free fields as the stream,
+    # read from today's open queues of the named department
+    # (queue/service.display_snapshot). No patient name, no UHID.
+    "queue_display_snapshot",
     # A stub that echoes the ids it was given and touches no data
     # (service.check_pmjay_eligibility takes no db session). It leaks nothing
     # today. See the accompanying test, which pins the "touches no data" part —

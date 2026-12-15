@@ -248,11 +248,19 @@ export function OtDashboard() {
       setCompleteError(t("ot.errRecordRequired"));
       return;
     }
+    if (completeForm.ended_at && new Date(completeForm.ended_at) <= new Date(completeForm.started_at)) {
+      setCompleteError("The surgery end time must be after the start time.");
+      return;
+    }
+    if (new Date(completeForm.started_at).getTime() > Date.now() + 5 * 60_000) {
+      setCompleteError("The surgery start time cannot be in the future.");
+      return;
+    }
     setCompleteError(null);
     try {
       await completeOtCase(activeSchedule.id, {
         started_at: new Date(completeForm.started_at).toISOString(),
-        ended_at: new Date(completeForm.ended_at).toISOString(),
+        ended_at: completeForm.ended_at ? new Date(completeForm.ended_at).toISOString() : undefined,
         surgeon_user_id: completeForm.surgeon_user_id,
         pre_op_diagnosis: completeForm.pre_op_diagnosis,
         post_op_diagnosis: completeForm.post_op_diagnosis,
@@ -769,12 +777,14 @@ export function OtDashboard() {
               value={completeForm.anesthesia_type}
               onChange={(e) => setCompleteForm({ ...completeForm, anesthesia_type: e.target.value })}
               fullWidth
+              slotProps={{ htmlInput: { maxLength: 50 } }}
             />
             <TextField
               label={t("ot.recoveryStatus")}
               value={completeForm.recovery_status}
               onChange={(e) => setCompleteForm({ ...completeForm, recovery_status: e.target.value })}
               fullWidth
+              slotProps={{ htmlInput: { maxLength: 50 } }}
             />
           </Box>
 

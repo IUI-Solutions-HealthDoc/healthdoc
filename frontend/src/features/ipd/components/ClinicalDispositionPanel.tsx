@@ -66,9 +66,23 @@ export function ClinicalDispositionPanel({
   }, []);
 
   const handleSubmit = async () => {
-    setSaving(true);
     setErrorMessage(null);
     setSuccessMessage(null);
+    // Mirror the server's rule so the doctor sees what is missing before a
+    // round trip: nursing cannot act on an admission with no ward or reason.
+    if (dispositionType === "admit" && !recommendedWardId) {
+      setErrorMessage("Select the ward to admit the patient to.");
+      return;
+    }
+    if (!reason.trim()) {
+      setErrorMessage(
+        dispositionType === "admit"
+          ? "Enter the admission indication."
+          : "Enter the clinical justification.",
+      );
+      return;
+    }
+    setSaving(true);
     try {
       const disp = await createClinicalDisposition({
         patient_id: context.patient_id,
@@ -208,6 +222,7 @@ export function ClinicalDispositionPanel({
             select
             fullWidth
             size="small"
+            required
             label={t("ipd.recommendedWard")}
             value={recommendedWardId}
             onChange={(e) => setRecommendedWardId(e.target.value)}
@@ -227,6 +242,7 @@ export function ClinicalDispositionPanel({
           <TextField
             fullWidth
             size="small"
+            required
             label={t("ipd.admissionIndication")}
             placeholder={t("ipd.ui.eGAcuteSevereAsthmaExacerbation")}
             value={reason}
@@ -263,6 +279,7 @@ export function ClinicalDispositionPanel({
           <TextField
             fullWidth
             size="small"
+            required
             label={t("ipd.clinicalJustification")}
             placeholder={t("ipd.ui.eGPatientImprovedContinueOral")}
             value={reason}

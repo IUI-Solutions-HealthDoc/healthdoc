@@ -23,16 +23,26 @@ export function StockQrCard() {
     );
   }
   const url = `${window.location.origin}/pharmacy-stock/${user.facility.id}`;
+  // While publishing is off the page behind the code shows nothing, so a code
+  // printed now would hang at the counter and work for nobody (QA Dec 2026).
+  // Only an explicit `true` counts: unknown is treated as off.
+  const published = user.facility.publish_pharmacy_stock === true;
+  if (!published) {
+    return (
+      <div className="space-y-4 p-6">
+        <h1 className="text-xl font-semibold">{t("stock.qrTitle")}</h1>
+        <p className="text-sm text-muted-foreground">{t("stock.qrIntro")}</p>
+        <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+          {t("stock.qrOff")} The QR code and Print button appear once it is turned on.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="space-y-4 p-6">
       <div className="print:hidden">
         <h1 className="text-xl font-semibold">{t("stock.qrTitle")}</h1>
         <p className="text-sm text-muted-foreground">{t("stock.qrIntro")}</p>
-        {user.facility.publish_pharmacy_stock === false ? (
-          <p className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900" role="status">
-            {t("stock.qrOff")}
-          </p>
-        ) : null}
       </div>
       <figure className="inline-flex flex-col items-center gap-3 rounded-lg border border-border bg-white p-6 text-black">
         <p className="text-lg font-semibold">{user.facility.name}</p>

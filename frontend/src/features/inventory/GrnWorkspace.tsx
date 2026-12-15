@@ -22,7 +22,15 @@ import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
-import { createGrn, listGrns, listPurchaseOrders, listStockLocations, listSuppliers, verifyGrn } from "./api";
+import {
+  createGrn,
+  createStockLocation,
+  listGrns,
+  listPurchaseOrders,
+  listStockLocations,
+  listSuppliers,
+  verifyGrn,
+} from "./api";
 import type { GrnItemDraft, GrnListRow, PurchaseOrder, StockLocation, Supplier } from "./types";
 
 const EMPTY_LINE: GrnItemDraft = {
@@ -55,6 +63,8 @@ export function GrnWorkspace() {
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [receivedDate, setReceivedDate] = useState("");
   const [lines, setLines] = useState<GrnItemDraft[]>([{ ...EMPTY_LINE }]);
+
+  const [newStore, setNewStore] = useState("Main Pharmacy Store");
 
   const [search, setSearch] = useState("");
   const [matches, setMatches] = useState<MedicineSearchResult[]>([]);
@@ -395,6 +405,38 @@ export function GrnWorkspace() {
                 {row.status === "draft" || row.status === "received" ? (
                   <div className="mt-3 border-t border-gray-100 pt-3">
                     <p className="text-xs text-amber-900">{t("inventory.grn.notInStockYet")}</p>
+                    {locations.length === 0 ? (
+                      // No store existed on a newly set-up hospital, so the list
+                      // was empty and nothing could be verified (QA Dec 2026).
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-amber-900">
+                          This hospital has no store yet. Add one to verify deliveries into:
+                        </span>
+                        <input
+                          value={newStore}
+                          onChange={(e) => setNewStore(e.target.value)}
+                          maxLength={120}
+                          aria-label="New store name"
+                          className="rounded border border-gray-300 p-1 text-sm"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || newStore.trim().length < 2}
+                          onClick={() => {
+                            setBusy(true);
+                            createStockLocation(newStore.trim())
+                              .then(() => reload())
+                              .catch((reason) =>
+                                setError(reason instanceof ApiError ? reason.message : "Could not add the store."),
+                              )
+                              .finally(() => setBusy(false));
+                          }}
+                          className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                        >
+                          Add store
+                        </button>
+                      </div>
+                    ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <select
                         className="rounded border border-gray-300 p-1 text-sm"
@@ -407,7 +449,7 @@ export function GrnWorkspace() {
                         <option value="">{t("inventory.grn.verifyIntoStore")}</option>
                         {locations.map((location) => (
                           <option key={location.id} value={location.id}>
-                            {location.name} ({location.location_type})
+                            {location.name}{location.location_type ? ` (${location.location_type})` : ""}
                           </option>
                         ))}
                       </select>

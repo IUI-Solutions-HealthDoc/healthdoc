@@ -5,9 +5,13 @@
  * report it down (with what is wrong) or back in service; only an admin
  * registers or retires one. Not-working machines sort first. A failed load
  * says so: an empty list would read as "this hospital has no equipment".
+ *
+ * Each machine may belong to a department. An HOD sees only their own
+ * department's machines (owner decision, 15 Dec 2026); the admin assigns them.
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { listDepartments, type Department } from "@/features/admin/api/departments";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { humanizeCode } from "@/lib/format-age";
 import { useLocale } from "@/lib/i18n";
@@ -19,6 +23,7 @@ import {
   equipmentHistory,
   listEquipment,
   registerEquipment,
+  setEquipmentDepartment,
   type EquipmentCategory,
   type EquipmentEvent,
   type EquipmentItem,
@@ -40,6 +45,14 @@ export function EquipmentRegister() {
   const isAdmin = user?.role === "admin";
   const [items, setItems] = useState<EquipmentItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    listDepartments()
+      .then((page) => setDepartments(page.items.filter((d) => d.is_active)))
+      .catch(() => setDepartments([]));
+  }, [isAdmin]);
 
   const load = useCallback(async () => {
     try {
@@ -67,7 +80,10 @@ export function EquipmentRegister() {
           {error}
         </p>
       ) : null}
-      {isAdmin ? <RegisterForm onSaved={() => void load()} /> : null}
+      {user?.role === "hod" ? (
+        <p className="text-sm text-muted-foreground">Showing your department&apos;s machines. The admin assigns machines to departments.</p>
+      ) : null}
+      {isAdmin ? <RegisterForm departments={departments} onSaved={() => void load()} /> : null}
       {items === null && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
       {items ? (
         <>
@@ -77,7 +93,7 @@ export function EquipmentRegister() {
           ) : (
             <ul className="space-y-2">
               {items.map((item) => (
-                <EquipmentRow key={item.id} item={item} isAdmin={isAdmin} onChanged={() => void load()} />
+                <EquipmentRow key={item.id} item={item} isAdmin={isAdmin} departments={departments} onChanged={() => void load()} />
               ))}
             </ul>
           )}
@@ -87,13 +103,14 @@ export function EquipmentRegister() {
   );
 }
 
-function RegisterForm({ onSaved }: { onSaved: () => void }) {
+function RegisterForm({ departments, onSaved }: { departments: Department[]; onSaved: () => void }) {
   const { t } = useLocale();
   const [name, setName] = useState("");
   const [category, setCategory] = useState<EquipmentCategory>("other");
   const [location, setLocation] = useState("");
   const [assetTag, setAssetTag] = useState("");
   const [critical, setCritical] = useState(false);
+  const [departmentId, setDepartmentId] = useState("");
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +122,7 @@ function RegisterForm({ onSaved }: { onSaved: () => void }) {
     setError(null);
     try {
       await registerEquipment(
-        { name: name.trim(), category, location: location.trim() || null, asset_tag: assetTag.trim() || null, is_critical: critical },
+        { name: name.trim(), category, location: location.trim() || null, asset_tag: assetTag.trim() || null, is_critical: critical, department_id: departmentId || null },
         key,
       );
       setName("");
@@ -142,6 +159,13 @@ function RegisterForm({ onSaved }: { onSaved: () => void }) {
         <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
       </label>
       <label className="text-sm">
+        <span className="text-muted-foreground">Department</span>
+        <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="mt-1 w-full rounded-md border border-border px-2 py-1.5">
+          <option value="">None (facility-wide)</option>
+          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+      </label>
+      <label className="text-sm">
         <span className="text-muted-foreground">{t("equipment.assetTag")}</span>
         <input value={assetTag} onChange={(e) => setAssetTag(e.target.value)} maxLength={60} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
       </label>
@@ -163,7 +187,17 @@ function RegisterForm({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-function EquipmentRow({ item, isAdmin, onChanged }: { item: EquipmentItem; isAdmin: boolean; onChanged: () => void }) {
+function EquipmentRow({
+  item,
+  isAdmin,
+  departments,
+  onChanged,
+}: {
+  item: EquipmentItem;
+  isAdmin: boolean;
+  departments: Department[];
+  onChanged: () => void;
+}) {
   const { t } = useLocale();
   const [next, setNext] = useState<EquipmentStatus | "">("");
   const [reason, setReason] = useState("");
@@ -189,6 +223,19 @@ function EquipmentRow({ item, isAdmin, onChanged }: { item: EquipmentItem; isAdm
       // An open history showed the new entry only after History was clicked
       // again (QA 17 Oct 2026).
       if (history) setHistory(await equipmentHistory(item.id));
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : t("equipment.errSave"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeDepartment(value: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await setEquipmentDepartment(item.id, value || null);
       onChanged();
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t("equipment.errSave"));
@@ -274,6 +321,18 @@ function EquipmentRow({ item, isAdmin, onChanged }: { item: EquipmentItem; isAdm
           <button type="button" onClick={() => void toggleHistory()} className="text-xs underline">
             {history ? t("equipment.hideHistory") : t("equipment.showHistory")}
           </button>
+          {isAdmin ? (
+            <select
+              aria-label="Department"
+              value={item.department_id ?? ""}
+              disabled={busy}
+              onChange={(e) => void changeDepartment(e.target.value)}
+              className="rounded-md border border-border px-2 py-1 text-xs"
+            >
+              <option value="">No department</option>
+              {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          ) : null}
         </div>
       )}
       {error ? (

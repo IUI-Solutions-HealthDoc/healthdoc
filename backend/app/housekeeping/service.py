@@ -102,8 +102,13 @@ async def start(db: AsyncSession, task: HousekeepingTask, *, user_id: uuid.UUID,
     _open(task)
     if task.status == "in_progress":
         raise HousekeepingError("task_started", "This task has already been started")
+    name = (assigned_to_name or "").strip() or task.assigned_to_name
+    if not name:
+        # Cleaners have no login, so their name is the only record of who
+        # cleaned a bed (QA Dec 2026: tasks were done by nobody).
+        raise HousekeepingError("cleaner_required", "Enter the cleaner's name before starting the task", 422)
     task.status, task.started_at, task.started_by = "in_progress", datetime.now(UTC), user_id
-    task.assigned_to_name = (assigned_to_name or "").strip() or task.assigned_to_name
+    task.assigned_to_name = name
     await db.flush()
     return task
 
@@ -131,6 +136,8 @@ async def complete(
             "A bed is ready only when the linen is changed and the mattress and surfaces are disinfected",
             422,
         )
+    if not ((assigned_to_name or "").strip() or task.assigned_to_name):
+        raise HousekeepingError("cleaner_required", "Enter the cleaner's name before completing the task", 422)
     now = datetime.now(UTC)
     if linen_items:
         batch = await laundry.collect(

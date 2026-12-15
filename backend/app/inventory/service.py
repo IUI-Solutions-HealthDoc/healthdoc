@@ -30,9 +30,11 @@ async def _purchase_order_out(
             text("""
                 SELECT po.id, po.po_number, po.supplier_id, s.name AS supplier_name,
                        po.status, po.approved_by, po.expected_date,
-                       po.created_at, po.updated_at
+                       po.created_at, po.updated_at, po.created_by,
+                       COALESCE(u.full_name, u.username) AS created_by_name
                 FROM purchase_orders po
                 JOIN suppliers s ON s.id = po.supplier_id
+                LEFT JOIN users u ON u.id = po.created_by
                 WHERE po.id = :id AND po.facility_id = :facility_id
             """),
             {"id": str(purchase_order_id), "facility_id": str(facility_id)},
@@ -156,7 +158,7 @@ async def transition_purchase_order(
     row = (
         await db.execute(
             text("""
-                SELECT id, status FROM purchase_orders
+                SELECT id, status, created_by FROM purchase_orders
                 WHERE id = :id AND facility_id = :facility_id FOR UPDATE
             """),
             {"id": str(purchase_order_id), "facility_id": str(facility_id)},
@@ -174,6 +176,16 @@ async def transition_purchase_order(
         raise HTTPException(
             status_code=409,
             detail=f"Cannot transition purchase order from '{row['status']}' to '{target}'",
+        )
+    if target == "approved" and row["created_by"] is not None and str(row["created_by"]) == str(actor_id):
+        # Maker-checker, as the page states: the person who raised an order
+        # cannot also approve it (QA Dec 2026, PO approved by its own author).
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "self_approval_forbidden",
+                "message": "You raised this purchase order, so a different user must approve it.",
+            },
         )
     if target == "cancelled":
         receipt_count = (

@@ -42,6 +42,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   const roles = user?.roles ?? [];
   const isHod = roles.includes("hod");
   const canIssue = roles.includes("pharmacist") || roles.includes("admin");
+  const meId = user?.id ?? null;
 
   const [rows, setRows] = useState<IndentListRow[] | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -135,18 +136,25 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
     }
   };
 
+  // HOD may raise indents too (POST /pharmacy/indents allows it); hiding the
+  // form left a department head with no way to request stock (QA Dec 2026).
   const canRaise =
-    !isHod &&
-    (roles.includes("pharmacist") ||
-      roles.includes("admin") ||
-      roles.includes("nurse") ||
-      roles.includes("doctor"));
+    isHod ||
+    roles.includes("pharmacist") ||
+    roles.includes("admin") ||
+    roles.includes("nurse") ||
+    roles.includes("doctor");
 
+  // HODs see the full history too: decisions waiting on them first, then
+  // everything else (approved, rejected, issued), newest first.
   const visibleRows = useMemo(() => {
     if (!rows) return null;
-    if (isHod) return rows.filter((row) => row.status === "requested");
-    return rows;
+    if (!isHod) return rows;
+    const waiting = rows.filter((row) => row.status === "requested");
+    const rest = rows.filter((row) => row.status !== "requested");
+    return [...waiting, ...rest];
   }, [isHod, rows]);
+  const pendingCount = rows?.filter((row) => row.status === "requested").length ?? 0;
 
   const departmentById = useMemo(
     () => new Map(departments.map((dept) => [dept.id, dept])),
@@ -288,7 +296,8 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
 
       <section>
         <h3 className="text-base font-semibold">
-          {isHod ? t("inventory.indent.pendingApprovals") : t("inventory.indent.listTitle")}
+          {t("inventory.indent.listTitle")}
+          {isHod && pendingCount > 0 ? ` · ${pendingCount} awaiting your decision` : ""}
         </h3>
         {visibleRows === null ? (
           <p className="mt-2 text-sm text-gray-600">{t("common.loading")}</p>
@@ -339,8 +348,16 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                   </span>
                 </div>
 
+                {row.created_by_name ? (
+                  <p className="mt-1 text-xs text-gray-600">Raised by {row.created_by_name}</p>
+                ) : null}
                 {row.status === "requested" ? (
-                  isHod ? (
+                  isHod && row.created_by && meId && row.created_by === meId ? (
+                    // Maker-checker: the server refuses a requester's own decision.
+                    <p className="mt-2 text-xs text-gray-600">
+                      You raised this indent, so another approver must decide it.
+                    </p>
+                  ) : isHod ? (
                     <div className="mt-2 flex gap-2">
                       <button
                         type="button"

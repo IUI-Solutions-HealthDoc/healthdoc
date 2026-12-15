@@ -85,6 +85,10 @@ export function HodDashboard() {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // True only while the figures on screen came from the latest load. A failed
+  // refresh used to leave the previous counts up beside "Nothing outstanding",
+  // which read as a quiet department when nothing had loaded (QA Dec 2026).
+  const [current, setCurrent] = useState(false);
 
   const load = useCallback(async () => {
     if (!department || !user) return;
@@ -107,7 +111,9 @@ export function HodDashboard() {
       setLabOrders(labs);
       setApprovals(appr);
       setError(null);
+      setCurrent(true);
     } catch (reason) {
+      setCurrent(false);
       setError(reason instanceof ApiError ? reason.message : t("hod.errLoadDashboard"));
     } finally {
       setLoading(false);
@@ -143,9 +149,22 @@ export function HodDashboard() {
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">{t("hod.ui.queuesWorkloadAndApprovalsForTimezone", { timezone: facilityToday(user!.facility.timezone), name_hi: localizeField(user!.facility.name, user!.facility.name_hi) })}</p>
         </div>
-        <button type="button" className="text-sm underline" onClick={() => void load()}>
-          {t("common.refresh")}
-        </button>
+        <div className="flex items-baseline gap-4">
+          {/* The waiting-room wall screen for this department. It opens in a
+              new tab so it can be dragged to the TV without leaving the
+              dashboard (QA Dec 2026: nobody could find the display). */}
+          <a
+            className="text-sm underline"
+            href={`/queue-display?department=${encodeURIComponent(department.id)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open waiting-room display
+          </a>
+          <button type="button" className="text-sm underline" onClick={() => void load()}>
+            {t("common.refresh")}
+          </button>
+        </div>
       </div>
 
       {error ? (
@@ -154,10 +173,12 @@ export function HodDashboard() {
         </p>
       ) : null}
 
-      {loading && !workload ? (
+      {loading && !current ? (
         <p className="text-sm text-muted-foreground">{t("hod.loading")}</p>
       ) : null}
 
+      {current && !error ? (
+        <>
       {workload ? (
         <section className="grid gap-4 sm:grid-cols-4">
           <Stat label={t("hod.waitingNow")} value={workload.total_waiting} />
@@ -281,6 +302,9 @@ export function HodDashboard() {
           </div>
         )}
       </section>
+
+        </>
+      ) : null}
 
       <RosterManager
         departmentId={department.id}

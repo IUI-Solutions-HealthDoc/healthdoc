@@ -19,6 +19,7 @@ import {
   saveEncounterSpecialty,
   type SpecialtyTemplate,
   type SpecialtyTemplateField,
+  type SpecialtyTemplateSection,
   type SpecialtyAssessmentRecord,
 } from "../api";
 import type { ActiveEncounter } from "../types";
@@ -32,29 +33,40 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
   const [templates, setTemplates] = React.useState<SpecialtyTemplate[]>([]);
   const [selectedType, setSelectedType] = React.useState<string>("pediatric");
   const [formData, setFormData] = React.useState<Record<string, unknown>>({});
-  const [savedRecord, setSavedRecord] = React.useState<SpecialtyAssessmentRecord | null>(null);
+  // One saved assessment per specialty type on this encounter (the API upserts
+  // on encounter + specialty_type and returns them as a list).
+  const [savedRecords, setSavedRecords] = React.useState<Record<string, SpecialtyAssessmentRecord>>({});
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const savedRecord = savedRecords[selectedType] ?? null;
 
   // Load templates and existing assessment
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(null);
     Promise.all([getSpecialtyTemplates(), getEncounterSpecialty(encounter.id)])
       .then(([tmplList, existing]) => {
         if (cancelled) return;
-        setTemplates(tmplList);
-        if (existing) {
-          setSavedRecord(existing);
-          setSelectedType(existing.specialty_type);
-          setFormData(existing.clinical_data || {});
+        setTemplates(Array.isArray(tmplList) ? tmplList : []);
+        const byType: Record<string, SpecialtyAssessmentRecord> = {};
+        for (const rec of Array.isArray(existing) ? existing : []) byType[rec.specialty_type] = rec;
+        setSavedRecords(byType);
+        const first = Array.isArray(existing) && existing.length > 0 ? existing[0] : null;
+        if (first) {
+          setSelectedType(first.specialty_type);
+          setFormData(first.clinical_data || {});
         } else if (tmplList.length > 0) {
           setSelectedType(tmplList[0].specialty_type);
+          setFormData({});
         }
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(err instanceof Error ? err.message : t("doctor.toast.loadSpecialtyTemplatesFailed"));
+          const msg = err instanceof Error ? err.message : t("doctor.toast.loadSpecialtyTemplatesFailed");
+          setLoadError(msg);
+          toast.error(msg);
         }
       })
       .finally(() => {
@@ -79,7 +91,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
     setSaving(true);
     try {
       const record = await saveEncounterSpecialty(encounter.id, selectedType, formData);
-      setSavedRecord(record);
+      setSavedRecords((prev) => ({ ...prev, [record.specialty_type]: record }));
       toast.success(
         t("doctor.toast.specialtyAssessmentSaved", {
           title: activeTemplate?.title ?? translate("doctor.msg.specialty"),
@@ -95,11 +107,98 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
   const handleTypeSelect = (type: string) => {
     if (type === selectedType) return;
     setSelectedType(type);
-    if (savedRecord && savedRecord.specialty_type === type) {
-      setFormData(savedRecord.clinical_data || {});
-    } else {
-      setFormData({});
+    setFormData(savedRecords[type]?.clinical_data || {});
+  };
+
+  const renderField = (field: SpecialtyTemplateField) => {
+    const raw = formData[field.name];
+    const label = field.label + (field.unit ? ` (${field.unit})` : "") + (field.required ? " *" : "");
+
+    if (field.type === "boolean") {
+      const v = raw === true ? "yes" : raw === false ? "no" : "";
+      return (
+        <TextField
+          key={field.name}
+          select
+          label={label}
+          value={v}
+          onChange={(e) =>
+            handleFieldChange(field.name, e.target.value === "" ? undefined : e.target.value === "yes")
+          }
+          size="small"
+          fullWidth
+          helperText={field.help_text}
+        >
+          <MenuItem value="">{t("doctor.specialtySelectOption")}</MenuItem>
+          <MenuItem value="yes">Yes</MenuItem>
+          <MenuItem value="no">No</MenuItem>
+        </TextField>
+      );
     }
+
+    if ((field.type === "select" || field.type === "multiselect") && field.options) {
+      const multiple = field.type === "multiselect";
+      const value = multiple
+        ? Array.isArray(raw)
+          ? (raw as string[])
+          : []
+        : typeof raw === "string"
+          ? raw
+          : "";
+      return (
+        <TextField
+          key={field.name}
+          select
+          label={label}
+          value={value}
+          onChange={(e) => handleFieldChange(field.name, e.target.value)}
+          size="small"
+          fullWidth
+          helperText={field.help_text}
+          slotProps={multiple ? { select: { multiple: true } } : undefined}
+        >
+          {!multiple && <MenuItem value="">{t("doctor.specialtySelectOption")}</MenuItem>}
+          {field.options.map((opt) => (
+            <MenuItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </MenuItem>
+          ))}
+        </TextField>
+      );
+    }
+
+    const val = typeof raw === "string" || typeof raw === "number" ? raw : "";
+
+    if (field.type === "textarea") {
+      return (
+        <Box key={field.name} sx={{ gridColumn: { sm: "span 2" } }}>
+          <TextField
+            label={label}
+            multiline
+            rows={2}
+            value={val}
+            onChange={(e) => handleFieldChange(field.name, e.target.value)}
+            size="small"
+            fullWidth
+            helperText={field.help_text}
+          />
+        </Box>
+      );
+    }
+
+    return (
+      <TextField
+        key={field.name}
+        type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
+        label={label}
+        value={val}
+        onChange={(e) => handleFieldChange(field.name, e.target.value)}
+        size="small"
+        fullWidth
+        slotProps={field.type === "date" ? { inputLabel: { shrink: true } } : undefined}
+        helperText={field.help_text}
+      />
+    );
   };
 
   return (
@@ -119,7 +218,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
             variant="contained"
             size="small"
             sx={doctorButtonSx}
-            disabled={loading || saving}
+            disabled={loading || saving || !activeTemplate}
             onClick={() => void handleSave()}
           >
             {saving ? t("doctor.statusSaving") : t("doctor.specialtySaveAssessment")}
@@ -171,6 +270,10 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
         <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
           {t("doctor.specialtyLoadingTemplate")}
         </Typography>
+      ) : loadError ? (
+        <Typography role="alert" sx={{ fontSize: "0.8125rem", color: meridian.danger }}>
+          {loadError}
+        </Typography>
       ) : activeTemplate ? (
         <Box
           sx={{
@@ -190,70 +293,25 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
             {activeTemplate.description}
           </Typography>
 
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-              gap: 2,
-            }}
-          >
-            {activeTemplate.fields.map((field: SpecialtyTemplateField) => {
-              const val = (formData[field.name] as string | number | undefined) ?? "";
-
-              if (field.type === "select" && field.options) {
-                return (
-                  <TextField
-                    key={field.name}
-                    select
-                    label={field.label + (field.unit ? ` (${field.unit})` : "")}
-                    value={val}
-                    onChange={(e) => handleFieldChange(field.name, e.target.value)}
-                    size="small"
-                    fullWidth
-                    helperText={field.help_text}
-                  >
-                    <MenuItem value="">{t("doctor.specialtySelectOption")}</MenuItem>
-                    {field.options.map((opt: { label: string; value: string }) => (
-                      <MenuItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                );
-              }
-
-              if (field.type === "textarea") {
-                return (
-                  <Box key={field.name} sx={{ gridColumn: { sm: "span 2" } }}>
-                    <TextField
-                      label={field.label}
-                      multiline
-                      rows={2}
-                      value={val}
-                      onChange={(e) => handleFieldChange(field.name, e.target.value)}
-                      size="small"
-                      fullWidth
-                      helperText={field.help_text}
-                    />
-                  </Box>
-                );
-              }
-
-              return (
-                <TextField
-                  key={field.name}
-                  type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
-                  label={field.label + (field.unit ? ` (${field.unit})` : "")}
-                  value={val}
-                  onChange={(e) => handleFieldChange(field.name, e.target.value)}
-                  size="small"
-                  fullWidth
-                  slotProps={field.type === "date" ? { inputLabel: { shrink: true } } : undefined}
-                  helperText={field.help_text}
-                />
-              );
-            })}
-          </Box>
+          {activeTemplate.sections.map((section: SpecialtyTemplateSection) => (
+            <Box key={section.title} sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700 }}>{section.title}</Typography>
+              {section.description ? (
+                <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
+                  {section.description}
+                </Typography>
+              ) : null}
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                  gap: 2,
+                }}
+              >
+                {section.fields.map((field: SpecialtyTemplateField) => renderField(field))}
+              </Box>
+            </Box>
+          ))}
         </Box>
       ) : null}
     </Box>

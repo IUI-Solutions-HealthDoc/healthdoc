@@ -110,6 +110,21 @@ async def test_attendance_is_roster_against_days_with_consultations(db):
     assert len(out.attendance_daily) == 30
 
 
+async def test_today_lists_every_shift_a_doctor_is_rostered_for(db):
+    facility, clerk = await _facility(db)
+    dept = await _department(db, facility)
+    doctor = await _doctor(db, facility)
+    sub = uuid.uuid4().hex
+    await _grant(db, sub)
+    for shift in ("evening", "morning"):
+        db.add(Roster(id=uuid.uuid4(), staff_user_id=doctor.id, department_id=dept.id, shift=shift,
+                      roster_date=TODAY, is_available=True))
+    await db.flush()
+    out = await _ops(db, sub)
+    [row] = out.doctors
+    assert row["shift_today"] == "morning, evening"
+
+
 async def test_waits_come_from_registration_to_first_consultation(db):
     facility, clerk = await _facility(db)
     doctor = await _doctor(db, facility)

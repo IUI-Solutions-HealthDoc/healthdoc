@@ -355,3 +355,62 @@ async def test_transfer_patient_with_concurrency_lock(db):
     new_bed = await db.get(Bed, bed_id_2)
     assert old_bed.status == "cleaning"
     assert new_bed.status == "occupied"
+
+
+async def test_admit_disposition_requires_ward_and_indication(db):
+    """An admission order with no ward or indication must be refused, not queued."""
+    facility_id = await _make_facility(db)
+    user_id = await _make_user(db, facility_id)
+    patient_id = await _make_patient(db, facility_id, user_id)
+    visit_id = await _make_visit(db, patient_id, facility_id, user_id)
+    ward_id, _ = await _make_ward_and_bed(db, facility_id)
+
+    base = dict(facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
+                disposition_type="admit", created_by=user_id)
+    with pytest.raises(service.DispositionInvalid) as exc:
+        await service.create_clinical_disposition(db, **base, reason="Pneumonia")
+    assert exc.value.code == "ward_required"
+    with pytest.raises(service.DispositionInvalid) as exc:
+        await service.create_clinical_disposition(db, **base, recommended_ward_id=ward_id, reason="   ")
+    assert exc.value.code == "reason_required"
+
+    pending = await service.list_pending_admissions(db, facility_id=facility_id)
+    assert [p for p in pending if p["visit_id"] == visit_id] == []
+
+
+async def test_second_admit_for_same_visit_replaces_pending_order(db):
+    facility_id = await _make_facility(db)
+    user_id = await _make_user(db, facility_id)
+    patient_id = await _make_patient(db, facility_id, user_id)
+    visit_id = await _make_visit(db, patient_id, facility_id, user_id)
+    ward_id, _ = await _make_ward_and_bed(db, facility_id)
+
+    first = await service.create_clinical_disposition(
+        db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
+        disposition_type="admit", recommended_ward_id=ward_id, reason="Fever", created_by=user_id,
+    )
+    second = await service.create_clinical_disposition(
+        db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
+        disposition_type="admit", priority="urgent", recommended_ward_id=ward_id,
+        reason="Dengue with warning signs", created_by=user_id,
+    )
+    assert second.id == first.id
+    assert second.priority == "urgent"
+    pending = [p for p in await service.list_pending_admissions(db, facility_id=facility_id)
+               if p["visit_id"] == visit_id]
+    assert len(pending) == 1
+    assert pending[0]["reason"] == "Dengue with warning signs"
+
+
+async def test_disposition_refuses_ward_of_another_facility(db):
+    facility_id = await _make_facility(db)
+    other_facility = await _make_facility(db)
+    user_id = await _make_user(db, facility_id)
+    patient_id = await _make_patient(db, facility_id, user_id)
+    visit_id = await _make_visit(db, patient_id, facility_id, user_id)
+    other_ward, _ = await _make_ward_and_bed(db, other_facility)
+    with pytest.raises(service.WardNotFound):
+        await service.create_clinical_disposition(
+            db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
+            disposition_type="admit", recommended_ward_id=other_ward, reason="x", created_by=user_id,
+        )

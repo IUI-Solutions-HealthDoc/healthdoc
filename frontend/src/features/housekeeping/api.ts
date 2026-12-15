@@ -31,6 +31,9 @@ export interface HousekeepingTask {
   waste_removed: boolean;
   linen_batch_id: string | null;
   cancel_reason: string | null;
+  requested_by_name?: string | null;
+  started_by_name?: string | null;
+  completed_by_name?: string | null;
 }
 
 export interface CompletePayload {

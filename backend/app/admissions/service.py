@@ -113,6 +113,18 @@ class ChecklistSkipReasonRequired(Exception):
     pass
 
 
+DISPOSITION_TYPES = ("admit", "discharge", "transfer", "follow_up")
+DISPOSITION_PRIORITIES = ("routine", "urgent", "emergency")
+
+
+class DispositionInvalid(Exception):
+    """A disposition missing what the receiving desk needs; `message` reaches the screen."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        self.message = message
+
+
 class AdmissionRefused(Exception):
     """An admission the ward rules refuse; `message` reaches the screen."""
 
@@ -662,10 +674,84 @@ async def create_clinical_disposition(
     recommended_department_id: UUID | None = None,
     reason: str | None = None,
     notes: str | None = None,
+    require_ward: bool = True,
 ) -> ClinicalDisposition:
-    visit = await db.get(Visit, visit_id)
-    if visit is None or visit.facility_id != facility_id:
+    # Lock the visit row so two saves of the same visit serialise: without it
+    # both could see "no pending order" and the To Admit queue showed the
+    # patient twice.
+    visit = (
+        await db.execute(select(Visit).where(Visit.id == visit_id).with_for_update())
+    ).scalar_one_or_none()
+    if visit is None or visit.facility_id != facility_id or visit.patient_id != patient_id:
         raise VisitNotFound(visit_id)
+
+    reason = (reason or "").strip() or None
+    notes = (notes or "").strip() or None
+    if disposition_type not in DISPOSITION_TYPES:
+        raise DispositionInvalid("invalid_disposition_type", "Choose a valid disposition.")
+    if priority not in DISPOSITION_PRIORITIES:
+        raise DispositionInvalid("invalid_priority", "Choose a valid priority.")
+    if disposition_type == "admit":
+        # An admission order with no ward and no indication reaches nursing as
+        # a bed request they cannot act on.
+        # require_ward=False is the emergency board's admit: triage records the
+        # decision and the bed manager picks the ward, so none exists yet.
+        if recommended_ward_id is None and require_ward:
+            raise DispositionInvalid("ward_required", "Select the ward to admit the patient to.")
+        if reason is None:
+            raise DispositionInvalid("reason_required", "Enter the admission indication.")
+    elif reason is None:
+        raise DispositionInvalid("reason_required", "Enter the clinical justification.")
+    if recommended_ward_id is not None:
+        ward = await db.get(Ward, recommended_ward_id)
+        if ward is None or ward.facility_id != facility_id or not ward.is_active:
+            raise WardNotFound(recommended_ward_id)
+
+    # One pending order of each kind per visit: a second save replaces the
+    # first instead of queueing the patient again.
+    existing = (
+        await db.execute(
+            select(ClinicalDisposition).where(
+                ClinicalDisposition.visit_id == visit_id,
+                ClinicalDisposition.facility_id == facility_id,
+                ClinicalDisposition.disposition_type == disposition_type,
+                ClinicalDisposition.status == "pending",
+            )
+        )
+    ).scalars().first()
+    if existing is not None:
+        old_value = {
+            "priority": existing.priority,
+            "recommended_ward_id": str(existing.recommended_ward_id) if existing.recommended_ward_id else None,
+            "reason": existing.reason,
+            "notes": existing.notes,
+        }
+        existing.encounter_id = encounter_id or existing.encounter_id
+        existing.priority = priority
+        existing.recommended_ward_id = recommended_ward_id
+        existing.recommended_department_id = recommended_department_id
+        existing.reason = reason
+        existing.notes = notes
+        existing.updated_by = created_by
+        await db.flush()
+        await write_audit_log(
+            db,
+            facility_id=facility_id,
+            action="update",
+            resource_type="clinical_dispositions",
+            resource_id=existing.id,
+            user_id=created_by,
+            patient_id=patient_id,
+            visit_id=visit_id,
+            old_value=old_value,
+            new_value={
+                "priority": priority,
+                "recommended_ward_id": str(recommended_ward_id) if recommended_ward_id else None,
+                "reason": reason,
+                "notes": notes,
+            },
+        )
+        return existing
 
     disp = ClinicalDisposition(
         id=uuid.uuid4(),

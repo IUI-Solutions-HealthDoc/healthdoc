@@ -663,6 +663,13 @@ async def create_token(
         # uq_queue_tokens_one_live_per_visit: a live token committed by another
         # desk that the read above could not yet see.
         raise live_token_exists from None
+    if visit.department_id is None:
+        # The desk opens the visit without a department and then picks the
+        # doctor's queue, so every visit registered that way showed "—" as its
+        # department to the control room and dropped out of department figures
+        # (QA Dec 2026). The queue the patient joined is the department seen.
+        visit.department_id = queue.department_id
+        await db.flush()
     await db.refresh(token)
     return token
 
@@ -743,6 +750,48 @@ async def _advance_queue(db: AsyncSession, queue: Queue) -> tuple[QueueToken | N
         "payload": payload,
     }
     return next_token, pending_event
+
+
+# ---------------- PUBLIC DISPLAY: CURRENT STATE ----------------
+async def display_snapshot(db: AsyncSession, department_id: uuid.UUID) -> list[dict]:
+    """What each of today's open counters in a department is serving now.
+
+    The wall screen only heard calls made after it connected, so a TV that was
+    rebooted stayed blank until the next patient was called (QA Dec 2026).
+    Same PII-free fields as the token_called event (_advance_queue): token,
+    doctor and room, never a patient detail. Unauthenticated by design, like
+    the stream; an unknown department simply returns nothing.
+    """
+    department = await db.get(Department, department_id)
+    if department is None:
+        return []
+    business_date = await get_business_date(db, department.facility_id)
+    rows = (
+        await db.execute(
+            select(Queue, QueueToken, User.full_name, Room.room_number)
+            .join(QueueToken, QueueToken.id == Queue.now_serving_token_id)
+            .outerjoin(User, User.id == Queue.doctor_user_id)
+            .outerjoin(Room, Room.id == Queue.room_id)
+            .where(
+                Queue.department_id == department_id,
+                Queue.service_date == business_date,
+                Queue.is_open.is_(True),
+            )
+            .order_by(QueueToken.called_at.desc().nulls_last())
+        )
+    ).all()
+    return [
+        {
+            "department_id": str(queue.department_id),
+            "queue_id": str(queue.id),
+            "doctor_name": doctor_name,
+            "room_number": room_number,
+            "token_display": token.token_display,
+            "now_serving": token.token_display,
+            "called_at": token.called_at.isoformat() if token.called_at else None,
+        }
+        for queue, token, doctor_name, room_number in rows
+    ]
 
 
 # ---------------- ADMIN MANUAL OVERRIDE: CALL NEXT ----------------
@@ -1485,11 +1534,32 @@ async def get_pending_lab_orders(
     if department is None or department.facility_id != caller_facility_id:
         raise HTTPException(404, "Department not found")
  
+    # Which department ORDERED the test. lab_order_items.department_id is set
+    # only when the ordering screen passes one, and the doctor's order form
+    # never did, so this panel read "Outstanding lab work (0)" while the
+    # doctors' patient list showed the test as Placed (QA Dec 2026). Fall back
+    # to the visit's department, then the ordering doctor's department.
+    from app.opd.models import Encounter
+    from app.orders.models import Order
+
+    provider = User.__table__.alias("ordering_provider")
     result = await db.execute(
-        select(LabOrderItem).where(
-            LabOrderItem.department_id == department_id,
-            LabOrderItem.status.notin_([OrderStatus.COMPLETED.value, OrderStatus.CANCELLED.value]),
+        select(LabOrderItem)
+        .join(Order, Order.id == LabOrderItem.order_id)
+        .join(Encounter, Encounter.id == Order.encounter_id)
+        .join(Visit, Visit.id == Encounter.visit_id)
+        .outerjoin(provider, provider.c.id == Encounter.provider_user_id)
+        .where(
+            Order.facility_id == caller_facility_id,
+            func.coalesce(
+                LabOrderItem.department_id, Visit.department_id, provider.c.department_id
+            ) == department_id,
+            # 'released' (0041c) is a verified, reported result: not outstanding.
+            LabOrderItem.status.notin_(
+                [OrderStatus.COMPLETED.value, OrderStatus.CANCELLED.value, "released"]
+            ),
         )
+        .order_by(LabOrderItem.created_at)
     )
     items = result.scalars().all()
  

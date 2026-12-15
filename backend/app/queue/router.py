@@ -452,6 +452,13 @@ async def list_queue_tokens(
 # screen, which has no login. Payload reaching this endpoint is already
 # PII-free (token/doctor/room only) -- built that way in service.py's
 # _advance_queue(), not filtered here.
+@router.get("/display/{department_id}")
+async def queue_display_snapshot(department_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> dict:
+    """Current "now serving" per counter, so a display shows the board on load
+    instead of waiting for the next call. Same PII-free contract as the stream."""
+    return {"items": await service.display_snapshot(db, department_id)}
+
+
 @router.get("/display/{department_id}/stream")
 async def queue_display_stream(department_id: uuid.UUID, request: Request) -> StreamingResponse:
     """

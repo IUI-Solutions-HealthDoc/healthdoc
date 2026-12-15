@@ -22,7 +22,9 @@ from app.pharmacy.schemas import (
     SupplierCreate,
     SupplierListOut,
     SupplierOut,
+    StockLocationCreate,
     StockLocationListOut,
+    StockLocationOut,
     DispenseCreate,
     DispenseItemOut,
     DispenseOut,
@@ -666,6 +668,49 @@ async def list_stock_locations_endpoint(
     a location belonging to another facility.
     """
     return await list_stock_locations(db, facility_id=current_user.facility_id)
+
+
+@router.post(
+    "/stock-locations",
+    response_model=StockLocationOut,
+    status_code=201,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin")),
+    ],
+)
+async def create_stock_location_endpoint(
+    payload: StockLocationCreate,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> StockLocationOut:
+    """Add a store that deliveries can be verified into.
+
+    Nothing created stores: a facility set up without copying one had an empty
+    "Verify into store" list, so no goods receipt could ever become stock
+    (QA Dec 2026). Idempotent by name within the facility.
+    """
+    from sqlalchemy import func, select
+
+    from app.inventory.models import StockLocation
+
+    name = " ".join(payload.name.split())
+    existing = (await db.execute(
+        select(StockLocation).where(StockLocation.facility_id == current_user.facility_id,
+                                    func.lower(StockLocation.name) == name.lower())
+    )).scalars().first()
+    if existing is not None:
+        return StockLocationOut.model_validate(existing)
+    location = StockLocation(id=uuid.uuid4(), facility_id=current_user.facility_id, name=name,
+                             location_type=payload.location_type)
+    db.add(location)
+    await db.flush()
+    await write_audit_log(
+        db, facility_id=current_user.facility_id, action=AuditAction.CREATE, resource_type="stock_locations",
+        user_id=current_user.id, resource_id=location.id,
+        new_value={"name": name, "location_type": payload.location_type},
+    )
+    return StockLocationOut.model_validate(location)
 
 
 @router.get(
