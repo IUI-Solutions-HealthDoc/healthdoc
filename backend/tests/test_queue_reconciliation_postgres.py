@@ -134,7 +134,8 @@ async def test_a_registered_visit_with_a_note_is_closed_not_left_without_being_s
     facility, dept, actor = await _world(db)
     seen = await _visit(db, facility, dept, actor)
     db.add(Encounter(id=uuid.uuid4(), visit_id=seen.id, facility_id=facility.id, provider_user_id=actor.id,
-                     started_at=datetime.now(UTC) - timedelta(days=2), ended_at=datetime.now(UTC) - timedelta(days=2)))
+                     started_at=datetime.now(UTC) - timedelta(days=2), ended_at=datetime.now(UTC) - timedelta(days=2),
+                     created_by=actor.id, updated_by=actor.id))
     await db.flush()
 
     report = await reconciliation.get_stale_visits_candidates(db, facility.id)
