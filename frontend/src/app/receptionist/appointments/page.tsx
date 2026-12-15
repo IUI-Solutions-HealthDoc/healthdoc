@@ -21,6 +21,7 @@ import {
   checkInAppointment,
   createAppointment,
   createAppointmentService,
+  updateAppointmentService,
   listAppointments,
   listAppointmentServices,
   listBookableProviders,
@@ -36,6 +37,7 @@ import type {
   Appointment,
   AppointmentCreate,
   AppointmentService,
+  AppointmentServiceUpdate,
   AppointmentStatus,
   AppointmentUpdate,
   BookableProvider,
@@ -159,6 +161,9 @@ export default function AppointmentsPage() {
   const [newServiceDuration, setNewServiceDuration] = useState(15);
   const [newServiceDeptId, setNewServiceDeptId] = useState("");
   const [newServiceDesc, setNewServiceDesc] = useState("");
+  const [serviceError, setServiceError] = useState<string | null>(null);
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+  const [editServiceDraft, setEditServiceDraft] = useState({ name: "", duration: 15, deptId: "" });
 
   // Reschedule / cancel dialogs
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
@@ -211,7 +216,7 @@ export default function AppointmentsPage() {
   const loadReferenceData = useCallback(async () => {
     setReferenceState("loading");
     try {
-      const [deptRes, srvRes] = await Promise.all([listDepartments(), listAppointmentServices()]);
+      const [deptRes, srvRes] = await Promise.all([listDepartments(), listAppointmentServices(true)]);
       setDepartments(deptRes.items ?? []);
       setServices(srvRes ?? []);
       setReferenceState("ready");
@@ -277,6 +282,35 @@ export default function AppointmentsPage() {
     }
   }
 
+  // Same-named services differ only by department, so the department is part
+  // of every label (QA 15 Dec 2026: three identical "OPD Consultation" rows).
+  const serviceLabel = (s: AppointmentService) =>
+    t("receptionist.serviceDurationMin", {
+      name: `${localizeField(s.name, s.name_hi)} · ${s.department_name ?? t("receptionist.anyDepartment")}`,
+      minutes: s.duration_minutes,
+    });
+  // Booking offers active services of the chosen department plus Any-department ones.
+  const bookableServices = services.filter(
+    (s) => s.is_active && (!selectedDeptId || !s.department_id || s.department_id === selectedDeptId),
+  );
+  const activeServices = services.filter((s) => s.is_active);
+  const retiredServices = services.filter((s) => !s.is_active);
+
+  function handleDepartmentChange(deptId: string) {
+    setSelectedDeptId(deptId);
+    const current = services.find((s) => s.id === selectedServiceId);
+    if (current?.department_id && current.department_id !== deptId) setSelectedServiceId("");
+  }
+
+  // A start time already gone today is refused by the server too; saying so
+  // here saves a round trip. Walk-ins are recorded as they arrive.
+  function startTimeHasPassed(): boolean {
+    if (isWalkIn || bookingDate !== todayStr || !/^\d{2}:\d{2}$/.test(apptTime)) return false;
+    const now = new Date();
+    const [h, m] = apptTime.split(":").map(Number);
+    return h * 60 + m < now.getHours() * 60 + now.getMinutes() - 10;
+  }
+
   // Handle service selection change to sync duration
   function handleServiceChange(serviceId: string) {
     setSelectedServiceId(serviceId);
@@ -310,6 +344,10 @@ export default function AppointmentsPage() {
     }
     if (!/^\d{2}:\d{2}$/.test(apptTime)) {
       setError(t("receptionist.errBookingTime"));
+      return;
+    }
+    if (startTimeHasPassed()) {
+      setError(t("receptionist.errBookingTimePassed"));
       return;
     }
 
@@ -488,13 +526,36 @@ export default function AppointmentsPage() {
       if (!created) return;
       setServices((prev) => [...prev, created]);
       setFeedback({ tone: "success", text: t("receptionist.feedbackServiceAdded", { name: created.name }) });
+      setServiceError(null);
       setServiceModalOpen(false);
       setNewServiceName("");
       setNewServiceDuration(15);
       setNewServiceDeptId("");
       setNewServiceDesc("");
     } catch (err) {
-      setError(getUserFacingError(err, t("receptionist.errCreateService")));
+      // Shown inside the catalogue: the page banner sits behind the modal.
+      setServiceError(getUserFacingError(err, t("receptionist.errCreateService")));
+    }
+  }
+
+  function startEditService(s: AppointmentService) {
+    setServiceError(null);
+    setEditingServiceId(s.id);
+    setEditServiceDraft({ name: s.name, duration: s.duration_minutes, deptId: s.department_id ?? "" });
+  }
+
+  async function saveService(serviceId: string, payload: AppointmentServiceUpdate, done: string) {
+    setServiceError(null);
+    try {
+      const saved = await runWrite(`service:${serviceId}`, payload, (key) =>
+        updateAppointmentService(serviceId, payload, key),
+      );
+      if (!saved) return;
+      setServices((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+      setEditingServiceId(null);
+      setFeedback({ tone: "success", text: t(done as MessageKey, { name: saved.name }) });
+    } catch (err) {
+      setServiceError(getUserFacingError(err, t("receptionist.errUpdateService")));
     }
   }
 
@@ -847,19 +908,25 @@ export default function AppointmentsPage() {
       {/* Booking Modal */}
       {bookingModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-slate-900">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="booking-modal-title"
+            className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-slate-900"
+          >
             <button
               type="button"
+              aria-label={t("common.close")}
               onClick={() => {
                 setBookingModalOpen(false);
                 resetBookingForm();
               }}
               className="absolute right-4 top-4 text-slate-400 hover:text-slate-600"
             >
-              <X className="h-5 w-5" />
+              <X className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+            <h2 id="booking-modal-title" className="text-xl font-bold text-slate-900 dark:text-slate-100">
               {t("receptionist.bookAppointment")}
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -963,17 +1030,16 @@ export default function AppointmentsPage() {
                   {t("receptionist.serviceCatalogue")}
                 </label>
                 <select
+                  id="booking-service"
+                  name="service_id"
                   value={selectedServiceId}
                   onChange={(e) => handleServiceChange(e.target.value)}
                   className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 >
                   <option value="">{t("receptionist.standardConsultation15")}</option>
-                  {services.map((s) => (
+                  {bookableServices.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {t("receptionist.serviceDurationMin", {
-                        name: localizeField(s.name, s.name_hi),
-                        minutes: s.duration_minutes,
-                      })}
+                      {serviceLabel(s)}
                     </option>
                   ))}
                 </select>
@@ -985,8 +1051,10 @@ export default function AppointmentsPage() {
                   {t("receptionist.department")} *
                 </label>
                 <select
+                  id="booking-department"
+                  name="department_id"
                   value={selectedDeptId}
-                  onChange={(e) => setSelectedDeptId(e.target.value)}
+                  onChange={(e) => handleDepartmentChange(e.target.value)}
                   required
                   aria-invalid={bookTried && !selectedDeptId ? true : undefined}
                   className={`mt-1 block w-full rounded-md border px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 ${bookTried && !selectedDeptId ? "border-rose-600 ring-2 ring-rose-500/30" : "border-slate-300"}`}
@@ -1058,11 +1126,20 @@ export default function AppointmentsPage() {
                   </label>
                   <input
                     type="time"
+                    id="booking-start-time"
+                    name="start_time"
                     value={apptTime}
                     onChange={(e) => setApptTime(e.target.value)}
                     required
-                    className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    aria-invalid={startTimeHasPassed() ? true : undefined}
+                    aria-describedby={startTimeHasPassed() ? "booking-start-time-error" : undefined}
+                    className={`mt-1 block w-full rounded-md border px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 ${startTimeHasPassed() ? "border-rose-600 ring-2 ring-rose-500/30" : "border-slate-300"}`}
                   />
+                  {startTimeHasPassed() ? (
+                    <p id="booking-start-time-error" className="mt-1 text-xs text-rose-700 dark:text-rose-400">
+                      {t("receptionist.errBookingTimePassed")}
+                    </p>
+                  ) : null}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -1158,30 +1235,169 @@ export default function AppointmentsPage() {
       {/* Catalogue Modal */}
       {serviceModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-slate-900">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="service-catalogue-title"
+            className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-slate-900"
+          >
             <button
               type="button"
+              aria-label={t("common.close")}
               onClick={() => setServiceModalOpen(false)}
               className="absolute right-4 top-4 text-slate-400 hover:text-slate-600"
             >
-              <X className="h-5 w-5" />
+              <X className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+            <h2 id="service-catalogue-title" className="text-xl font-bold text-slate-900 dark:text-slate-100">
               {t("receptionist.serviceCatalogueTitle")}
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {t("receptionist.serviceCatalogueHint")}
             </p>
 
+            {serviceError ? (
+              <p role="alert" className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                {serviceError}
+              </p>
+            ) : null}
+
             <div className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200 p-2 dark:divide-slate-800 dark:border-slate-800">
-              {services.map((s) => (
-                <div key={s.id} className="py-2 text-xs">
-                  <div className="font-semibold text-slate-900 dark:text-slate-100">{localizeField(s.name, s.name_hi)}</div>
-                  <div className="text-slate-500">{s.duration_minutes}{" "}{t("receptionist.ui.minutes")}{" "}{s.description && `— ${s.description}`}</div>
-                </div>
-              ))}
+              {activeServices.map((s) =>
+                editingServiceId === s.id ? (
+                  <form
+                    key={s.id}
+                    className="space-y-2 py-2 text-xs"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveService(s.id, {
+                        name: editServiceDraft.name.trim(),
+                        duration_minutes: editServiceDraft.duration,
+                        department_id: editServiceDraft.deptId || null,
+                      }, "receptionist.feedbackServiceUpdated");
+                    }}
+                  >
+                    <label className="block font-medium text-slate-700 dark:text-slate-300" htmlFor={`edit-service-name-${s.id}`}>
+                      {t("receptionist.serviceName")}
+                    </label>
+                    <input
+                      id={`edit-service-name-${s.id}`}
+                      name="name"
+                      type="text"
+                      value={editServiceDraft.name}
+                      onChange={(e) => setEditServiceDraft((d) => ({ ...d, name: e.target.value }))}
+                      className="block w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-medium text-slate-700 dark:text-slate-300" htmlFor={`edit-service-duration-${s.id}`}>
+                          {t("receptionist.durationMinutes")}
+                        </label>
+                        <input
+                          id={`edit-service-duration-${s.id}`}
+                          name="duration_minutes"
+                          type="number"
+                          min={5}
+                          max={240}
+                          value={editServiceDraft.duration}
+                          onChange={(e) => setEditServiceDraft((d) => ({ ...d, duration: Number(e.target.value) }))}
+                          className="block w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-700 dark:text-slate-300" htmlFor={`edit-service-dept-${s.id}`}>
+                          {t("receptionist.departmentOptional")}
+                        </label>
+                        <select
+                          id={`edit-service-dept-${s.id}`}
+                          name="department_id"
+                          value={editServiceDraft.deptId}
+                          onChange={(e) => setEditServiceDraft((d) => ({ ...d, deptId: e.target.value }))}
+                          className="block w-full rounded-md border border-slate-300 px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        >
+                          <option value="">{t("receptionist.anyDepartment")}</option>
+                          {departments.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {localizeField(d.name, d.name_hi)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingServiceId(null)}
+                        className="rounded border border-slate-300 px-2 py-1 font-medium text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        {t("common.cancel")}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isBusy(`service:${s.id}`) || editServiceDraft.name.trim().length < 2}
+                        className="rounded bg-indigo-600 px-2 py-1 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {t("common.save")}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div key={s.id} className="flex items-start justify-between gap-2 py-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{localizeField(s.name, s.name_hi)}</div>
+                      <div className="text-slate-500">
+                        {s.department_name ?? t("receptionist.anyDepartment")} · {s.duration_minutes}{" "}{t("receptionist.ui.minutes")}{s.description ? ` — ${s.description}` : ""}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditService(s)}
+                        aria-label={t("receptionist.editServiceNamed", { name: s.name })}
+                        className="rounded border border-slate-300 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        {t("common.edit")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy(`service:${s.id}`)}
+                        onClick={() => void saveService(s.id, { is_active: false }, "receptionist.feedbackServiceDeactivated")}
+                        aria-label={t("receptionist.deactivateServiceNamed", { name: s.name })}
+                        className="rounded border border-rose-200 px-2 py-0.5 font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300"
+                      >
+                        {t("receptionist.deactivateService")}
+                      </button>
+                    </div>
+                  </div>
+                ),
+              )}
             </div>
+
+            {retiredServices.length > 0 ? (
+              <details className="mt-3 text-xs">
+                <summary className="cursor-pointer font-medium text-slate-600 dark:text-slate-400">
+                  {t("receptionist.deactivatedServices", { count: retiredServices.length })}
+                </summary>
+                <div className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 p-2 dark:divide-slate-800 dark:border-slate-800">
+                  {retiredServices.map((s) => (
+                    <div key={s.id} className="flex items-center justify-between gap-2 py-1.5">
+                      <span className="text-slate-500">
+                        {localizeField(s.name, s.name_hi)} · {s.department_name ?? t("receptionist.anyDepartment")}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isBusy(`service:${s.id}`)}
+                        onClick={() => void saveService(s.id, { is_active: true }, "receptionist.feedbackServiceRestored")}
+                        className="rounded border border-slate-300 px-2 py-0.5 font-medium text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        {t("receptionist.restoreService")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : null}
 
             <form onSubmit={handleCreateService} className="mt-5 space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
@@ -1193,6 +1409,8 @@ export default function AppointmentsPage() {
                 </label>
                 <input
                   type="text"
+                  id="new-service-name"
+                  name="name"
                   required
                   placeholder={t("receptionist.serviceNamePlaceholder")}
                   value={newServiceName}

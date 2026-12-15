@@ -87,6 +87,7 @@ from app.audit.service import write_audit_log
 from app.billing.models import Invoice, InvoiceItem, Payment, Refund
 from app.users.models import User
 from app.billing.pricing import price_pharmacy_batch
+from app.billing.schemes import canonical_scheme_code, scheme_key
 from app.billing.schemas import (
     ChargeLine,
     DailyRevenuePoint,
@@ -965,7 +966,10 @@ async def charge_for(
     registering at 01:00 IST is registering on today's tariff, and a bare date
     read here would give them yesterday's.
     """
-    scheme_match = charge_master_t.c.scheme_code == scheme_code if scheme_code else sa.false()
+    scheme_code = canonical_scheme_code(scheme_code)
+    scheme_match = (
+        scheme_key(charge_master_t.c.scheme_code) == scheme_code if scheme_code else sa.false()
+    )
 
     result = await db.execute(
         sa.select(
@@ -1825,6 +1829,7 @@ async def create_tariff(
     """
     from app.billing.tariff_safety import lock_tariff_family
 
+    scheme_code = canonical_scheme_code(scheme_code)
     await lock_tariff_family(db, facility_id, charge_code, scheme_code)
     current = await db.execute(
         sa.select(charge_master_t.c.id, charge_master_t.c.effective_from,
@@ -1832,8 +1837,10 @@ async def create_tariff(
         .where(
             charge_master_t.c.facility_id == facility_id,
             charge_master_t.c.charge_code == charge_code,
+            # A PM-JAY row written before canonical codes is the same family
+            # as PMJAY: it must be superseded, not left open beside it.
             charge_master_t.c.scheme_code.is_(scheme_code)
-            if scheme_code is None else charge_master_t.c.scheme_code == scheme_code,
+            if scheme_code is None else scheme_key(charge_master_t.c.scheme_code) == scheme_code,
         )
         .order_by(charge_master_t.c.effective_from.desc())
     )

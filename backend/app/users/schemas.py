@@ -23,6 +23,7 @@ FacilityStaffRole = Literal[
     "pharmacist",
     "emergency",
     "supervisor",
+    "billing",
     "admin",
     "hod",
     "auditor",

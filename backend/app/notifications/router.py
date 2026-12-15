@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
  
+from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import SessionLocal, get_db
 from app.common.redis import department_channel, facility_channel, subscribe
@@ -129,12 +130,18 @@ async def department_notification_stream(
             yield _format_sse(row.created_at.isoformat(), row.event_type, row.payload)
 
         async with subscribe(channel) as pubsub:
+            idle = 0.0
             while True:
                 if await request.is_disconnected():
                     break
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if message is None:
+                    idle += 1.0
+                    if idle >= HEARTBEAT_SECONDS:
+                        idle = 0.0
+                        yield HEARTBEAT_FRAME
                     continue
+                idle = 0.0
                 event = json.loads(message["data"])
                 # gate live events the same way as catch-up.
                 if not await _event_visible(
@@ -147,7 +154,7 @@ async def department_notification_stream(
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=SSE_HEADERS,
     )
  
  
@@ -171,12 +178,18 @@ async def facility_notification_stream(
 
     async def event_stream():
         async with subscribe(channel) as pubsub:
+            idle = 0.0
             while True:
                 if await request.is_disconnected():
                     break
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if message is None:
+                    idle += 1.0
+                    if idle >= HEARTBEAT_SECONDS:
+                        idle = 0.0
+                        yield HEARTBEAT_FRAME
                     continue
+                idle = 0.0
                 event = json.loads(message["data"])
                 if not await _event_visible(
                     facility_id=facility_id, roles=roles, event_type=event["event_type"]
@@ -187,7 +200,7 @@ async def facility_notification_stream(
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=SSE_HEADERS,
     )
  
  

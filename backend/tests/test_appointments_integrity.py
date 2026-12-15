@@ -16,6 +16,8 @@ from app.appointments.models import Appointment, AppointmentService
 from app.appointments.schemas import (
     AppointmentCheckInRequest,
     AppointmentCreate,
+    AppointmentServiceCreate,
+    AppointmentServiceUpdate,
     AppointmentUpdate,
 )
 from app.auth.deps import AuthUser, DbUser, get_current_db_user, get_current_user
@@ -40,6 +42,17 @@ def _patient(facility_id, created_by) -> Patient:
         id=uuid.uuid4(), uhid=f"UH{suffix}", full_name="Appointment Patient", sex="unknown",
         age_years=30, identity_path="demographics_only", facility_id=facility_id, created_by=created_by,
     )
+
+
+@pytest.fixture(autouse=True)
+def _early_morning(monkeypatch):
+    """These tests book today's 10:00-12:00 slots. A booking whose start time
+    has already passed is now refused, so pin the facility clock to 08:00
+    today; past-start behaviour has tests of its own below."""
+    async def clock(_db, _facility_id):
+        return datetime.now(ZoneInfo(TZ)).replace(hour=8, minute=0, second=0, microsecond=0)
+
+    monkeypatch.setattr(service, "_facility_clock", clock)
 
 
 @pytest.fixture
@@ -191,6 +204,105 @@ async def test_list_hides_rows_whose_patient_is_in_another_facility(db, world):
 async def test_booking_in_the_past_is_refused(db, world):
     with pytest.raises(service.AppointmentValidationError):
         await _book(db, world, appointment_date=_today() - timedelta(days=1))
+
+
+async def test_booking_a_start_time_already_gone_today_is_refused(db, world, monkeypatch):
+    """QA 15 Dec 2026: 09:00 was booked at 16:18 IST with no warning."""
+    async def afternoon(_db, _facility_id):
+        return datetime.now(ZoneInfo(TZ)).replace(hour=16, minute=18, second=0, microsecond=0)
+
+    monkeypatch.setattr(service, "_facility_clock", afternoon)
+    with pytest.raises(service.AppointmentValidationError, match="already passed"):
+        await _book(db, world, start_time="09:00")
+    # Within the grace a desk booking "now" still goes through, a later slot
+    # obviously does, and a walk-in is recorded as it arrives.
+    assert (await _book(db, world, start_time="16:10")).start_time == "16:10"
+    assert (await _book(db, world, start_time="17:00")).start_time == "17:00"
+    walk_in = await _book(db, world, start_time="09:30", is_walk_in=True, doctor_user_id=None)
+    assert walk_in.start_time == "09:30"
+
+
+async def test_rescheduling_to_a_time_already_gone_today_is_refused(db, world, monkeypatch):
+    appt = await _book(db, world, start_time="11:00")
+
+    async def noon(_db, _facility_id):
+        return datetime.now(ZoneInfo(TZ)).replace(hour=12, minute=0, second=0, microsecond=0)
+
+    monkeypatch.setattr(service, "_facility_clock", noon)
+    with pytest.raises(service.AppointmentValidationError, match="already passed"):
+        await service.update_appointment(
+            db, world["facility_id"], world["doctor"].id, appt.id, AppointmentUpdate(start_time="10:30"),
+        )
+    # Changing something other than the time leaves an earlier slot alone.
+    updated = await service.update_appointment(
+        db, world["facility_id"], world["doctor"].id, appt.id, AppointmentUpdate(notes="Bring reports"),
+    )
+    assert updated.start_time == "11:00"
+
+
+# ---------------- service catalogue ----------------
+
+async def test_catalogue_refuses_a_duplicate_name_in_the_same_department(db, world):
+    first = await service.create_service(
+        db, world["facility_id"], AppointmentServiceCreate(name="OPD Consultation", department_id=world["dept"].id),
+    )
+    assert first.department_name == world["dept"].name
+    with pytest.raises(service.AppointmentStateError) as exc:
+        await service.create_service(
+            db, world["facility_id"],
+            AppointmentServiceCreate(name="  opd consultation ", department_id=world["dept"].id),
+        )
+    assert exc.value.code == "service_exists"
+    # Any department is its own slot, but only one of those too.
+    anywhere = await service.create_service(
+        db, world["facility_id"], AppointmentServiceCreate(name="OPD Consultation"),
+    )
+    assert anywhere.department_name is None
+    with pytest.raises(service.AppointmentStateError):
+        await service.create_service(db, world["facility_id"], AppointmentServiceCreate(name="OPD consultation"))
+
+
+async def test_catalogue_entry_can_be_edited_and_deactivated(db, world):
+    svc = await service.create_service(
+        db, world["facility_id"], AppointmentServiceCreate(name="Dressing", duration_minutes=15),
+    )
+    other = await service.create_service(
+        db, world["facility_id"], AppointmentServiceCreate(name="Suture removal"),
+    )
+    edited = await service.update_service(
+        db, world["facility_id"], svc.id,
+        AppointmentServiceUpdate(duration_minutes=30, department_id=world["dept"].id),
+    )
+    assert (edited.duration_minutes, edited.department_name) == (30, world["dept"].name)
+    with pytest.raises(service.AppointmentStateError):
+        await service.update_service(
+            db, world["facility_id"], other.id, AppointmentServiceUpdate(name="DRESSING", department_id=world["dept"].id),
+        )
+    retired = await service.update_service(
+        db, world["facility_id"], svc.id, AppointmentServiceUpdate(is_active=False),
+    )
+    assert retired.is_active is False
+    active = await service.list_services(db, world["facility_id"])
+    assert [row.name for row in active] == ["Suture removal"]
+    everything = await service.list_services(db, world["facility_id"], include_inactive=True)
+    assert {row.name for row in everything} == {"Dressing", "Suture removal"}
+    # With the first retired, the name is free again in that department.
+    await service.update_service(
+        db, world["facility_id"], other.id, AppointmentServiceUpdate(name="Dressing", department_id=world["dept"].id),
+    )
+
+
+async def test_catalogue_edit_is_facility_scoped(db, world):
+    foreign = AppointmentService(
+        id=uuid.uuid4(), facility_id=world["other_dept"].facility_id, name="Elsewhere",
+        duration_minutes=15, is_active=True,
+    )
+    db.add(foreign)
+    await db.flush()
+    with pytest.raises(service.AppointmentNotFoundError):
+        await service.update_service(
+            db, world["facility_id"], foreign.id, AppointmentServiceUpdate(is_active=False),
+        )
 
 
 async def test_overlapping_booking_for_the_same_doctor_is_refused(db, world):

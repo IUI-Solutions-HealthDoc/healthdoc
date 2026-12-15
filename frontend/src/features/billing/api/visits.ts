@@ -6,6 +6,7 @@
  * typed by hand — see api/invoices.ts for why manual line editing was removed
  * rather than left unimplemented.
  */
+import { afterInvoiceWrite } from "./invoices";
 import { api } from "@/lib/api";
 import type {
   InvoiceBuildRequest,
@@ -38,13 +39,13 @@ export function buildVisitInvoice(
   visitId: string,
   body: InvoiceBuildRequest = { dry_run: false },
 ): Promise<InvoiceBuildResponse> {
-  return api<InvoiceBuildResponse>(`/billing/visits/${visitId}/invoice/build`, {
+  return afterInvoiceWrite(api<InvoiceBuildResponse>(`/billing/visits/${visitId}/invoice/build`, {
     method: "POST",
     body: JSON.stringify(body),
     // Not idempotency-keyed: the accrual guard above is what makes a repeat
     // safe, and it is a stronger guarantee than a replayed response.
     idempotencyKey: null,
-  });
+  }));
 }
 
 /**

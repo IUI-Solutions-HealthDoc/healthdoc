@@ -73,6 +73,7 @@ _ROLE_PRIORITY: tuple[str, ...] = (
     "lab_tech",
     "radiology_tech",
     "pharmacist",
+    "billing",
     "emergency",
     "receptionist",
     "patient",

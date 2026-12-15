@@ -363,6 +363,10 @@ class TriageRefused(ValueError):
 
 
 ACTIVE_TRIAGE_STATUSES = ("waiting", "in_treatment")
+DISPOSED_TRIAGE_STATUSES = ("admitted", "discharged", "lwbs")
+RECENTLY_DISPOSED = "recently_disposed"
+RECENTLY_DISPOSED_WINDOW = timedelta(hours=24)
+RECENTLY_DISPOSED_LIMIT = 100
 HIGH_ACUITY = ("resuscitation", "emergent")
 # Door-to-clinician is a shift measure; an all-time average barely moved and
 # read as a fixed number on every registration (QA 16-17 Oct 2026).
@@ -616,12 +620,27 @@ async def list_active_triages(
         .where(EmergencyTriage.facility_id == facility_id)
     )
 
-    if status_filter:
-        query = query.where(EmergencyTriage.status == status_filter)
+    if status_filter == RECENTLY_DISPOSED:
+        # Once disposed a patient left both tabs and could not be looked up
+        # again from /emergency (QA Dec 2026). Bounded to the last day so the
+        # view is a handover list, not an unpaged history.
+        since = datetime.now(timezone.utc) - RECENTLY_DISPOSED_WINDOW
+        query = (
+            query.where(
+                EmergencyTriage.status.in_(DISPOSED_TRIAGE_STATUSES),
+                EmergencyTriage.disposition_at >= since,
+            )
+            .order_by(EmergencyTriage.disposition_at.desc())
+            .limit(RECENTLY_DISPOSED_LIMIT)
+        )
+    elif status_filter:
+        query = query.where(EmergencyTriage.status == status_filter).order_by(
+            acuity_order, EmergencyTriage.triaged_at.asc()
+        )
     else:
-        query = query.where(EmergencyTriage.status.in_(ACTIVE_TRIAGE_STATUSES))
-
-    query = query.order_by(acuity_order, EmergencyTriage.triaged_at.asc())
+        query = query.where(EmergencyTriage.status.in_(ACTIVE_TRIAGE_STATUSES)).order_by(
+            acuity_order, EmergencyTriage.triaged_at.asc()
+        )
     results = (await db.execute(query)).all()
 
     now = datetime.now(timezone.utc)

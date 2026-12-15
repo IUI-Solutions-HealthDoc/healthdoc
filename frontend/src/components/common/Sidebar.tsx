@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   Bed,
@@ -168,6 +168,7 @@ interface SidebarProps {
 export default function Sidebar({ open, setOpen }: SidebarProps) {
   const [query, setQuery] = useState("");
   const pathname = usePathname();
+  const router = useRouter();
   const { user } = useAuth();
   const { t } = useLocale();
   const role = user?.role ?? null;
@@ -222,7 +223,9 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
       <aside
         id="workspace-sidebar"
         aria-label={t("sidebar.workspaceNav")}
-        aria-hidden={!open}
+        // `inert` alone: it removes the closed drawer from the accessibility
+        // tree AND moves focus out. aria-hidden on top of it was applied while
+        // the clicked link still held focus, which Chrome blocks and logs.
         inert={!open}
         className={`fixed top-16 left-0 z-40 h-[calc(100vh-64px)] w-[260px] bg-card border-r border-border/80 shadow-md overflow-y-auto transition-transform duration-300 ease-in-out p-4 ${
           open ? "translate-x-0" : "-translate-x-full"
@@ -258,6 +261,9 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
           />
           <input
             type="text"
+            id="workspace-sidebar-search"
+            name="workspace_sidebar_search"
+            aria-label={t("sidebar.searchModules")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("sidebar.searchModules")}
@@ -287,6 +293,13 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
                       <Link
                         key={item.href}
                         href={item.href}
+                        // Viewport prefetch fetched every sidebar route on
+                        // mount, and again whenever the router state changed
+                        // (~30 requests on /emergency). Prefetch only the
+                        // route a pointer or keyboard is actually heading for.
+                        prefetch={false}
+                        onMouseEnter={() => router.prefetch(item.href)}
+                        onFocus={() => router.prefetch(item.href)}
                         onClick={closeOnMobile}
                         aria-current={active ? "page" : undefined}
                         className={`group flex items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold transition-all ${

@@ -28,6 +28,7 @@ from app.pathology.models import LabOrderItem
 from app.patients.models import Patient
 from app.pharmacy.models import Indent, IndentItem
 from app.queue.models import Queue, QueueCounter, QueueToken, QueueTokenPriorityChange, Roster
+from app.users import directory
 from app.users.models import Facility, User
 
 PRIORITY_RANK = {
@@ -271,6 +272,14 @@ async def create_queue(
         or not doctor.is_active
     ):
         raise HTTPException(404, "Doctor not found")
+    if doctor.keycloak_sub not in await directory.doctor_subs():
+        raise HTTPException(
+            422,
+            detail={
+                "code": "not_a_doctor",
+                "message": "Only a doctor can have an OPD queue; this person is rostered in another role",
+            },
+        )
 
     # Roles live in Keycloak, not in `users`, so the HOD-approved roster is the
     # server-side evidence that this person consults in this department today.
@@ -353,8 +362,9 @@ async def list_bookable_providers(
     queue opening options: those cover one day and drop every doctor whose
     queue is already open, which is exactly the doctor a patient asks for.
     """
+    doctors = await directory.doctor_subs()
     stmt = (
-        select(Roster.staff_user_id, User.full_name, Roster.department_id)
+        select(Roster.staff_user_id, User.full_name, Roster.department_id, User.keycloak_sub)
         .join(User, User.id == Roster.staff_user_id)
         .join(Department, Department.id == Roster.department_id)
         .where(
@@ -370,9 +380,12 @@ async def list_bookable_providers(
     if department_id is not None:
         stmt = stmt.where(Roster.department_id == department_id)
     rows = (await db.execute(stmt)).all()
+    # Nurses, pharmacists and technicians are rostered too; only doctors take
+    # appointments (QA 15 Dec 2026). Roles live in Keycloak, not in `users`.
     return [
         {"staff_user_id": staff_user_id, "staff_name": staff_name, "department_id": dept_id}
-        for staff_user_id, staff_name, dept_id in rows
+        for staff_user_id, staff_name, dept_id, sub in rows
+        if sub in doctors
     ]
 
 
@@ -388,6 +401,7 @@ async def list_queue_opening_options(
     names and locations required to open a queue, scoped to the caller's
     facility and today's available roster.
     """
+    doctors = await directory.doctor_subs()
     rows = (
         await db.execute(
             select(
@@ -400,6 +414,7 @@ async def list_queue_opening_options(
                 Roster.room_id,
                 Room.room_number,
                 Roster.shift,
+                User.keycloak_sub,
             )
             .join(User, User.id == Roster.staff_user_id)
             .join(Department, Department.id == Roster.department_id)
@@ -444,7 +459,11 @@ async def list_queue_opening_options(
             room_id,
             room_number,
             shift,
+            sub,
         ) in rows
+        # An OPD queue is a doctor's clinic. Nurses and technicians on the
+        # roster are not openable queues (QA 15 Dec 2026).
+        if sub in doctors
     ]
 
 
@@ -1107,6 +1126,9 @@ async def list_queues(
                 await db.execute(select(QueueToken).where(QueueToken.id.in_(now_serving_ids)))
             ).scalars().all()
         }
+    in_service_by_queue = await _latest_in_service_by_queue(
+        db, [q.id for q in queues if not q.now_serving_token_id]
+    )
 
     rows = [
         {
@@ -1120,7 +1142,11 @@ async def list_queues(
             "service_date": q.service_date,
             "is_open": q.is_open,
             "waiting_count": waiting_by_queue.get(q.id, 0),
-            "now_serving": now_serving_by_id.get(q.now_serving_token_id) if q.now_serving_token_id else None,
+            "now_serving": (
+                now_serving_by_id.get(q.now_serving_token_id)
+                if q.now_serving_token_id
+                else in_service_by_queue.get(q.id)
+            ),
         }
         for q in queues
     ]
@@ -1171,6 +1197,16 @@ async def list_queue_tokens(
         )
         if now_serving_token:
             now_serving = now_serving_token.token_display
+    if now_serving is None:
+        # Tokens put in service before now_serving was kept in step with it.
+        in_service = [
+            token for token, *_identity in token_rows
+            if token.status == QueueTokenStatus.IN_SERVICE.value
+        ]
+        if in_service:
+            now_serving = max(
+                in_service, key=lambda token: token.called_at or token.created_at
+            ).token_display
 
     items = [
         {
@@ -1229,6 +1265,9 @@ async def create_roster_entry(
         room = await db.get(Room, room_id)
         if room is None or room.department_id != department_id or not room.is_active:
             raise HTTPException(404, "Room not found")
+        await _refuse_shared_consulting_room(
+            db, room_id=room_id, roster_date=roster_date, shift=shift, staff=staff,
+        )
  
     entry = Roster(
         id=uuid.uuid4(),
@@ -1248,6 +1287,110 @@ async def create_roster_entry(
                 "This staff member already has a roster entry for this date/shift",
             ) from e
         raise
+    await db.refresh(entry)
+    return entry
+
+
+async def _refuse_shared_consulting_room(
+    db: AsyncSession,
+    *,
+    room_id: uuid.UUID,
+    roster_date: date,
+    shift: str,
+    staff: User,
+    exclude_roster_id: uuid.UUID | None = None,
+) -> None:
+    """Two doctors cannot consult from one room in the same shift.
+
+    QA (15 Dec 2026) rostered Dr. Rahul Sharma and Dr. Priya Agarwal into
+    ROOM-01 on the same night shift with no warning, and the waiting-room
+    display then sends two queues' patients to one door. Nurses and other
+    staff may share a room with a doctor; only doctor-with-doctor clashes.
+    The room row is locked first so two HODs assigning it at once serialise.
+    """
+    doctors = await directory.doctor_subs()
+    if staff.keycloak_sub not in doctors:
+        return
+    await db.execute(select(Room.id).where(Room.id == room_id).with_for_update())
+    stmt = (
+        select(Roster.id, User.full_name, User.keycloak_sub)
+        .join(User, User.id == Roster.staff_user_id)
+        .where(
+            Roster.room_id == room_id,
+            Roster.roster_date == roster_date,
+            Roster.shift == shift,
+            Roster.is_available.is_(True),
+            Roster.staff_user_id != staff.id,
+        )
+    )
+    if exclude_roster_id is not None:
+        stmt = stmt.where(Roster.id != exclude_roster_id)
+    for _roster_id, other_name, other_sub in (await db.execute(stmt)).all():
+        if other_sub in doctors:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "room_already_assigned",
+                    "message": f"{other_name} already consults in this room on this shift. Choose another room.",
+                },
+            )
+
+
+# ---------------- ROSTER: ROOM (hod/admin only) ----------------
+async def update_roster_room(
+    db: AsyncSession,
+    roster_id: uuid.UUID,
+    room_id: uuid.UUID | None,
+    caller_facility_id: uuid.UUID,
+    caller_roles: list[str],
+    caller_department_id: uuid.UUID | None,
+) -> Roster:
+    """Set or clear the room on an existing roster row.
+
+    Rows created without a room (the admin roster had no room picker, and the
+    seed data has none) could not be given one: there was no update, and a
+    second create for the same person/date/shift is a 409. Reception's queue
+    cards then said "Room not assigned" all day."""
+    if not ({"hod", "admin"} & set(caller_roles)):
+        raise HTTPException(403, "Only hod or admin may change roster rooms")
+    entry = (
+        await db.execute(select(Roster).where(Roster.id == roster_id).with_for_update())
+    ).scalar_one_or_none()
+    if entry is None:
+        raise HTTPException(404, "Roster entry not found")
+    department = await db.get(Department, entry.department_id)
+    if department is None or department.facility_id != caller_facility_id:
+        raise HTTPException(404, "Roster entry not found")
+    if "admin" not in caller_roles and caller_department_id != entry.department_id:
+        raise HTTPException(403, "hod may only act within their own department")
+
+    if room_id is not None:
+        room = await db.get(Room, room_id)
+        if room is None or room.department_id != entry.department_id or not room.is_active:
+            raise HTTPException(404, "Room not found")
+        staff = await db.get(User, entry.staff_user_id)
+        if staff is not None:
+            await _refuse_shared_consulting_room(
+                db, room_id=room_id, roster_date=entry.roster_date, shift=entry.shift,
+                staff=staff, exclude_roster_id=entry.id,
+            )
+
+    entry.room_id = room_id
+    # A clinic already opened from this row without a room picks the room up,
+    # so the desk card and the waiting-room screen stop saying "not assigned".
+    # A queue that already shows a room is left alone: patients were sent there.
+    if room_id is not None:
+        queue = (await db.execute(
+            select(Queue).where(
+                Queue.doctor_user_id == entry.staff_user_id,
+                Queue.department_id == entry.department_id,
+                Queue.service_date == entry.roster_date,
+                Queue.room_id.is_(None),
+            )
+        )).scalar_one_or_none()
+        if queue is not None:
+            queue.room_id = room_id
+    await db.flush()
     await db.refresh(entry)
     return entry
 
@@ -1294,9 +1437,10 @@ async def list_facility_roster(
 ) -> list[dict]:
     """One day's roster across the facility (or one department), named."""
     stmt = (
-        select(Roster, User.full_name, User.designation, Department.name)
+        select(Roster, User.full_name, User.designation, Department.name, Room.room_number)
         .join(Department, Department.id == Roster.department_id)
         .join(User, User.id == Roster.staff_user_id)
+        .outerjoin(Room, Room.id == Roster.room_id)
         .where(Department.facility_id == facility_id, Roster.roster_date == roster_date)
     )
     if department_id is not None:
@@ -1311,11 +1455,13 @@ async def list_facility_roster(
             "designation": designation,
             "department_id": str(entry.department_id),
             "department_name": department_name,
+            "room_id": str(entry.room_id) if entry.room_id else None,
+            "room_number": room_number,
             "shift": entry.shift,
             "roster_date": entry.roster_date.isoformat(),
             "is_available": entry.is_available,
         }
-        for entry, name, designation, department_name in rows
+        for entry, name, designation, department_name, room_number in rows
     ]
 
 
@@ -1880,6 +2026,28 @@ async def get_pending_approvals(
     return list(approvals_by_id.values())
 
 
+async def _latest_in_service_by_queue(
+    db: AsyncSession, queue_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """The most recently started In Service token per queue, for queues whose
+    now_serving pointer is empty (rows from before start_service_for_visit set it)."""
+    if not queue_ids:
+        return {}
+    rows = (await db.execute(
+        select(QueueToken.queue_id, QueueToken.token_display, QueueToken.called_at, QueueToken.created_at)
+        .where(
+            QueueToken.queue_id.in_(queue_ids),
+            QueueToken.status == QueueTokenStatus.IN_SERVICE.value,
+        )
+    )).all()
+    latest: dict[uuid.UUID, tuple] = {}
+    for queue_id, display, called_at, created_at in rows:
+        stamp = called_at or created_at
+        if queue_id not in latest or stamp > latest[queue_id][0]:
+            latest[queue_id] = (stamp, display)
+    return {queue_id: display for queue_id, (_stamp, display) in latest.items()}
+
+
 async def start_service_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> QueueToken | None:
     """The doctor has opened this patient's consultation: the token is in service.
 
@@ -1907,5 +2075,11 @@ async def start_service_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> Queu
     if token.called_at is None:
         token.called_at = datetime.now(UTC)
     token.status = QueueTokenStatus.IN_SERVICE.value
+    # The patient in the room IS who the clinic is serving. A doctor who opens
+    # a consultation straight from the worklist never pressed "call next", so
+    # the card read "NOW SERVING —" beside an In Service token (QA 15 Dec 2026).
+    queue = await db.get(Queue, token.queue_id, with_for_update=True)
+    if queue is not None:
+        queue.now_serving_token_id = token.id
     await db.flush()
     return token

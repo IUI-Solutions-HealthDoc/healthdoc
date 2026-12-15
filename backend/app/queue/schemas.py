@@ -199,6 +199,11 @@ class RosterCandidateOut(BaseModel):
     designation: str | None
  
  
+class RosterRoomUpdate(BaseModel):
+    #: null clears the room.
+    room_id: uuid.UUID | None
+
+
 class RosterAvailabilityUpdate(BaseModel):
     is_available: bool
     reason: str | None = None

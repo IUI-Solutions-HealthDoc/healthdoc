@@ -8,12 +8,14 @@
 export interface ConsentHandoff {
   id: string;
   full_name: string;
+  /** UHID (or THID) to show beside the name; never the internal id. */
+  uhid?: string | null;
 }
 
 let pending: ConsentHandoff | null = null;
 
 export function handPatientToConsent(patient: ConsentHandoff): void {
-  pending = { id: patient.id, full_name: patient.full_name };
+  pending = { id: patient.id, full_name: patient.full_name, uhid: patient.uhid ?? null };
 }
 
 /** Returns the handed-over patient once; later calls return null. */

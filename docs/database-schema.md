@@ -226,6 +226,7 @@ do not merge out of order.**
 | 0105 | publish_pharmacy_stock | ALTER facilities ADD publish_pharmacy_stock boolean NOT NULL DEFAULT false | A facility may publish its pharmacy stock on the public /pharmacy-stock/<facility id> page that the counter's QR code opens: medicine names, usable unexpired quantity, nearest expiry and MRP, nothing about patients or purchase prices. Off unless the owner turns it on, like publish_availability (0101). |
 | 0106 | diagnostic_tests | CREATE diagnostic_tests; ALTER lab_order_items, radiology_order_items ADD processing, partner_lab | The hospital's list of pathology tests and imaging studies (X-ray, ultrasound, CT, MRI, mammography), each in_house or outsourced to a named partner lab or imaging centre. A lab or radiology item copies processing and partner_lab from the list when placed (matched on code, then name); a test not on the list is in_house. Existing items are in_house. |
 | 0107 | equipment_department | ALTER equipment ADD department_id → departments (nullable) | The department that owns a machine. An HOD's equipment screen shows only their department's machines, as kitchen, laundry and housekeeping show only wards whose department_id is theirs. Existing machines have none (seen by admin, nurse and supervisor) until an admin assigns one; nothing is guessed from the location text. |
+| 0108 | appointment_service_unique | INDEX uq_appointment_services_active_name on appointment_services (partial, is_active) | One active catalogue entry per facility, department (or Any department) and case-insensitive name. Existing duplicates are retired (is_active = false), keeping the oldest; nothing is deleted and appointments keep their service_id and name snapshot. Entries are edited or retired through PATCH /appointments/services/{id}. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1812,6 +1813,7 @@ name_hi text NULL                                -- optional Hindi label; 0087, 
 duration_minutes integer NOT NULL DEFAULT 15
 is_active boolean NOT NULL DEFAULT true
 description text NULL
+UNIQUE (facility_id, coalesce(department_id, nil uuid), lower(btrim(name))) WHERE is_active  -- 0108
 ```
 
 **appointments** (0074) — scheduled patient visits and follow-ups

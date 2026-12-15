@@ -30,6 +30,15 @@ RECONCILABLE_VISIT_TYPES = ("opd", "teleconsult")
 RECONCILE_TARGET = {"registered": "lwbs", "in_consultation": "closed"}
 
 
+def _target_for(status: str, encounter_count: int) -> str:
+    """LWBS says the patient left without being seen. A visit that already has
+    a clinical note WAS seen, whatever its status says, so it is closed, not
+    marked LWBS (QA 15 Dec 2026, VST-SHANTIDEEP-20261212-00001)."""
+    if status == "registered" and encounter_count > 0:
+        return "closed"
+    return RECONCILE_TARGET[status]
+
+
 def _stale_visits_query(facility_id: uuid.UUID, today_business_date):
     # Facility is joined on the visit's own facility. Referencing
     # Facility.timezone without a join cross-joined every facility, repeating
@@ -108,7 +117,7 @@ async def get_stale_visits_candidates(
                 encounter_count=len(encounters),
                 has_active_encounter=has_active_encounter,
                 recommended_visit_action=(
-                    "mark_lwbs" if visit.status == "registered" else "mark_closed"
+                    "mark_lwbs" if _target_for(visit.status, len(encounters)) == "lwbs" else "mark_closed"
                 ),
                 recommended_token_action="mark_no_show" if token is not None else None,
             )
@@ -152,7 +161,10 @@ async def reconcile_stale_visits(
 
     for visit in visits:
         previous_status = visit.status
-        target = RECONCILE_TARGET[previous_status]
+        encounter_count = (await db.execute(
+            select(func.count()).select_from(Encounter).where(Encounter.visit_id == visit.id)
+        )).scalar_one()
+        target = _target_for(previous_status, encounter_count)
 
         # A patient who waited and left is a no-show on the queue, not a
         # cancellation; ending the token first also leaves nothing live for
@@ -161,6 +173,12 @@ async def reconcile_stale_visits(
             db, visit.id, QueueTokenStatus.NO_SHOW.value
         )
         try:
+            if previous_status == "registered" and target == "closed":
+                # registered -> closed is not a transition; a seen patient's
+                # visit passes through in_consultation, as it would have.
+                await opd_service.transition_visit_status(
+                    db, visit, "in_consultation", reason=reason, updated_by=actor_id
+                )
             await opd_service.transition_visit_status(
                 db, visit, target, reason=reason, updated_by=actor_id
             )

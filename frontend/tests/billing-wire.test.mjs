@@ -11,7 +11,7 @@ function loadPayments() {
   const dependencies = {
     "@/lib/api": { api: async (path, options) => { calls.push({ path, ...options }); }, newIdempotencyKey: () => "synthetic-key" },
     "../lib/money": { DEFAULT_CURRENCY: "INR" },
-    "./invoices": {},
+    "./invoices": { afterInvoiceWrite: (promise) => promise },
   };
   new Function("require", "exports", compiled)((name) => {
     assert.ok(name in dependencies, `Unexpected dependency ${name}`);

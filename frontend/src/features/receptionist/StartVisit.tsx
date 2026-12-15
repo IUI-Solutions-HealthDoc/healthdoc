@@ -116,7 +116,15 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
 
   async function openOrReuseVisit(): Promise<Visit> {
     try {
-      return await createVisit({ patient_id: patient.id, visit_type: visitType }, keys.current!.visit);
+      // The chosen clinic's department goes with the visit. Without it the
+      // server could not tell this was the same patient in the same
+      // department again, and a second click opened a second visit, token
+      // and registration invoice (QA 15 Dec 2026).
+      const department = needsToken ? queues?.find((q) => q.id === queueId)?.department_id : undefined;
+      return await createVisit(
+        { patient_id: patient.id, visit_type: visitType, ...(department ? { department_id: department } : {}) },
+        keys.current!.visit,
+      );
     } catch (reason) {
       const existingId = existingOpenVisitId(reason);
       if (!existingId) throw reason;
@@ -200,7 +208,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
           )}
           <Link
             href="/consent"
-            onClick={() => handPatientToConsent({ id: patient.id, full_name: patient.full_name })}
+            onClick={() => handPatientToConsent({ id: patient.id, full_name: patient.full_name, uhid: patient.uhid ?? patient.thid ?? null })}
             className="font-medium underline"
           >
             {t("consent.recordConsent")}

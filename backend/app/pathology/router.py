@@ -39,6 +39,7 @@ from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_
 from app.common.accession import LAB, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import SessionLocal, get_db
+from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
 from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
@@ -1066,7 +1067,11 @@ async def critical_alerts_stream(
             # indistinguishable from a healthy, quiet laboratory.
             yield ": connected\n\n"
             while True:
-                message = await queue.get()
+                try:
+                    message = await asyncio.wait_for(queue.get(), timeout=HEARTBEAT_SECONDS)
+                except TimeoutError:
+                    yield HEARTBEAT_FRAME
+                    continue
                 yield f"data: {message}\n\n"
         finally:
             subscribers = _critical_alert_subscribers.get(subscriber_key, [])
@@ -1075,4 +1080,6 @@ async def critical_alerts_stream(
             if not subscribers:
                 _critical_alert_subscribers.pop(subscriber_key, None)
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(), media_type="text/event-stream", headers=SSE_HEADERS
+    )

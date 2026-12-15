@@ -142,7 +142,7 @@ class Invoice(UUIDPk, Blame, Timestamps, Base):
     discount_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
     scheme_adjustment: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
     net_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default="0")
-    scheme_code: Mapped[str | None] = mapped_column(String(50), nullable=True)  # e.g. PM-JAY
+    scheme_code: Mapped[str | None] = mapped_column(String(50), nullable=True)  # e.g. PMJAY (billing/schemes.py)
     sensitivity: Mapped[str] = mapped_column(String(50), nullable=False, server_default="critical")
 
     # Optimistic concurrency (§4A) — bumped by service.py on every write

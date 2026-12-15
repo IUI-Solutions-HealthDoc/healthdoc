@@ -124,7 +124,7 @@ export function ReceptionistTrackerPanel() {
             </Typography>
             <Typography variant="h5" color="primary" sx={{ mt: 0.5, fontWeight: 800 }}>
               {summary?.average_wait_minutes != null
-                ? `${summary.average_wait_minutes}${t("reports.reception.minSuffix")}`
+                ? `${Number(summary.average_wait_minutes).toFixed(1)}${t("reports.reception.minSuffix")}`
                 : "—"}
             </Typography>
           </Box>
