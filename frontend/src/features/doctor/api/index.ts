@@ -1,5 +1,5 @@
 export { listQueue, getQueueToken } from "./queue";
-export { getPatient, getPatientHistory, listAllergies } from "./patients";
+export { getPatient, getPatientHistory, listAllergies, recordAllergy, type RecordAllergyInput } from "./patients";
 export {
   createEncounter,
   getEncounterForVisit,
@@ -16,6 +16,7 @@ export {
   type TerminologyConcept,
   type SpecialtyTemplate,
   type SpecialtyTemplateField,
+  type SpecialtyTemplateSection,
   type SpecialtyAssessmentRecord,
 } from "./consultation";
 export {

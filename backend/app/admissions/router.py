@@ -169,6 +169,12 @@ async def create_disposition(
         )
     except service.VisitNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Visit not found")
+    except service.WardNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ward not found")
+    except service.DispositionInvalid as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": exc.code, "message": exc.message}
+        ) from exc
     return schemas.ClinicalDispositionOut.model_validate(disp)
 
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ot.models import OtRecord, OtSchedule
+from app.users.models import User
 from app.ot.schemas import (
     OtRecordCreate,
     OtRecordOut,
@@ -370,6 +371,49 @@ async def complete_ot_case(
             detail="Surgical safety alert: Case completion blocked due to incorrect sponge/needle count.",
         )
 
+    # Each of these used to reach the database unchecked and come back as a
+    # constraint violation, which the screen showed as "Something went wrong
+    # on the server" with nothing the surgeon could correct (QA, Dec 2026).
+    ended_at = body.ended_at or datetime.now(timezone.utc)
+    started_at = body.started_at
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    if ended_at.tzinfo is None:
+        ended_at = ended_at.replace(tzinfo=timezone.utc)
+    if ended_at <= started_at:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The surgery end time must be after the start time.",
+        )
+    if started_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The surgery start time cannot be in the future.",
+        )
+    for label, user_id in (("Surgeon", body.surgeon_user_id), ("Anaesthetist", body.anesthetist_user_id)):
+        if user_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(User.id).where(
+                    User.id == user_id, User.facility_id == facility_id, User.is_active.is_(True)
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{label} is not an active staff member of this hospital.",
+            )
+    existing_record = (
+        await db.execute(select(OtRecord.id).where(OtRecord.ot_schedule_id == schedule_id).limit(1))
+    ).scalar_one_or_none()
+    if existing_record is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An operative record already exists for this case.",
+        )
+
     schedule.status = "completed"
     schedule.updated_by = actor_user_id
 
@@ -377,8 +421,8 @@ async def complete_ot_case(
     record = OtRecord(
         id=uuid.uuid4(),
         ot_schedule_id=schedule_id,
-        started_at=body.started_at,
-        ended_at=body.ended_at or datetime.now(timezone.utc),
+        started_at=started_at,
+        ended_at=ended_at,
         surgeon_user_id=body.surgeon_user_id,
         anesthetist_user_id=body.anesthetist_user_id,
         notes=body.notes,

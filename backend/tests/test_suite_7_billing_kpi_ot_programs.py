@@ -667,9 +667,12 @@ async def test_hd27_who_surgical_safety_checklist_and_case_progression(db):
     assert "incorrect sponge/needle count" in exc_sponge.value.detail
 
     # 5. Complete case with correct counts: SUCCEEDS and records operative notes
+    # The operative record holds what happened, so its times are in the past.
+    op_start = now - timedelta(hours=2)
+    op_end = now - timedelta(minutes=30)
     valid_record = OtRecordCreate(
-        started_at=start_time,
-        ended_at=end_time,
+        started_at=op_start,
+        ended_at=op_end,
         surgeon_user_id=surgeon_user.id,
         procedure_performed="Emergency Appendectomy & peritoneal lavage",
         circulating_nurse="Sister Mary",
@@ -687,6 +690,49 @@ async def test_hd27_who_surgical_safety_checklist_and_case_progression(db):
     assert completed_detail.record is not None
     assert completed_detail.record.surgeon_user_id == surgeon_user.id
     assert completed_detail.record.sponge_needle_count_correct is True
+
+
+async def test_ot_complete_refuses_bad_times_and_unknown_surgeon_with_422(db):
+    """These reached Postgres as constraint violations and showed as a 500."""
+    facility, _, _, surgeon_user, patient = await _setup_suite_7_env(db)
+    visit = Visit(
+        id=uuid.uuid4(), visit_number=f"VIS-OT-T-{uuid.uuid4().hex[:6].upper()}",
+        facility_id=facility.id, patient_id=patient.id, visit_type="ipd",
+        visit_date=datetime.now(timezone.utc), status="registered", created_by=surgeon_user.id,
+    )
+    db.add(visit)
+    await db.flush()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    sch = await create_ot_schedule(
+        db, facility_id=facility.id,
+        body=OtScheduleCreate(
+            patient_id=patient.id, visit_id=visit.id, theatre_number="Minor-OT",
+            scheduled_start=now - timedelta(hours=1), scheduled_end=now,
+            procedure_name="Incision and drainage",
+        ),
+        actor_user_id=surgeon_user.id,
+    )
+
+    async def attempt(**kw):
+        body = OtRecordCreate(**{
+            "started_at": now - timedelta(minutes=40), "ended_at": now - timedelta(minutes=10),
+            "surgeon_user_id": surgeon_user.id, "procedure_performed": "I&D",
+            "sponge_needle_count_correct": True, **kw,
+        })
+        return await complete_ot_case(db, schedule_id=sch.id, facility_id=facility.id,
+                                      body=body, actor_user_id=surgeon_user.id)
+
+    for kw in (
+        {"ended_at": now - timedelta(minutes=50)},       # ends before it starts
+        {"started_at": now + timedelta(hours=1), "ended_at": now + timedelta(hours=2)},
+        {"surgeon_user_id": uuid.uuid4()},               # not a user here
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await attempt(**kw)
+        assert exc.value.status_code == 422
+
+    done = await attempt()
+    assert done.status == "completed"
 
 
 async def test_hd27_cancel_ot_case(db):
