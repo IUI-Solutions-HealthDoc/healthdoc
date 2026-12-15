@@ -166,7 +166,11 @@ async def get_ward_bed_grid(
 class BedCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    bed_number: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ./-]*$")
+    # Letters/digits in groups joined by ONE separator: 7, A-12, ICU 3, 2/B.
+    # The old pattern let any run of separators through, so "5---" became a bed.
+    bed_number: str = Field(
+        min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$"
+    )
 
 
 class BedStatusChange(BaseModel):

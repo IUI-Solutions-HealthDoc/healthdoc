@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -232,8 +232,21 @@ class MonitorAreaIn(BaseModel):
     district: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+#: A control-room login names a person or an office ("patna.cmo"), never a
+#: bare number: "86496" was accepted and read as nobody in the officer list.
+OfficerUsername = Annotated[
+    str,
+    Field(
+        min_length=3,
+        max_length=100,
+        pattern=r"^[A-Za-z][A-Za-z0-9._-]*[A-Za-z0-9]$",
+        description="Starts with a letter, e.g. patna.cmo; letters, digits, . _ - only.",
+    ),
+]
+
+
 class PlatformMonitorCreate(MonitorAreaIn):
-    username: StaffUsername
+    username: OfficerUsername
     full_name: str = Field(min_length=1, max_length=200)
     email: EmailStr | None = None
     temporary_password: str = Field(min_length=8, repr=False)

@@ -42,6 +42,7 @@ export function HousekeepingBoard() {
   const [state, setState] = useState<"open" | "closed">("open");
   const [tasks, setTasks] = useState<HousekeepingTask[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -73,12 +74,15 @@ export function HousekeepingBoard() {
           className={`rounded-md px-3 py-1 ${state === "closed" ? "bg-primary text-white" : "border border-border"}`}>{t("housekeeping.closedTab")}</button>
       </div>
       {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+      {notice ? <p className="text-sm text-success" role="status">{notice}</p> : null}
       {tasks === null && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
       {tasks && state === "open" ? <p className="text-sm">{t("housekeeping.summary", { total: tasks.length, beds })}</p> : null}
       {tasks && tasks.length === 0 ? <p className="text-sm text-muted-foreground">{t("housekeeping.empty")}</p> : null}
       {tasks && tasks.length ? (
         <ul className="space-y-2">
-          {tasks.map((task) => <TaskRow key={task.id} task={task} onChanged={() => void load()} />)}
+          {tasks.map((task) => (
+            <TaskRow key={task.id} task={task} onChanged={(msg) => { setNotice(msg); void load(); }} />
+          ))}
         </ul>
       ) : null}
     </div>
@@ -96,6 +100,7 @@ function RaiseForm({ onSaved }: { onSaved: () => void }) {
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
     getWardLocations().then(setWards).catch(() => setWards([]));
@@ -107,11 +112,25 @@ function RaiseForm({ onSaved }: { onSaved: () => void }) {
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!wardId || busy || (needsNotes && !notes.trim())) return;
+    if (busy) return;
+    setSaved(null);
+    // Say what is missing rather than ignoring the click (QA Dec 2026).
+    if (!wardId) {
+      setError("Choose the ward for this task.");
+      return;
+    }
+    if (needsNotes && !notes.trim()) {
+      setError("Describe the task in Notes when the type is Other.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await raiseTask({ ward_id: wardId, bed_id: bedId || null, task_type: taskType, priority, notes: notes.trim() || null }, key);
+      const created = await raiseTask({ ward_id: wardId, bed_id: bedId || null, task_type: taskType, priority, notes: notes.trim() || null }, key);
+      setSaved(
+        `Task added: ${t(`housekeeping.type.${created.task_type}` as "housekeeping.type.other")} · ${created.ward_name ?? ""}` +
+          (created.bed_number ? ` · ${t("housekeeping.bedLabel", { bed: created.bed_number })}` : ""),
+      );
       setNotes("");
       setBedId("");
       setKey(newIdempotencyKey());
@@ -162,17 +181,18 @@ function RaiseForm({ onSaved }: { onSaved: () => void }) {
           className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
       </label>
       <div className="md:col-span-6">
-        <button type="submit" disabled={!wardId || busy || (needsNotes && !notes.trim())}
+        <button type="submit" disabled={busy}
           className="rounded-md bg-primary px-3 py-1.5 font-medium text-white disabled:opacity-50">
           {t("housekeeping.raise")}
         </button>
       </div>
       {error ? <p className="text-sm text-danger md:col-span-6" role="alert">{error}</p> : null}
+      {saved ? <p className="text-sm text-success md:col-span-6" role="status">{saved}</p> : null}
     </form>
   );
 }
 
-function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: () => void }) {
+function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (notice: string) => void }) {
   const { t } = useLocale();
   const { user } = useAuth();
   // Cancel is nurse/admin/supervisor on the server; HOD can do everything else.
@@ -195,15 +215,20 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: () =>
   const linenValid = linenItems.every((line) => Number.isInteger(line.quantity) && line.quantity > 0);
   const ready = !strict || (checks.linen_changed && checks.mattress_disinfected && checks.surfaces_disinfected);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>, done: string, needsCleaner = false) {
     if (busy) return;
+    if (needsCleaner && !cleaner.trim()) {
+      // Cleaners have no login: without a name nobody can tell who cleaned the bed.
+      setError("Enter the cleaner's name first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await action();
       setKey(newIdempotencyKey());
       setMode("");
-      onChanged();
+      onChanged(done);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t("housekeeping.errSave"));
     } finally {
@@ -230,7 +255,11 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: () =>
             {" · "}{t("housekeeping.requested", { when: formatDateTime(task.requested_at) })}
           </p>
           {task.notes ? <p className="mt-1 whitespace-pre-line text-xs">{task.notes}</p> : null}
-          {task.assigned_to_name ? <p className="text-xs">{t("housekeeping.cleanedBy", { name: task.assigned_to_name })}</p> : null}
+          {task.requested_by_name ? <p className="text-xs text-muted-foreground">Raised by {task.requested_by_name}</p> : null}
+          {task.assigned_to_name ? <p className="text-xs">Cleaner: {task.assigned_to_name}</p> : null}
+          {task.status === "done" && task.completed_by_name ? (
+            <p className="text-xs text-muted-foreground">Closed by {task.completed_by_name}</p>
+          ) : null}
           {task.status === "done" && task.completed_at ? (
             <p className="text-xs text-muted-foreground">
               {t("housekeeping.done", { when: formatDateTime(task.completed_at) })}
@@ -253,7 +282,7 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: () =>
           <input value={cleaner} onChange={(e) => setCleaner(e.target.value)} maxLength={120} placeholder={t("housekeeping.cleaner")}
             className="rounded-md border border-border px-2 py-1 text-xs" />
           {task.status === "pending" ? (
-            <button type="button" disabled={busy} onClick={() => void run(() => startTask(task.id, cleaner.trim() || null, key))}
+            <button type="button" disabled={busy} onClick={() => void run(() => startTask(task.id, cleaner.trim() || null, key), "Task started.", true)}
               className="rounded-md border border-border px-3 py-1 text-xs disabled:opacity-50">{t("housekeeping.start")}</button>
           ) : null}
           <button type="button" onClick={() => setMode(mode === "complete" ? "" : "complete")}
@@ -296,7 +325,7 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: () =>
             onClick={() => void run(() => completeTask(task.id, {
               assigned_to_name: cleaner.trim() || null, ...checks, notes: notes.trim() || null,
               linen_items: linenItems, linen_infected: linenInfected,
-            }, key))}
+            }, key), "Task completed.", true)}
             className="rounded-md bg-primary px-3 py-1 font-medium text-white disabled:opacity-50">{t("common.save")}</button>
         </div>
       ) : null}
@@ -304,7 +333,7 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: () =>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder={t("housekeeping.cancelReason")}
             className="min-w-64 flex-1 rounded-md border border-border px-2 py-1" />
-          <button type="button" disabled={busy || !reason.trim()} onClick={() => void run(() => cancelTask(task.id, reason.trim(), key))}
+          <button type="button" disabled={busy || !reason.trim()} onClick={() => void run(() => cancelTask(task.id, reason.trim(), key), "Task cancelled.")}
             className="rounded-md border border-border px-3 py-1 disabled:opacity-50">{t("housekeeping.confirmCancel")}</button>
         </div>
       ) : null}

@@ -25,6 +25,7 @@ from app.common.idempotency import check_idempotency, hash_request_body, record_
 from app.housekeeping import service
 from app.housekeeping.models import OPEN_STATUSES, TASK_PRIORITIES, TASK_TYPES, HousekeepingTask
 from app.laundry.models import LINEN_ITEM_TYPES
+from app.users.models import User
 
 _STAFF = ("nurse", "admin", "hod", "supervisor")
 
@@ -101,13 +102,38 @@ class TaskOut(BaseModel):
     waste_removed: bool
     linen_batch_id: uuid.UUID | None
     cancel_reason: str | None
+    #: Who raised, started and closed it: the card said only "Raised by staff".
+    requested_by_name: str | None = None
+    started_by_name: str | None = None
+    completed_by_name: str | None = None
+
+
+async def _staff_names(db: AsyncSession, tasks: list[HousekeepingTask]) -> dict[uuid.UUID, str]:
+    ids = {uid for t in tasks for uid in (t.requested_by, t.started_by, t.completed_by) if uid is not None}
+    if not ids:
+        return {}
+    rows = await db.execute(select(User.id, User.full_name, User.username).where(User.id.in_(ids)))
+    return {uid: (full_name or username) for uid, full_name, username in rows.all()}
+
+
+def _with_names(task: HousekeepingTask, names: dict[uuid.UUID, str]) -> dict:
+    return {
+        "requested_by_name": names.get(task.requested_by) if task.requested_by else None,
+        "started_by_name": names.get(task.started_by) if task.started_by else None,
+        "completed_by_name": names.get(task.completed_by) if task.completed_by else None,
+    }
 
 
 async def _out(db: AsyncSession, task: HousekeepingTask) -> TaskOut:
     ward = await db.get(Ward, task.ward_id)
     bed = await db.get(Bed, task.bed_id) if task.bed_id else None
+    names = await _staff_names(db, [task])
     return TaskOut.model_validate(task).model_copy(
-        update={"ward_name": ward.name if ward else None, "bed_number": bed.bed_number if bed else None}
+        update={
+            "ward_name": ward.name if ward else None,
+            "bed_number": bed.bed_number if bed else None,
+            **_with_names(task, names),
+        }
     )
 
 
@@ -133,8 +159,11 @@ async def list_tasks(
             HousekeepingTask.completed_at.desc()
         ).limit(100)
     rows = (await db.execute(stmt)).all()
+    names = await _staff_names(db, [task for task, _, _ in rows])
     return [
-        TaskOut.model_validate(task).model_copy(update={"ward_name": ward_name, "bed_number": bed_number})
+        TaskOut.model_validate(task).model_copy(
+            update={"ward_name": ward_name, "bed_number": bed_number, **_with_names(task, names)}
+        )
         for task, ward_name, bed_number in rows
     ]
 

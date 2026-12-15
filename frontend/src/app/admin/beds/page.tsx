@@ -23,6 +23,8 @@ interface BedItem {
   occupant: unknown | null;
 }
 
+
+const BED_NUMBER = /^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$/;
 export default function Page() {
   const { t } = useLocale();
   const [wards, setWards] = useState<Ward[] | null>(null);
@@ -119,8 +121,17 @@ export default function Page() {
               <input value={number} maxLength={20} onChange={(e) => setNumber(e.target.value)}
                 placeholder={t("admin.ui.eG7OrA12")} className="mt-1 rounded-md border border-border px-2 py-2" />
             </label>
-            <button type="button" disabled={busy || !wardId || !/^[A-Za-z0-9][A-Za-z0-9 ./-]*$/.test(number.trim())}
-              onClick={() => void addBed()}
+            <button type="button" disabled={busy || !wardId || !number.trim()}
+              onClick={() => {
+                // Same rule as the server (wards/router.BedCreate). Say why
+                // instead of silently greying the button out.
+                if (!BED_NUMBER.test(number.trim())) {
+                  setMessage(null);
+                  setError(`"${number.trim()}" is not a valid bed number. Use letters and digits, optionally joined by a single space, dot, slash or hyphen (e.g. 7, A-12, ICU 3).`);
+                  return;
+                }
+                void addBed();
+              }}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t("admin.ui.addBed")}</button>
           </div>
 
