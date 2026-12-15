@@ -92,7 +92,9 @@ try {
 
   await click(page, "New tariff"); await fill("0", "2030-01-10", "SYNTH-SCHEME"); await saveVersion();
   rows = await tariffs(); assert.equal(rows.length, 3);
-  assert.equal(rows.find((r) => r.scheme_code === "SYNTH-SCHEME").unit_price, "0.00");
+  // Scheme codes are stored canonically (spaces, "-" and "_" removed, upper
+  // case), so "SYNTH-SCHEME" and "synth scheme" are one scheme, as PM-JAY and PMJAY are.
+  assert.equal(rows.find((r) => r.scheme_code === "SYNTHSCHEME").unit_price, "0.00");
   await capture("Explicit zero-priced scheme tariff is distinct from the general rate");
 
   await click(page, "New tariff"); await fill("72.00", "2030-01-10", "SYNTH-SCHEME"); await saveVersion(409);

@@ -11,6 +11,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { listDepartments, type Department } from "@/features/admin/api/departments";
+import { listRosterRooms } from "@/features/hod/api";
+import type { RosterRoom } from "@/features/hod/types";
 
 type Shift = "morning" | "evening" | "night";
 const SHIFTS: Shift[] = ["morning", "evening", "night"];
@@ -27,6 +29,8 @@ interface RosterRow {
   designation: string | null;
   department_id: string;
   department_name: string;
+  room_id: string | null;
+  room_number: string | null;
   shift: Shift;
   roster_date: string;
   is_available: boolean;
@@ -50,6 +54,9 @@ export default function Page() {
   const [departmentId, setDepartmentId] = useState("");
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [staffId, setStaffId] = useState("");
+  const [roomId, setRoomId] = useState("");
+  // Rooms per department, for the picker and for each row's room cell.
+  const [roomsByDept, setRoomsByDept] = useState<Record<string, RosterRoom[]>>({});
   const [shift, setShift] = useState<Shift>("morning");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,10 +85,23 @@ export default function Page() {
       .catch((reason) => setError(reason instanceof ApiError ? reason.message : t("roster.errLoad")));
   }, [t]);
 
+  const loadRooms = useCallback((deptId: string) => {
+    if (!deptId || roomsByDept[deptId]) return;
+    listRosterRooms(deptId)
+      .then((items) => setRoomsByDept((prev) => ({ ...prev, [deptId]: items })))
+      .catch(() => setRoomsByDept((prev) => ({ ...prev, [deptId]: [] })));
+  }, [roomsByDept]);
+
+  useEffect(() => { loadRooms(departmentId); }, [departmentId, loadRooms]);
+  useEffect(() => {
+    for (const deptId of new Set((rows ?? []).map((row) => row.department_id))) loadRooms(deptId);
+  }, [rows, loadRooms]);
+
   useEffect(() => {
     if (!departmentId) return;
     setCandidates(null);
     setStaffId("");
+    setRoomId("");
     api<{ items: Candidate[] }>(`/queue/roster-candidates?department_id=${departmentId}`)
       .then((out) => setCandidates(out.items))
       .catch((reason) => {
@@ -110,7 +130,10 @@ export default function Page() {
     return run(
       () => api("/queue/rosters", {
         method: "POST",
-        body: JSON.stringify({ staff_user_id: staffId, department_id: departmentId, shift, roster_date: day }),
+        // Without a room the desk's clinic card reads "Room not assigned".
+        body: JSON.stringify({
+          staff_user_id: staffId, department_id: departmentId, room_id: roomId || null, shift, roster_date: day,
+        }),
         idempotencyKey: newIdempotencyKey(),
       }),
       t("roster.assigned", { name: person?.staff_name ?? "", shift: t(SHIFT_KEYS[shift]) }),
@@ -123,6 +146,14 @@ export default function Page() {
       body: JSON.stringify({ is_available: isAvailable }),
     }),
     isAvailable ? t("roster.markedAvailable", { name: row.staff_name }) : t("roster.markedAway", { name: row.staff_name }),
+  );
+
+  const setRoom = (row: RosterRow, nextRoomId: string) => run(
+    () => api(`/queue/rosters/${row.id}/room`, {
+      method: "PATCH",
+      body: JSON.stringify({ room_id: nextRoomId || null }),
+    }),
+    t("roster.roomSaved", { name: row.staff_name }),
   );
 
   const counts = useMemo(() => {
@@ -166,6 +197,16 @@ export default function Page() {
             </select>
           </label>
           <label>
+            <span className="block text-muted-foreground">{t("roster.room")}</span>
+            <select id="roster-room" name="room_id" value={roomId} onChange={(e) => setRoomId(e.target.value)}
+              className="mt-1 min-w-32 rounded-md border border-border px-2 py-2">
+              <option value="">{t("roster.noRoom")}</option>
+              {(roomsByDept[departmentId] ?? []).map((room) => (
+                <option key={room.id} value={room.id}>{room.room_number}</option>
+              ))}
+            </select>
+          </label>
+          <label>
             <span className="block text-muted-foreground">{t("roster.shift")}</span>
             <select value={shift} onChange={(e) => setShift(e.target.value as Shift)}
               className="mt-1 rounded-md border border-border px-2 py-2">
@@ -194,6 +235,7 @@ export default function Page() {
                 <th className="px-3 py-2 text-left">{t("roster.department")}</th>
                 <th className="px-3 py-2 text-left">{t("roster.staff")}</th>
                 <th className="px-3 py-2 text-left">{t("roster.shift")}</th>
+                <th className="px-3 py-2 text-left">{t("roster.room")}</th>
                 <th className="px-3 py-2 text-left">{t("common.status")}</th>
                 <th className="px-3 py-2 text-left">{t("common.actions")}</th>
               </tr>
@@ -207,6 +249,24 @@ export default function Page() {
                     {row.designation ? <div className="text-xs text-muted-foreground">{row.designation}</div> : null}
                   </td>
                   <td className="px-3 py-2">{t(SHIFT_KEYS[row.shift] ?? "roster.shift")}</td>
+                  <td className="px-3 py-2">
+                    <select
+                      aria-label={t("roster.roomFor", { name: row.staff_name })}
+                      name={`room_${row.id}`}
+                      value={row.room_id ?? ""}
+                      disabled={busy}
+                      onChange={(e) => void setRoom(row, e.target.value)}
+                      className="rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      <option value="">{t("roster.noRoom")}</option>
+                      {(roomsByDept[row.department_id] ?? []).map((room) => (
+                        <option key={room.id} value={room.id}>{room.room_number}</option>
+                      ))}
+                      {row.room_id && !(roomsByDept[row.department_id] ?? []).some((room) => room.id === row.room_id)
+                        ? <option value={row.room_id}>{row.room_number ?? "—"}</option>
+                        : null}
+                    </select>
+                  </td>
                   <td className="px-3 py-2">
                     {row.is_available
                       ? <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">{t("roster.onDuty")}</span>

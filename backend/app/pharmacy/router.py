@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
@@ -178,12 +179,22 @@ async def stock_alerts_sse(
 ):
     async def event_generator():
         async with subscribe(stock_alert_channel(current_user.facility_id)) as pubsub:
-            async for message in pubsub.listen():
-                if message and message.get("type") == "message":
-                    data = message.get("data")
-                    yield f"data: {data}\n\n"
+            idle = 0.0
+            while True:
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if message is None:
+                    idle += 1.0
+                    if idle >= HEARTBEAT_SECONDS:
+                        idle = 0.0
+                        yield HEARTBEAT_FRAME
+                    continue
+                idle = 0.0
+                if message.get("type") == "message":
+                    yield f"data: {message.get('data')}\n\n"
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(), media_type="text/event-stream", headers=SSE_HEADERS
+    )
 
 
 @router.post(

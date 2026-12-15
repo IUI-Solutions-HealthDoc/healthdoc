@@ -516,6 +516,23 @@ async def test_opening_the_consultation_puts_the_token_in_service(db, queue, opd
     assert completed.status == "completed" and completed.completed_at is not None
 
 
+async def test_a_token_in_service_is_what_the_clinic_card_calls_now_serving(db, queue, opd_visit):
+    """QA 15 Dec 2026: GENMED-001 In Service, card read "NOW SERVING —"."""
+    visit_id = (await opd_visit()).id
+    token = await service.create_token(db, queue.id, visit_id, "normal", queue.facility_id)
+    await service.start_service_for_visit(db, visit_id)
+    await db.refresh(queue)
+    assert queue.now_serving_token_id == token.id
+    [row] = await service.list_queues(db, queue.facility_id, queue.service_date)
+    assert row["now_serving"] == token.token_display
+
+    # Rows from before the pointer was kept: the In Service token still shows.
+    queue.now_serving_token_id = None
+    await db.flush()
+    [row] = await service.list_queues(db, queue.facility_id, queue.service_date)
+    assert row["now_serving"] == token.token_display
+
+
 async def test_starting_service_twice_changes_nothing_the_second_time(db, queue, opd_visit):
     visit_id = (await opd_visit()).id
     await service.create_token(db, queue.id, visit_id, "normal", queue.facility_id)

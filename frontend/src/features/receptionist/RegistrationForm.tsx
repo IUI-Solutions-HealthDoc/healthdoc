@@ -5,6 +5,7 @@ import { Printer } from "lucide-react";
 
 import { ApiError, newIdempotencyKey } from "@/lib/api";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
+import { sexLabel } from "@/lib/sex-label";
 import { useLocale, translate } from "@/lib/i18n";
 import { PatientAvatar } from "@/components/ui/PatientAvatar";
 
@@ -45,9 +46,22 @@ interface DuplicateCandidate {
   dob: string | null;
 }
 
-function duplicateCandidates(payload: unknown): DuplicateCandidate[] {
-  const detail = (payload as { detail?: { candidates?: unknown } } | undefined)?.detail;
-  return Array.isArray(detail?.candidates) ? (detail.candidates as DuplicateCandidate[]) : [];
+/**
+ * The candidates sit on the refusal's detail. ApiError.payload IS that detail
+ * (lib/api unwraps the envelope), and this read `payload.detail.candidates`,
+ * found nothing and showed nothing: a silent 409 (QA, 15 Dec 2026). Accept
+ * either shape rather than depend on which layer unwrapped it.
+ */
+export function duplicateCandidates(payload: unknown): DuplicateCandidate[] {
+  const seen = new Set<unknown>();
+  let node: unknown = payload;
+  while (node && typeof node === "object" && !seen.has(node)) {
+    seen.add(node);
+    const value = node as { candidates?: unknown; detail?: unknown; message?: unknown };
+    if (Array.isArray(value.candidates)) return value.candidates as DuplicateCandidate[];
+    node = value.detail ?? (typeof value.message === "object" ? value.message : undefined);
+  }
+  return [];
 }
 type PhotoStatus = "idle" | "uploading" | "failed";
 
@@ -92,6 +106,7 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
   // The server's possible-duplicate answer: the records that look like this
   // person. Registering anyway needs an explicit "different person".
   const [duplicates, setDuplicates] = useState<DuplicateCandidate[]>([]);
+  const [duplicateRefused, setDuplicateRefused] = useState(false);
 
   /**
    * Generated once when the form mounts, not per submit.
@@ -226,6 +241,7 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
     setBusy(true);
     setError(null);
     setDuplicates([]);
+    setDuplicateRefused(false);
     try {
       const patient = await registerPatient(payload, idempotencyKey.current);
       const saved = photoFile ? await uploadPhoto(patient, photoFile) : patient;
@@ -239,7 +255,10 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
         idempotencyKey.current = newIdempotencyKey();
       }
       if (code === "possible_duplicate") {
+        // Never return silently: with no candidate list the warning still
+        // shows, with the server's own explanation.
         setDuplicates(duplicateCandidates((reason as ApiError).payload));
+        setDuplicateRefused(true);
         return;
       }
       setError(
@@ -283,9 +302,7 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
           ) : null}
           <p className="text-sm text-muted-foreground">
             <span>
-              {registered.sex in SEX_LABEL_KEYS
-                ? t(SEX_LABEL_KEYS[registered.sex as keyof typeof SEX_LABEL_KEYS])
-                : registered.sex}
+              {sexLabel(t, registered.sex)}
             </span>
             {registered.age_years !== null ? ` · ${registered.age_years} years` : ""}
             {registered.dob ? ` (DOB: ${registered.dob})` : ""}
@@ -608,19 +625,25 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
         </p>
       )}
 
-      {duplicates.length > 0 && (
+      {duplicateRefused && (
         <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <p className="font-semibold">{t("receptionist.ui.thisPatientMayAlreadyBeRegistered")}</p>
           <p>{t("receptionist.ui.sameNameAgeAndMobileAs")}</p>
-          <ul className="list-disc pl-5">
-            {duplicates.map((candidate) => (
-              <li key={candidate.patient_id}>
-                {candidate.full_name}{" "}{t("receptionist.ui.uhid")}{" "}{candidate.uhid ?? "not issued"}
-                {candidate.dob ? ` · DOB ${candidate.dob}` : candidate.age_years !== null ? ` · ${candidate.age_years} years` : ""}
-              </li>
-            ))}
-          </ul>
+          {duplicates.length > 0 ? (
+            <ul className="list-disc pl-5">
+              {duplicates.map((candidate) => (
+                <li key={candidate.patient_id}>
+                  {candidate.full_name}{" "}{t("receptionist.ui.uhid")}{" "}{candidate.uhid ?? "not issued"}
+                  {candidate.dob ? ` · DOB ${candidate.dob}` : candidate.age_years !== null ? ` · ${candidate.age_years} years` : ""}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <p>{t("receptionist.ui.searchByUhidToOpenThat")}</p>
+          <a
+            href="/receptionist/patient-search"
+            className="mr-2 inline-block rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100"
+          >{t("receptionist.ui.openPatientSearch")}</a>
           <button
             type="button"
             disabled={busy}

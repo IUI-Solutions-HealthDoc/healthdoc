@@ -18,6 +18,7 @@ from app.common.business_date import get_business_date
 from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.common.redis import publish_event, queue_channel, subscribe
+from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
 from app.queue import reconciliation, service
 from app.queue.schemas import (
     BookableProviderOut,
@@ -44,6 +45,7 @@ from app.queue.schemas import (
     RosterCandidateOut,
     RosterCreate,
     RosterOut,
+    RosterRoomUpdate,
     StaleVisitsReconcileRequest,
     StaleVisitsReconcileResult,
     StaleVisitsReportOut,
@@ -482,21 +484,24 @@ async def queue_display_stream(department_id: uuid.UUID, request: Request) -> St
  
     async def event_stream():
         async with subscribe(channel) as pubsub:
+            idle = 0.0
             while True:
                 if await request.is_disconnected():
                     break
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if message is None:
+                    idle += 1.0
+                    if idle >= HEARTBEAT_SECONDS:
+                        idle = 0.0
+                        yield HEARTBEAT_FRAME
                     continue
+                idle = 0.0
                 yield f"data: {message['data']}\n\n"
  
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers=SSE_HEADERS,
     )
 # ---------------- ROSTER: CREATE (hod/admin only) ----------------
 @router.post(
@@ -600,6 +605,30 @@ async def list_roster(
     return {"items": [RosterOut.model_validate(e).model_dump(mode="json") for e in entries]}
  
  
+# ---------------- ROSTER: ROOM (hod/admin only) ----------------
+@router.patch(
+    "/rosters/{roster_id}/room",
+    dependencies=[Depends(require_roles("hod", "admin"))],
+)
+async def update_roster_room(
+    roster_id: uuid.UUID,
+    payload: RosterRoomUpdate,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    actor: AuditActor = Depends(get_current_actor_dependency),
+) -> dict:
+    """Give an existing roster row a room, change it, or clear it (null)."""
+    entry = await service.update_roster_room(
+        db,
+        roster_id=roster_id,
+        room_id=payload.room_id,
+        caller_facility_id=current_db_user.facility_id,
+        caller_roles=current_db_user.roles,
+        caller_department_id=current_db_user.department_id,
+    )
+    return RosterOut.model_validate(entry).model_dump(mode="json")
+
+
 # ---------------- ROSTER: AVAILABILITY (hod/admin only) ----------------
 @router.patch(
     "/rosters/{roster_id}/availability",

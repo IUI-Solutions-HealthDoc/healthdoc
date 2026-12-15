@@ -11,6 +11,8 @@ export interface AppointmentService {
   id: string;
   facility_id: string;
   department_id?: string | null;
+  /** null = Any department. Shown beside the name so same-named entries differ. */
+  department_name?: string | null;
   name: string;
   name_hi?: string | null;
   duration_minutes: number;
@@ -24,6 +26,15 @@ export interface AppointmentServiceCreate {
   duration_minutes: number;
   department_id?: string | null;
   description?: string | null;
+}
+
+/** PATCH /appointments/services/{id}: only the fields sent change. */
+export interface AppointmentServiceUpdate {
+  name?: string;
+  duration_minutes?: number;
+  department_id?: string | null;
+  description?: string | null;
+  is_active?: boolean;
 }
 
 export interface Appointment {

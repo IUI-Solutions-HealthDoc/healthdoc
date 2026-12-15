@@ -369,7 +369,7 @@ async def get_receptionist_summary(
     cancelled_or_lwbs = sum(1 for v in visits if v.status in ("cancelled", "lwbs"))
 
     waits = await _opd_waits(db, facility_id, start_dt, end_dt)
-    avg_wait = float(sum(waits) / len(waits)) if waits else None
+    avg_wait = round(float(sum(waits) / len(waits)), 1) if waits else None
 
     return ReceptionistSummaryOut(
         facility_id=facility_id,

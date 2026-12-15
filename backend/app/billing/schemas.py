@@ -13,6 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
+from app.billing.schemes import canonical_scheme_code
 from app.common.enums import ChargeCategory, PaymentMode, PaymentStatus
 
 # Money fields serialize as JSON strings, not numbers — schema doc §4.2:
@@ -102,7 +103,8 @@ PMJAYEligibilityStatus = Literal["eligible", "not_eligible", "not_determined", "
 class PMJAYEligibilityResponse(BaseModel):
     patient_id: uuid.UUID
     visit_id: uuid.UUID
-    scheme_code: Literal["PM-JAY"] = "PM-JAY"
+    # The canonical code the tariff table and invoices use (billing/schemes.py).
+    scheme_code: Literal["PMJAY"] = "PMJAY"
     eligibility_status: PMJAYEligibilityStatus
     reason: str
     is_stub: bool = Field(True, description="Not a billing guarantee — only gates front-desk doc collection.")
@@ -340,6 +342,8 @@ class TariffCreate(BaseModel):
         value = value.strip()
         if info.field_name in ("scheme_code", "description_hi") and not value:
             return None
+        if info.field_name == "scheme_code":
+            return canonical_scheme_code(value)
         return value
 
 

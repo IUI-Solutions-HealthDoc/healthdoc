@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.audit.models import AuditLog
 from app.departments.models import Department
-from app.opd.models import Visit
+from app.opd.models import Encounter, Visit
 from app.patients.models import Patient
 from app.queue import reconciliation, service
 from app.queue.models import Queue, QueueToken, Roster
@@ -127,6 +127,27 @@ async def test_reconciling_selected_visits_uses_the_state_machine_and_audits_the
     assert audit[0].new_value["tokens_marked_no_show"] == [str(token.id)]
     assert REASON in audit[0].reason
     assert audit[0].user_id == actor.id
+
+
+async def test_a_registered_visit_with_a_note_is_closed_not_left_without_being_seen(db):
+    """QA 15 Dec 2026: LWBS was recommended for a visit that had a clinical note."""
+    facility, dept, actor = await _world(db)
+    seen = await _visit(db, facility, dept, actor)
+    db.add(Encounter(id=uuid.uuid4(), visit_id=seen.id, facility_id=facility.id, provider_user_id=actor.id,
+                     started_at=datetime.now(UTC) - timedelta(days=2), ended_at=datetime.now(UTC) - timedelta(days=2),
+                     created_by=actor.id, updated_by=actor.id))
+    await db.flush()
+
+    report = await reconciliation.get_stale_visits_candidates(db, facility.id)
+    [candidate] = [c for c in report.candidates if c.visit_id == seen.id]
+    assert (candidate.encounter_count, candidate.recommended_visit_action) == (1, "mark_closed")
+
+    result = await reconciliation.reconcile_stale_visits(
+        db, facility.id, actor.id, reason=REASON, visit_ids=[seen.id],
+    )
+    assert result.reconciled_visits == [seen.id]
+    await db.refresh(seen)
+    assert seen.status == "closed"
 
 
 async def test_reconciling_everything_closes_consultations_and_skips_other_facilities(db):

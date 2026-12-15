@@ -57,6 +57,22 @@ def fake_redis(monkeypatch):
     monkeypatch.setattr("app.queue.service.publish_event", fake_publish, raising=False)
     monkeypatch.setattr("app.queue.router.publish_event", fake_publish, raising=False)
 
+class _EveryoneIsADoctor(frozenset):
+    """Tests build staff without Keycloak. Unless a test says otherwise, treat
+    every subject as holding the doctor role (app.users.directory)."""
+
+    def __contains__(self, item) -> bool:  # noqa: D401
+        return True
+
+
+@pytest.fixture(autouse=True)
+def fake_role_directory(monkeypatch):
+    async def everyone():
+        return _EveryoneIsADoctor()
+
+    monkeypatch.setattr("app.users.directory.doctor_subs", everyone)
+
+
 @pytest.fixture(autouse=True)
 def fake_business_date(monkeypatch):
     """The facility's date in its own timezone, as production computes it."""

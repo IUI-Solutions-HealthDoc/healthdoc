@@ -16,6 +16,8 @@ from app.appointments.schemas import (
     AppointmentCheckInResult,
     AppointmentCreate,
     AppointmentServiceCreate,
+    AppointmentServiceOut,
+    AppointmentServiceUpdate,
     AppointmentUpdate,
 )
 from app.common.enums import VisitType
@@ -90,6 +92,42 @@ async def _facility_today(db: AsyncSession, facility_id: uuid.UUID) -> date:
     from app.common.patient_scope import facility_today
 
     return await facility_today(db, facility_id)
+
+
+#: A desk booking "now" takes a minute or two to fill in; a start time that
+#: slipped into the past while the form was open is still the slot meant.
+_PAST_START_GRACE_MINUTES = 10
+
+
+async def _facility_clock(db: AsyncSession, facility_id: uuid.UUID) -> datetime:
+    """Wall-clock time at the facility (facilities.timezone)."""
+    from app.common.patient_scope import facility_timezone
+
+    return datetime.now(await facility_timezone(db, facility_id))
+
+
+async def _refuse_past_start(
+    db: AsyncSession, facility_id: uuid.UUID, on: date, start_time: str, *, verb: str
+) -> None:
+    """Refuse a past date, and a start time already gone on today's date.
+
+    QA (15 Dec 2026) booked 09:00 at 16:18 IST without a word. Clock-time is
+    the facility's (facilities.timezone), never the server's or the browser's.
+    Walk-ins are not passed through here: they are recorded as they arrive."""
+    today = await _facility_today(db, facility_id)
+    if on < today:
+        raise AppointmentValidationError(f"An appointment cannot be {verb} a past date")
+    if on != today:
+        return
+    now = await _facility_clock(db, facility_id)
+    if now.date() != today:
+        return
+    hours, minutes = (int(part) for part in start_time.split(":")[:2])
+    start = now.replace(hour=hours, minute=minutes, second=0, microsecond=0)
+    if start < now - timedelta(minutes=_PAST_START_GRACE_MINUTES):
+        raise AppointmentValidationError(
+            f"{start_time} has already passed today; choose a later time or book a walk-in"
+        )
 
 
 async def _require_patient(db: AsyncSession, patient_id: uuid.UUID, facility_id: uuid.UUID) -> None:
@@ -206,29 +244,83 @@ async def _check_patient_conflict(
         )
 
 
+def _service_out(service: AppointmentService, department_name: str | None) -> AppointmentServiceOut:
+    out = AppointmentServiceOut.model_validate(service)
+    out.department_name = department_name
+    return out
+
+
 async def list_services(
-    db: AsyncSession, facility_id: uuid.UUID
-) -> list[AppointmentService]:
+    db: AsyncSession,
+    facility_id: uuid.UUID,
+    *,
+    include_inactive: bool = False,
+) -> list[AppointmentServiceOut]:
     stmt = (
-        select(AppointmentService)
-        .where(
-            AppointmentService.facility_id == facility_id,
-            AppointmentService.is_active.is_(True),
+        select(AppointmentService, Department.name)
+        .outerjoin(
+            Department,
+            (Department.id == AppointmentService.department_id)
+            & (Department.facility_id == facility_id),
         )
-        .order_by(AppointmentService.name)
+        .where(AppointmentService.facility_id == facility_id)
+        .order_by(AppointmentService.name, Department.name.nulls_first())
     )
-    return list((await db.execute(stmt)).scalars().all())
+    if not include_inactive:
+        stmt = stmt.where(AppointmentService.is_active.is_(True))
+    return [_service_out(row[0], row[1]) for row in (await db.execute(stmt)).all()]
+
+
+async def _department_name(
+    db: AsyncSession, department_id: uuid.UUID | None, facility_id: uuid.UUID
+) -> str | None:
+    if department_id is None:
+        return None
+    return (await db.execute(select(Department.name).where(
+        Department.id == department_id, Department.facility_id == facility_id,
+    ))).scalar_one_or_none()
+
+
+async def _refuse_duplicate_service(
+    db: AsyncSession,
+    facility_id: uuid.UUID,
+    department_id: uuid.UUID | None,
+    name: str,
+    *,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    """One active service per (facility, department or Any, name), compared
+    case-insensitively. Mirrors uq_appointment_services_active_name (0108),
+    which is the guarantee; this check is what turns it into a readable 409."""
+    stmt = select(AppointmentService.id).where(
+        AppointmentService.facility_id == facility_id,
+        AppointmentService.is_active.is_(True),
+        func.lower(func.trim(AppointmentService.name)) == name.strip().lower(),
+        AppointmentService.department_id.is_(None)
+        if department_id is None
+        else AppointmentService.department_id == department_id,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(AppointmentService.id != exclude_id)
+    if (await db.execute(stmt.limit(1))).scalar_one_or_none() is not None:
+        raise AppointmentStateError(
+            "service_exists",
+            "This service already exists for this department. Edit the existing entry instead.",
+        )
 
 
 async def create_service(
     db: AsyncSession, facility_id: uuid.UUID, payload: AppointmentServiceCreate
-) -> AppointmentService:
+) -> AppointmentServiceOut:
     if payload.department_id is not None:
         await _require_department(db, payload.department_id, facility_id)
+    name = payload.name.strip()
+    await _refuse_duplicate_service(db, facility_id, payload.department_id, name)
     service = AppointmentService(
+        id=uuid.uuid4(),
         facility_id=facility_id,
         department_id=payload.department_id,
-        name=payload.name,
+        name=name,
         name_hi=payload.name_hi,
         duration_minutes=payload.duration_minutes,
         description=payload.description,
@@ -237,7 +329,47 @@ async def create_service(
     db.add(service)
     await db.flush()
     await db.refresh(service)
-    return service
+    return _service_out(service, await _department_name(db, service.department_id, facility_id))
+
+
+async def update_service(
+    db: AsyncSession,
+    facility_id: uuid.UUID,
+    service_id: uuid.UUID,
+    payload: AppointmentServiceUpdate,
+) -> AppointmentServiceOut:
+    service = (await db.execute(
+        select(AppointmentService)
+        .where(AppointmentService.id == service_id, AppointmentService.facility_id == facility_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if service is None:
+        raise AppointmentNotFoundError("Service not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if "department_id" in changes and changes["department_id"] is not None:
+        await _require_department(db, changes["department_id"], facility_id)
+    if "name" in changes and changes["name"] is not None:
+        changes["name"] = changes["name"].strip()
+    for field in ("name", "duration_minutes", "is_active"):
+        if field in changes and changes[field] is None:
+            raise AppointmentValidationError(f"{field} cannot be empty")
+    # Checked against the values the row WILL have, before assigning them:
+    # an autoflush during the check would hit the unique index first and
+    # surface as a bare IntegrityError instead of this 409.
+    after = {
+        "department_id": changes.get("department_id", service.department_id),
+        "name": changes.get("name", service.name),
+        "is_active": changes.get("is_active", service.is_active),
+    }
+    if after["is_active"]:
+        await _refuse_duplicate_service(
+            db, facility_id, after["department_id"], after["name"], exclude_id=service.id,
+        )
+    for field, value in changes.items():
+        setattr(service, field, value)
+    await db.flush()
+    await db.refresh(service)
+    return _service_out(service, await _department_name(db, service.department_id, facility_id))
 
 
 async def list_appointments(
@@ -367,8 +499,13 @@ async def create_appointment(
         service_name = svc.name
         duration = svc.duration_minutes
 
-    if payload.appointment_date < await _facility_today(db, facility_id):
-        raise AppointmentValidationError("An appointment cannot be booked for a past date")
+    if payload.is_walk_in:
+        if payload.appointment_date < await _facility_today(db, facility_id):
+            raise AppointmentValidationError("An appointment cannot be booked for a past date")
+    else:
+        await _refuse_past_start(
+            db, facility_id, payload.appointment_date, payload.start_time, verb="booked for",
+        )
     end_time = calc_end_time(payload.start_time, duration)
 
     await _check_patient_conflict(
@@ -433,7 +570,9 @@ async def update_appointment(
         new_start = payload.start_time or appt.start_time
         new_duration = payload.duration_minutes or appt.duration_minutes
         new_doctor = payload.doctor_user_id or appt.doctor_user_id
-        if new_date < await _facility_today(db, facility_id):
+        if payload.appointment_date is not None or payload.start_time is not None:
+            await _refuse_past_start(db, facility_id, new_date, new_start, verb="moved to")
+        elif new_date < await _facility_today(db, facility_id):
             raise AppointmentValidationError("An appointment cannot be moved to a past date")
         new_end = calc_end_time(new_start, new_duration)
         await _check_patient_conflict(

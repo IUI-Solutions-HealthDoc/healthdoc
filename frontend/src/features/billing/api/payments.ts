@@ -17,7 +17,7 @@ import type {
   PaymentWithRefunds,
   Refund,
 } from "../types";
-import { getInvoiceDetail } from "./invoices";
+import { afterInvoiceWrite, getInvoiceDetail } from "./invoices";
 
 /** Receipts against one invoice, each with its reversals, from the invoice read. */
 export async function listPayments(invoiceId: string): Promise<PaymentWithRefunds[]> {
@@ -66,11 +66,11 @@ export function collectPayment(
   invoiceId: string,
   input: CollectPaymentInput,
 ): Promise<Payment> {
-  return api<Payment>(`/billing/invoices/${invoiceId}/payments`, {
+  return afterInvoiceWrite(api<Payment>(`/billing/invoices/${invoiceId}/payments`, {
     method: "POST",
     body: JSON.stringify({ ...input, amount: input.amount.amount }),
     idempotencyKey: newIdempotencyKey(),
-  });
+  }));
 }
 
 /**
@@ -87,9 +87,9 @@ export function createRefund(
   paymentId: string,
   input: CreateRefundInput,
 ): Promise<Refund> {
-  return api<Refund>(`/billing/payments/${paymentId}/refunds`, {
+  return afterInvoiceWrite(api<Refund>(`/billing/payments/${paymentId}/refunds`, {
     method: "POST",
     body: JSON.stringify({ ...input, amount: input.amount.amount }),
     idempotencyKey: newIdempotencyKey(),
-  });
+  }));
 }
