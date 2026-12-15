@@ -149,9 +149,22 @@ export function HodDashboard() {
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">{t("hod.ui.queuesWorkloadAndApprovalsForTimezone", { timezone: facilityToday(user!.facility.timezone), name_hi: localizeField(user!.facility.name, user!.facility.name_hi) })}</p>
         </div>
-        <button type="button" className="text-sm underline" onClick={() => void load()}>
-          {t("common.refresh")}
-        </button>
+        <div className="flex items-baseline gap-4">
+          {/* The waiting-room wall screen for this department. It opens in a
+              new tab so it can be dragged to the TV without leaving the
+              dashboard (QA Dec 2026: nobody could find the display). */}
+          <a
+            className="text-sm underline"
+            href={`/queue-display?department=${encodeURIComponent(department.id)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open waiting-room display
+          </a>
+          <button type="button" className="text-sm underline" onClick={() => void load()}>
+            {t("common.refresh")}
+          </button>
+        </div>
       </div>
 
       {error ? (

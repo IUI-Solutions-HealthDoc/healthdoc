@@ -752,6 +752,48 @@ async def _advance_queue(db: AsyncSession, queue: Queue) -> tuple[QueueToken | N
     return next_token, pending_event
 
 
+# ---------------- PUBLIC DISPLAY: CURRENT STATE ----------------
+async def display_snapshot(db: AsyncSession, department_id: uuid.UUID) -> list[dict]:
+    """What each of today's open counters in a department is serving now.
+
+    The wall screen only heard calls made after it connected, so a TV that was
+    rebooted stayed blank until the next patient was called (QA Dec 2026).
+    Same PII-free fields as the token_called event (_advance_queue): token,
+    doctor and room, never a patient detail. Unauthenticated by design, like
+    the stream; an unknown department simply returns nothing.
+    """
+    department = await db.get(Department, department_id)
+    if department is None:
+        return []
+    business_date = await get_business_date(db, department.facility_id)
+    rows = (
+        await db.execute(
+            select(Queue, QueueToken, User.full_name, Room.room_number)
+            .join(QueueToken, QueueToken.id == Queue.now_serving_token_id)
+            .outerjoin(User, User.id == Queue.doctor_user_id)
+            .outerjoin(Room, Room.id == Queue.room_id)
+            .where(
+                Queue.department_id == department_id,
+                Queue.service_date == business_date,
+                Queue.is_open.is_(True),
+            )
+            .order_by(QueueToken.called_at.desc().nulls_last())
+        )
+    ).all()
+    return [
+        {
+            "department_id": str(queue.department_id),
+            "queue_id": str(queue.id),
+            "doctor_name": doctor_name,
+            "room_number": room_number,
+            "token_display": token.token_display,
+            "now_serving": token.token_display,
+            "called_at": token.called_at.isoformat() if token.called_at else None,
+        }
+        for queue, token, doctor_name, room_number in rows
+    ]
+
+
 # ---------------- ADMIN MANUAL OVERRIDE: CALL NEXT ----------------
 async def call_next_token(
     db: AsyncSession,

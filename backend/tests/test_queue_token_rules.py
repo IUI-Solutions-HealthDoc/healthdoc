@@ -254,3 +254,16 @@ async def test_a_retried_priority_change_replays_instead_of_failing(db, seed, qu
         )
     ).scalar_one()
     assert changes == 1
+
+
+async def test_display_snapshot_shows_the_current_call_without_patient_details(db, queue, opd_visit):
+    """A rebooted wall screen was blank until the next call (QA Dec 2026)."""
+    visit = await opd_visit()
+    await _issue(db, queue, visit)
+    assert await service.display_snapshot(db, queue.department_id) == []
+    called, _event = await service.call_next_token(db, queue.id, queue.facility_id)
+    [row] = await service.display_snapshot(db, queue.department_id)
+    assert row["token_display"] == called.token_display and row["queue_id"] == str(queue.id)
+    assert set(row) == {"department_id", "queue_id", "doctor_name", "room_number", "token_display",
+                        "now_serving", "called_at"}
+    assert await service.display_snapshot(db, uuid.uuid4()) == []
