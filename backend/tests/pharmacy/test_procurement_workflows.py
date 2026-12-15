@@ -48,12 +48,22 @@ async def _create_approved_po(db_session, inventory_seed, quantity: str = "50"):
         facility_id=inventory_seed["facility_id"],
         actor_id=inventory_seed["pharmacist_id"],
     )
+    # Maker-checker: the author may not approve their own order.
+    with pytest.raises(HTTPException) as self_approval:
+        await transition_purchase_order(
+            db_session,
+            po.id,
+            PurchaseOrderTransition(target_status="approved"),
+            facility_id=inventory_seed["facility_id"],
+            actor_id=inventory_seed["pharmacist_id"],
+        )
+    assert self_approval.value.status_code == 403
     return await transition_purchase_order(
         db_session,
         po.id,
         PurchaseOrderTransition(target_status="approved"),
         facility_id=inventory_seed["facility_id"],
-        actor_id=inventory_seed["pharmacist_id"],
+        actor_id=inventory_seed["second_pharmacist_id"],
     )
 
 

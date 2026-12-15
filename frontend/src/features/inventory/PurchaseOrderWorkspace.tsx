@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { searchMedicines } from "@/features/pharmacy/api";
+import { getMe } from "@/features/session/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
 import { api } from "@/lib/api";
@@ -63,6 +64,11 @@ export function PurchaseOrderWorkspace() {
   const [orders, setOrders] = useState<PurchaseOrder[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [meId, setMeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    getMe().then((me) => setMeId(me.id)).catch(() => setMeId(null));
+  }, []);
 
   const [supplierId, setSupplierId] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
@@ -316,6 +322,7 @@ export function PurchaseOrderWorkspace() {
                       {po.expected_date
                         ? ` · ${t("inventory.expectedLabel", { date: po.expected_date })}`
                         : ""}
+                      {po.created_by_name ? ` · Raised by ${po.created_by_name}` : ""}
                     </span>
                   </div>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(po.status)}`}>
@@ -339,13 +346,21 @@ export function PurchaseOrderWorkspace() {
                 {po.status === "draft" || po.status === "approved" ? (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {po.status === "draft" ? (
-                      <button
-                        type="button" disabled={busy}
-                        onClick={() => void move(po.id, "approved")}
-                        className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
-                      >
-                        {t("common.approve")}
-                      </button>
+                      // Maker-checker: the author never sees Approve on their own
+                      // order; the server refuses it too.
+                      po.created_by && po.created_by === meId ? (
+                        <span className="self-center text-xs text-gray-600">
+                          You raised this order. A different user must approve it.
+                        </span>
+                      ) : (
+                        <button
+                          type="button" disabled={busy}
+                          onClick={() => void move(po.id, "approved")}
+                          className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                        >
+                          {t("common.approve")}
+                        </button>
+                      )
                     ) : (
                       <button
                         type="button" disabled={busy}

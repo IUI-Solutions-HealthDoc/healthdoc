@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -419,8 +420,14 @@ class StockLocationOut(BaseModel):
 
     id: UUID
     name: str
-    location_type: str
+    #: Nullable in the table (0012); a NULL row must not 500 the whole list.
+    location_type: str | None = None
     department_id: UUID | None
+
+
+class StockLocationCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    location_type: Literal["central", "pharmacy", "lab", "radiology", "ward", "emergency", "ot"] = "pharmacy"
 
 
 class StockLocationListOut(BaseModel):

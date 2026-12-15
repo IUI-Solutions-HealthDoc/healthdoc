@@ -231,6 +231,8 @@ export interface PurchaseOrder {
   expected_date: string | null;
   created_at: string;
   updated_at: string;
+  created_by?: string | null;
+  created_by_name?: string | null;
   items: PurchaseOrderItem[];
 }
 
