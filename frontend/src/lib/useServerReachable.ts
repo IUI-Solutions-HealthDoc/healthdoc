@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { API_BASE_URL } from "@/lib/api";
+import { api } from "@/lib/api";
 
 const PROBE_MS = 30_000;
 
@@ -11,8 +11,11 @@ const PROBE_MS = 30_000;
  *
  * The top bar said "Clinical System Online" as fixed text, so it stayed green
  * with the network unplugged while every screen failed to load (QA Dec 2026).
- * This follows the browser's online/offline events and probes the unauthenticated
- * health route every 30 s, so a dead server reads as offline too.
+ * This follows the browser's online/offline events and probes the health route
+ * every 30 s, so a dead server reads as offline too. The probe goes through
+ * `api()` so it carries the session's bearer like every other /api/v1 call
+ * (the dashboard smoke gate refuses unauthenticated calls from a signed-in
+ * page); the route itself does not need one.
  */
 export function useServerReachable(): boolean {
   const [reachable, setReachable] = useState(true);
@@ -25,8 +28,8 @@ export function useServerReachable(): boolean {
         return;
       }
       try {
-        const res = await fetch(`${API_BASE_URL}/health`, { cache: "no-store" });
-        if (alive) setReachable(res.ok);
+        await api<unknown>("/health", { cache: "no-store" });
+        if (alive) setReachable(true);
       } catch {
         if (alive) setReachable(false);
       }
