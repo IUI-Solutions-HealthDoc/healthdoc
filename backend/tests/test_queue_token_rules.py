@@ -60,6 +60,16 @@ async def test_a_visit_cannot_hold_two_live_tokens(db, seed, queue, opd_visit, r
         assert _code(exc) == "live_token_exists"
 
 
+async def test_joining_a_queue_records_the_department_on_a_visit_that_had_none(db, queue, opd_visit):
+    """The control room showed today's visits with department "—" (QA Dec 2026)."""
+    visit = await opd_visit()
+    visit.department_id = None
+    await db.flush()
+    await _issue(db, queue, visit)
+    await db.refresh(visit)
+    assert visit.department_id == queue.department_id
+
+
 async def test_a_new_token_is_allowed_once_the_old_one_has_ended(db, queue, opd_visit):
     visit = await opd_visit()
     first = await _issue(db, queue, visit)

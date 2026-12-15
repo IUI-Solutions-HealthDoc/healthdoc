@@ -101,6 +101,12 @@ const ROLE_PRECEDENCE: readonly Role[] = (Object.keys(ROLE_RANK) as Role[]).sort
   (a, b) => ROLE_RANK[a] - ROLE_RANK[b],
 );
 
+/** Every workspace role the token carries, highest precedence first. */
+export function heldAppRoles(roles: string[]): Role[] {
+  const held = new Set(roles.map((r) => r.toLowerCase()));
+  return ROLE_PRECEDENCE.filter((role) => held.has(role));
+}
+
 export function mapKeycloakRolesToAppRole(roles: string[]): Role | null {
   const held = new Set(roles.map((r) => r.toLowerCase()));
   const healthDocRole = ROLE_PRECEDENCE.find((role) => held.has(role));
