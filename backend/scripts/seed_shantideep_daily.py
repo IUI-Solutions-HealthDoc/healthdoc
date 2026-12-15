@@ -464,16 +464,32 @@ async def _booked_appointments(db: AsyncSession, ctx: Ctx, day: date) -> list[Bo
 
 
 async def move_theatre(db: AsyncSession, ctx: Ctx, day: date) -> None:
-    """The day's theatre list moves on with the clock: under way, then done with the checklist signed."""
-    params = {"f": ctx.facility.id, "a": _at(day, 0), "b": _at(day + timedelta(days=1), 0), "now": ctx.now}
-    window = "facility_id = :f AND scheduled_start >= :a AND scheduled_start < :b"
+    """The day's generated theatre list moves on with the clock: under way, then done with the checklist signed.
+
+    Only cases scripts.seed_shantideep_upcoming made are touched; a case booked in the app is left alone.
+    """
+    window = {"f": ctx.facility.id, "a": _at(day, 0), "b": _at(day + timedelta(days=1), 0)}
+    rows = (await db.execute(text(
+        "SELECT id, visit_id FROM ot_schedules WHERE facility_id = :f AND scheduled_start >= :a"
+        " AND scheduled_start < :b AND status IN ('scheduled','in_progress')"), window)).all()
+    if not rows:
+        return
+    # A planned case was listed against the OPD visit and later moved to the admission's visit.
+    opd_visits = [r[0] for r in (await db.execute(text(
+        "SELECT visit_id FROM clinical_dispositions WHERE facility_id = :f AND notes = :n"),
+        {"f": ctx.facility.id, "n": planned_note(day)})).all()]
+    ours = {_id("upcoming-ot", day, v) for v in [r[1] for r in rows] + opd_visits}
+    ids = [r[0] for r in rows if r[0] in ours]
+    if not ids:
+        return
+    params = {"ids": ids, "now": ctx.now}
     await db.execute(text(
-        f"UPDATE ot_schedules SET status='in_progress', updated_at=scheduled_start WHERE {window}"
+        "UPDATE ot_schedules SET status='in_progress', updated_at=scheduled_start WHERE id = ANY(:ids)"
         " AND status='scheduled' AND scheduled_start <= :now AND scheduled_end > :now"), params)
     done = await db.execute(text(
         "UPDATE ot_schedules SET status='completed', surgical_safety_confirmed=true, updated_at=scheduled_end,"
-        " pre_op_checklist = CAST(:checklist AS jsonb) WHERE " + window
-        + " AND status IN ('scheduled','in_progress') AND scheduled_end <= :now"),
+        " pre_op_checklist = CAST(:checklist AS jsonb) WHERE id = ANY(:ids)"
+        " AND status IN ('scheduled','in_progress') AND scheduled_end <= :now"),
         {**params, "checklist": '{"sign_in": true, "time_out": true, "sign_out": true,'
                                 ' "confirmed_by_role": "circulating_nurse", "notes": null}'})
     ctx.stats["ot_cases_done"] += done.rowcount or 0
