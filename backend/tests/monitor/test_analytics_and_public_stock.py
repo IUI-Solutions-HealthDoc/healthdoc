@@ -122,6 +122,25 @@ async def test_daily_flow_and_census_come_from_the_stays(db):
     assert out.end == TODAY and len(out.daily) == 30
 
 
+async def test_facility_discharges_and_stay_match_the_summary_card(db):
+    """Card said 325, table said 275: the table only counted stays that also began in the window."""
+    facility, user = await _facility(db)
+    ward, beds = await _ward(db, facility, beds=4)
+    sub = uuid.uuid4().hex
+    await _grant(db, sub)
+    window_start = TODAY - timedelta(days=29)
+    # Admitted long before the window, discharged inside it: a 20-day stay.
+    await _stay(db, facility, user, ward, beds[0], admitted=window_start - timedelta(days=10),
+                discharged=window_start + timedelta(days=10))
+    # In and out inside the window: a 2-day stay.
+    await _stay(db, facility, user, ward, beds[1], admitted=date(2026, 11, 20), discharged=date(2026, 11, 22))
+    out = await _analytics(db, sub)
+    [row] = out.facilities
+    assert out.totals["discharges"] == row["discharges"] == 2
+    assert row["admissions"] == 1
+    assert row["average_stay_days"] == pytest.approx(11.0, abs=0.1)
+
+
 async def test_analytics_stay_inside_the_grant(db):
     mine, user = await _facility(db, district="Mathura")
     other, other_user = await _facility(db, district="Agra")

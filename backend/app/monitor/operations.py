@@ -176,12 +176,19 @@ async def operations(
     )).all()
     rostered: dict[uuid.UUID, set[date]] = defaultdict(set)
     dept_of: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
-    shift_today: dict[uuid.UUID, str] = {}
+    # Every shift today, not the last one read: a doctor rostered morning AND
+    # evening was shown as "evening" only (QA Dec 2026).
+    shifts_today: dict[uuid.UUID, set[str]] = defaultdict(set)
     for user_id, day, shift, dept in roster_rows:
         rostered[user_id].add(day)
         dept_of[user_id][dept] += 1
-        if day == today:
-            shift_today[user_id] = shift
+        if day == today and shift:
+            shifts_today[user_id].add(shift)
+    shift_order = {"morning": 0, "afternoon": 1, "evening": 2, "night": 3}
+    shift_today: dict[uuid.UUID, str] = {
+        uid: ", ".join(sorted(found, key=lambda s: (shift_order.get(s, 9), s)))
+        for uid, found in shifts_today.items()
+    }
 
     # A doctor is anyone who started a consultation in the window, or is rostered
     # and has a medical title. Nurses are rostered too but are counted, not listed.
