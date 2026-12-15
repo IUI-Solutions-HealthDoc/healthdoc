@@ -23,6 +23,7 @@ from app.wards.schemas import (
     BedReconciliationOut,
     WardOut,
 )
+from app.wards.scope import ward_filter
 
 router = APIRouter(prefix="/wards", tags=["wards"])
 
@@ -66,13 +67,17 @@ class LocationOut(BaseModel):
 async def list_locations(current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db)) -> list[LocationOut]:
     """Active wards and their beds with no occupant: what kitchen, laundry and
     housekeeping screens pick from. HOD and the services supervisor need the
-    places, not the bed grid, which names the patient in each bed."""
-    rows = (await db.execute(
+    places, not the bed grid, which names the patient in each bed. An HOD gets
+    only their department's wards (see app.wards.scope)."""
+    stmt = (
         select(Ward.id, Ward.name, Bed.id, Bed.bed_number, Bed.status)
         .outerjoin(Bed, Bed.ward_id == Ward.id)
         .where(Ward.facility_id == current_db_user.facility_id, Ward.is_active.is_(True))
         .order_by(Ward.name, Bed.bed_number)
-    )).all()
+    )
+    if (clause := ward_filter(current_db_user)) is not None:
+        stmt = stmt.where(clause)
+    rows = (await db.execute(stmt)).all()
     out: dict[uuid.UUID, LocationOut] = {}
     for ward_id, ward_name, bed_id, bed_number, bed_status in rows:
         location = out.setdefault(ward_id, LocationOut(ward_id=ward_id, ward_name=ward_name, beds=[]))
@@ -274,3 +279,43 @@ async def change_bed_status(
         new_value={"status": bed.status}, reason=payload.reason.strip(),
     )
     return BedOut.model_validate(bed)
+
+
+class WardDepartmentChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: uuid.UUID | None = None
+
+
+@router.patch(
+    "/{ward_id}/department",
+    response_model=WardOut,
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def set_ward_department(
+    ward_id: uuid.UUID, payload: WardDepartmentChange, current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> WardOut:
+    """Which department a ward belongs to. This is what limits an HOD's
+    kitchen, laundry and housekeeping screens to their own wards; a ward with
+    none is visible to nurses, admins and supervisors only. Idempotent: setting
+    the same value again changes nothing."""
+    from app.departments.models import Department
+
+    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id)
+    if payload.department_id is not None:
+        department = await db.get(Department, payload.department_id)
+        if department is None or department.facility_id != current_db_user.facility_id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "department_not_found",
+                                "message": "Department not found"})
+    before = ward.department_id
+    if before != payload.department_id:
+        ward.department_id = payload.department_id
+        await db.flush()
+        await write_audit_log(
+            db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="wards",
+            user_id=current_db_user.id, resource_id=ward.id,
+            old_value={"department_id": str(before) if before else None},
+            new_value={"department_id": str(ward.department_id) if ward.department_id else None},
+        )
+    return WardOut.model_validate(ward)

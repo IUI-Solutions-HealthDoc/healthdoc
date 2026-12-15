@@ -8,12 +8,14 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { listDepartments, type Department } from "@/features/admin/api/departments";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 interface Ward {
   id: string;
   name: string;
+  department_id: string | null;
 }
 
 interface BedItem {
@@ -35,6 +37,15 @@ export default function Page() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
+
+  // A ward's department decides which HOD sees it on the kitchen, laundry
+  // and housekeeping screens (owner decision, 15 Dec 2026).
+  useEffect(() => {
+    listDepartments()
+      .then((page) => setDepartments(page.items.filter((d) => d.is_active)))
+      .catch(() => setDepartments([]));
+  }, []);
 
   useEffect(() => {
     api<Ward[]>("/wards")
@@ -92,6 +103,28 @@ export default function Page() {
     status === "maintenance" ? translate("admin.msg.bedBedNumberTakenOutOf", undefined, { bed_number: bed.bed_number }) : translate("admin.msg.bedBedNumberBackInService", undefined, { bed_number: bed.bed_number }),
   );
 
+  const ward = wards?.find((w) => w.id === wardId) ?? null;
+
+  async function setWardDepartment(departmentId: string) {
+    if (!ward) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await api<Ward>(`/wards/${ward.id}/department`, {
+        method: "PATCH",
+        body: JSON.stringify({ department_id: departmentId || null }),
+      });
+      setWards((rows) => rows?.map((w) => (w.id === updated.id ? { ...w, department_id: updated.department_id } : w)) ?? rows);
+      const name = departments.find((d) => d.id === departmentId)?.name;
+      setMessage(name ? `${ward.name} now belongs to ${name}. Its HOD will see it.` : `${ward.name} has no department. HODs will not see it.`);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "The ward's department was not saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -114,6 +147,15 @@ export default function Page() {
               <select value={wardId} onChange={(e) => setWardId(e.target.value)}
                 className="mt-1 rounded-md border border-border px-2 py-2">
                 {wards.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </label>
+            <label className="text-sm">
+              <span className="block text-muted-foreground">Department (whose HOD sees this ward)</span>
+              <select value={ward?.department_id ?? ""} disabled={busy || !ward}
+                onChange={(e) => void setWardDepartment(e.target.value)}
+                className="mt-1 rounded-md border border-border px-2 py-2">
+                <option value="">None (nurses, admins and supervisors only)</option>
+                {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
             </label>
             <label className="text-sm">

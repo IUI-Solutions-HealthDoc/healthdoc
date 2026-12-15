@@ -22,6 +22,7 @@ from app.common.idempotency import check_idempotency, hash_request_body, record_
 from app.laundry import service
 from app.laundry.models import LINEN_BATCH_STATUSES, LINEN_ITEM_TYPES, LinenBatch, LinenBatchEvent
 from app.users.models import User
+from app.wards.scope import ensure_ward_in_scope, ward_filter
 
 _STAFF = ("nurse", "admin", "hod", "supervisor")
 
@@ -129,6 +130,9 @@ async def list_batches(
         stmt = stmt.where(LinenBatch.status == status)
     elif open_only:
         stmt = stmt.where(LinenBatch.status != "returned")
+    if (clause := ward_filter(current_db_user)) is not None:
+        # Batches with no ward (central linen) belong to no department.
+        stmt = stmt.where(LinenBatch.ward_id.in_(select(Ward.id).where(clause)))
     rows = (await db.execute(stmt.order_by(LinenBatch.collected_at.desc()).limit(200))).scalars().all()
     return [await _out(db, row) for row in rows]
 
@@ -144,6 +148,7 @@ async def collect_linen(
     cached = await check_idempotency(db, idempotency_key, endpoint, request_hash, current_db_user.id)
     if cached is not None:
         return BatchOut.model_validate(cached.response_body)
+    await ensure_ward_in_scope(db, current_db_user, payload.ward_id)
     try:
         batch = await service.collect(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id,
@@ -171,6 +176,7 @@ async def advance_batch(
         return BatchOut.model_validate(cached.response_body)
     try:
         batch = await service.get_scoped(db, batch_id, current_db_user.facility_id, lock=True)
+        await ensure_ward_in_scope(db, current_db_user, batch.ward_id)
         counts = {c.item_type: (c.returned, c.condemned) for c in payload.counts or []}
         await service.advance(
             db, batch, to_status=payload.status, user_id=current_db_user.id, notes=payload.notes, counts=counts,
@@ -187,9 +193,10 @@ async def batch_history(
     batch_id: uuid.UUID, current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db),
 ) -> list[BatchEventOut]:
     try:
-        await service.get_scoped(db, batch_id, current_db_user.facility_id)
+        batch = await service.get_scoped(db, batch_id, current_db_user.facility_id)
     except service.LaundryError as exc:
         raise _refused(exc) from None
+    await ensure_ward_in_scope(db, current_db_user, batch.ward_id)
     rows = (
         await db.execute(
             select(LinenBatchEvent, User.full_name)

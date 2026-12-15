@@ -38,7 +38,7 @@ async def get_scoped(db: AsyncSession, equipment_id: uuid.UUID, facility_id: uui
 
 async def register(
     db: AsyncSession, *, facility_id: uuid.UUID, user_id: uuid.UUID, name: str, category: str,
-    location: str | None, asset_tag: str | None, is_critical: bool,
+    location: str | None, asset_tag: str | None, is_critical: bool, department_id: uuid.UUID | None = None,
 ) -> Equipment:
     # One physical tag, whatever case it is typed in: XR-01 was refused but
     # xr-01 registered a second machine under it (QA 16 Oct 2026).
@@ -49,11 +49,18 @@ async def register(
         )
         if clash.first() is not None:
             raise EquipmentError("asset_tag_in_use", f"Asset tag {tag} is already registered here")
+    if department_id is not None:
+        from app.departments.models import Department
+
+        department = await db.get(Department, department_id)
+        if department is None or department.facility_id != facility_id:
+            raise EquipmentError("department_not_found", "Department not found", 404)
     now = datetime.now(UTC)
     equipment = Equipment(
         id=uuid.uuid4(), facility_id=facility_id, name=name.strip(), category=category,
         location=(location or "").strip() or None, asset_tag=tag, is_critical=is_critical,
         status="working", status_since=now, created_by=user_id,
+        department_id=department_id,
     )
     db.add(equipment)
     db.add(EquipmentStatusEvent(

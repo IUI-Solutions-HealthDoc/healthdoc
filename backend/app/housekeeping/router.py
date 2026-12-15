@@ -26,6 +26,7 @@ from app.housekeeping import service
 from app.housekeeping.models import OPEN_STATUSES, TASK_PRIORITIES, TASK_TYPES, HousekeepingTask
 from app.laundry.models import LINEN_ITEM_TYPES
 from app.users.models import User
+from app.wards.scope import ensure_ward_in_scope, ward_filter
 
 _STAFF = ("nurse", "admin", "hod", "supervisor")
 
@@ -149,6 +150,8 @@ async def list_tasks(
     ).where(HousekeepingTask.facility_id == current_db_user.facility_id)
     if ward_id is not None:
         stmt = stmt.where(HousekeepingTask.ward_id == ward_id)
+    if (clause := ward_filter(current_db_user)) is not None:
+        stmt = stmt.where(clause)
     if state == "open":
         # Urgent first, then oldest first: the bed waiting longest is the one a ward is short of.
         stmt = stmt.where(HousekeepingTask.status.in_(OPEN_STATUSES)).order_by(
@@ -184,6 +187,7 @@ async def raise_task(
     endpoint = "POST /housekeeping/tasks"
     if (cached := await _replay_or_none(db, idempotency_key, endpoint, payload, current_db_user.id)) is not None:
         return cached
+    await ensure_ward_in_scope(db, current_db_user, payload.ward_id)
     try:
         task = await service.raise_task(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, **payload.model_dump()
@@ -208,6 +212,7 @@ async def start_task(
         return cached
     try:
         task = await service.get_scoped(db, task_id, current_db_user.facility_id, lock=True)
+        await ensure_ward_in_scope(db, current_db_user, task.ward_id)
         await service.start(db, task, user_id=current_db_user.id, assigned_to_name=payload.assigned_to_name)
     except service.HousekeepingError as exc:
         raise _refused(exc) from None
@@ -231,6 +236,7 @@ async def complete_task(
 
     try:
         task = await service.get_scoped(db, task_id, current_db_user.facility_id, lock=True)
+        await ensure_ward_in_scope(db, current_db_user, task.ward_id)
         await service.complete(
             db, task, user_id=current_db_user.id, assigned_to_name=payload.assigned_to_name,
             linen_changed=payload.linen_changed, mattress_disinfected=payload.mattress_disinfected,

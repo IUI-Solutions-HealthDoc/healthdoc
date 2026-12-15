@@ -22,6 +22,7 @@ from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.dietary import service
 from app.dietary.models import DIET_TYPES, MEAL_STATUSES, MEALS, DietOrder
+from app.wards.scope import ensure_ward_in_scope, ward_filter
 
 _VIEW = ("doctor", "nurse", "admin", "hod", "supervisor")
 _ORDER = ("doctor", "nurse")
@@ -115,7 +116,9 @@ async def kitchen_board(
     ward_id: uuid.UUID | None = Query(None),
 ) -> KitchenBoard:
     day = service_date or service.ward_today()
-    rows = await service.kitchen_board(db, current_db_user.facility_id, day, ward_id)
+    rows = await service.kitchen_board(
+        db, current_db_user.facility_id, day, ward_id, ward_clause=ward_filter(current_db_user)
+    )
     return KitchenBoard(
         service_date=day,
         meals=list(MEALS),
@@ -135,9 +138,10 @@ async def diet_history(
     admission_id: uuid.UUID, current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db),
 ) -> list[DietOrderOut]:
     try:
-        await service.scoped_admission(db, admission_id, current_db_user.facility_id)
+        admission = await service.scoped_admission(db, admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
+    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
     rows = (
         await db.execute(
             select(DietOrder).where(DietOrder.admission_id == admission_id).order_by(DietOrder.starts_at.desc())
@@ -203,6 +207,11 @@ async def record_meal(
     cached = await check_idempotency(db, idempotency_key, endpoint, request_hash, current_db_user.id)
     if cached is not None:
         return MealOut.model_validate(cached.response_body)
+    try:
+        admission = await service.scoped_admission(db, payload.admission_id, current_db_user.facility_id)
+    except service.DietError as exc:
+        raise _refused(exc) from None
+    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
     try:
         meal = await service.record_meal(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, **payload.model_dump()

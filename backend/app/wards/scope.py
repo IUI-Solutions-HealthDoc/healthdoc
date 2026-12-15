@@ -1,0 +1,66 @@
+"""Which wards a caller's ward-services screens cover.
+
+A head of department runs one department. Kitchen, laundry, housekeeping and
+equipment used to show an HOD every ward in the facility (QA Dec 2026), which
+is both noise and more than the role needs. The owner decided (15 Dec 2026)
+that an HOD sees only wards whose `department_id` is their own department.
+
+Roles that run the whole floor (nurse, admin, supervisor) keep the
+facility-wide view even if the same account also holds `hod`. A ward with no
+department set is visible to them and hidden from HODs: the admin assigns it on
+Admin → Beds. An HOD with no department sees nothing rather than everything;
+an empty screen with a reason is the honest answer, not a guess.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy import ColumnElement, false, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admissions.models import Ward
+from app.auth.deps import DbUser
+
+FACILITY_WIDE_ROLES = frozenset({"admin", "nurse", "supervisor", "superadmin"})
+
+
+def is_department_scoped(user: DbUser) -> bool:
+    roles = set(user.roles)
+    return "hod" in roles and not (roles & FACILITY_WIDE_ROLES)
+
+
+def ward_filter(user: DbUser) -> ColumnElement[bool] | None:
+    """A WHERE clause on `Ward`, or None when the caller sees every ward."""
+    if not is_department_scoped(user):
+        return None
+    if user.department_id is None:
+        return false()
+    return Ward.department_id == user.department_id
+
+
+def department_filter(user: DbUser, column) -> ColumnElement[bool] | None:
+    """The same rule for a table that carries its own department column."""
+    if not is_department_scoped(user):
+        return None
+    if user.department_id is None:
+        return false()
+    return column == user.department_id
+
+
+async def ensure_ward_in_scope(db: AsyncSession, user: DbUser, ward_id: uuid.UUID | None) -> None:
+    """404, never 403, for a ward outside the caller's department: the same
+    rule as another facility's record, so the answer does not confirm the ward."""
+    clause = ward_filter(user)
+    if clause is None:
+        return
+    if ward_id is None:
+        raise HTTPException(422, {"code": "ward_required", "message": "Choose one of your department's wards"})
+    found = (
+        await db.execute(
+            select(Ward.id).where(Ward.id == ward_id, Ward.facility_id == user.facility_id, clause)
+        )
+    ).scalar_one_or_none()
+    if found is None:
+        raise HTTPException(404, {"code": "ward_not_found", "message": "Ward not found"})
