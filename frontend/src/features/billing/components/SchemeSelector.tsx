@@ -15,6 +15,7 @@ type Props = {
   value: SchemeOptionCode;
   schemeAdjustment: number;
   disabled?: boolean;
+  schemeAdjustmentDisabled?: boolean;
   onChange: (code: SchemeOptionCode) => void;
   onSchemeAdjustmentChange: (n: number) => void;
 };
@@ -23,6 +24,7 @@ export function SchemeSelector({
   value,
   schemeAdjustment,
   disabled,
+  schemeAdjustmentDisabled,
   onChange,
   onSchemeAdjustmentChange,
 }: Props) {
@@ -78,7 +80,7 @@ export function SchemeSelector({
         size="small"
         label={t("billing.ui.schemeAdjustment2")}
         value={schemeAdjustment}
-        disabled={disabled}
+        disabled={disabled || schemeAdjustmentDisabled}
         onChange={(e) => onSchemeAdjustmentChange(Number(e.target.value) || 0)}
         slotProps={{ htmlInput: { min: 0, step: 1 } }}
         fullWidth

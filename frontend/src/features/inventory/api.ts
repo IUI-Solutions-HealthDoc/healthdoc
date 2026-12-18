@@ -96,6 +96,14 @@ export function verifyGrn(grnId: string, stockLocationId: string): Promise<Grn> 
   });
 }
 
+/** DELETE /pharmacy/grn/{id} — cancel a draft GRN that has not been verified yet. */
+export function cancelGrn(grnId: string): Promise<Grn> {
+  return api<Grn>(`/pharmacy/grn/${grnId}`, {
+    method: "DELETE",
+    idempotencyKey: null,
+  });
+}
+
 /* ----------------------------------------------------------------- indents */
 
 /** POST /pharmacy/indents — a department asks the store for stock. */

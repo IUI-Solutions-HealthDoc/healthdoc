@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { listDepartments, type Department } from "@/features/admin/api/departments";
+import { handPatientToConsent } from "@/features/consent/handoff";
 import { OnlineAppointmentRequests } from "@/features/receptionist/OnlineAppointmentRequests";
 import {
   checkInAppointment,
@@ -302,13 +304,19 @@ export default function AppointmentsPage() {
     if (current?.department_id && current.department_id !== deptId) setSelectedServiceId("");
   }
 
-  // A start time already gone today is refused by the server too; saying so
-  // here saves a round trip. Walk-ins are recorded as they arrive.
+  // Compare against the facility's IST clock rather than the browser's timezone.
   function startTimeHasPassed(): boolean {
     if (isWalkIn || bookingDate !== todayStr || !/^\d{2}:\d{2}$/.test(apptTime)) return false;
-    const now = new Date();
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date());
+    const nowH = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+    const nowM = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
     const [h, m] = apptTime.split(":").map(Number);
-    return h * 60 + m < now.getHours() * 60 + now.getMinutes() - 10;
+    return h * 60 + m < nowH * 60 + nowM - 10;
   }
 
   // Handle service selection change to sync duration
@@ -446,6 +454,36 @@ export default function AppointmentsPage() {
       void loadAppointments();
     } catch (err) {
       setError(getUserFacingError(err, t("receptionist.errConfirmAppointment")));
+    }
+  }
+
+  async function handleMarkNoShow(appointmentId: string) {
+    setError(null);
+    const payload: AppointmentUpdate = { status: "no_show" };
+    try {
+      const res = await runWrite(`update:${appointmentId}`, payload, (key) =>
+        updateAppointment(appointmentId, payload, key),
+      );
+      if (!res) return;
+      setFeedback({ tone: "success", text: t("receptionist.feedbackNoShow") });
+      void loadAppointments();
+    } catch (err) {
+      setError(getUserFacingError(err, t("receptionist.errUpdateAppointment")));
+    }
+  }
+
+  async function handleMarkCompleted(appointmentId: string) {
+    setError(null);
+    const payload: AppointmentUpdate = { status: "completed" };
+    try {
+      const res = await runWrite(`update:${appointmentId}`, payload, (key) =>
+        updateAppointment(appointmentId, payload, key),
+      );
+      if (!res) return;
+      setFeedback({ tone: "success", text: t("receptionist.feedbackCompleted") });
+      void loadAppointments();
+    } catch (err) {
+      setError(getUserFacingError(err, t("receptionist.errUpdateAppointment")));
     }
   }
 
@@ -888,13 +926,62 @@ export default function AppointmentsPage() {
                             {t("common.cancel")}
                           </button>
                         )}
+                        {appt.appointment_date <= todayStr && (
+                          <button
+                            type="button"
+                            onClick={() => void handleMarkNoShow(appt.id)}
+                            disabled={checkInBusy || updateBusy}
+                            className="rounded-md border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50 dark:border-amber-800 dark:text-amber-300"
+                          >
+                            {t("receptionist.markNoShow")}
+                          </button>
+                        )}
                       </div>
                     )}
 
                     {appt.status === "checked_in" && (
-                      <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400">
-                        <span>{t("receptionist.checkedInAtArrival")}</span>
-                        <span className="font-semibold">{t("receptionist.readyForConsultation")}</span>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400">
+                          <span>{t("receptionist.checkedInAtArrival")}</span>
+                          <span className="font-semibold">
+                            {appt.token_id
+                              ? t("receptionist.readyForConsultation")
+                              : t("receptionist.tokenPendingLabel")}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!appt.token_id && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCheckIn(appt.id)}
+                              disabled={checkInBusy || updateBusy}
+                              className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              {checkInBusy ? t("common.loading") : t("receptionist.retryIssueToken")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleMarkCompleted(appt.id)}
+                            disabled={checkInBusy || updateBusy}
+                            className="rounded-md border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 dark:border-emerald-800 dark:text-emerald-300"
+                          >
+                            {t("receptionist.markCompleted")}
+                          </button>
+                          <Link
+                            href="/consent"
+                            onClick={() =>
+                              handPatientToConsent({
+                                id: appt.patient_id,
+                                full_name: appt.patient_name ?? "",
+                                uhid: appt.patient_uhid ?? null,
+                              })
+                            }
+                            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                          >
+                            {t("consent.recordConsent")}
+                          </Link>
+                        </div>
                       </div>
                     )}
                   </div>

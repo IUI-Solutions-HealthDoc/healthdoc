@@ -40,8 +40,17 @@ async def check_against_existing(
     existing_ingredient_codes: list[str],
     override_reason: str | None = None,
 ) -> DrugInteraction | None:
+    """Evaluate all drug pairs before returning so an absolute (contraindicated)
+    or un-overridden interaction later in the list is never masked by an
+    earlier overridden moderate interaction."""
     if new_ingredient_code is None:
         return None
+
+    overridden_match: DrugInteraction | None = None
+    unoverridden_non_absolute: DrugInteraction | None = None
+    has_valid_override = (
+        override_reason is not None and len(override_reason.strip()) >= OVERRIDE_REASON_MIN_CHARS
+    )
 
     for existing_code in existing_ingredient_codes:
         interaction = await find_interaction(db, new_ingredient_code, existing_code)
@@ -51,9 +60,13 @@ async def check_against_existing(
         if interaction.is_absolute:
             raise DrugInteractionConflict(interaction)
 
-        if override_reason is None or len(override_reason.strip()) < OVERRIDE_REASON_MIN_CHARS:
-            raise DrugInteractionConflict(interaction)
+        if not has_valid_override:
+            if unoverridden_non_absolute is None:
+                unoverridden_non_absolute = interaction
+        elif overridden_match is None:
+            overridden_match = interaction
 
-        return interaction
+    if unoverridden_non_absolute is not None:
+        raise DrugInteractionConflict(unoverridden_non_absolute)
 
-    return None
+    return overridden_match

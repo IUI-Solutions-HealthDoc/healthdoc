@@ -221,3 +221,70 @@ export async function issueInvoice(
   }));
   return getInvoice(issued.id);
 }
+
+/** PATCH /billing/invoices/{id}/scheme — tag draft invoice with a scheme and reprice charge-master lines. */
+export async function updateInvoiceScheme(
+  invoiceId: string,
+  schemeCode: string | null,
+): Promise<InvoiceWithItems> {
+  const updated = await afterInvoiceWrite(
+    api<InvoiceListRow>(`/billing/invoices/${invoiceId}/scheme`, {
+      method: "PATCH",
+      body: JSON.stringify({ scheme_code: schemeCode }),
+      idempotencyKey: null,
+    }),
+  );
+  return getInvoice(updated.id);
+}
+
+/** PATCH /billing/invoices/{id}/discount — apply a discount/waiver to a draft invoice. */
+export async function applyInvoiceDiscount(
+  invoiceId: string,
+  discountAmount: string,
+  reason: string,
+): Promise<InvoiceWithItems> {
+  const updated = await afterInvoiceWrite(
+    api<InvoiceListRow>(`/billing/invoices/${invoiceId}/discount`, {
+      method: "PATCH",
+      body: JSON.stringify({ discount_amount: discountAmount, reason }),
+      idempotencyKey: null,
+    }),
+  );
+  return getInvoice(updated.id);
+}
+
+export interface InvoiceCancelResult {
+  cancelled_invoice_id: string;
+  cancelled_invoice_number: string;
+  replacement_invoice_id: string | null;
+  replacement_invoice_number: string | null;
+}
+
+/** POST /billing/invoices/{id}/cancel — cancel an unpaid invoice and optionally create a fresh draft replacement. */
+export function cancelInvoice(
+  invoiceId: string,
+  reason: string,
+  reissue = false,
+): Promise<InvoiceCancelResult> {
+  return afterInvoiceWrite(
+    api<InvoiceCancelResult>(`/billing/invoices/${invoiceId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ reason, reissue }),
+      idempotencyKey: null,
+    }),
+  );
+}
+
+/** POST /billing/visits/{id}/invoice/supplementary — bill post-issue unbilled charges onto a new draft invoice. */
+export async function createSupplementaryInvoice(
+  visitId: string,
+): Promise<InvoiceWithItems> {
+  const created = await afterInvoiceWrite(
+    api<InvoiceListRow>(`/billing/visits/${visitId}/invoice/supplementary`, {
+      method: "POST",
+      body: JSON.stringify({}),
+      idempotencyKey: null,
+    }),
+  );
+  return getInvoice(created.id);
+}

@@ -163,7 +163,10 @@ radiology_reports_t = sa.table(
 
 pharmacy_dispenses_t = sa.table(
     "pharmacy_dispenses",
-    sa.column("id"), sa.column("visit_id"), sa.column("status"), sa.column("is_current"),
+    sa.column("id"), sa.column("prescription_id"), sa.column("visit_id"), sa.column("status"), sa.column("is_current"),
+)
+prescriptions_t = sa.table(
+    "prescriptions", sa.column("id"), sa.column("encounter_id"),
 )
 pharmacy_dispense_items_t = sa.table(
     "pharmacy_dispense_items",
@@ -285,10 +288,27 @@ async def resolve_actor_user_id(db: AsyncSession, *, keycloak_sub: str, fallback
 async def _already_billed_reference_ids(
     db: AsyncSession, invoice_id: uuid.UUID, reference_type: str
 ) -> set[uuid.UUID]:
+    visit_id = (
+        await db.execute(sa.select(Invoice.visit_id).where(Invoice.id == invoice_id))
+    ).scalar_one_or_none()
+    if visit_id is None:
+        result = await db.execute(
+            sa.select(InvoiceItem.reference_id).where(
+                InvoiceItem.invoice_id == invoice_id,
+                InvoiceItem.reference_type == reference_type,
+            )
+        )
+        return set(result.scalars().all())
+    # Deduplicate across all non-cancelled invoices for the visit (supports
+    # supplementary & pharmacy-only counter invoices without double-billing).
     result = await db.execute(
-        sa.select(InvoiceItem.reference_id).where(
-            InvoiceItem.invoice_id == invoice_id,
+        sa.select(InvoiceItem.reference_id)
+        .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+        .where(
+            Invoice.visit_id == visit_id,
+            Invoice.status != "cancelled",
             InvoiceItem.reference_type == reference_type,
+            InvoiceItem.reference_id.isnot(None),
         )
     )
     return set(result.scalars().all())
@@ -485,11 +505,16 @@ async def _aggregate_pharmacy_charges(db: AsyncSession, visit_id: uuid.UUID, inv
         .select_from(
             pharmacy_dispense_items_t
             .join(pharmacy_dispenses_t, pharmacy_dispenses_t.c.id == pharmacy_dispense_items_t.c.dispense_id)
+            .outerjoin(prescriptions_t, prescriptions_t.c.id == pharmacy_dispenses_t.c.prescription_id)
+            .outerjoin(encounters_t, encounters_t.c.id == prescriptions_t.c.encounter_id)
             .join(prescription_items_t, prescription_items_t.c.id == pharmacy_dispense_items_t.c.prescription_item_id)
             .join(inventory_batches_t, inventory_batches_t.c.id == pharmacy_dispense_items_t.c.batch_id)
         )
         .where(
-            pharmacy_dispenses_t.c.visit_id == visit_id,
+            sa.or_(
+                pharmacy_dispenses_t.c.visit_id == visit_id,
+                encounters_t.c.visit_id == visit_id,
+            ),
             pharmacy_dispenses_t.c.is_current.is_(True),
             pharmacy_dispenses_t.c.status.in_(_PHARMACY_BILLABLE_STATUSES),
             pharmacy_dispense_items_t.c.quantity_dispensed > 0,
@@ -601,7 +626,12 @@ async def aggregate_unbilled_charges(db: AsyncSession, visit_id: uuid.UUID, invo
 
 
 async def _get_invoice_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> Invoice:
-    result = await db.execute(sa.select(Invoice).where(Invoice.visit_id == visit_id))
+    result = await db.execute(
+        sa.select(Invoice)
+        .where(Invoice.visit_id == visit_id, Invoice.status != "cancelled")
+        .order_by(sa.case((Invoice.status == "draft", 0), else_=1), Invoice.created_at.desc())
+        .limit(1)
+    )
     invoice = result.scalar_one_or_none()
     if invoice is None:
         # Invoices are created at registration (schema doc §3 0014), not
@@ -610,14 +640,19 @@ async def _get_invoice_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> Invoi
         # registration line.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No invoice found for visit_id={visit_id}. Invoices are created at registration.",
+            detail="No active invoice found for this visit. Invoices are created at registration.",
         )
     return invoice
 
 
 async def preview_invoice(db: AsyncSession, visit_id: uuid.UUID) -> InvoicePreviewResponse:
     """Read-only. Never writes to invoice_items or invoices."""
-    result = await db.execute(sa.select(Invoice).where(Invoice.visit_id == visit_id))
+    result = await db.execute(
+        sa.select(Invoice)
+        .where(Invoice.visit_id == visit_id, Invoice.status != "cancelled")
+        .order_by(sa.case((Invoice.status == "draft", 0), else_=1), Invoice.created_at.desc())
+        .limit(1)
+    )
     invoice = result.scalar_one_or_none()
 
     if invoice is None:
@@ -1186,13 +1221,18 @@ async def issue_invoice(
             },
         )
 
-    line_count = (
+    line_stats = (
         await db.execute(
-            sa.select(sa.func.count())
+            sa.select(
+                sa.func.count(),
+                sa.func.coalesce(sa.func.sum(InvoiceItem.amount), 0),
+            )
             .select_from(InvoiceItem)
             .where(InvoiceItem.invoice_id == invoice_id)
         )
-    ).scalar_one()
+    ).one()
+    line_count = int(line_stats[0])
+    items_total = _money(Decimal(line_stats[1]))
     if line_count == 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1237,7 +1277,17 @@ async def issue_invoice(
             },
         )
 
-    invoice.status = "issued"
+    effective_net = max(
+        Decimal("0.00"),
+        items_total
+        - Decimal(invoice.discount_amount or 0)
+        - Decimal(invoice.scheme_adjustment or 0),
+    )
+    invoice.status = (
+        "paid"
+        if effective_net == Decimal("0.00") and Decimal(invoice.net_amount) == Decimal("0")
+        else "issued"
+    )
     invoice.issued_at = datetime.now(UTC)
     invoice.updated_by = updated_by
     invoice.row_version = invoice.row_version + 1
@@ -1247,6 +1297,324 @@ async def issue_invoice(
     # Offered to the patient's ABHA as an InvoiceRecord, like a closed
     # consultation; nothing is sent until the patient links it.
     await publish_invoice(db, invoice, updated_by)
+    return invoice
+
+
+async def update_invoice_scheme(
+    db: AsyncSession,
+    *,
+    invoice_id: uuid.UUID,
+    scheme_code: str | None,
+    actor_user_id: uuid.UUID,
+) -> Invoice:
+    """Tag a draft invoice with a government/insurance scheme and reprice its
+    charge-master-backed lines using charge_for()."""
+    invoice = (
+        await db.execute(sa.select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    ).scalar_one_or_none()
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
+    if invoice.status != "draft":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Invoice {invoice.invoice_number} is '{invoice.status}'; scheme can only be changed while draft.",
+        )
+
+    canonical = canonical_scheme_code(scheme_code)
+    old_scheme = invoice.scheme_code
+    invoice.scheme_code = canonical
+
+    # Reprice existing draft lines backed by charge_master against the scheme tariff
+    visit_date_row = (
+        await db.execute(
+            sa.select(
+                sa.cast(sa.func.timezone(facilities_t.c.timezone, visits_t.c.visit_date), sa.Date)
+            )
+            .select_from(visits_t.join(facilities_t, facilities_t.c.id == visits_t.c.facility_id))
+            .where(visits_t.c.id == invoice.visit_id)
+        )
+    ).scalar_one_or_none()
+    business_date = visit_date_row or await _facility_business_date(db, invoice.facility_id)
+
+    items = (
+        await db.execute(
+            sa.select(InvoiceItem).where(InvoiceItem.invoice_id == invoice.id)
+        )
+    ).scalars().all()
+
+    gross_total = Decimal("0")
+    scheme_savings = Decimal("0")
+    for item in items:
+        if item.charge_master_id is not None:
+            cm_row = (
+                await db.execute(
+                    sa.select(charge_master_t.c.charge_code, charge_master_t.c.charge_category)
+                    .where(charge_master_t.c.id == item.charge_master_id)
+                )
+            ).first()
+            if cm_row is not None:
+                general = await charge_for(
+                    db, invoice.facility_id, cm_row.charge_code, business_date,
+                    scheme_code=None, charge_category=cm_row.charge_category,
+                )
+                target = await charge_for(
+                    db, invoice.facility_id, cm_row.charge_code, business_date,
+                    scheme_code=canonical, charge_category=cm_row.charge_category,
+                )
+                if target is not None:
+                    qty = Decimal(item.quantity)
+                    target_unit = _money(Decimal(target.unit_price))
+                    target_amt = _money(target_unit * qty)
+                    item.charge_master_id = target.id
+                    item.unit_price = target_unit
+                    item.amount = target_amt
+                    if canonical and general is not None:
+                        gen_amt = _money(Decimal(general.unit_price) * qty)
+                        if gen_amt > target_amt:
+                            scheme_savings += gen_amt - target_amt
+        gross_total += Decimal(item.amount)
+
+    invoice.gross_amount = _money(gross_total)
+    invoice.scheme_adjustment = Decimal("0.00")
+    net = _money(invoice.gross_amount - Decimal(invoice.discount_amount) - Decimal(invoice.scheme_adjustment))
+    if net < Decimal("0"):
+        invoice.discount_amount = invoice.gross_amount
+        net = Decimal("0.00")
+    invoice.net_amount = net
+    invoice.updated_by = actor_user_id
+    invoice.row_version += 1
+    await db.flush()
+
+    await write_audit_log(
+        db,
+        facility_id=invoice.facility_id,
+        action=AuditAction.UPDATE,
+        resource_type="invoices",
+        user_id=actor_user_id,
+        resource_id=invoice.id,
+        patient_id=invoice.patient_id,
+        visit_id=invoice.visit_id,
+        old_value={"scheme_code": old_scheme},
+        new_value={
+            "scheme_code": canonical,
+            "gross_amount": str(invoice.gross_amount),
+            "net_amount": str(invoice.net_amount),
+            "scheme_tariff_savings": str(_money(scheme_savings)),
+        },
+    )
+    await db.refresh(invoice)
+    return invoice
+
+
+async def apply_invoice_discount(
+    db: AsyncSession,
+    *,
+    invoice_id: uuid.UUID,
+    discount_amount: Decimal,
+    reason: str,
+    actor_user_id: uuid.UUID,
+    is_admin: bool = False,
+) -> Invoice:
+    """Apply a discount/waiver to a draft invoice. Non-admin clerks are capped at 20% or Rs 500."""
+    invoice = (
+        await db.execute(sa.select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    ).scalar_one_or_none()
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
+    if invoice.status != "draft":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Invoice {invoice.invoice_number} is '{invoice.status}'; discounts can only be applied while draft.",
+        )
+
+    disc = _money(discount_amount)
+    max_allowed = _money(Decimal(invoice.gross_amount) - Decimal(invoice.scheme_adjustment))
+    if disc > max_allowed:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Discount ({disc}) cannot exceed billable amount ({max_allowed}).",
+        )
+    if not is_admin:
+        clerk_cap = max(_money(max_allowed * Decimal("0.20")), Decimal("500.00"))
+        if disc > clerk_cap:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"Discounts above {clerk_cap} require an administrator.",
+            )
+
+    old_discount = invoice.discount_amount
+    invoice.discount_amount = disc
+    invoice.net_amount = _money(max_allowed - disc)
+    invoice.updated_by = actor_user_id
+    invoice.row_version += 1
+    await db.flush()
+
+    await write_audit_log(
+        db,
+        facility_id=invoice.facility_id,
+        action=AuditAction.UPDATE,
+        resource_type="invoices",
+        user_id=actor_user_id,
+        resource_id=invoice.id,
+        patient_id=invoice.patient_id,
+        visit_id=invoice.visit_id,
+        old_value={"discount_amount": str(old_discount)},
+        new_value={"discount_amount": str(disc), "net_amount": str(invoice.net_amount)},
+        reason=reason.strip(),
+    )
+    await db.refresh(invoice)
+    return invoice
+
+
+async def cancel_invoice(
+    db: AsyncSession,
+    *,
+    invoice_id: uuid.UUID,
+    reason: str,
+    reissue: bool,
+    actor_user_id: uuid.UUID,
+) -> tuple[Invoice, Invoice | None]:
+    """Cancel an unpaid draft/issued invoice and optionally create a fresh draft replacement."""
+    invoice = (
+        await db.execute(sa.select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    ).scalar_one_or_none()
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
+    if invoice.status in ("cancelled", "paid"):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Invoice {invoice.invoice_number} is '{invoice.status}' and cannot be cancelled.",
+        )
+    total_paid, total_refunded = await _payment_totals_for_invoice(db, invoice.id)
+    if (total_paid - total_refunded) > Decimal("0"):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Invoice {invoice.invoice_number} has net payments of {_money(total_paid - total_refunded)}. Refund payments before cancelling.",
+        )
+
+    old_status = invoice.status
+    invoice.status = "cancelled"
+    invoice.updated_by = actor_user_id
+    invoice.row_version += 1
+    await db.flush()
+
+    await write_audit_log(
+        db,
+        facility_id=invoice.facility_id,
+        action=AuditAction.UPDATE,
+        resource_type="invoices",
+        user_id=actor_user_id,
+        resource_id=invoice.id,
+        patient_id=invoice.patient_id,
+        visit_id=invoice.visit_id,
+        old_value={"status": old_status},
+        new_value={"status": "cancelled"},
+        reason=reason.strip(),
+    )
+
+    replacement: Invoice | None = None
+    if reissue:
+        inv_num = await _allocate_billing_number(db, invoice.facility_id, "invoice", "INV")
+        replacement = Invoice(
+            id=uuid.uuid4(),
+            invoice_number=inv_num,
+            visit_id=invoice.visit_id,
+            patient_id=invoice.patient_id,
+            facility_id=invoice.facility_id,
+            status="draft",
+            gross_amount=Decimal("0.00"),
+            discount_amount=Decimal("0.00"),
+            scheme_adjustment=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            scheme_code=invoice.scheme_code,
+            created_by=actor_user_id,
+        )
+        db.add(replacement)
+        await db.flush()
+        # Copy registration lines & rebuild unbilled charges onto the fresh draft
+        orig_items = (
+            await db.execute(sa.select(InvoiceItem).where(InvoiceItem.invoice_id == invoice.id))
+        ).scalars().all()
+        gross = Decimal("0.00")
+        for oi in orig_items:
+            if oi.reference_id is None:
+                db.add(
+                    InvoiceItem(
+                        id=uuid.uuid4(),
+                        invoice_id=replacement.id,
+                        charge_category=oi.charge_category,
+                        description=oi.description,
+                        quantity=oi.quantity,
+                        unit_price=oi.unit_price,
+                        amount=oi.amount,
+                        charge_master_id=oi.charge_master_id,
+                    )
+                )
+                gross += Decimal(oi.amount)
+        replacement.gross_amount = _money(gross)
+        replacement.net_amount = _money(gross)
+        await db.flush()
+        await build_invoice(db, invoice.visit_id, actor_user_id=actor_user_id)
+        await db.refresh(replacement)
+
+    return invoice, replacement
+
+
+async def create_supplementary_invoice(
+    db: AsyncSession,
+    *,
+    visit_id: uuid.UUID,
+    facility_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    only_categories: frozenset[str] | None = None,
+) -> Invoice:
+    """Create a fresh draft invoice for post-issue or pharmacy-only counter charges
+    on a visit without colliding with an already-issued or mixed visit invoice."""
+    visit_row = (
+        await db.execute(
+            sa.select(visits_t.c.id, visits_t.c.patient_id, visits_t.c.facility_id)
+            .where(visits_t.c.id == visit_id, visits_t.c.facility_id == facility_id)
+        )
+    ).first()
+    if visit_row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Visit not found")
+
+    inv_num = await _allocate_billing_number(db, facility_id, "invoice", "INV")
+    invoice = Invoice(
+        id=uuid.uuid4(),
+        invoice_number=inv_num,
+        visit_id=visit_id,
+        patient_id=visit_row.patient_id,
+        facility_id=facility_id,
+        status="draft",
+        gross_amount=Decimal("0.00"),
+        discount_amount=Decimal("0.00"),
+        scheme_adjustment=Decimal("0.00"),
+        net_amount=Decimal("0.00"),
+        created_by=actor_user_id,
+    )
+    db.add(invoice)
+    await db.flush()
+
+    charge_lines = restrict_to_categories(
+        await aggregate_unbilled_charges(db, visit_id, invoice.id), only_categories
+    )
+    priced_lines = [line for line in charge_lines if line.priced]
+    if not priced_lines:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "No unbilled priced charges are pending for this visit.",
+        )
+
+    total = Decimal("0.00")
+    for line in priced_lines:
+        if await _insert_invoice_item(db, line, invoice.id):
+            total += line.amount
+    invoice.gross_amount = _money(total)
+    invoice.net_amount = _money(total)
+    invoice.updated_by = actor_user_id
+    await db.flush()
+    await db.refresh(invoice)
     return invoice
 
 
@@ -1438,7 +1806,9 @@ async def create_refund(
             ),
         )
 
-    invoice_result = await db.execute(sa.select(Invoice).where(Invoice.id == payment.invoice_id))
+    invoice_result = await db.execute(
+        sa.select(Invoice).where(Invoice.id == payment.invoice_id).with_for_update()
+    )
     invoice = invoice_result.scalar_one_or_none()
     if invoice is None:  # pragma: no cover — FK guarantees this, defensive only
         raise HTTPException(
@@ -1662,12 +2032,42 @@ async def get_pending_invoices(db: AsyncSession, facility_id: uuid.UUID) -> Pend
     )
     invoices = result.scalars().all()
 
+    invoice_ids = [inv.id for inv in invoices]
+    paid_by_invoice: dict[uuid.UUID, Decimal] = {}
+    refunded_by_invoice: dict[uuid.UUID, Decimal] = {}
+    if invoice_ids:
+        paid_rows = await db.execute(
+            sa.select(
+                Payment.invoice_id,
+                sa.func.coalesce(sa.func.sum(Payment.amount), 0),
+            )
+            .where(
+                Payment.invoice_id.in_(invoice_ids),
+                Payment.status == PaymentStatus.SUCCESS.value,
+            )
+            .group_by(Payment.invoice_id)
+        )
+        paid_by_invoice = {inv_id: Decimal(total) for inv_id, total in paid_rows.all()}
+
+        refund_rows = await db.execute(
+            sa.select(
+                Payment.invoice_id,
+                sa.func.coalesce(sa.func.sum(Refund.amount), 0),
+            )
+            .select_from(Refund)
+            .join(Payment, Payment.id == Refund.payment_id)
+            .where(Payment.invoice_id.in_(invoice_ids))
+            .group_by(Payment.invoice_id)
+        )
+        refunded_by_invoice = {inv_id: Decimal(total) for inv_id, total in refund_rows.all()}
+
     business_today = await _facility_business_date(db, facility_id)
     tz = ZoneInfo(await _facility_timezone(db, facility_id))
     items: list[PendingInvoiceLine] = []
     total_balance = Decimal("0")
     for invoice in invoices:
-        total_paid, total_refunded = await _payment_totals_for_invoice(db, invoice.id)
+        total_paid = paid_by_invoice.get(invoice.id, Decimal("0"))
+        total_refunded = refunded_by_invoice.get(invoice.id, Decimal("0"))
         paid_amount = _money(total_paid - total_refunded)
         balance_due = _money(Decimal(invoice.net_amount) - paid_amount)
         if balance_due <= Decimal("0"):  # fully paid, status just hasn't caught up somehow — skip

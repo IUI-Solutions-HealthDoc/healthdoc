@@ -334,7 +334,8 @@ async def confirm_appointment_request(
             duration_minutes=payload.duration_minutes, appointment_date=payload.appointment_date,
             outside_session_agreed=payload.outside_session_agreed,
         )
-    res = AppointmentOut.model_validate(appointment)
+        detail = await service.get_appointment_detail(db, current_user.facility_id, appointment.id)
+    res = AppointmentOut.model_validate(detail)
     await record_idempotent_response(db, key, endpoint, 200, res.model_dump(mode="json"), user_id=current_user.id)
     await db.commit()
     return res

@@ -17,12 +17,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { toast } from "@/components/ui/toast";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
 import {
+  cancelGrn,
   createGrn,
   createStockLocation,
   listGrns,
@@ -40,7 +42,18 @@ const EMPTY_LINE: GrnItemDraft = {
   expiry_date: "",
   quantity: "",
   unit_price: "",
+  issue_rate_mrp: "",
 };
+
+const STORE_TYPES: StockLocation["location_type"][] = [
+  "central",
+  "pharmacy",
+  "ward",
+  "lab",
+  "radiology",
+  "emergency",
+  "ot",
+];
 
 function statusTone(status: string): string {
   if (status === "verified") return "bg-green-100 text-green-800";
@@ -64,7 +77,9 @@ export function GrnWorkspace() {
   const [receivedDate, setReceivedDate] = useState("");
   const [lines, setLines] = useState<GrnItemDraft[]>([{ ...EMPTY_LINE }]);
 
-  const [newStore, setNewStore] = useState("Main Pharmacy Store");
+  const [newStore, setNewStore] = useState("");
+  const [newStoreType, setNewStoreType] = useState<StockLocation["location_type"]>("pharmacy");
+  const [storeManagerOpen, setStoreManagerOpen] = useState(false);
 
   const [search, setSearch] = useState("");
   const [matches, setMatches] = useState<MedicineSearchResult[]>([]);
@@ -126,18 +141,43 @@ export function GrnWorkspace() {
   };
 
   /**
-   * A line is only submittable once it names a real item and a positive
-   * quantity. Batch number and expiry are optional on the wire, but a line
-   * without them produces a batch the FEFO allocator cannot rank — flagged
-   * rather than blocked, because a genuine non-expiring consumable exists.
+   * Every line requires an item, a non-blank batch number, an expiry date, and
+   * a positive quantity. Blank batches or missing expiry dates fail GRN
+   * verification and break FEFO dispensing (Inventory Bug 1).
    */
+  const incompleteLines = useMemo(
+    () =>
+      lines.filter(
+        (line) =>
+          (line.item_id || line.quantity || line.batch_number || line.expiry_date) &&
+          !(
+            line.item_id &&
+            line.batch_number.trim().length > 0 &&
+            Boolean(line.expiry_date) &&
+            Number(line.quantity) > 0
+          ),
+      ),
+    [lines],
+  );
+
   const readyLines = useMemo(
-    () => lines.filter((line) => line.item_id && Number(line.quantity) > 0),
+    () =>
+      lines.filter(
+        (line) =>
+          line.item_id &&
+          line.batch_number.trim().length > 0 &&
+          Boolean(line.expiry_date) &&
+          Number(line.quantity) > 0,
+      ),
     [lines],
   );
 
   const canSubmit =
-    Boolean(supplierId) && Boolean(receivedDate) && readyLines.length > 0 && !busy;
+    Boolean(supplierId) &&
+    Boolean(receivedDate) &&
+    readyLines.length > 0 &&
+    incompleteLines.length === 0 &&
+    !busy;
 
   const linkableOrders = useMemo(() => {
     if (!supplierId) return purchaseOrders;
@@ -160,10 +200,11 @@ export function GrnWorkspace() {
         received_date: receivedDate,
         items: readyLines.map((line) => ({
           item_id: line.item_id,
-          batch_number: line.batch_number.trim() || null,
-          expiry_date: line.expiry_date || null,
+          batch_number: line.batch_number.trim(),
+          expiry_date: line.expiry_date,
           quantity: line.quantity,
           unit_price: line.unit_price.trim() || null,
+          issue_rate_mrp: line.issue_rate_mrp.trim() || null,
         })),
       });
       setPurchaseOrderId("");
@@ -171,6 +212,7 @@ export function GrnWorkspace() {
       setInvoiceNumber("");
       setReceivedDate("");
       setLines([{ ...EMPTY_LINE }]);
+      toast.success(t("inventory.grn.recordedToast"));
       await reload();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("inventory.err.recordReceipt"));
@@ -183,9 +225,38 @@ export function GrnWorkspace() {
     setBusy(true);
     try {
       await verifyGrn(grnId, stockLocationId);
+      toast.success(t("inventory.grn.verifiedToast"));
       await reload();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("inventory.err.verifyReceipt"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelDraft = async (grnId: string) => {
+    setBusy(true);
+    try {
+      await cancelGrn(grnId);
+      toast.success(t("inventory.grn.cancelledToast"));
+      await reload();
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : t("inventory.err.cancelGrn"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddStore = async () => {
+    if (newStore.trim().length < 2) return;
+    setBusy(true);
+    try {
+      await createStockLocation(newStore.trim(), newStoreType);
+      setNewStore("");
+      toast.success(t("inventory.store.addedToast"));
+      await reload();
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : t("inventory.err.addStore"));
     } finally {
       setBusy(false);
     }
@@ -201,6 +272,74 @@ export function GrnWorkspace() {
           {error}
         </p>
       ) : null}
+
+      <section className="rounded border border-gray-200 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold">{t("inventory.store.managerTitle")}</h3>
+            <p className="text-xs text-gray-600">
+              {t("inventory.store.countSummary", { count: locations.length })}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStoreManagerOpen((open) => !open)}
+            className="rounded border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            {storeManagerOpen ? t("common.close") : t("inventory.store.addStoreButton")}
+          </button>
+        </div>
+        {(storeManagerOpen || locations.length === 0) ? (
+          <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-gray-100 pt-3 text-sm">
+            <label className="text-xs">
+              <span className="block text-gray-700">{t("inventory.store.nameLabel")}</span>
+              <input
+                value={newStore}
+                onChange={(e) => setNewStore(e.target.value)}
+                maxLength={120}
+                placeholder={t("inventory.store.namePlaceholder")}
+                className="mt-1 rounded border border-gray-300 p-1.5 text-sm"
+              />
+            </label>
+            <label className="text-xs">
+              <span className="block text-gray-700">{t("inventory.store.typeLabel")}</span>
+              <select
+                value={newStoreType}
+                onChange={(e) =>
+                  setNewStoreType(e.target.value as StockLocation["location_type"])
+                }
+                className="mt-1 rounded border border-gray-300 p-1.5 text-sm"
+              >
+                {STORE_TYPES.map((lt) => (
+                  <option key={lt} value={lt}>
+                    {lt}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={busy || newStore.trim().length < 2}
+              onClick={() => void handleAddStore()}
+              className="rounded bg-blue-700 px-3 py-1.5 text-xs text-white disabled:bg-gray-300"
+            >
+              {t("inventory.store.addStoreButton")}
+            </button>
+          </div>
+        ) : null}
+        {locations.length > 0 ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {locations.map((loc) => (
+              <span
+                key={loc.id}
+                className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-700"
+              >
+                {loc.name} ({loc.location_type})
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </section>
 
       <section className="rounded border border-gray-200 p-4">
         <h3 className="text-base font-semibold">{t("inventory.grn.recordTitle")}</h3>
@@ -318,24 +457,26 @@ export function GrnWorkspace() {
                   ) : null}
                 </div>
                 <label className="text-sm">
-                  <span className="block text-gray-700">{t("inventory.grn.batchNo")}</span>
+                  <span className="block text-gray-700">{t("inventory.grn.batchNo")} *</span>
                   <input
+                    required
                     className="mt-1 w-full rounded border border-gray-300 p-2"
                     value={line.batch_number}
                     onChange={(event) => updateLine(index, { batch_number: event.target.value })}
                   />
                 </label>
                 <label className="text-sm">
-                  <span className="block text-gray-700">{t("inventory.grn.expiry")}</span>
+                  <span className="block text-gray-700">{t("inventory.grn.expiry")} *</span>
                   <input
                     type="date"
+                    required
                     className="mt-1 w-full rounded border border-gray-300 p-2"
                     value={line.expiry_date}
                     onChange={(event) => updateLine(index, { expiry_date: event.target.value })}
                   />
                 </label>
                 <label className="text-sm">
-                  <span className="block text-gray-700">{t("inventory.field.quantity")}</span>
+                  <span className="block text-gray-700">{t("inventory.field.quantity")} *</span>
                   <input
                     type="number"
                     min="0"
@@ -346,8 +487,45 @@ export function GrnWorkspace() {
                   />
                 </label>
               </div>
-              {line.item_id && !line.expiry_date ? (
-                <p className="mt-2 text-xs text-amber-800">{t("inventory.grn.noExpiryWarning")}</p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-4">
+                <label className="text-xs">
+                  <span className="block text-gray-600">{t("inventory.grn.unitPrice")}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="mt-1 w-full rounded border border-gray-300 p-1.5 text-sm"
+                    value={line.unit_price}
+                    onChange={(event) => updateLine(index, { unit_price: event.target.value })}
+                  />
+                </label>
+                <label className="text-xs">
+                  <span className="block text-gray-600">{t("inventory.grn.issueRateMrp")}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="mt-1 w-full rounded border border-gray-300 p-1.5 text-sm"
+                    value={line.issue_rate_mrp}
+                    onChange={(event) => updateLine(index, { issue_rate_mrp: event.target.value })}
+                  />
+                </label>
+                {lines.length > 1 ? (
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      className="text-xs text-red-700 underline"
+                      onClick={() =>
+                        setLines((current) => current.filter((_, i) => i !== index))
+                      }
+                    >
+                      {t("common.remove")}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {line.item_id && (!line.batch_number.trim() || !line.expiry_date) ? (
+                <p className="mt-2 text-xs text-amber-800">{t("inventory.grn.batchAndExpiryRequired")}</p>
               ) : null}
             </div>
           ))}
@@ -406,36 +584,9 @@ export function GrnWorkspace() {
                   <div className="mt-3 border-t border-gray-100 pt-3">
                     <p className="text-xs text-amber-900">{t("inventory.grn.notInStockYet")}</p>
                     {locations.length === 0 ? (
-                      // No store existed on a newly set-up hospital, so the list
-                      // was empty and nothing could be verified (QA Dec 2026).
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                        <span className="text-amber-900">
-                          This hospital has no store yet. Add one to verify deliveries into:
-                        </span>
-                        <input
-                          value={newStore}
-                          onChange={(e) => setNewStore(e.target.value)}
-                          maxLength={120}
-                          aria-label="New store name"
-                          className="rounded border border-gray-300 p-1 text-sm"
-                        />
-                        <button
-                          type="button"
-                          disabled={busy || newStore.trim().length < 2}
-                          onClick={() => {
-                            setBusy(true);
-                            createStockLocation(newStore.trim())
-                              .then(() => reload())
-                              .catch((reason) =>
-                                setError(reason instanceof ApiError ? reason.message : "Could not add the store."),
-                              )
-                              .finally(() => setBusy(false));
-                          }}
-                          className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
-                        >
-                          Add store
-                        </button>
-                      </div>
+                      <p className="mt-2 text-xs text-amber-900">
+                        {t("inventory.store.addStoreFirstHint")}
+                      </p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <select
@@ -444,7 +595,7 @@ export function GrnWorkspace() {
                         onChange={(event) => {
                           if (event.target.value) void verify(row.id, event.target.value);
                         }}
-                        disabled={busy}
+                        disabled={busy || locations.length === 0}
                       >
                         <option value="">{t("inventory.grn.verifyIntoStore")}</option>
                         {locations.map((location) => (
@@ -453,6 +604,14 @@ export function GrnWorkspace() {
                           </option>
                         ))}
                       </select>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleCancelDraft(row.id)}
+                        className="rounded border border-red-300 px-2.5 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        {t("inventory.grn.cancelDraft")}
+                      </button>
                     </div>
                   </div>
                 ) : null}

@@ -33,10 +33,12 @@ from app.pharmacy.schemas import (
     MedicineSearchResponse,
     PharmacyMisReport,
     PendingSubstitutionResponse,
+    PrescriptionDispenseHistoryOut,
     PrescriptionQueueResponse,
     SubstitutionApprovalRequest,
     GrnCreate,
     GrnOut,
+    GrnUpdate,
     GrnVerifyRequest,
     IndentCreate,
     IndentOut,
@@ -65,7 +67,11 @@ from app.pharmacy.service import (
     get_prescription_queue,
     get_pending_substitutions,
     search_medicines,
+    list_dispenses_for_prescription,
     create_grn,
+    get_grn,
+    update_grn,
+    cancel_grn,
     verify_grn,
     create_indent,
     approve_indent,
@@ -74,6 +80,7 @@ from app.pharmacy.service import (
     create_adjustment,
     approve_adjustment,
 )
+from app.wards.scope import is_department_scoped
 
 _CREATE_DISPENSE_ENDPOINT = "POST /pharmacy/dispenses"
 
@@ -111,6 +118,7 @@ async def prescription_queue(
     db: DbSession,
     department_id: UUID | None = None,
     status: str | None = None,
+    q: str | None = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PrescriptionQueueResponse:
@@ -119,8 +127,27 @@ async def prescription_queue(
         facility_id=current_user.facility_id,
         department_id=department_id,
         status=status,
+        q=q,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.get(
+    "/prescriptions/{prescription_id}/dispenses",
+    response_model=PrescriptionDispenseHistoryOut,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin", "doctor")),
+    ],
+)
+async def get_prescription_dispenses_endpoint(
+    prescription_id: UUID,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> PrescriptionDispenseHistoryOut:
+    return await list_dispenses_for_prescription(
+        db, prescription_id=prescription_id, facility_id=current_user.facility_id
     )
 
 
@@ -343,6 +370,59 @@ async def create_grn_endpoint(
     return result
 
 
+@router.get(
+    "/grn/{grn_id}",
+    response_model=GrnOut,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin")),
+    ],
+)
+async def get_grn_endpoint(
+    grn_id: UUID,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> GrnOut:
+    return await get_grn(db, grn_id, facility_id=current_user.facility_id)
+
+
+@router.patch(
+    "/grn/{grn_id}",
+    response_model=GrnOut,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin")),
+    ],
+)
+async def update_grn_endpoint(
+    grn_id: UUID,
+    payload: GrnUpdate,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> GrnOut:
+    return await update_grn(
+        db, grn_id, payload, current_user_id=current_user.id, facility_id=current_user.facility_id
+    )
+
+
+@router.delete(
+    "/grn/{grn_id}",
+    response_model=GrnOut,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin")),
+    ],
+)
+async def cancel_grn_endpoint(
+    grn_id: UUID,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> GrnOut:
+    return await cancel_grn(
+        db, grn_id, current_user_id=current_user.id, facility_id=current_user.facility_id
+    )
+
+
 @router.post(
     "/grn/{grn_id}/verify",
     response_model=GrnOut,
@@ -399,8 +479,15 @@ async def create_indent_endpoint(
     )
     if existing is not None:
         return existing.response_body
+    enforce_dept = current_user.department_id if is_department_scoped(current_user) else None
+    if is_department_scoped(current_user) and enforce_dept is None:
+        raise HTTPException(422, "Your HOD account is not linked to a department")
     result = await create_indent(
-        db, payload, current_user_id=current_user.id, facility_id=current_user.facility_id,
+        db,
+        payload,
+        current_user_id=current_user.id,
+        facility_id=current_user.facility_id,
+        enforce_department_id=enforce_dept,
     )
     response_body = result.model_dump(mode="json")
     await record_idempotent_response(
@@ -759,7 +846,12 @@ async def list_indents_endpoint(
     Same role set as creating one — ward staff who raise indents need to see
     what happened to them, and an HOD cannot approve what they cannot find.
     """
-    return await list_indents(db, facility_id=current_user.facility_id, status=status)
+    dept_filter = current_user.department_id if is_department_scoped(current_user) else None
+    if is_department_scoped(current_user) and dept_filter is None:
+        return IndentListOut(items=[])
+    return await list_indents(
+        db, facility_id=current_user.facility_id, status=status, department_id=dept_filter
+    )
 
 
 @router.get(

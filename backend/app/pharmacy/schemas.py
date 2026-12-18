@@ -117,6 +117,15 @@ class DispenseCreate(BaseModel):
         description="If true and available stock < requested for an item, dispense "
         "whatever is available instead of rejecting the whole request.",
     )
+    controlled_drug_verified: bool = Field(
+        default=False,
+        description="Pharmacist confirmation that patient ID and Schedule H1/controlled drug register were verified.",
+    )
+    controlled_drug_witness: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional witness name or ID reference for Schedule H1/controlled drugs.",
+    )
 
     @model_validator(mode="after")
     def reject_duplicate_prescription_items(self) -> "DispenseCreate":
@@ -167,6 +176,21 @@ class DispenseOut(BaseModel):
     is_current: bool
     created_at: datetime
     items: list[DispenseItemOut]
+
+
+class PrescriptionDispenseHistoryItem(BaseModel):
+    dispense_id: UUID
+    version: int
+    status: str
+    is_current: bool
+    created_at: datetime
+    items: list[DispenseItemOut]
+
+
+class PrescriptionDispenseHistoryOut(BaseModel):
+    prescription_id: UUID
+    dispensed_by_item: dict[str, Decimal] = Field(default_factory=dict)
+    dispenses: list[PrescriptionDispenseHistoryItem] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -251,10 +275,19 @@ class PharmacyMisReport(BaseModel):
 
 class GrnItemCreate(BaseModel):
     item_id: UUID
-    batch_number: str | None = Field(default=None, min_length=1, max_length=50)
-    expiry_date: date | None = None
+    batch_number: str = Field(min_length=1, max_length=50)
+    expiry_date: date
     quantity: Decimal = Field(gt=0)
     unit_price: Decimal | None = Field(default=None, ge=0)
+    issue_rate_mrp: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def strip_batch_number(self) -> "GrnItemCreate":
+        cleaned = (self.batch_number or "").strip()
+        if not cleaned:
+            raise ValueError("Batch number is required")
+        self.batch_number = cleaned
+        return self
 
 
 class GrnCreate(BaseModel):
@@ -265,6 +298,13 @@ class GrnCreate(BaseModel):
     items: list[GrnItemCreate] = Field(min_length=1)
 
 
+class GrnUpdate(BaseModel):
+    supplier_id: UUID | None = None
+    invoice_number: str | None = None
+    received_date: date | None = None
+    items: list[GrnItemCreate] | None = Field(default=None, min_length=1)
+
+
 class GrnItemOut(BaseModel):
     id: UUID
     item_id: UUID
@@ -272,6 +312,7 @@ class GrnItemOut(BaseModel):
     expiry_date: date | None
     quantity: Decimal
     unit_price: Decimal | None
+    issue_rate_mrp: Decimal | None = None
 
 
 class GrnOut(BaseModel):
@@ -286,12 +327,12 @@ class GrnOut(BaseModel):
 
 class IndentItemCreate(BaseModel):
     item_id: UUID
-    quantity_requested: Decimal
+    quantity_requested: Decimal = Field(gt=0)
 
 
 class IndentCreate(BaseModel):
     department_id: UUID
-    items: list[IndentItemCreate]
+    items: list[IndentItemCreate] = Field(min_length=1)
 
 
 class IndentItemOut(BaseModel):

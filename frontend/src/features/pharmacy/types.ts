@@ -106,6 +106,8 @@ export interface DispenseInput {
   prescription_id: string;
   items: DispenseItemInput[];
   allow_partial: boolean;
+  controlled_drug_verified?: boolean;
+  controlled_drug_witness?: string | null;
 }
 
 export interface BatchAllocation {
@@ -138,6 +140,21 @@ export interface DispenseResult {
   is_current: boolean;
   created_at: string;
   items: DispenseItemResult[];
+}
+
+export interface PrescriptionDispenseHistoryItem {
+  dispense_id: string;
+  version: number;
+  status: string;
+  is_current: boolean;
+  created_at: string;
+  items: DispenseItemResult[];
+}
+
+export interface PrescriptionDispenseHistory {
+  prescription_id: string;
+  dispensed_by_item: Record<string, string>;
+  dispenses: PrescriptionDispenseHistoryItem[];
 }
 
 export interface PendingSubstitution {

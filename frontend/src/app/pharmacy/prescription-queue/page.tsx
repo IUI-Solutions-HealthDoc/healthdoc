@@ -23,7 +23,7 @@ function StatusChip({ status }: { status: string | null }) {
   const tone =
     status === null
       ? "bg-info-muted text-info"
-      : status === "completed"
+      : status === "dispensed"
         ? "bg-success-muted text-success"
         : "bg-warning-muted text-warning";
   return (
@@ -33,15 +33,25 @@ function StatusChip({ status }: { status: string | null }) {
   );
 }
 
+const PAGE_SIZE = 20;
+
 function Queue() {
   const { t } = useLocale();
   const [items, setItems] = useState<PrescriptionQueueItem[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const response = await listPrescriptionQueue();
+      const response = await listPrescriptionQueue({
+        page,
+        page_size: PAGE_SIZE,
+        status: statusFilter || undefined,
+        q: query.trim() || undefined,
+      });
       setItems(response.items);
       setTotal(response.total);
       setError(null);
@@ -50,19 +60,51 @@ function Queue() {
         reason instanceof ApiError ? reason.message : t("pharmacy.errLoadQueue"),
       );
     }
-  }, [t]);
+  }, [page, query, statusFilter, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
   return (
     <div className="space-y-6">
-      <div className="flex items-baseline justify-between gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-4">
         <PageHeading titleKey="pharmacy.queueTitle" />
         <button type="button" onClick={() => void load()} className="text-sm underline">
           {t("common.refresh")}
         </button>
+      </div>
+
+      <div className="surface-card flex flex-wrap items-center gap-3 p-4">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
+          placeholder={t("pharmacy.queueSearchPlaceholder")}
+          className="min-w-[220px] flex-1 rounded-md border border-border px-3 py-1.5 text-sm"
+        />
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label={t("pharmacy.col.dispenseStatus")}
+          className="rounded-md border border-border px-3 py-1.5 text-sm"
+        >
+          <option value="">{t("pharmacy.filterAllStatuses")}</option>
+          <option value="pending">{t("pharmacy.awaitingDispense")}</option>
+          <option value="partially_dispensed">{t("pharmacy.statusPartiallyDispensed")}</option>
+          <option value="dispensed">{t("pharmacy.statusDispensed")}</option>
+        </select>
+        <span className="text-xs text-muted-foreground">
+          {t("pharmacy.queueTotalCount", { total })}
+        </span>
       </div>
 
       {error && (
@@ -121,6 +163,31 @@ function Queue() {
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm">
+              <span className="text-muted-foreground">
+                {t("pharmacy.queuePageOf", { page, totalPages })}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="rounded border border-border px-3 py-1 text-xs disabled:opacity-40"
+                >
+                  {t("common.previous")}
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="rounded border border-border px-3 py-1 text-xs disabled:opacity-40"
+                >
+                  {t("common.next")}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
