@@ -8,7 +8,7 @@
  * who record service are the technicians operating it — lab_tech and
  * radiology_tech are on the endpoint's role list alongside admin.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { listDepartments } from "@/features/admin/api/departments";
 import { listEquipment, type EquipmentItem } from "@/features/equipment/api";
@@ -16,6 +16,7 @@ import { fieldsFromError } from "@/lib/field-errors";
 import type { Department } from "@/features/admin/api/departments";
 import { ApiError, formatDateTime } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { useCurrentUser } from "@/features/session/useCurrentUser";
 
 import { createMaintenanceLog, listMaintenanceLogs } from "./api";
 import type { MaintenanceLog, MaintenanceType } from "./types";
@@ -27,46 +28,87 @@ const TYPE_KEYS: Record<MaintenanceType, MessageKey> = {
   qa_check: "maintenance.type.qa_check",
 };
 
+const PAGE_SIZE = 20;
+
 export function MaintenanceLogPanel() {
   const { t, localizeField } = useLocale();
+  const { user } = useCurrentUser();
+  const roles = user?.roles ?? [];
+  const isHodDeptLocked =
+    roles.includes("hod") &&
+    !roles.includes("admin") &&
+    !roles.includes("lab_tech") &&
+    !roles.includes("radiology_tech") &&
+    Boolean(user?.department?.id);
+  const hodDeptId = user?.department?.id ?? "";
+
   const [logs, setLogs] = useState<MaintenanceLog[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
 
   const [machineId, setMachineId] = useState("");
-  const [departmentId, setDepartmentId] = useState("");
+  const [departmentId, setDepartmentId] = useState(isHodDeptLocked ? hodDeptId : "");
   const [type, setType] = useState<MaintenanceType>("preventive");
   const [performedAt, setPerformedAt] = useState("");
   const [vendor, setVendor] = useState("");
   const [downtime, setDowntime] = useState("");
   const [notes, setNotes] = useState("");
+  const [markWorking, setMarkWorking] = useState(true);
   const [machines, setMachines] = useState<EquipmentItem[]>([]);
   const [badFields, setBadFields] = useState<Set<string>>(new Set());
   const [saved, setSaved] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isHodDeptLocked && hodDeptId) setDepartmentId(hodDeptId);
+  }, [isHodDeptLocked, hodDeptId]);
+
+  const matchedMachine = useMemo(() => {
+    const q = machineId.trim().toUpperCase();
+    if (!q) return null;
+    return (
+      machines.find(
+        (m) =>
+          (m.asset_tag ?? "").trim().toUpperCase() === q ||
+          m.name.trim().toUpperCase() === q,
+      ) ?? null
+    );
+  }, [machineId, machines]);
+
+  const selectableDepartments = useMemo(
+    () => (isHodDeptLocked ? departments.filter((d) => d.id === hodDeptId) : departments),
+    [departments, isHodDeptLocked, hodDeptId],
+  );
+
   // The register's machines, so a service record names one of them rather
   // than free text the Equipment page has never heard of (QA 17 Oct 2026).
-  useEffect(() => {
+  const reloadMachines = useCallback(() => {
     listEquipment()
       .then((rows) => setMachines(rows.filter((m) => m.status !== "retired")))
       .catch(() => setMachines([]));
   }, []);
 
+  useEffect(() => {
+    reloadMachines();
+  }, [reloadMachines]);
+
   const load = useCallback(async () => {
     try {
       const [logResult, deptResult] = await Promise.all([
-        listMaintenanceLogs(filter.trim() || undefined),
+        listMaintenanceLogs(filter.trim() || undefined, page, PAGE_SIZE),
         listDepartments(),
       ]);
-      setLogs(logResult);
+      setLogs(logResult.items);
+      setTotal(logResult.total);
       setDepartments(deptResult.items);
       setError(null);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("maintenance.loadFailed"));
     }
-  }, [filter, t]);
+  }, [filter, page, t]);
 
   useEffect(() => {
     void load();
@@ -90,6 +132,7 @@ export function MaintenanceLogPanel() {
     try {
       await createMaintenanceLog({
         machine_id: machineId.trim(),
+        equipment_id: matchedMachine?.id ?? null,
         department_id: departmentId,
         maintenance_type: type,
         // datetime-local gives a naive string; the server wants an instant.
@@ -100,6 +143,11 @@ export function MaintenanceLogPanel() {
         // machines never went down.
         downtime_minutes: downtime.trim() === "" ? null : Number(downtime),
         notes: notes.trim() || null,
+        mark_equipment_working: Boolean(
+          matchedMachine &&
+            (matchedMachine.status === "down" || matchedMachine.status === "maintenance") &&
+            markWorking,
+        ),
       });
       setMachineId("");
       setPerformedAt("");
@@ -108,6 +156,7 @@ export function MaintenanceLogPanel() {
       setNotes("");
       setError(null);
       setSaved(t("maintenance.recorded"));
+      reloadMachines();
       await load();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("maintenance.recordFailed"));
@@ -153,7 +202,18 @@ export function MaintenanceLogPanel() {
               list="maintenance-machines"
               aria-invalid={badFields.has("machine_id") ? true : undefined}
               value={machineId}
-              onChange={(e) => setMachineId(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setMachineId(val);
+                const found = machines.find(
+                  (m) =>
+                    (m.asset_tag ?? "").trim().toUpperCase() === val.trim().toUpperCase() ||
+                    m.name.trim().toUpperCase() === val.trim().toUpperCase(),
+                );
+                if (found?.department_id && !isHodDeptLocked) {
+                  setDepartmentId(found.department_id);
+                }
+              }}
             />
             <datalist id="maintenance-machines">
               {machines.map((m) => (
@@ -164,13 +224,14 @@ export function MaintenanceLogPanel() {
           <label className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.department")}</span>
             <select
-              className="mt-1 w-full rounded border border-gray-300 p-2"
+              className="mt-1 w-full rounded border border-gray-300 p-2 disabled:bg-gray-100"
               aria-invalid={badFields.has("department_id") ? true : undefined}
               value={departmentId}
+              disabled={isHodDeptLocked}
               onChange={(e) => setDepartmentId(e.target.value)}
             >
-              <option value="">{t("common.selectEllipsis")}</option>
-              {departments.map((d) => (
+              {!isHodDeptLocked ? <option value="">{t("common.selectEllipsis")}</option> : null}
+              {selectableDepartments.map((d) => (
                 <option key={d.id} value={d.id}>
                   {localizeField(d.name, d.name_hi)}
                 </option>
@@ -233,6 +294,17 @@ export function MaintenanceLogPanel() {
             onChange={(e) => setNotes(e.target.value)}
           />
         </label>
+        {matchedMachine &&
+        (matchedMachine.status === "down" || matchedMachine.status === "maintenance") ? (
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={markWorking}
+              onChange={(e) => setMarkWorking(e.target.checked)}
+            />
+            <span>{t("maintenance.returnMachineWorking", { name: matchedMachine.name })}</span>
+          </label>
+        ) : null}
         <button
           type="button"
           disabled={busy}
@@ -250,8 +322,14 @@ export function MaintenanceLogPanel() {
             className="rounded border border-gray-300 p-1 text-sm"
             placeholder={t("maintenance.filterByMachine")}
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setPage(1);
+            }}
           />
+          <span className="text-xs text-muted-foreground">
+            {t("maintenance.totalCount", { total })}
+          </span>
         </div>
 
         {logs === null ? (
@@ -292,6 +370,31 @@ export function MaintenanceLogPanel() {
             ))}
           </ul>
         )}
+        {Math.ceil(total / PAGE_SIZE) > 1 ? (
+          <div className="flex items-center justify-between pt-2 text-sm">
+            <span className="text-muted-foreground">
+              {t("maintenance.pageOf", { page, totalPages: Math.ceil(total / PAGE_SIZE) })}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="rounded border border-border px-3 py-1 text-xs disabled:opacity-40"
+              >
+                {t("common.previous")}
+              </button>
+              <button
+                type="button"
+                disabled={page >= Math.ceil(total / PAGE_SIZE)}
+                onClick={() => setPage((p) => Math.min(Math.ceil(total / PAGE_SIZE), p + 1))}
+                className="rounded border border-border px-3 py-1 text-xs disabled:opacity-40"
+              >
+                {t("common.next")}
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

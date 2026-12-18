@@ -81,7 +81,7 @@ export function EquipmentRegister() {
         </p>
       ) : null}
       {user?.role === "hod" ? (
-        <p className="text-sm text-muted-foreground">Showing your department&apos;s machines. The admin assigns machines to departments.</p>
+        <p className="text-sm text-muted-foreground">{t("equipment.hodScopeNotice")}</p>
       ) : null}
       {isAdmin ? <RegisterForm departments={departments} onSaved={() => void load()} /> : null}
       {items === null && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
@@ -89,7 +89,9 @@ export function EquipmentRegister() {
         <>
           <p className="text-sm">{t("equipment.summary", { total: items.length, down: notWorking })}</p>
           {items.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("equipment.empty")}</p>
+            <p className="text-sm text-muted-foreground">
+              {user?.role === "hod" ? t("equipment.emptyHod") : t("equipment.empty")}
+            </p>
           ) : (
             <ul className="space-y-2">
               {items.map((item) => (
@@ -111,6 +113,14 @@ function RegisterForm({ departments, onSaved }: { departments: Department[]; onS
   const [assetTag, setAssetTag] = useState("");
   const [critical, setCritical] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
+  const [serialNumber, setSerialNumber] = useState("");
+  const [manufacturer, setManufacturer] = useState("");
+  const [vendorName, setVendorName] = useState("");
+  const [amcExpiryDate, setAmcExpiryDate] = useState("");
+  const [pmIntervalDays, setPmIntervalDays] = useState("");
+  const [nextPmDueAt, setNextPmDueAt] = useState("");
+  const [nextCalibrationDueAt, setNextCalibrationDueAt] = useState("");
+  const [showNabhFields, setShowNabhFields] = useState(false);
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,16 +128,42 @@ function RegisterForm({ departments, onSaved }: { departments: Department[]; onS
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!name.trim() || busy) return;
+    const cleanLocation = location.trim();
+    if (cleanLocation && !/[A-Za-z\u0900-\u097F]/.test(cleanLocation)) {
+      setError(t("equipment.errInvalidLocation"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await registerEquipment(
-        { name: name.trim(), category, location: location.trim() || null, asset_tag: assetTag.trim() || null, is_critical: critical, department_id: departmentId || null },
+        {
+          name: name.trim(),
+          category,
+          location: cleanLocation || null,
+          asset_tag: assetTag.trim() || null,
+          is_critical: critical,
+          department_id: departmentId || null,
+          serial_number: serialNumber.trim() || null,
+          manufacturer: manufacturer.trim() || null,
+          vendor_name: vendorName.trim() || null,
+          amc_expiry_date: amcExpiryDate || null,
+          pm_interval_days: pmIntervalDays.trim() ? Number(pmIntervalDays) : null,
+          next_pm_due_at: nextPmDueAt || null,
+          next_calibration_due_at: nextCalibrationDueAt || null,
+        },
         key,
       );
       setName("");
       setLocation("");
       setAssetTag("");
+      setSerialNumber("");
+      setManufacturer("");
+      setVendorName("");
+      setAmcExpiryDate("");
+      setPmIntervalDays("");
+      setNextPmDueAt("");
+      setNextCalibrationDueAt("");
       setCritical(false);
       setKey(newIdempotencyKey());
       onSaved();
@@ -159,9 +195,9 @@ function RegisterForm({ departments, onSaved }: { departments: Department[]; onS
         <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
       </label>
       <label className="text-sm">
-        <span className="text-muted-foreground">Department</span>
+        <span className="text-muted-foreground">{t("equipment.department")}</span>
         <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="mt-1 w-full rounded-md border border-border px-2 py-1.5">
-          <option value="">None (facility-wide)</option>
+          <option value="">{t("equipment.facilityWideOption")}</option>
           {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
       </label>
@@ -169,6 +205,47 @@ function RegisterForm({ departments, onSaved }: { departments: Department[]; onS
         <span className="text-muted-foreground">{t("equipment.assetTag")}</span>
         <input value={assetTag} onChange={(e) => setAssetTag(e.target.value)} maxLength={60} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
       </label>
+      <div className="md:col-span-6">
+        <button
+          type="button"
+          onClick={() => setShowNabhFields((v) => !v)}
+          className="text-xs text-primary underline"
+        >
+          {showNabhFields ? t("equipment.hideNabhFields") : t("equipment.showNabhFields")}
+        </button>
+      </div>
+      {showNabhFields ? (
+        <>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.serialNumber")}</span>
+            <input value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} maxLength={100} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.manufacturer")}</span>
+            <input value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} maxLength={120} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.vendor")}</span>
+            <input value={vendorName} onChange={(e) => setVendorName(e.target.value)} maxLength={120} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.amcExpiry")}</span>
+            <input type="date" value={amcExpiryDate} onChange={(e) => setAmcExpiryDate(e.target.value)} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.pmIntervalDays")}</span>
+            <input type="number" min="1" value={pmIntervalDays} onChange={(e) => setPmIntervalDays(e.target.value)} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.nextPmDue")}</span>
+            <input type="date" value={nextPmDueAt} onChange={(e) => setNextPmDueAt(e.target.value)} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+          <label className="text-sm">
+            <span className="text-muted-foreground">{t("equipment.nextCalibrationDue")}</span>
+            <input type="date" value={nextCalibrationDueAt} onChange={(e) => setNextCalibrationDueAt(e.target.value)} className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
+          </label>
+        </>
+      ) : null}
       <div className="flex flex-col justify-end gap-2 text-sm">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={critical} onChange={(e) => setCritical(e.target.checked)} />
@@ -263,10 +340,22 @@ function EquipmentRow({
           <p className="font-medium">
             {item.name}
             {item.is_critical ? <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs text-red-700">{t("equipment.critical")}</span> : null}
+            {item.pm_overdue ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">{t("equipment.pmOverdueBadge")}</span> : null}
+            {item.calibration_overdue ? <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs text-rose-800">{t("equipment.calibrationOverdueBadge")}</span> : null}
           </p>
           <p className="text-xs text-muted-foreground">
-            {[t(`equipment.category.${item.category}` as "equipment.category.other"), item.location, item.asset_tag].filter(Boolean).join(" · ")}
+            {[t(`equipment.category.${item.category}` as "equipment.category.other"), item.location, item.asset_tag, item.serial_number].filter(Boolean).join(" · ")}
           </p>
+          {(item.vendor_name || item.amc_expiry_date || item.next_pm_due_at || item.next_calibration_due_at) ? (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {[
+                item.vendor_name ? `${t("equipment.vendor")}: ${item.vendor_name}` : null,
+                item.amc_expiry_date ? `${t("equipment.amcExpiry")}: ${item.amc_expiry_date}` : null,
+                item.next_pm_due_at ? `${t("equipment.nextPmDue")}: ${item.next_pm_due_at}` : null,
+                item.next_calibration_due_at ? `${t("equipment.nextCalibrationDue")}: ${item.next_calibration_due_at}` : null,
+              ].filter(Boolean).join(" · ")}
+            </p>
+          ) : null}
         </div>
         <div className="text-right">
           <span className={`rounded px-2 py-0.5 text-xs font-medium ${BADGE[item.status]}`}>{t(`equipment.status.${item.status}` as "equipment.status.working")}</span>
@@ -323,13 +412,13 @@ function EquipmentRow({
           </button>
           {isAdmin ? (
             <select
-              aria-label="Department"
+              aria-label={t("equipment.department")}
               value={item.department_id ?? ""}
               disabled={busy}
               onChange={(e) => void changeDepartment(e.target.value)}
               className="rounded-md border border-border px-2 py-1 text-xs"
             >
-              <option value="">No department</option>
+              <option value="">{t("equipment.noDepartment")}</option>
               {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           ) : null}

@@ -7,13 +7,14 @@ a reason; every change is kept. The control room reads the counts.
 
 from __future__ import annotations
 
+import re
 import uuid
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
@@ -44,6 +45,9 @@ async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="
     return idempotency_key
 
 
+_HAS_LETTER_RE = re.compile(r"[A-Za-z\u0900-\u097F]")
+
+
 class EquipmentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     category: Category
@@ -51,6 +55,33 @@ class EquipmentCreate(BaseModel):
     asset_tag: str | None = Field(default=None, max_length=60)
     is_critical: bool = False
     department_id: uuid.UUID | None = None
+    serial_number: str | None = Field(default=None, max_length=100)
+    manufacturer: str | None = Field(default=None, max_length=120)
+    vendor_name: str | None = Field(default=None, max_length=120)
+    amc_expiry_date: date | None = None
+    pm_interval_days: int | None = Field(default=None, ge=1, le=3650)
+    next_pm_due_at: date | None = None
+    next_calibration_due_at: date | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_non_blank(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Equipment name must not be blank")
+        return clean
+
+    @field_validator("location")
+    @classmethod
+    def _location_not_numeric_only(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        if not clean:
+            return None
+        if not _HAS_LETTER_RE.search(clean):
+            raise ValueError("Location must name a ward, room, or area (not numbers only)")
+        return clean
 
 
 class EquipmentDepartmentChange(BaseModel):
@@ -72,6 +103,15 @@ class EquipmentOut(BaseModel):
     asset_tag: str | None
     is_critical: bool
     department_id: uuid.UUID | None = None
+    serial_number: str | None = None
+    manufacturer: str | None = None
+    vendor_name: str | None = None
+    amc_expiry_date: date | None = None
+    pm_interval_days: int | None = None
+    next_pm_due_at: date | None = None
+    next_calibration_due_at: date | None = None
+    pm_overdue: bool = False
+    calibration_overdue: bool = False
     status: str
     status_since: datetime
     status_reason: str | None
@@ -120,24 +160,91 @@ async def _with_last_service(db: AsyncSession, facility_id: uuid.UUID, rows) -> 
     from app.departments.models import Department
     from app.maintenance.models import MachineMaintenanceLog
 
-    latest = {
-        machine: (performed_at, kind)
-        for machine, performed_at, kind in (
-            await db.execute(
-                select(MachineMaintenanceLog.machine_id, MachineMaintenanceLog.performed_at, MachineMaintenanceLog.maintenance_type)
-                .join(Department, Department.id == MachineMaintenanceLog.department_id)
-                .where(Department.facility_id == facility_id)
-                .order_by(MachineMaintenanceLog.performed_at.asc())
-            )
-        ).all()
+    if not rows:
+        return []
+
+    eq_ids = [r.id for r in rows]
+    machine_keys = {
+        k
+        for r in rows
+        for k in ((r.asset_tag or "").strip().upper(), r.name.strip().upper())
+        if k
     }
+
+    # Fetch only the latest maintenance log per matching equipment/machine via SQL
+    # grouped max subquery rather than scanning the entire maintenance history.
+    match_predicates = [MachineMaintenanceLog.equipment_id.in_(eq_ids)]
+    if machine_keys:
+        match_predicates.append(func.upper(MachineMaintenanceLog.machine_id).in_(machine_keys))
+
+    latest_subq = (
+        select(
+            MachineMaintenanceLog.equipment_id.label("eq_id"),
+            func.upper(MachineMaintenanceLog.machine_id).label("m_key"),
+            func.max(MachineMaintenanceLog.performed_at).label("max_performed_at"),
+        )
+        .join(Department, Department.id == MachineMaintenanceLog.department_id)
+        .where(Department.facility_id == facility_id, or_(*match_predicates))
+        .group_by(MachineMaintenanceLog.equipment_id, func.upper(MachineMaintenanceLog.machine_id))
+        .subquery()
+    )
+    matched_logs = (
+        await db.execute(
+            select(
+                MachineMaintenanceLog.equipment_id,
+                MachineMaintenanceLog.machine_id,
+                MachineMaintenanceLog.performed_at,
+                MachineMaintenanceLog.maintenance_type,
+            )
+            .join(Department, Department.id == MachineMaintenanceLog.department_id)
+            .join(
+                latest_subq,
+                and_(
+                    MachineMaintenanceLog.performed_at == latest_subq.c.max_performed_at,
+                    func.upper(MachineMaintenanceLog.machine_id) == latest_subq.c.m_key,
+                ),
+            )
+            .where(Department.facility_id == facility_id)
+        )
+    ).all()
+
+    by_eq_id: dict[uuid.UUID, tuple[datetime, str]] = {}
+    by_key: dict[str, tuple[datetime, str]] = {}
+    for eq_id, m_id, performed_at, kind in matched_logs:
+        if eq_id is not None:
+            prev = by_eq_id.get(eq_id)
+            if prev is None or performed_at >= prev[0]:
+                by_eq_id[eq_id] = (performed_at, kind)
+        k = (m_id or "").strip().upper()
+        if k:
+            prev_k = by_key.get(k)
+            if prev_k is None or performed_at >= prev_k[0]:
+                by_key[k] = (performed_at, kind)
+
+    today = datetime.now(UTC).date()
     out = []
     for row in rows:
         key = (row.asset_tag or row.name).strip().upper()
-        found = latest.get(key) or latest.get(row.name.strip().upper())
+        found = (
+            by_eq_id.get(row.id)
+            or by_key.get(key)
+            or by_key.get(row.name.strip().upper())
+        )
+        is_active_machine = row.status != "retired"
         out.append(
             EquipmentOut.model_validate(row).model_copy(
-                update={"last_service_at": found[0] if found else None, "last_service_type": found[1] if found else None}
+                update={
+                    "last_service_at": found[0] if found else None,
+                    "last_service_type": found[1] if found else None,
+                    "pm_overdue": bool(
+                        is_active_machine and row.next_pm_due_at and row.next_pm_due_at < today
+                    ),
+                    "calibration_overdue": bool(
+                        is_active_machine
+                        and row.next_calibration_due_at
+                        and row.next_calibration_due_at < today
+                    ),
+                }
             )
         )
     return out

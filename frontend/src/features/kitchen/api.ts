@@ -39,6 +39,12 @@ export interface MealRecord {
   recorded_at: string;
 }
 
+export interface PatientAllergy {
+  substance_text: string;
+  allergen_type: string;
+  severity: string;
+}
+
 export interface BoardRow {
   admission_id: string;
   ward_id: string;
@@ -48,18 +54,56 @@ export interface BoardRow {
   uhid: string | null;
   diet: DietOrder | null;
   meals: MealRecord[];
+  recorded_allergies?: PatientAllergy[];
+}
+
+export interface WardTally {
+  ward_id: string;
+  ward_name: string;
+  total_patients: number;
+  no_order_count: number;
+  npo_count: number;
+  diet_counts: Record<string, number>;
 }
 
 export interface KitchenBoard {
   service_date: string;
   meals: Meal[];
   rows: BoardRow[];
+  diet_tally?: Record<string, number>;
+  ward_tally?: WardTally[];
+}
+
+export interface ProductionSheet {
+  service_date: string;
+  total_patients: number;
+  no_order_count: number;
+  npo_count: number;
+  diet_tally: Record<string, number>;
+  ward_tally: WardTally[];
+  rows: BoardRow[];
+}
+
+export interface BulkMealResult {
+  recorded: number;
+  skipped_npo: number;
+  already_recorded: number;
 }
 
 export function getKitchenBoard(date: string, wardId: string | null): Promise<KitchenBoard> {
   const params = new URLSearchParams({ date });
   if (wardId) params.set("ward_id", wardId);
   return api<KitchenBoard>(`/dietary/board?${params.toString()}`);
+}
+
+export function getProductionSheet(date: string, wardId: string | null): Promise<ProductionSheet> {
+  const params = new URLSearchParams({ date });
+  if (wardId) params.set("ward_id", wardId);
+  return api<ProductionSheet>(`/dietary/production-sheet?${params.toString()}`);
+}
+
+export function getDietHistory(admissionId: string): Promise<DietOrder[]> {
+  return api<DietOrder[]>(`/dietary/admissions/${admissionId}/orders`);
 }
 
 export function orderDiet(
@@ -78,4 +122,18 @@ export function recordMeal(
   idempotencyKey: string,
 ): Promise<MealRecord> {
   return api<MealRecord>("/dietary/meals", { method: "POST", idempotencyKey, body: JSON.stringify(payload) });
+}
+
+export function correctMeal(
+  mealId: string,
+  payload: { status: MealStatus; notes: string | null; correction_reason: string },
+): Promise<MealRecord> {
+  return api<MealRecord>(`/dietary/meals/${mealId}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function bulkRecordMeals(
+  payload: { ward_id: string; service_date: string; meal: Meal; notes?: string | null },
+  idempotencyKey: string,
+): Promise<BulkMealResult> {
+  return api<BulkMealResult>("/dietary/meals/bulk", { method: "POST", idempotencyKey, body: JSON.stringify(payload) });
 }
