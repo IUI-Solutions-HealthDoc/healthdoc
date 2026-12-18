@@ -10,6 +10,7 @@ test("mixed record types leave the browser in one explicit document-selection re
   ];
   const ui = componentHarness((runtime) => compile(new URL("../src/features/doctor/abdm/DocumentSharing.tsx", import.meta.url), {
     ...runtime,
+    "@/components/ui/toast": { toast: { success() {}, error() {}, info() {} } },
     "@/lib/api": {
       newIdempotencyKey: () => "test-batch-key",
       getUserFacingError: (_, fallback) => fallback,

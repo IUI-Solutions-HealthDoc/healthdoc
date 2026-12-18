@@ -2,6 +2,7 @@
 
 import { PaediatricDoseNotice } from "@/components/common/PaediatricDoseNotice";
 import * as React from "react";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -11,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { meridian } from "@/styles/theme";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { usePrescription } from "../hooks/usePrescription";
-import { formatAgeSex } from "../lib/formatters";
+import { formatAgeSex, formatDateTime, frequencyLabel, routeLabel } from "../lib/formatters";
 import { doctorPanelSx, doctorButtonSx } from "../panelSx";
 import type { ActiveEncounter, EncounterContext } from "../types";
 import { MedicineSearchModal } from "./MedicineSearchModal";
@@ -44,6 +45,8 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
     setOverrideReason,
     overrideOk,
     saving,
+    savedPrescriptions,
+    interactionWarnings,
     addMedicine,
     updateItem,
     removeItem,
@@ -72,6 +75,21 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
 
         <PaediatricDoseNotice ageYears={context.age_years} />
         <SafetyBanner alerts={alerts} checking={checking} />
+
+        {interactionWarnings.length > 0 && (
+          <Alert severity="warning">
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
+              Clinical Warnings
+            </Typography>
+            <Stack spacing={0.5}>
+              {interactionWarnings.map((warning, idx) => (
+                <Typography key={idx} sx={{ fontSize: "0.8125rem" }}>
+                  • {warning}
+                </Typography>
+              ))}
+            </Stack>
+          </Alert>
+        )}
 
         {needsOverride && !hasBlocking && (
           <TextField
@@ -160,6 +178,61 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
           </Stack>
         </Stack>
       </Box>
+
+      {savedPrescriptions.length > 0 && (
+        <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 1.5 }}>
+          <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>
+            Saved Prescriptions ({savedPrescriptions.length})
+          </Typography>
+          <Stack spacing={1.5}>
+            {savedPrescriptions.map((rx) => (
+              <Box
+                key={rx.id}
+                sx={{
+                  borderRadius: "12px",
+                  border: `1px solid ${meridian.border}`,
+                  backgroundColor: meridian.surface,
+                  p: 1.5,
+                }}
+              >
+                <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mb: 0.75 }}>
+                  Saved {formatDateTime(rx.created_at)}
+                </Typography>
+                <Stack spacing={0.5}>
+                  {rx.items.map((item) => (
+                    <Typography key={item.id} sx={{ fontSize: "0.8125rem" }}>
+                      <strong>{item.medicine_name}</strong>
+                      {[
+                        item.dosage,
+                        item.frequency ? frequencyLabel(item.frequency) : null,
+                        item.duration_days ? `${item.duration_days}d` : null,
+                        item.route ? routeLabel(item.route) : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                        ? ` — ${[
+                            item.dosage,
+                            item.frequency ? frequencyLabel(item.frequency) : null,
+                            item.duration_days ? `${item.duration_days}d` : null,
+                            item.route ? routeLabel(item.route) : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}`
+                        : ""}
+                      {item.instructions ? ` (${item.instructions})` : ""}
+                    </Typography>
+                  ))}
+                </Stack>
+                {rx.notes && (
+                  <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 0.75 }}>
+                    Notes: {rx.notes}
+                  </Typography>
+                )}
+              </Box>
+            ))}
+          </Stack>
+        </Box>
+      )}
 
       <MedicineSearchModal open={pickOpen} onClose={() => setPickOpen(false)} onPick={addMedicine} />
       <PrescriptionPrintView

@@ -220,6 +220,13 @@ export async function updateClinicalDisposition(
   });
 }
 
+export async function cancelClinicalDisposition(id: string, reason: string) {
+  return api<ClinicalDisposition>(`/admissions/dispositions/${id}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
 // ---------------- HD-16: ADMISSION CHECKLIST ----------------
 
 export interface AdmissionChecklistTask {

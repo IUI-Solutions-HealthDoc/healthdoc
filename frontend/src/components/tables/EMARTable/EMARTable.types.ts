@@ -57,6 +57,8 @@ export interface MedicationRecord {
   requires_acknowledgement?: boolean;
   acknowledged_by?: string | null;
   acknowledged_at?: string | null;
+  administered_by_name?: string | null;
+  acknowledged_by_name?: string | null;
 
   created_by: string;
   created_at: string;

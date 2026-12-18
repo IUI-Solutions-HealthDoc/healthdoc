@@ -26,6 +26,7 @@ from app.orders.schemas import (
     OrderOut,
     PrescriptionCreate,
     PrescriptionItemOut,
+    PrescriptionListOut,
     PrescriptionOut,
     ResultWorklistItemOut,
     ResultWorklistOut,
@@ -261,6 +262,36 @@ async def get_external_results(
     )
 
 
+@router.get(
+    "/prescriptions",
+    response_model=PrescriptionListOut,
+    dependencies=[Depends(require_roles("doctor", "nurse", "pharmacist", "admin"))],
+)
+async def list_prescriptions(
+    current_db_user: CurrentDbUser,
+    encounter_id: UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> PrescriptionListOut:
+    rows = await service.list_prescriptions_for_encounter(
+        db, encounter_id, current_db_user.facility_id
+    )
+    return PrescriptionListOut(
+        items=[
+            PrescriptionOut(
+                id=rx.id,
+                encounter_id=rx.encounter_id,
+                facility_id=rx.facility_id,
+                patient_id=rx.patient_id,
+                notes=rx.notes,
+                created_at=rx.created_at,
+                updated_at=rx.updated_at,
+                items=[PrescriptionItemOut.model_validate(i) for i in items],
+            )
+            for rx, items in rows
+        ]
+    )
+
+
 @router.get("/{order_id}", response_model=OrderOut,
             dependencies=[Depends(require_roles("doctor", "nurse", "admin"))])
 async def get_order(order_id: UUID, current_db_user: CurrentDbUser,
@@ -275,8 +306,12 @@ async def get_order(order_id: UUID, current_db_user: CurrentDbUser,
 
 @router.post("/prescriptions", response_model=PrescriptionOut, status_code=http_status.HTTP_201_CREATED,
              dependencies=[Depends(require_roles("doctor", "admin"))])
-async def create_prescription(payload: PrescriptionCreate, current_db_user: CurrentDbUser,
-                               db: AsyncSession = Depends(get_db)) -> PrescriptionOut:
+async def create_prescription(
+    payload: PrescriptionCreate,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> PrescriptionOut:
     """created_by is taken from current_db_user, never the request body
     (PrescriptionCreate deliberately has no created_by field, unlike
     OrderCreate). AllergyConflict -> 409: retry the same request with
@@ -284,12 +319,29 @@ async def create_prescription(payload: PrescriptionCreate, current_db_user: Curr
     allergy is anaphylaxis, which can never be overridden by any role.
     Interaction warnings never block -- they come back on a 201 inside
     the response body, not as an error."""
+    endpoint = "POST /orders/prescriptions"
+    if idempotency_key:
+        cached = await check_idempotency(
+            db,
+            idempotency_key,
+            endpoint,
+            hash_request_body(payload),
+            current_db_user.id,
+        )
+        if cached is not None:
+            return PrescriptionOut.model_validate(cached.response_body)
+
     try:
         prescription, warnings = await service.create_prescription(
-            db, payload, current_db_user.id,
+            db, payload, current_db_user.id, facility_id=current_db_user.facility_id,
         )
     except service.EncounterNotFound:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="encounter_not_found")
+    except service.PrescriptionValidationError as e:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "invalid_prescription", "message": e.message},
+        )
     except AllergyConflict as e:
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
@@ -301,13 +353,23 @@ async def create_prescription(payload: PrescriptionCreate, current_db_user: Curr
             },
         )
     items = await service.get_prescription_items(db, prescription.id)
-    return PrescriptionOut(
+    response = PrescriptionOut(
         id=prescription.id, encounter_id=prescription.encounter_id, facility_id=prescription.facility_id,
         patient_id=prescription.patient_id, notes=prescription.notes,
         created_at=prescription.created_at, updated_at=prescription.updated_at,
         items=[PrescriptionItemOut.model_validate(i) for i in items],
         interaction_warnings=warnings,
     )
+    if idempotency_key:
+        await record_idempotent_response(
+            db,
+            idempotency_key,
+            endpoint,
+            http_status.HTTP_201_CREATED,
+            response.model_dump(mode="json"),
+            current_db_user.id,
+        )
+    return response
 
 
 @router.get("/prescriptions/{prescription_id}", response_model=PrescriptionOut,

@@ -539,13 +539,53 @@ async def test_hd27_ot_schedule_creation_and_theatre_conflict_rejection(db):
     assert exc_conflict.value.detail["code"] == "theatre_booked"
     assert "already booked" in exc_conflict.value.detail["message"]
 
-    # 4. Simultaneous booking in different theatre OT-2: SUCCEEDS
+    # 4. Same-patient simultaneous booking in different theatre OT-2: BLOCKED (409)
+    with pytest.raises(HTTPException) as exc_patient:
+        await create_ot_schedule(
+            db,
+            facility_id=facility.id,
+            body=OtScheduleCreate(
+                patient_id=patient.id,
+                visit_id=visit.id,
+                theatre_number="OT-2",
+                scheduled_start=overlap_start,
+                scheduled_end=overlap_end,
+                procedure_name="Appendectomy",
+            ),
+            actor_user_id=surgeon_user.id,
+        )
+    assert exc_patient.value.status_code == 409
+    assert exc_patient.value.detail["code"] == "patient_already_scheduled"
+
+    # 4b. Simultaneous booking in different theatre OT-2 for a DIFFERENT patient: SUCCEEDS
+    patient2 = Patient(
+        id=uuid.uuid4(),
+        uhid=f"UHID-OT2-{uuid.uuid4().hex[:6].upper()}",
+        full_name="Second OT Patient",
+        sex="male",
+        age_years=40,
+        identity_path="demographics_only",
+        facility_id=facility.id,
+        created_by=surgeon_user.id,
+    )
+    visit2 = Visit(
+        id=uuid.uuid4(),
+        visit_number=f"VIS-OT-2B-{uuid.uuid4().hex[:6].upper()}",
+        facility_id=facility.id,
+        patient_id=patient2.id,
+        visit_type="ipd",
+        visit_date=datetime.now(timezone.utc),
+        status="registered",
+        created_by=surgeon_user.id,
+    )
+    db.add_all([patient2, visit2])
+    await db.flush()
     sch2 = await create_ot_schedule(
         db,
         facility_id=facility.id,
         body=OtScheduleCreate(
-            patient_id=patient.id,
-            visit_id=visit.id,
+            patient_id=patient2.id,
+            visit_id=visit2.id,
             theatre_number="OT-2",
             scheduled_start=overlap_start,
             scheduled_end=overlap_end,
@@ -707,9 +747,26 @@ async def test_ot_complete_refuses_bad_times_and_unknown_surgeon_with_422(db):
         db, facility_id=facility.id,
         body=OtScheduleCreate(
             patient_id=patient.id, visit_id=visit.id, theatre_number="Minor-OT",
-            scheduled_start=now - timedelta(hours=1), scheduled_end=now,
+            scheduled_start=now + timedelta(minutes=10), scheduled_end=now + timedelta(hours=1),
             procedure_name="Incision and drainage",
         ),
+        actor_user_id=surgeon_user.id,
+    )
+    await update_who_checklist(
+        db,
+        schedule_id=sch.id,
+        facility_id=facility.id,
+        body=WhoSafetyChecklistUpdate(
+            sign_in_confirmed=True,
+            time_out_confirmed=True,
+            sign_out_confirmed=True,
+        ),
+        actor_user_id=surgeon_user.id,
+    )
+    await start_ot_case(
+        db,
+        schedule_id=sch.id,
+        facility_id=facility.id,
         actor_user_id=surgeon_user.id,
     )
 

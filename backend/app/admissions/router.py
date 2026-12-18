@@ -33,10 +33,11 @@ from app.audit.context import AuditActor
 from app.audit.deps import get_current_actor_dependency
 from app.auth.deps import AuthUser, CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.wards.scope import ensure_ward_in_scope, is_department_scoped, ward_filter
 
 router = APIRouter(prefix="/admissions", tags=["admissions"])
 
-_IPD_ROLES = ("doctor", "nurse", "admin")
+_IPD_ROLES = ("doctor", "nurse", "admin", "hod")
 
 
 # Module-liveness stub. Gated on `admin` for the same reason ot/, outbox/,
@@ -66,6 +67,7 @@ async def create_admission(
     actor_id = await service.resolve_actor_user_id(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )
+    await ensure_ward_in_scope(db, current_db_user, body.ward_id)
     try:
         admission = await service.admit_patient(
             db,
@@ -120,6 +122,7 @@ async def list_admissions(
         db,
         facility_id=current_db_user.facility_id,
         admission_status=admission_status,
+        ward_clause=ward_filter(current_db_user),
     )
     return [schemas.AdmissionOut(**row) for row in await service.describe_admissions(db, rows)]
 
@@ -134,7 +137,9 @@ async def list_discharges(
     db: AsyncSession = Depends(get_db),
 ) -> list[schemas.DischargeOut]:
     rows = await service.list_discharges(
-        db, facility_id=current_db_user.facility_id
+        db,
+        facility_id=current_db_user.facility_id,
+        ward_clause=ward_filter(current_db_user),
     )
     return [schemas.DischargeOut.model_validate(row) for row in rows]
 
@@ -184,7 +189,12 @@ async def list_pending_admissions(
     db: AsyncSession = Depends(get_db),
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> list[schemas.PendingAdmissionItemOut]:
-    items = await service.list_pending_admissions(db, facility_id=current_db_user.facility_id)
+    items = await service.list_pending_admissions(
+        db,
+        facility_id=current_db_user.facility_id,
+        ward_clause=ward_filter(current_db_user),
+        department_id=current_db_user.department_id if is_department_scoped(current_db_user) else None,
+    )
     return [schemas.PendingAdmissionItemOut.model_validate(item) for item in items]
 
 
@@ -194,8 +204,41 @@ async def list_pending_discharges(
     db: AsyncSession = Depends(get_db),
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> list[schemas.PendingDischargeItemOut]:
-    items = await service.list_pending_discharges(db, facility_id=current_db_user.facility_id)
+    items = await service.list_pending_discharges(
+        db,
+        facility_id=current_db_user.facility_id,
+        ward_clause=ward_filter(current_db_user),
+    )
     return [schemas.PendingDischargeItemOut.model_validate(item) for item in items]
+
+
+@router.post("/dispositions/{disposition_id}/cancel", response_model=schemas.ClinicalDispositionOut)
+async def cancel_disposition(
+    disposition_id: uuid.UUID,
+    body: schemas.ClinicalDispositionCancel,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
+    _actor: AuditActor = Depends(get_current_actor_dependency),
+) -> schemas.ClinicalDispositionOut:
+    actor_id = await service.resolve_actor_user_id(
+        db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
+    )
+    try:
+        disp = await service.cancel_clinical_disposition(
+            db,
+            disposition_id=disposition_id,
+            reason=body.reason,
+            updated_by=actor_id,
+            facility_id=current_db_user.facility_id,
+        )
+    except service.ClinicalDispositionNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Clinical disposition not found")
+    except service.DispositionInvalid as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": exc.code, "message": exc.message}
+        ) from exc
+    return schemas.ClinicalDispositionOut.model_validate(disp)
 
 
 @router.patch("/dispositions/{disposition_id}", response_model=schemas.ClinicalDispositionOut)
@@ -232,7 +275,7 @@ async def get_admission(
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> schemas.AdmissionOut:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -252,10 +295,11 @@ async def transfer_admission(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
+    await ensure_ward_in_scope(db, current_db_user, body.to_ward_id)
     try:
         admission = await service.transfer_patient(
             db, admission, to_ward_id=body.to_ward_id, to_bed_id=body.to_bed_id,
@@ -268,6 +312,8 @@ async def transfer_admission(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Target bed not found")
     except service.BedNotAvailable:
         raise HTTPException(status.HTTP_409_CONFLICT, "Target bed is already occupied")
+    except service.AdmissionRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": exc.code, "message": exc.message}) from exc
     except service.AdmissionNotActive as e:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Admission is not active (status={e.current_status})")
     return schemas.AdmissionOut.model_validate(admission)
@@ -286,7 +332,7 @@ async def discharge_admission(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -326,7 +372,7 @@ async def discharge_summary(
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> schemas.DischargeSummaryOut:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -350,7 +396,7 @@ async def get_admission_chart(
 ) -> schemas.AdmissionChartOut:
     try:
         chart_data = await service.get_admission_chart(
-            db, admission_id, current_db_user.facility_id
+            db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
         )
     except service.AdmissionNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -366,6 +412,11 @@ async def get_admission_checklist(
     db: AsyncSession = Depends(get_db),
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> list[schemas.AdmissionChecklistTaskOut]:
+    admission = await service.get_admission(
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+    )
+    if admission is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
     try:
         tasks = await service.get_admission_checklist(
             db, admission_id, current_db_user.facility_id
@@ -385,6 +436,11 @@ async def update_checklist_task(
     user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
     _actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> schemas.AdmissionChecklistTaskOut:
+    admission = await service.get_admission(
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+    )
+    if admission is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
     actor_id = await service.resolve_actor_user_id(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )

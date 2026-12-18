@@ -66,12 +66,12 @@ export function useDiagnoses(encounter: ActiveEncounter) {
       const sequence = ++searchSequence.current;
       try {
         const termResults = await searchTerminology(query, system);
-        if (termResults.length > 0) {
-          const mapped: IcdConcept[] = termResults.map((t: TerminologyConcept) => ({
-            code: t.code,
-            version: t.system as IcdVersion,
-            title: t.display,
-            icd_uri: t.system_uri,
+        if (termResults.length > 0 || system !== "all") {
+          const mapped: IcdConcept[] = termResults.map((term: TerminologyConcept) => ({
+            code: term.code,
+            version: term.system as IcdVersion,
+            title: term.display,
+            icd_uri: term.system_uri || undefined,
           }));
           if (sequence === searchSequence.current) setOptions(mapped);
           return;

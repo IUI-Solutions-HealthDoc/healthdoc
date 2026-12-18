@@ -61,7 +61,14 @@ export default function MedicationRow({
 
       <td className="px-4 py-3">{formatTime(medication.scheduled_at)}</td>
 
-      <td className="px-4 py-3">{formatTime(medication.administered_at)}</td>
+      <td className="px-4 py-3">
+        <div>{formatTime(medication.administered_at)}</div>
+        {medication.administered_by_name && (
+          <div className="text-xs text-muted-foreground">
+            By {medication.administered_by_name}
+          </div>
+        )}
+      </td>
 
       <td className="px-4 py-3">
         <span
@@ -81,7 +88,10 @@ export default function MedicationRow({
         {medication.requires_acknowledgement && (
           <div className="mt-1.5">
             {medication.acknowledged_at ? (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">{t("common.ui.drAck")}</span>
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                {t("common.ui.drAck")}
+                {medication.acknowledged_by_name ? ` · ${medication.acknowledged_by_name}` : ""}
+              </span>
             ) : (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="inline-flex items-center rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300 border border-amber-500/30">{t("common.ui.ackRequired")}</span>

@@ -14,6 +14,7 @@ an empty screen with a reason is the honest answer, not a guess.
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from fastapi import HTTPException
@@ -24,6 +25,15 @@ from app.admissions.models import Ward
 from app.auth.deps import DbUser
 
 FACILITY_WIDE_ROLES = frozenset({"admin", "nurse", "supervisor", "superadmin"})
+
+_BED_SORT_TOKEN_RE = re.compile(r"(\d+)")
+
+
+def natural_bed_sort_key(bed_number: str) -> tuple[tuple[int, int | str], ...]:
+    """Natural alphanumeric bed sort so F-01, F-02, ..., F-10 sort in order
+    and numeric outliers (3, 223) sort after standard prefixed beds cleanly."""
+    tokens = _BED_SORT_TOKEN_RE.split((bed_number or "").strip())
+    return tuple((0, int(tok)) if tok.isdigit() else (1, tok.lower()) for tok in tokens if tok)
 
 
 def is_department_scoped(user: DbUser) -> bool:
