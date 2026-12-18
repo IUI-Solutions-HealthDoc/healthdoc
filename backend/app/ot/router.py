@@ -4,13 +4,14 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.patient_scope import facility_today
 from app.ot import service
+from app.ot.models import OtSchedule
 from app.ot.schemas import (
     OtRecordCreate,
     OtScheduleCancelRequest,
@@ -19,10 +20,11 @@ from app.ot.schemas import (
     OtScheduleOut,
     WhoSafetyChecklistUpdate,
 )
+from app.wards.scope import department_filter, is_department_scoped
 
 router = APIRouter(prefix="/ot", tags=["ot"])
 
-_OT_ROLES = ("doctor", "nurse", "admin", "supervisor")
+_OT_ROLES = ("doctor", "nurse", "admin", "supervisor", "hod")
 
 
 @router.get("/ping", dependencies=[Depends(require_roles("admin"))])
@@ -61,11 +63,21 @@ async def create_schedule(
     db: AsyncSession = Depends(get_db),
 ) -> OtScheduleOut:
     """Schedule a surgical case in an operating theatre room."""
+    enforce_dept: uuid.UUID | None = None
+    if is_department_scoped(current_db_user):
+        if current_db_user.department_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "department_required", "message": "Your HOD account is not linked to a department."},
+            )
+        enforce_dept = current_db_user.department_id
     schedule = await service.create_ot_schedule(
         db=db,
         facility_id=current_db_user.facility_id,
         body=body,
         actor_user_id=current_db_user.id,
+        actor_department_id=current_db_user.department_id,
+        enforce_department_id=enforce_dept,
     )
     await db.commit()
     return schedule
@@ -92,6 +104,7 @@ async def list_schedules(
         case_status=status,
         date_from=date_from,
         date_to=date_to,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )
 
 
@@ -110,6 +123,7 @@ async def get_schedule(
         db=db,
         schedule_id=schedule_id,
         facility_id=current_db_user.facility_id,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )
 
 
@@ -131,6 +145,7 @@ async def update_safety_checklist(
         facility_id=current_db_user.facility_id,
         body=body,
         actor_user_id=current_db_user.id,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )
     await db.commit()
     return schedule
@@ -152,6 +167,7 @@ async def start_case(
         schedule_id=schedule_id,
         facility_id=current_db_user.facility_id,
         actor_user_id=current_db_user.id,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )
     await db.commit()
     return schedule
@@ -175,6 +191,7 @@ async def complete_case(
         facility_id=current_db_user.facility_id,
         body=body,
         actor_user_id=current_db_user.id,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )
     await db.commit()
     return schedule
@@ -198,6 +215,7 @@ async def cancel_case(
         facility_id=current_db_user.facility_id,
         cancel_reason=body.cancel_reason,
         actor_user_id=current_db_user.id,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )
     await db.commit()
     return schedule
@@ -219,4 +237,5 @@ async def get_day_list(
         db=db,
         facility_id=current_db_user.facility_id,
         target_date=day,
+        dept_clause=department_filter(current_db_user, OtSchedule.department_id),
     )

@@ -10,10 +10,14 @@ import type {
 export async function listOtSchedules(filters?: {
   theatre_number?: string;
   status?: string;
+  date_from?: string;
+  date_to?: string;
 }): Promise<OtSchedule[]> {
   const params = new URLSearchParams();
   if (filters?.theatre_number) params.set("theatre_number", filters.theatre_number);
   if (filters?.status) params.set("status", filters.status);
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
   return api<OtSchedule[]>(`/ot/schedules?${params.toString()}`);
 }
 

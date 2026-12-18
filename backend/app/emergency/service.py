@@ -578,6 +578,7 @@ async def update_triage(
                 disposition_type="admit",
                 created_by=updated_by,
                 priority="emergency" if triage.acuity_level in HIGH_ACUITY else "urgent",
+                recommended_ward_id=payload.recommended_ward_id,
                 reason=triage.disposition_notes or triage.chief_complaint,
                 require_ward=False,
             )
@@ -600,10 +601,11 @@ async def list_active_triages(
     status_filter: str | None = None,
 ) -> list[dict]:
     """Returns active emergency tracking board rows with clinical metrics and logs."""
+    from app.admissions.models import Admission
     from app.emergency.models import EmergencyTriage, EmergencyTriageLog
     from app.opd.models import Visit
     from app.users.models import User
-    from sqlalchemy import case
+    from sqlalchemy import and_, case, or_
 
     acuity_order = case(
         (EmergencyTriage.acuity_level == "resuscitation", 1),
@@ -611,6 +613,8 @@ async def list_active_triages(
         (EmergencyTriage.acuity_level == "urgent", 3),
         else_=4,
     )
+
+    admitted_visits_with_bed = select(Admission.visit_id).where(Admission.status == "admitted")
 
     query = (
         select(EmergencyTriage, Patient, User, Visit)
@@ -638,10 +642,24 @@ async def list_active_triages(
             acuity_order, EmergencyTriage.triaged_at.asc()
         )
     else:
-        query = query.where(EmergencyTriage.status.in_(ACTIVE_TRIAGE_STATUSES)).order_by(
+        # Keep patients marked disposition='admit' visible on the ED board as
+        # boarding/awaiting_bed until they are physically placed in an IPD bed.
+        query = query.where(
+            or_(
+                EmergencyTriage.status.in_(ACTIVE_TRIAGE_STATUSES),
+                and_(
+                    EmergencyTriage.status == "admitted",
+                    EmergencyTriage.visit_id.notin_(admitted_visits_with_bed),
+                ),
+            )
+        ).order_by(
             acuity_order, EmergencyTriage.triaged_at.asc()
         )
     results = (await db.execute(query)).all()
+
+    admitted_visit_ids = set(
+        (await db.execute(admitted_visits_with_bed)).scalars().all()
+    )
 
     now = datetime.now(timezone.utc)
     items = []
@@ -673,6 +691,7 @@ async def list_active_triages(
             "assigned_doctor_id": triage.assigned_doctor_id,
             "assigned_bay": triage.assigned_bay,
             "status": triage.status,
+            "awaiting_bed": triage.status == "admitted" and triage.visit_id not in admitted_visit_ids,
             "triaged_at": triage.triaged_at,
             "triaged_by": triage.triaged_by,
             "clinician_seen_at": triage.clinician_seen_at,
@@ -697,10 +716,10 @@ async def get_emergency_metrics(
 ) -> dict:
     """ED census and door-to-clinician.
 
-    The census is every open emergency visit, triaged or not: an arrival
-    waiting for triage is the patient most at risk of being missed, and the
-    board used to count them as zero (QA 16 Oct 2026).
+    The census is every open emergency visit, triaged or not, including ED
+    patients with disposition='admit' who are still boarding awaiting an IPD bed.
     """
+    from app.admissions.models import Admission
     from app.emergency.models import EmergencyTriage
     from app.opd.models import Visit
 
@@ -716,9 +735,13 @@ async def get_emergency_metrics(
     all_triages = (
         await db.execute(select(EmergencyTriage).where(EmergencyTriage.facility_id == facility_id))
     ).scalars().all()
+    admitted_visit_ids = set(
+        (await db.execute(select(Admission.visit_id).where(Admission.status == "admitted"))).scalars().all()
+    )
 
-    active = [t for t in all_triages if t.status in ACTIVE_TRIAGE_STATUSES]
-    closed_visit_ids = {t.visit_id for t in all_triages if t.status not in ACTIVE_TRIAGE_STATUSES}
+    boarding = [t for t in all_triages if t.status == "admitted" and t.visit_id not in admitted_visit_ids]
+    active = [t for t in all_triages if t.status in ACTIVE_TRIAGE_STATUSES] + boarding
+    closed_visit_ids = {t.visit_id for t in all_triages if t not in active}
     active_visit_ids = {t.visit_id for t in active}
     untriaged = [v for v in open_visits if v.id not in active_visit_ids and v.id not in closed_visit_ids]
     waiting = [t for t in active if t.status == "waiting"]
@@ -751,6 +774,7 @@ async def get_emergency_metrics(
         "waiting_count": len(waiting) + len(untriaged),
         "awaiting_triage_count": len(untriaged),
         "in_treatment_count": len(in_tx),
+        "boarding_count": len(boarding),
         "resuscitation_count": len([t for t in active if t.acuity_level == "resuscitation"]),
         "emergent_count": len([t for t in active if t.acuity_level == "emergent"]),
         "urgent_count": len([t for t in active if t.acuity_level == "urgent"]),

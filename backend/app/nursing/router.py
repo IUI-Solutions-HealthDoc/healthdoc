@@ -10,7 +10,7 @@ through a new entry, so the original and the correction are both visible.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -19,7 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admissions.models import Admission, Ward
+from app.admissions.models import Admission, Bed, Ward
+from app.common.enums import AdmissionStatus
 from app.departments.models import Department
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
@@ -289,7 +290,11 @@ async def acknowledge_medication_administration(
 ) -> MedicationAdministrationOut:
     """Doctor sign-off / acknowledgement of STAT, PRN or high-alert medication administration."""
     record = await service.acknowledge_administration(
-        db, id, acknowledged_by=current_db_user.id, notes=payload.notes
+        db,
+        id,
+        acknowledged_by=current_db_user.id,
+        facility_id=current_db_user.facility_id,
+        notes=payload.notes,
     )
     return MedicationAdministrationOut.model_validate(record)
 
@@ -333,22 +338,36 @@ async def get_fluid_balance(
 )
 async def list_pending_tasks(
     current_db_user: CurrentDbUser,
-    patient_id: UUID | None = Query(default=None),
-    order_type: str | None = Query(default=None, description="lab | radiology | procedure | ..."),
+    patient_id: Annotated[UUID | None, Query()] = None,
+    order_type: Annotated[str | None, Query(description="lab | radiology | procedure | ...")] = None,
+    ward_id: Annotated[UUID | None, Query()] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: AsyncSession = Depends(get_db),
 ) -> list[OrderTaskOut]:
-    """Doctor's orders still outstanding, oldest first.
+    """Doctor's orders still outstanding, newest-first within priority tier.
 
     Outstanding is placed / accepted / in_progress. Cancelled orders are not
     tasks; completed ones carry their check-off evidence.
     """
     if patient_id is not None:
         await _require_patient_scope(db, patient_id, current_db_user.facility_id)
+    if ward_id is not None:
+        ward = await db.get(Ward, ward_id)
+        if ward is None or ward.facility_id != current_db_user.facility_id:
+            raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Ward not found")
     rows = await service.pending_orders(
         db,
         facility_id=current_db_user.facility_id,
         patient_id=patient_id,
         order_type=order_type,
+        ward_id=ward_id,
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
+        offset=offset,
     )
     return await _with_patients(db, rows, current_db_user.facility_id)
 
@@ -360,6 +379,24 @@ async def _with_patients(db: AsyncSession, orders, facility_id: UUID) -> list[Or
             select(Patient).where(Patient.id.in_(ids), Patient.facility_id == facility_id)
         )).scalars().all()
     } if ids else {}
+    # Attach active ward/bed location for admitted patients so nurses see where the patient is.
+    active_locations: dict[UUID, tuple[UUID, str, str | None]] = {}
+    if ids:
+        adm_rows = (
+            await db.execute(
+                select(Admission.patient_id, Ward.id, Ward.name, Bed.bed_number)
+                .join(Ward, Ward.id == Admission.ward_id)
+                .outerjoin(Bed, Bed.id == Admission.bed_id)
+                .where(
+                    Admission.patient_id.in_(ids),
+                    Admission.status == AdmissionStatus.ADMITTED.value,
+                    Ward.facility_id == facility_id,
+                )
+                .order_by(Admission.admitted_at.desc())
+            )
+        ).all()
+        for pat_id, w_id, w_name, b_num in adm_rows:
+            active_locations.setdefault(pat_id, (w_id, w_name, b_num))
     out = []
     for order in orders:
         task = OrderTaskOut.model_validate(order)
@@ -369,6 +406,9 @@ async def _with_patients(db: AsyncSession, orders, facility_id: UUID) -> list[Or
             task.patient_uhid = patient.uhid or patient.thid
             task.patient_age_years = patient.age_years
             task.patient_sex = patient.sex
+        loc = active_locations.get(order.patient_id)
+        if loc is not None:
+            task.ward_id, task.ward_name, task.bed_number = loc
         out.append(task)
     return out
 

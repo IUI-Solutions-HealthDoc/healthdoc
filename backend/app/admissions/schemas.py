@@ -131,6 +131,10 @@ class ClinicalDispositionUpdate(BaseModel):
     notes: str | None = None
 
 
+class ClinicalDispositionCancel(BaseModel):
+    reason: str = Field(default="Cancelled by ward staff", min_length=3, max_length=300)
+
+
 class ClinicalDispositionOut(BaseModel):
     id: UUID
     facility_id: UUID
@@ -227,4 +231,5 @@ class AdmissionChartOut(BaseModel):
     orders: list[dict]
     medications: list[dict]
     checklist_summary: dict
+    ot_cases: list[dict] = Field(default_factory=list)
 

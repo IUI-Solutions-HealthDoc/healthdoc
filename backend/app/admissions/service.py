@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 from uuid import UUID
 
-from sqlalchemy import and_, case, or_, select
+from sqlalchemy import ColumnElement, and_, case, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +38,7 @@ from app.billing.service import resolve_actor_user_id as resolve_actor_user_id
 from app.integrations.abdm.fhir import service as fhir_service
 from app.opd.models import Visit
 from app.patients.models import Patient
+from app.wards.scope import natural_bed_sort_key
 
 
 class VisitNotFound(Exception):
@@ -133,7 +134,52 @@ class AdmissionRefused(Exception):
         self.message = message
 
 
-CLOSED_VISIT_STATUSES = ("completed", "cancelled", "closed", "lwbs")
+CLOSED_VISIT_STATUSES = ("completed", "cancelled", "closed", "lwbs", "discharged")
+
+
+def _patient_age_years(patient: Patient | None) -> int | None:
+    if patient is None:
+        return None
+    if patient.age_years is not None:
+        return patient.age_years
+    if patient.dob is not None:
+        today = datetime.now(UTC).date()
+        return today.year - patient.dob.year - ((today.month, today.day) < (patient.dob.month, patient.dob.day))
+    return None
+
+
+def _check_ward_eligibility(
+    ward: Ward,
+    patient: Patient | None,
+    *,
+    exc_cls: type[AdmissionRefused] | type[DispositionInvalid],
+) -> None:
+    """Enforce configured ward age & sex restrictions (HOD Bug 6)."""
+    if patient is None:
+        return
+    age = _patient_age_years(patient)
+    if ward.min_age_years is not None and age is not None and age < ward.min_age_years:
+        raise exc_cls(
+            "ward_age_ineligible",
+            f"{ward.name} accepts patients aged {ward.min_age_years} years and above "
+            f"(patient is {age} yrs). Choose a Paediatric or age-eligible ward.",
+        )
+    if ward.max_age_years is not None and age is not None and age > ward.max_age_years:
+        raise exc_cls(
+            "ward_age_ineligible",
+            f"{ward.name} accepts patients up to {ward.max_age_years} years old "
+            f"(patient is {age} yrs). Choose an age-eligible ward.",
+        )
+    if (
+        ward.allowed_sex
+        and ward.allowed_sex.lower() != "any"
+        and patient.sex
+        and patient.sex.lower() != ward.allowed_sex.lower()
+    ):
+        raise exc_cls(
+            "ward_sex_ineligible",
+            f"{ward.name} is designated for {ward.allowed_sex} patients.",
+        )
 
 
 async def find_admittable_visits(
@@ -267,6 +313,9 @@ async def admit_patient(
     if ward is None or (facility_id is not None and ward.facility_id != facility_id):
         raise WardNotFound(ward_id)
 
+    patient = await db.get(Patient, visit.patient_id)
+    _check_ward_eligibility(ward, patient, exc_cls=AdmissionRefused)
+
     bed_res = await db.execute(
         select(Bed).where(Bed.id == bed_id).with_for_update()
     )
@@ -284,10 +333,14 @@ async def admit_patient(
     db.add(admission)
     bed.status = "occupied"
 
-    # HD-13: Auto-update matching pending disposition to admitted
+    # HD-13: Auto-update any matching pending admission dispositions for this visit or patient
     disposition_res = await db.execute(
         select(ClinicalDisposition).where(
-            ClinicalDisposition.visit_id == visit_id,
+            ClinicalDisposition.facility_id == visit.facility_id,
+            or_(
+                ClinicalDisposition.visit_id == visit_id,
+                ClinicalDisposition.patient_id == visit.patient_id,
+            ),
             ClinicalDisposition.disposition_type == "admit",
             ClinicalDisposition.status == "pending",
         )
@@ -355,6 +408,9 @@ async def transfer_patient(
     if to_ward is None or (facility_id is not None and to_ward.facility_id != facility_id):
         raise WardNotFound(to_ward_id)
 
+    patient = await db.get(Patient, locked_adm.patient_id)
+    _check_ward_eligibility(to_ward, patient, exc_cls=AdmissionRefused)
+
     # Row-lock target bed
     to_bed_res = await db.execute(
         select(Bed).where(Bed.id == to_bed_id).with_for_update()
@@ -410,14 +466,20 @@ async def get_admission(
     db: AsyncSession,
     admission_id: UUID,
     facility_id: UUID | None = None,
+    ward_clause: ColumnElement[bool] | None = None,
 ) -> Admission | None:
-    if facility_id is None:
+    if facility_id is None and ward_clause is None:
         return await db.get(Admission, admission_id)
-    result = await db.execute(
+    query = (
         select(Admission)
         .join(Ward, Ward.id == Admission.ward_id)
-        .where(Admission.id == admission_id, Ward.facility_id == facility_id)
+        .where(Admission.id == admission_id)
     )
+    if facility_id is not None:
+        query = query.where(Ward.facility_id == facility_id)
+    if ward_clause is not None:
+        query = query.where(ward_clause)
+    result = await db.execute(query)
     return result.scalar_one_or_none()
 
 
@@ -426,6 +488,7 @@ async def list_admissions(
     *,
     facility_id: UUID,
     admission_status: str | None = None,
+    ward_clause: ColumnElement[bool] | None = None,
 ) -> list[Admission]:
     """Facility-scoped IPD list used by the live dashboard."""
     query = (
@@ -434,6 +497,8 @@ async def list_admissions(
         .where(Ward.facility_id == facility_id)
         .order_by(Admission.admitted_at.desc())
     )
+    if ward_clause is not None:
+        query = query.where(ward_clause)
     if admission_status is not None:
         query = query.where(Admission.status == admission_status)
     rows = await db.execute(query)
@@ -441,16 +506,22 @@ async def list_admissions(
 
 
 async def list_discharges(
-    db: AsyncSession, *, facility_id: UUID
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    ward_clause: ColumnElement[bool] | None = None,
 ) -> list[Discharge]:
     """Facility-scoped discharge list, newest first."""
-    rows = await db.execute(
+    query = (
         select(Discharge)
         .join(Admission, Admission.id == Discharge.admission_id)
         .join(Ward, Ward.id == Admission.ward_id)
         .where(Ward.facility_id == facility_id)
         .order_by(Discharge.discharged_at.desc())
     )
+    if ward_clause is not None:
+        query = query.where(ward_clause)
+    rows = await db.execute(query)
     return list(rows.scalars().all())
 
 
@@ -526,9 +597,29 @@ async def discharge_patient(
     for target in _DISCHARGE_NOTIFICATION_TARGETS:
         db.add(DischargeNotification(id=uuid.uuid4(), discharge_id=discharge.id, target_module=target))
 
-    await db.flush()
+    # Close pending discharge dispositions for this admission/visit
+    pending_discharge_disps = (
+        await db.execute(
+            select(ClinicalDisposition).where(
+                or_(
+                    ClinicalDisposition.visit_id == admission.visit_id,
+                    ClinicalDisposition.patient_id == admission.patient_id,
+                ),
+                ClinicalDisposition.disposition_type == "discharge",
+                ClinicalDisposition.status == "pending",
+            )
+        )
+    ).scalars().all()
+    for disp in pending_discharge_disps:
+        disp.status = "discharged"
+        disp.updated_by = created_by
 
     visit = await db.get(Visit, admission.visit_id)
+    if visit is not None and visit.status not in CLOSED_VISIT_STATUSES:
+        visit.status = "completed"
+
+    await db.flush()
+
     if discharge.discharge_summary:
         from app.integrations.abdm.hip.publisher import publish_document
 
@@ -614,6 +705,7 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
             "status": bed_status,
             "occupant": occupant,
         })
+    grid.sort(key=lambda item: natural_bed_sort_key(item["bed_number"]))
     return grid
 
 
@@ -684,6 +776,11 @@ async def create_clinical_disposition(
     ).scalar_one_or_none()
     if visit is None or visit.facility_id != facility_id or visit.patient_id != patient_id:
         raise VisitNotFound(visit_id)
+    if visit.status in CLOSED_VISIT_STATUSES:
+        raise DispositionInvalid(
+            "visit_closed",
+            "This visit is already closed. Start a new visit to record a clinical disposition.",
+        )
 
     reason = (reason or "").strip() or None
     notes = (notes or "").strip() or None
@@ -696,6 +793,19 @@ async def create_clinical_disposition(
         # a bed request they cannot act on.
         # require_ward=False is the emergency board's admit: triage records the
         # decision and the bed manager picks the ward, so none exists yet.
+        already_admitted = (
+            await db.execute(
+                select(Admission.id).where(
+                    Admission.patient_id == patient_id,
+                    Admission.status == "admitted",
+                ).limit(1)
+            )
+        ).first()
+        if already_admitted is not None:
+            raise DispositionInvalid(
+                "already_admitted",
+                "This patient is already admitted to a bed. Use Ward transfer instead.",
+            )
         if recommended_ward_id is None and require_ward:
             raise DispositionInvalid("ward_required", "Select the ward to admit the patient to.")
         if reason is None:
@@ -706,26 +816,38 @@ async def create_clinical_disposition(
         ward = await db.get(Ward, recommended_ward_id)
         if ward is None or ward.facility_id != facility_id or not ward.is_active:
             raise WardNotFound(recommended_ward_id)
+        patient = await db.get(Patient, patient_id)
+        _check_ward_eligibility(ward, patient, exc_cls=DispositionInvalid)
 
-    # One pending order of each kind per visit: a second save replaces the
-    # first instead of queueing the patient again.
-    existing = (
-        await db.execute(
-            select(ClinicalDisposition).where(
+    # Deduplicate pending dispositions: per visit for all types, and across open
+    # visits per (patient_id, facility_id) for 'admit' so the same patient is
+    # never queued twice in the To Admit queue (HOD Bug 21, Vani Doctor Bug 3).
+    existing_query = select(ClinicalDisposition).where(
+        ClinicalDisposition.facility_id == facility_id,
+        ClinicalDisposition.disposition_type == disposition_type,
+        ClinicalDisposition.status == "pending",
+    )
+    if disposition_type == "admit":
+        existing_query = existing_query.where(
+            or_(
                 ClinicalDisposition.visit_id == visit_id,
-                ClinicalDisposition.facility_id == facility_id,
-                ClinicalDisposition.disposition_type == disposition_type,
-                ClinicalDisposition.status == "pending",
+                ClinicalDisposition.patient_id == patient_id,
             )
         )
+    else:
+        existing_query = existing_query.where(ClinicalDisposition.visit_id == visit_id)
+    existing = (
+        await db.execute(existing_query.order_by(ClinicalDisposition.created_at.desc()))
     ).scalars().first()
     if existing is not None:
         old_value = {
+            "visit_id": str(existing.visit_id),
             "priority": existing.priority,
             "recommended_ward_id": str(existing.recommended_ward_id) if existing.recommended_ward_id else None,
             "reason": existing.reason,
             "notes": existing.notes,
         }
+        existing.visit_id = visit_id
         existing.encounter_id = encounter_id or existing.encounter_id
         existing.priority = priority
         existing.recommended_ward_id = recommended_ward_id
@@ -745,6 +867,7 @@ async def create_clinical_disposition(
             visit_id=visit_id,
             old_value=old_value,
             new_value={
+                "visit_id": str(visit_id),
                 "priority": priority,
                 "recommended_ward_id": str(recommended_ward_id) if recommended_ward_id else None,
                 "reason": reason,
@@ -769,7 +892,22 @@ async def create_clinical_disposition(
         created_by=created_by,
     )
     db.add(disp)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            await db.flush()
+    except IntegrityError:
+        existing = (
+            await db.execute(
+                select(ClinicalDisposition).where(
+                    ClinicalDisposition.visit_id == visit_id,
+                    ClinicalDisposition.disposition_type == disposition_type,
+                    ClinicalDisposition.status == "pending",
+                )
+            )
+        ).scalars().first()
+        if existing is not None:
+            return existing
+        raise
 
     await write_audit_log(
         db,
@@ -786,10 +924,16 @@ async def create_clinical_disposition(
 
 
 async def list_pending_admissions(
-    db: AsyncSession, *, facility_id: UUID
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    ward_clause: ColumnElement[bool] | None = None,
+    department_id: UUID | None = None,
 ) -> list[dict]:
     from app.departments.models import Department
     from app.users.models import User
+
+    active_admitted_patients = select(Admission.patient_id).where(Admission.status == "admitted")
 
     query = (
         select(
@@ -825,6 +969,8 @@ async def list_pending_admissions(
             ClinicalDisposition.facility_id == facility_id,
             ClinicalDisposition.disposition_type == "admit",
             ClinicalDisposition.status == "pending",
+            Visit.status.notin_(CLOSED_VISIT_STATUSES),
+            ClinicalDisposition.patient_id.notin_(active_admitted_patients),
         )
         .order_by(
             case(
@@ -832,13 +978,28 @@ async def list_pending_admissions(
                 (ClinicalDisposition.priority == "urgent", 2),
                 else_=3,
             ),
-            ClinicalDisposition.created_at.asc(),
+            ClinicalDisposition.created_at.desc(),
         )
     )
+    if ward_clause is not None:
+        if department_id is not None:
+            query = query.where(
+                or_(
+                    ward_clause,
+                    ClinicalDisposition.recommended_department_id == department_id,
+                    Visit.department_id == department_id,
+                )
+            )
+        else:
+            query = query.where(ward_clause)
     rows = await db.execute(query)
     results = []
+    seen_patients: set[UUID] = set()
     for r in rows.mappings():
         item = dict(r)
+        if item["patient_id"] in seen_patients:
+            continue
+        seen_patients.add(item["patient_id"])
         age = item.get("patient_age_years")
         if age is None and item.get("patient_dob"):
             today = datetime.now(UTC).date()
@@ -857,7 +1018,10 @@ async def list_pending_admissions(
 
 
 async def list_pending_discharges(
-    db: AsyncSession, *, facility_id: UUID
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    ward_clause: ColumnElement[bool] | None = None,
 ) -> list[dict]:
     from app.users.models import User
 
@@ -891,14 +1055,56 @@ async def list_pending_discharges(
         )
         .order_by(ClinicalDisposition.created_at.asc())
     )
+    if ward_clause is not None:
+        query = query.where(ward_clause)
     rows = await db.execute(query)
     results = []
+    seen_admissions: set[UUID] = set()
     for r in rows.mappings():
         item = dict(r)
+        if item["admission_id"] in seen_admissions:
+            continue
+        seen_admissions.add(item["admission_id"])
         if not item.get("patient_uhid"):
             item["patient_uhid"] = "Pending UHID"
         results.append(item)
     return results
+
+
+async def cancel_clinical_disposition(
+    db: AsyncSession,
+    disposition_id: UUID,
+    *,
+    reason: str,
+    updated_by: UUID,
+    facility_id: UUID,
+) -> ClinicalDisposition:
+    disp = await db.get(ClinicalDisposition, disposition_id)
+    if disp is None or disp.facility_id != facility_id:
+        raise ClinicalDispositionNotFound(disposition_id)
+    if disp.status != "pending":
+        raise DispositionInvalid("not_pending", f"Disposition is already {disp.status} and cannot be cancelled.")
+    old_status = disp.status
+    disp.status = "cancelled"
+    note_text = reason.strip()
+    disp.notes = f"{disp.notes}\n[Cancelled] {note_text}".strip() if disp.notes else f"[Cancelled] {note_text}"
+    disp.updated_by = updated_by
+    await db.flush()
+    await write_audit_log(
+        db,
+        facility_id=facility_id,
+        action="update",
+        resource_type="clinical_dispositions",
+        resource_id=disp.id,
+        user_id=updated_by,
+        patient_id=disp.patient_id,
+        visit_id=disp.visit_id,
+        old_value={"status": old_status},
+        new_value={"status": "cancelled"},
+        reason=note_text,
+    )
+    await db.refresh(disp)
+    return disp
 
 
 async def update_clinical_disposition(
@@ -1063,9 +1269,12 @@ async def update_checklist_task(
 # ---------------- HD-15: ADMISSION CHART ----------------
 
 async def get_admission_chart(
-    db: AsyncSession, admission_id: UUID, facility_id: UUID
+    db: AsyncSession,
+    admission_id: UUID,
+    facility_id: UUID,
+    ward_clause: ColumnElement[bool] | None = None,
 ) -> dict:
-    admission = await get_admission(db, admission_id, facility_id)
+    admission = await get_admission(db, admission_id, facility_id, ward_clause=ward_clause)
     if admission is None:
         raise AdmissionNotFound(admission_id)
 
@@ -1159,13 +1368,14 @@ async def get_admission_chart(
             "is_primary": d.is_primary,
         })
 
-    # Orders (Labs, Radiology, Procedures)
+    # Orders (Labs, Radiology, Procedures) scoped strictly to this admission's visit
     from app.orders.models import Order
     orders_res = await db.execute(
         select(Order)
-        .where(Order.patient_id == admission.patient_id)
+        .join(Encounter, Encounter.id == Order.encounter_id)
+        .where(Encounter.visit_id == admission.visit_id)
         .order_by(Order.ordered_at.desc())
-        .limit(20)
+        .limit(30)
     )
     orders_list = []
     for o in orders_res.scalars().all():
@@ -1178,14 +1388,15 @@ async def get_admission_chart(
             "ordered_at": o.ordered_at.isoformat() if o.ordered_at else None,
         })
 
-    # Medications (Prescriptions)
+    # Medications (Prescriptions) scoped strictly to this admission's visit (never lifetime OPD history)
     from app.orders.models import Prescription, PrescriptionItem
     presc_res = await db.execute(
         select(PrescriptionItem)
         .join(Prescription, Prescription.id == PrescriptionItem.prescription_id)
-        .where(Prescription.patient_id == admission.patient_id)
+        .join(Encounter, Encounter.id == Prescription.encounter_id)
+        .where(Encounter.visit_id == admission.visit_id)
         .order_by(PrescriptionItem.created_at.desc())
-        .limit(20)
+        .limit(30)
     )
     medications_list = []
     for pi in presc_res.scalars().all():
@@ -1198,6 +1409,36 @@ async def get_admission_chart(
             "route": pi.route,
             "status": pi.status,
             "instructions": pi.instructions,
+        })
+
+    # OT surgical cases & operative records linked to this admission or visit
+    from app.ot.models import OtRecord, OtSchedule
+    ot_res = await db.execute(
+        select(OtSchedule, OtRecord)
+        .outerjoin(OtRecord, OtRecord.ot_schedule_id == OtSchedule.id)
+        .where(
+            OtSchedule.facility_id == facility_id,
+            or_(
+                OtSchedule.admission_id == admission.id,
+                OtSchedule.visit_id == admission.visit_id,
+            ),
+        )
+        .order_by(OtSchedule.scheduled_start.desc())
+        .limit(10)
+    )
+    ot_cases_list = []
+    for sch, rec in ot_res.all():
+        ot_cases_list.append({
+            "schedule_id": str(sch.id),
+            "theatre_number": sch.theatre_number,
+            "procedure_name": sch.procedure_name,
+            "scheduled_start": sch.scheduled_start.isoformat() if sch.scheduled_start else None,
+            "status": sch.status,
+            "surgical_safety_confirmed": sch.surgical_safety_confirmed,
+            "procedure_performed": rec.procedure_performed if rec else None,
+            "post_op_diagnosis": rec.post_op_diagnosis if rec else None,
+            "recovery_status": rec.recovery_status if rec else None,
+            "notes": rec.notes if rec else None,
         })
 
     # Checklist summary
@@ -1228,4 +1469,5 @@ async def get_admission_chart(
         "orders": orders_list,
         "medications": medications_list,
         "checklist_summary": checklist_summary,
+        "ot_cases": ot_cases_list,
     }

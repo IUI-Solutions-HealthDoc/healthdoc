@@ -5,15 +5,17 @@ value a caller can set is a derived value that can disagree with its inputs,
 and a wrong BMI in a chart is read as a measurement rather than as arithmetic.
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import case, exists, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.enums import MedicationAdministrationStatus
+from app.admissions.models import Admission, Ward
+from app.common.enums import AdmissionStatus, MedicationAdministrationStatus
 from app.nursing.models import (
     IntakeOutputRecord,
     MedicationAdministration,
@@ -21,7 +23,7 @@ from app.nursing.models import (
     Vitals,
 )
 from app.orders.models import PrescriptionItem
-from app.users.models import User
+from app.users.models import Facility, User
 from app.nursing.schemas import (
     HandoverNoteCreate,
     IntakeOutputCreate, MedicationAdministrationCreate, VitalsCreate,
@@ -115,6 +117,17 @@ async def record_administration(
     0043 CHECK both enforce it, deliberately — the API should reject it with a
     422 that names the field, and the database should still refuse if anything
     ever writes around the API."""
+    # 0. Verify admission is active ('admitted') when an admission row exists
+    admission = await db.get(Admission, payload.admission_id)
+    if admission is not None and admission.status != AdmissionStatus.ADMITTED.value:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "admission_not_active",
+                "message": f"Cannot administer dose: admission is '{admission.status}', not 'admitted'",
+            },
+        )
+
     # 1. Validate prescription item exists and is not stopped (#HD-17)
     # Serialize administrations for this prescription item before checking for
     # an existing dose. A check-then-insert without a lock lets two nurses both pass.
@@ -188,12 +201,26 @@ async def acknowledge_administration(
     administration_id: uuid.UUID,
     *,
     acknowledged_by: uuid.UUID,
+    facility_id: uuid.UUID | None = None,
     notes: str | None = None,
 ) -> MedicationAdministration:
     """Doctor sign-off for STAT, PRN or high-alert medication administration (#HD-20)."""
     record = await db.get(MedicationAdministration, administration_id)
     if record is None:
         raise HTTPException(404, "Medication administration record not found")
+    if facility_id is not None:
+        in_facility = (
+            await db.execute(
+                select(Admission.id)
+                .join(Ward, Ward.id == Admission.ward_id)
+                .where(
+                    Admission.id == record.admission_id,
+                    Ward.facility_id == facility_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if in_facility is None:
+            raise HTTPException(404, "Medication administration record not found")
     record.acknowledged_by = acknowledged_by
     record.acknowledged_at = datetime.now(timezone.utc)
     if notes:
@@ -204,7 +231,7 @@ async def acknowledge_administration(
 
 
 async def _attach_medicine(db: AsyncSession, record: MedicationAdministration) -> MedicationAdministration:
-    """Copy the prescribed drug name, dose, route, and priority onto one record.
+    """Copy the prescribed drug name, dose, route, priority, and actor names onto one record.
 
     Same reason as the join in list_administrations: a caller holding only
     prescription_item_id cannot say what was given.
@@ -215,6 +242,10 @@ async def _attach_medicine(db: AsyncSession, record: MedicationAdministration) -
     if not record.route:
         record.route = item.route if item else None
     record.priority = item.priority if item else None
+    admin_user = await db.get(User, record.created_by) if record.created_by else None
+    ack_user = await db.get(User, record.acknowledged_by) if record.acknowledged_by else None
+    record.administered_by_name = admin_user.full_name if admin_user else None
+    record.acknowledged_by_name = ack_user.full_name if ack_user else None
     return record
 
 
@@ -223,8 +254,11 @@ async def list_administrations(
 ) -> list[MedicationAdministration]:
     """The ward eMAR table for one admission, most recent first.
 
-    Joined to prescription_items for the drug name, prescribed dose, route and priority.
+    Joined to prescription_items for the drug name, prescribed dose, route and priority,
+    and to users for administered_by_name and acknowledged_by_name.
     """
+    admin_user = aliased(User)
+    ack_user = aliased(User)
     rows = await db.execute(
         select(
             MedicationAdministration,
@@ -232,22 +266,28 @@ async def list_administrations(
             PrescriptionItem.dosage,
             PrescriptionItem.route,
             PrescriptionItem.priority,
+            admin_user.full_name.label("administered_by_name"),
+            ack_user.full_name.label("acknowledged_by_name"),
         )
         .outerjoin(
             PrescriptionItem,
             PrescriptionItem.id == MedicationAdministration.prescription_item_id,
         )
+        .outerjoin(admin_user, admin_user.id == MedicationAdministration.created_by)
+        .outerjoin(ack_user, ack_user.id == MedicationAdministration.acknowledged_by)
         .where(MedicationAdministration.admission_id == admission_id)
         .order_by(MedicationAdministration.administered_at.desc())
     )
 
     records: list[MedicationAdministration] = []
-    for record, medicine_name, dosage, route, priority in rows.all():
+    for record, medicine_name, dosage, route, priority, admin_name, ack_name in rows.all():
         record.medicine_name = medicine_name
         record.dosage = dosage
         if not record.route:
             record.route = route
         record.priority = priority
+        record.administered_by_name = admin_name
+        record.acknowledged_by_name = ack_name
         records.append(record)
     return records
 
@@ -340,17 +380,33 @@ class DiagnosticOrderRequiresFulfillment(Exception):
         self.order_type = order_type
 
 
+async def _resolve_tz(db: AsyncSession, facility_id: uuid.UUID | None) -> ZoneInfo:
+    if facility_id is not None:
+        tz_name = (
+            await db.execute(select(Facility.timezone).where(Facility.id == facility_id))
+        ).scalar_one_or_none()
+        if tz_name:
+            return ZoneInfo(tz_name)
+    return ZoneInfo("Asia/Kolkata")
+
+
 async def pending_orders(
     db: AsyncSession,
     *,
     facility_id: uuid.UUID | None = None,
     patient_id: uuid.UUID | None = None,
     order_type: str | None = None,
+    ward_id: uuid.UUID | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 50,
+    offset: int = 0,
 ) -> list[Order]:
     """Everything still outstanding — the queue in #210.
 
     'Outstanding' is placed / accepted / in_progress. Cancelled orders are not
-    tasks, and completed ones have their evidence recorded.
+    tasks, and completed ones have their evidence recorded. Ordered by priority
+    (STAT -> urgent -> routine), newest-first within each tier.
     """
     open_statuses = (
         OrderStatus.PLACED.value,
@@ -364,7 +420,39 @@ async def pending_orders(
         stmt = stmt.where(Order.patient_id == patient_id)
     if order_type is not None:
         stmt = stmt.where(Order.order_type == order_type)
-    rows = await db.execute(stmt.order_by(Order.ordered_at.asc()))
+    if ward_id is not None:
+        ward_adm_subq = (
+            select(Admission.id)
+            .join(Ward, Ward.id == Admission.ward_id)
+            .where(
+                Admission.patient_id == Order.patient_id,
+                Admission.ward_id == ward_id,
+                Admission.status == AdmissionStatus.ADMITTED.value,
+            )
+        )
+        if facility_id is not None:
+            ward_adm_subq = ward_adm_subq.where(Ward.facility_id == facility_id)
+        stmt = stmt.where(exists(ward_adm_subq))
+    if date_from is not None or date_to is not None:
+        tz = await _resolve_tz(db, facility_id)
+        if date_from is not None:
+            start_utc = datetime.combine(date_from, time.min, tzinfo=tz).astimezone(timezone.utc)
+            stmt = stmt.where(Order.ordered_at >= start_utc)
+        if date_to is not None:
+            end_utc = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
+            stmt = stmt.where(Order.ordered_at < end_utc)
+
+    priority_rank = case(
+        (Order.priority == "stat", 0),
+        (Order.priority == "urgent", 1),
+        (Order.priority == "routine", 2),
+        else_=3,
+    )
+    rows = await db.execute(
+        stmt.order_by(priority_rank.asc(), Order.ordered_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
     return list(rows.scalars().all())
 
 
