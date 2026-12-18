@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
-import { ApiError, newIdempotencyKey } from "@/lib/api";
+import { ApiError, apiErrorCode, newIdempotencyKey } from "@/lib/api";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 
 import {
@@ -58,10 +58,17 @@ function firstFreeSlot(
 }
 
 function requestMessage(reason: unknown, fallback: string): string {
-  if (reason instanceof ApiError && reason.code === 409) {
-    return translate("hod.msg.thatStaffMemberIsAlreadyRostered");
+  if (reason instanceof ApiError) {
+    const code = apiErrorCode(reason.payload);
+    if (reason.code === 409) {
+      if (code === "room_already_assigned" || reason.message.toLowerCase().includes("room")) {
+        return reason.message;
+      }
+      return translate("hod.msg.thatStaffMemberIsAlreadyRostered");
+    }
+    return reason.message;
   }
-  return reason instanceof ApiError ? reason.message : fallback;
+  return fallback;
 }
 
 /**

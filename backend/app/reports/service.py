@@ -210,15 +210,22 @@ async def produce_kpi_snapshots(
     if "BED_OCCUPANCY_RATE" in target_codes:
         beds_total = (
             await db.execute(
-                select(func.count(Bed.id)).join(Ward, Ward.id == Bed.ward_id).where(
+                select(func.count(Bed.id))
+                .join(Ward, Ward.id == Bed.ward_id)
+                .where(
                     Ward.facility_id == facility_id,
+                    Ward.is_active.is_(True),
+                    Bed.status != "maintenance",
                 )
             )
         ).scalar_one() or 0
         beds_occupied = (
             await db.execute(
-                select(func.count(Bed.id)).join(Ward, Ward.id == Bed.ward_id).where(
+                select(func.count(Bed.id))
+                .join(Ward, Ward.id == Bed.ward_id)
+                .where(
                     Ward.facility_id == facility_id,
+                    Ward.is_active.is_(True),
                     Bed.status == "occupied",
                 )
             )

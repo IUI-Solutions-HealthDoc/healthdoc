@@ -1,6 +1,7 @@
 "use client";
 
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
@@ -15,9 +16,17 @@ type Props = {
   checks: AuditIntegrityCheck[];
   archives: AuditLogArchive[];
   loading: boolean;
+  verifying?: boolean;
+  onRunVerify?: () => void;
 };
 
-export function IntegrityArchivePanel({ checks, archives, loading }: Props) {
+export function IntegrityArchivePanel({
+  checks,
+  archives,
+  loading,
+  verifying = false,
+  onRunVerify,
+}: Props) {
   const { t } = useLocale();
   if (loading) {
     return (
@@ -36,9 +45,22 @@ export function IntegrityArchivePanel({ checks, archives, loading }: Props) {
           p: 2.5,
         }}
       >
-        <Typography sx={{ m: 0, mb: 1.5, fontSize: "1.0625rem", fontWeight: 700, color: meridian.textPrimary }}>
-          {t("audit.integrity.checksTitle")}
-        </Typography>
+        <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1.5, mb: 1.5, flexWrap: "wrap" }}>
+          <Typography sx={{ m: 0, fontSize: "1.0625rem", fontWeight: 700, color: meridian.textPrimary }}>
+            {t("audit.integrity.checksTitle")}
+          </Typography>
+          {onRunVerify ? (
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={verifying}
+              onClick={onRunVerify}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              {verifying ? t("audit.integrity.verifying") : t("audit.integrity.sealAndVerify")}
+            </Button>
+          ) : null}
+        </Stack>
         {checks.length === 0 ? (
           <Typography sx={{ color: meridian.textSecondary, fontSize: "0.875rem" }}>{t("audit.integrity.noChecks")}</Typography>
         ) : (

@@ -6,10 +6,16 @@
 
 export type { KpiChartPoint, KpiSnapshot } from "@/types/kpi";
 
-/** Documented example kpi_codes from schema kpi_snapshots. */
+/** Standard KPI codes produced by backend GET /reports/kpis/catalog & POST /reports/kpis/produce. */
 export type CoreKpiCode =
-  | "avg_opd_wait_minutes"
-  | "sharp_injury_count";
+  | "OPD_REGISTRATIONS"
+  | "OPD_VISITS"
+  | "OPD_AVG_WAIT_MINS"
+  | "ED_CENSUS"
+  | "ED_LWBS_RATE"
+  | "BED_OCCUPANCY_RATE"
+  | "LAB_TURNAROUND_HOURS"
+  | "REVENUE_COLLECTED";
 
 /** UI / API period presets mapped to ?period= (not a DB enum). */
 export type KpiPeriod = "today" | "7d" | "30d" | "custom";

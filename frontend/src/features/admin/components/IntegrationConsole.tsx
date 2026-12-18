@@ -23,6 +23,7 @@ import {
   type OutboxEvent,
   type OutboxMetrics,
 } from "../api/outbox";
+import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
 export function IntegrationConsole() {
@@ -187,10 +188,23 @@ export function IntegrationConsole() {
         {activeTab === "dlq" ? (
           <div className="p-4">
             {deadLetters.length === 0 ? (
-              <div className="text-center py-12 text-muted-foreground text-xs">
-                <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-emerald-500 opacity-60" />
-                {t("integration.dlqEmpty")}
-              </div>
+              (metrics?.pending_count ?? 0) > 0 || (metrics?.in_flight_count ?? 0) > 0 ? (
+                <div className="text-center py-10 px-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs space-y-1.5">
+                  <Clock className="h-8 w-8 mx-auto text-amber-500" />
+                  <p className="font-semibold">
+                    {t("integration.dlqEmptyPendingTitle", {
+                      pending: metrics?.pending_count ?? 0,
+                      inFlight: metrics?.in_flight_count ?? 0,
+                    })}
+                  </p>
+                  <p className="text-[11px] opacity-90">{t("integration.dlqEmptyPendingHint")}</p>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-muted-foreground text-xs">
+                  <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-emerald-500 opacity-60" />
+                  {t("integration.dlqEmpty")}
+                </div>
+              )
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -218,7 +232,7 @@ export function IntegrationConsole() {
                           {dl.error_message}
                         </td>
                         <td className="p-3 font-mono text-muted-foreground">
-                          {new Date(dl.failed_at).toLocaleTimeString()}
+                          {formatDateTime(dl.failed_at, "Asia/Kolkata")}
                         </td>
                         <td className="p-3 font-mono">{dl.replay_count}</td>
                         <td className="p-3 text-right space-x-2">
@@ -286,10 +300,10 @@ export function IntegrationConsole() {
                       </td>
                       <td className="p-3 font-mono">{e.attempts}</td>
                       <td className="p-3 font-mono text-muted-foreground">
-                        {new Date(e.created_at).toLocaleTimeString()}
+                        {formatDateTime(e.created_at, "Asia/Kolkata")}
                       </td>
                       <td className="p-3 font-mono text-muted-foreground">
-                        {e.sent_at ? new Date(e.sent_at).toLocaleTimeString() : "—"}
+                        {e.sent_at ? formatDateTime(e.sent_at, "Asia/Kolkata") : "—"}
                       </td>
                     </tr>
                   ))}

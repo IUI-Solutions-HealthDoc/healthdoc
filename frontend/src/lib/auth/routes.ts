@@ -50,7 +50,7 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
   // The existing /emergency page registers a new THID and its POST endpoint
   // intentionally excludes supervisors. Their maker-checker promotion APIs
   // need a separate records-authority screen (#221) at /supervisor/merges.
-  [ROLES.SUPERVISOR]: ["/supervisor", "/reports", "/ot", "/programs", "/kitchen", "/laundry", "/housekeeping"],
+  [ROLES.SUPERVISOR]: ["/supervisor", "/reports", "/ot", "/programs", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
   //: The billing desk. /reports carries the finance MIS panel it needs.
   [ROLES.BILLING]: ["/billing", "/reports"],
   // The backend accepts admin on some HOD reads for operational support, but

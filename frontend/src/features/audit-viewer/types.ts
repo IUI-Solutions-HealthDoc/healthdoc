@@ -53,9 +53,10 @@ export type AuditLog = {
   ip_address: string | null;
   created_at: string;
   entry_hash: string | null;
-  /** FE join helpers — not returned by BE */
-  user_display?: string;
-  patient_display?: string;
+  /** Enriched by GET /audit/logs */
+  user_display?: string | null;
+  patient_uhid?: string | null;
+  patient_display?: string | null;
 };
 
 export type AuditLogListResponse = {
@@ -79,10 +80,11 @@ export type DataAccessLog = {
   purpose_code: string;
   access_channel: AccessChannel;
   emergency_access: boolean;
+  consent_required?: boolean | null;
   consent_verified: boolean;
   accessed_at: string;
-  user_display?: string;
-  patient_display?: string;
+  user_display?: string | null;
+  patient_display?: string | null;
 };
 
 /** Schema-ahead — archives / integrity not exposed by live audit router. */

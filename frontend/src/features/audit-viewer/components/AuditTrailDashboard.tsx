@@ -10,7 +10,7 @@ import { useLocale } from "@/lib/i18n";
 import { ExportButton } from "@/components/ui/ExportButton";
 import { toast } from "@/components/ui/toast";
 import { meridian } from "@/styles/theme";
-import { exportAuditLogsCsv } from "../api";
+import { exportAuditLogsCsv, runAuditIntegrityCheck } from "../api";
 import { toCsv } from "../lib/toCsv.mjs";
 import { useAuditEntry } from "../hooks/useAuditEntry";
 import { useAuditLogs } from "../hooks/useAuditLogs";
@@ -31,10 +31,11 @@ type TabKey = "audit" | "data_access" | "files" | "integrity";
 export function AuditTrailDashboard() {
   const { t } = useLocale();
   const [tab, setTab] = useState<TabKey>("audit");
-  const [selected, setSelected] = useState<{ id: string; created_at: string } | null>(null);
+  const [selected, setSelected] = useState<AuditLog | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
 
-  const logs = useAuditLogs({ action: "all", resource_type: "all" });
+  const logs = useAuditLogs({ action: "all", resource_type: "all", page: 1, page_size: 25 });
   const detail = useAuditEntry(selected?.id ?? null, selected?.created_at ?? null);
   const dataAccess = useDataAccessLogs({ access_channel: "all" });
   const files = useFileAccessLogs({ action: "all" });
@@ -44,7 +45,34 @@ export function AuditTrailDashboard() {
   const selectedKey = selected ? auditRowKey(selected.id, selected.created_at) : null;
 
   const handleSelect = (row: AuditLog) => {
-    setSelected({ id: row.id, created_at: row.created_at });
+    setSelected(row);
+  };
+
+  const handleRunVerify = async () => {
+    setVerifying(true);
+    try {
+      const res = await runAuditIntegrityCheck();
+      if (res.any_chain_invalid) {
+        toast.error(
+          t("audit.integrity.verifyMismatch", {
+            sealed: res.sealed_count,
+            checks: res.checks_created,
+          }),
+        );
+      } else {
+        toast.success(
+          t("audit.integrity.verifySuccess", {
+            sealed: res.sealed_count,
+            checks: res.checks_created,
+          }),
+        );
+      }
+      await Promise.all([integrity.refresh(), logs.refresh()]);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : t("audit.integrity.verifyFailed"));
+    } finally {
+      setVerifying(false);
+    }
   };
 
   /**
@@ -204,6 +232,10 @@ export function AuditTrailDashboard() {
         >
           <AuditLogListPanel
             rows={logs.rows}
+            total={logs.total}
+            page={logs.page}
+            pageSize={logs.pageSize}
+            onPageChange={logs.setPage}
             loading={logs.loading}
             query={logs.filters.query ?? ""}
             action={logs.filters.action ?? "all"}
@@ -214,12 +246,12 @@ export function AuditTrailDashboard() {
             onQueryChange={logs.setQuery}
             onActionChange={logs.setAction}
             onResourceTypeChange={logs.setResourceType}
-          resourceTypes={resourceTypes}
+            resourceTypes={resourceTypes}
             onFromChange={logs.setFrom}
             onToChange={logs.setTo}
             onSelect={handleSelect}
           />
-          <AuditEntryDetail entry={detail.entry} loading={detail.loading} />
+          <AuditEntryDetail entry={detail.entry ?? selected} loading={detail.loading && !selected} />
         </Box>
         </>
       ) : null}
@@ -271,6 +303,8 @@ export function AuditTrailDashboard() {
           checks={integrity.checks}
           archives={integrity.archives}
           loading={integrity.loading}
+          verifying={verifying}
+          onRunVerify={() => void handleRunVerify()}
         />
         </>
       ) : null}

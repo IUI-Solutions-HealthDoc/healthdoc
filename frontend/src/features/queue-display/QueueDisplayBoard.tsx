@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { HealthDocBrand } from "@/components/common/HealthDocBrand";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useQueueStream } from "./useQueueStream";
-import type { NowServing, StreamStatus } from "./types";
+import type { NowServing, StreamStatus, WaitingQueueSummary } from "./types";
 
 const STATUS_KEYS: Record<StreamStatus, MessageKey> = {
   connecting: "queueDisplay.status.connecting",
@@ -19,15 +19,42 @@ const STATUS_COLOUR: Record<StreamStatus, string> = {
   reconnecting: "#f59e0b",
 };
 
-function CounterCard({ entry }: { entry: NowServing }) {
+function playChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.46);
+  } catch {
+    // Autoplay may be muted on an unattended browser until interacted with.
+  }
+}
+
+function CounterCard({
+  entry,
+  waiting,
+}: {
+  entry: NowServing;
+  waiting?: WaitingQueueSummary;
+}) {
   const { t } = useLocale();
   return (
     <div
       style={{
         borderRadius: 24,
-        padding: "2.5rem 2rem",
+        padding: "2.25rem 2rem",
         background: "rgba(255,255,255,0.06)",
-        border: "1px solid rgba(255,255,255,0.12)",
+        border: "1px solid rgba(255,255,255,0.14)",
         display: "flex",
         flexDirection: "column",
         gap: "0.75rem",
@@ -37,10 +64,10 @@ function CounterCard({ entry }: { entry: NowServing }) {
       <p
         style={{
           margin: 0,
-          fontSize: "clamp(1rem, 1.6vw, 1.5rem)",
+          fontSize: "clamp(1rem, 1.5vw, 1.4rem)",
           letterSpacing: "0.08em",
           textTransform: "uppercase",
-          color: "rgba(255,255,255,0.62)",
+          color: "rgba(255,255,255,0.66)",
         }}
       >
         {entry.room_number
@@ -51,12 +78,13 @@ function CounterCard({ entry }: { entry: NowServing }) {
       <p
         style={{
           margin: 0,
-          fontSize: "clamp(3.5rem, 11vw, 11rem)",
+          fontSize: "clamp(3.5rem, 10vw, 10rem)",
           fontWeight: 800,
           lineHeight: 1,
           letterSpacing: "-0.02em",
           fontVariantNumeric: "tabular-nums",
           wordBreak: "break-all",
+          color: "#ffffff",
         }}
       >
         {entry.token_display}
@@ -65,19 +93,75 @@ function CounterCard({ entry }: { entry: NowServing }) {
       <p
         style={{
           margin: 0,
-          fontSize: "clamp(1rem, 2vw, 2rem)",
-          color: "rgba(255,255,255,0.86)",
+          fontSize: "clamp(1rem, 1.8vw, 1.75rem)",
+          color: "rgba(255,255,255,0.88)",
         }}
       >
         {entry.doctor_name ?? t("common.doctor")}
       </p>
+
+      {waiting && waiting.waiting_count > 0 ? (
+        <div
+          style={{
+            marginTop: "0.75rem",
+            paddingTop: "0.75rem",
+            borderTop: "1px solid rgba(255,255,255,0.12)",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "0.5rem",
+          }}
+        >
+          <span style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.6)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+            Next ({waiting.waiting_count}):
+          </span>
+          {waiting.next_tokens.map((tok) => (
+            <span
+              key={tok}
+              style={{
+                padding: "0.2rem 0.65rem",
+                borderRadius: 999,
+                background: "rgba(255,255,255,0.12)",
+                fontSize: "0.95rem",
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                color: "#f8fafc",
+              }}
+            >
+              {tok}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export function QueueDisplayBoard({ departmentId }: { departmentId: string | null }) {
-  const { t } = useLocale();
-  const { status, serving, receivedAny } = useQueueStream(departmentId);
+  const { localizeField, t } = useLocale();
+  const {
+    status,
+    serving,
+    waitingByQueue,
+    departmentName,
+    departmentNameHi,
+    receivedAny,
+    lastCallToken,
+  } = useQueueStream(departmentId);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const prevCallRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (lastCallToken && lastCallToken !== prevCallRef.current) {
+      prevCallRef.current = lastCallToken;
+      if (soundEnabled) playChime();
+    }
+  }, [lastCallToken, soundEnabled]);
+
+  const waitingMap = useMemo(
+    () => new Map(waitingByQueue.map((w) => [w.queue_id, w])),
+    [waitingByQueue],
+  );
 
   const counters = useMemo(
     () =>
@@ -88,6 +172,13 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
       ),
     [serving],
   );
+
+  const idleWaiting = useMemo(
+    () => waitingByQueue.filter((w) => !serving[w.queue_id] && w.waiting_count > 0),
+    [waitingByQueue, serving],
+  );
+
+  const deptHeading = departmentName ? localizeField(departmentName, departmentNameHi) : null;
 
   return (
     <main
@@ -111,24 +202,46 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
             className="text-white"
             imageClassName="bg-white"
           />
-          {/* Explicit colour: the global heading colour is dark navy, which
-              made this title almost invisible on the dark board (QA Dec 2026). */}
-          <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 700, color: "#ffffff" }}>
-            {t("queueDisplay.nowServing")}
-          </h1>
+          <div>
+            <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 700, color: "#ffffff" }}>
+              {t("queueDisplay.nowServing")}
+            </h1>
+            {deptHeading ? (
+              <p style={{ margin: "0.25rem 0 0", fontSize: "clamp(1rem, 1.5vw, 1.4rem)", color: "rgba(255,255,255,0.72)" }}>
+                {deptHeading}
+              </p>
+            ) : null}
+          </div>
         </div>
 
         {departmentId ? (
-        <p
-          aria-live="polite"
-          style={{ margin: 0, display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "clamp(0.9rem, 1.2vw, 1.25rem)", color: "rgba(255,255,255,0.7)" }}
-        >
-          <span
-            aria-hidden
-            style={{ width: 12, height: 12, borderRadius: "50%", background: STATUS_COLOUR[status], display: "inline-block" }}
-          />
-          {t(STATUS_KEYS[status])}
-        </p>
+          <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((prev) => !prev)}
+              style={{
+                background: soundEnabled ? "rgba(34,197,94,0.2)" : "rgba(255,255,255,0.08)",
+                border: "1px solid rgba(255,255,255,0.2)",
+                color: "#f8fafc",
+                borderRadius: 999,
+                padding: "0.4rem 0.9rem",
+                fontSize: "0.9rem",
+                cursor: "pointer",
+              }}
+            >
+              {soundEnabled ? "Chime: On" : "Chime: Off"}
+            </button>
+            <p
+              aria-live="polite"
+              style={{ margin: 0, display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "clamp(0.9rem, 1.2vw, 1.25rem)", color: "rgba(255,255,255,0.7)" }}
+            >
+              <span
+                aria-hidden
+                style={{ width: 12, height: 12, borderRadius: "50%", background: STATUS_COLOUR[status], display: "inline-block" }}
+              />
+              {t(STATUS_KEYS[status])}
+            </p>
+          </div>
         ) : null}
       </header>
 
@@ -137,7 +250,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
           {t("queueDisplay.noDepartment")}
         </p>
       ) : counters.length === 0 ? (
-        <div style={{ display: "flex", flex: 1, alignItems: "center", justifyContent: "center", textAlign: "center" }}>
+        <div style={{ display: "flex", flex: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: "1.5rem" }}>
           <div>
             <p style={{ fontSize: "clamp(1.25rem, 2.5vw, 2.25rem)", margin: 0 }}>
               {receivedAny ? t("queueDisplay.noTokenCalled") : t("queueDisplay.waitingForCall")}
@@ -148,6 +261,30 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
               </p>
             )}
           </div>
+          {idleWaiting.length > 0 ? (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", justifyContent: "center", maxWidth: "60rem" }}>
+              {idleWaiting.map((w) => (
+                <div
+                  key={w.queue_id}
+                  style={{
+                    borderRadius: 16,
+                    padding: "1rem 1.5rem",
+                    background: "rgba(255,255,255,0.06)",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    textAlign: "left",
+                  }}
+                >
+                  <p style={{ margin: 0, fontSize: "0.9rem", color: "rgba(255,255,255,0.65)" }}>
+                    {w.room_number ? t("queueDisplay.room", { number: w.room_number }) : t("queueDisplay.consultingRoom")}
+                    {w.doctor_name ? ` · ${w.doctor_name}` : ""}
+                  </p>
+                  <p style={{ margin: "0.4rem 0 0", fontSize: "1.1rem", fontWeight: 600 }}>
+                    Next ({w.waiting_count}): {w.next_tokens.join(", ")}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div
@@ -160,7 +297,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
           }}
         >
           {counters.map((entry) => (
-            <CounterCard key={entry.queue_id} entry={entry} />
+            <CounterCard key={entry.queue_id} entry={entry} waiting={waitingMap.get(entry.queue_id)} />
           ))}
         </div>
       )}

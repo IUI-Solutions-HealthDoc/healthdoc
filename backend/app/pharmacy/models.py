@@ -169,6 +169,7 @@ class GrnItem(Base, UUIDPk, Timestamps):
     expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    issue_rate_mrp: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
 
     __table_args__ = (
         CheckConstraint("quantity > 0", name="quantity_positive"),

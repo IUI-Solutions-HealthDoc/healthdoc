@@ -20,6 +20,10 @@ import { AuditActionChip } from "./AuditActionChip";
 
 type Props = {
   rows: AuditLog[];
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  onPageChange?: (page: number) => void;
   loading: boolean;
   query: string;
   action: string;
@@ -39,6 +43,10 @@ type Props = {
 
 export function AuditLogListPanel({
   rows,
+  total,
+  page: controlledPage,
+  pageSize: controlledPageSize,
+  onPageChange,
   loading,
   query,
   action,
@@ -55,17 +63,28 @@ export function AuditLogListPanel({
   onSelect,
 }: Props) {
   const { t } = useLocale();
-  const [page, setPage] = useState(1);
-  const PAGE_SIZE = 10;
+  const [localPage, setLocalPage] = useState(1);
+  const serverPaginated = typeof onPageChange === "function";
+  const pageSize = controlledPageSize ?? 25;
 
-  // Reset to page 1 on filter or search change
+  // Reset to page 1 on filter or search change (uncontrolled fallback)
   useEffect(() => {
-    setPage(1);
-  }, [query, action, resourceType, from, to]);
+    if (!serverPaginated) setLocalPage(1);
+  }, [query, action, resourceType, from, to, serverPaginated]);
 
-  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const paginatedRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const totalCount = total ?? rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const currentPage = serverPaginated
+    ? Math.min(controlledPage ?? 1, totalPages)
+    : Math.min(localPage, totalPages);
+  const paginatedRows = serverPaginated
+    ? rows
+    : rows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const goToPage = (next: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, next));
+    if (serverPaginated) onPageChange(clamped);
+    else setLocalPage(clamped);
+  };
 
   return (
     <Box
@@ -92,7 +111,7 @@ export function AuditLogListPanel({
           {t("audit.list.title")}
         </Typography>
         <Typography sx={{ m: 0, mt: 0.4, fontSize: "0.8125rem", color: meridian.textSecondary }}>
-          {t("audit.list.subtitle", { count: rows.length })}
+          {t("audit.list.subtitle", { count: totalCount })}
         </Typography>
       </Box>
 
@@ -207,7 +226,7 @@ export function AuditLogListPanel({
                   {row.user_display ?? row.user_id ?? "—"} · {formatDateTime(row.created_at)}
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
-                  {row.patient_display ?? row.patient_id ?? t("audit.list.noPatient")} · {row.id}
+                  {row.patient_uhid ?? row.patient_display ?? row.patient_id ?? t("audit.list.noPatient")} · {row.id}
                 </Typography>
               </Button>
             );
@@ -216,7 +235,7 @@ export function AuditLogListPanel({
       </Box>
 
       {/* Pagination Footer */}
-      {rows.length > PAGE_SIZE && (
+      {totalCount > pageSize && (
         <Box
           sx={{
             display: "flex",
@@ -235,7 +254,7 @@ export function AuditLogListPanel({
             <button
               type="button"
               disabled={currentPage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => goToPage(currentPage - 1)}
               style={{
                 padding: "4px 10px",
                 fontSize: "0.75rem",
@@ -253,7 +272,7 @@ export function AuditLogListPanel({
             <button
               type="button"
               disabled={currentPage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => goToPage(currentPage + 1)}
               style={{
                 padding: "4px 10px",
                 fontSize: "0.75rem",

@@ -71,11 +71,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               };
               setUser(next);
               setSessionPresence(next.role ?? undefined, workspaceRoles(next));
-              // The audit row for "this session began". Not awaited: it is
-              // evidence about the session, not a gate on entering it, and a
-              // clinician must not wait on an audit write to reach a
-              // workspace.
-              void recordLogin();
+              // The audit row for "this session began". Deduplicated per
+              // Keycloak sessionId so page reloads do not flood audit_logs.
+              void recordLogin(session.sessionId);
               if (next.role === null) {
                 // Authenticated, but holding no role this app has a workspace
                 // for. Log it loudly: in practice it means the realm and

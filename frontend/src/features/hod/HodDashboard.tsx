@@ -22,10 +22,11 @@
  * departmental view. Giving admins a cross-department version is a real feature
  * with its own scoping questions, not a dropdown.
  */
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { useCurrentUser } from "@/features/session/useCurrentUser";
-import { ApiError } from "@/lib/api";
+import { ApiError, formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 import {
@@ -64,6 +65,30 @@ function facilityToday(timezone: string): string {
   }).format(new Date());
 }
 
+function formatLabStatus(status: string): { label: string; tone: string } {
+  switch (status) {
+    case "placed":
+      return { label: "Ordered", tone: "bg-slate-100 text-slate-800" };
+    case "accepted":
+      return { label: "Accepted", tone: "bg-sky-100 text-sky-900" };
+    case "in_progress":
+      return { label: "In progress", tone: "bg-amber-100 text-amber-900" };
+    case "completed":
+      return { label: "Awaiting verification", tone: "bg-indigo-100 text-indigo-900" };
+    default:
+      return { label: status.replaceAll("_", " "), tone: "bg-muted text-muted-foreground" };
+  }
+}
+
+function formatElapsed(minutes: number | undefined): string {
+  if (minutes == null) return "—";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h`;
+}
+
 function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
   return (
     <div className="rounded border border-border p-4">
@@ -85,10 +110,16 @@ export function HodDashboard() {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   // True only while the figures on screen came from the latest load. A failed
   // refresh used to leave the previous counts up beside "Nothing outstanding",
   // which read as a quiet department when nothing had loaded (QA Dec 2026).
   const [current, setCurrent] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const load = useCallback(async () => {
     if (!department || !user) return;
@@ -234,7 +265,17 @@ export function HodDashboard() {
                   {q.is_open ? "open" : "closed"}
                 </span>
               </div>
-              <p className="mt-1 text-muted-foreground">{t("hod.ui.waitingCountWaitingValue", { waiting_count: q.waiting_count, value: q.now_serving ? translate("hod.msg.nowServingNowServing", undefined, { now_serving: q.now_serving }) : " · none called yet" })}</p>
+              <p className="mt-1 text-muted-foreground">
+                {t("hod.ui.waitingCountWaitingValue", {
+                  waiting_count: q.waiting_count,
+                  value: q.now_serving
+                    ? translate("hod.msg.nowServingNowServing", undefined, { now_serving: q.now_serving })
+                    : (q.completed_count ?? 0) > 0
+                      ? ` · ${q.completed_count} completed today`
+                      : " · none called yet",
+                })}
+                {q.now_serving && (q.completed_count ?? 0) > 0 ? ` · ${q.completed_count} completed` : ""}
+              </p>
               <QueueHandOver queue={q} others={overview.queues} onDone={() => void load()} />
             </li>
           ))}
@@ -242,7 +283,12 @@ export function HodDashboard() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold">{t("hod.ui.indentsAwaitingYourApprovalCount", { count: approvals.length })}</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xl font-semibold">{t("hod.ui.indentsAwaitingYourApprovalCount", { count: approvals.length })}</h2>
+          <Link href="/inventory?tab=indents" className="text-sm underline">
+            Open Indents to approve
+          </Link>
+        </div>
         <p className="text-sm text-muted-foreground">{t("hod.ui.approvalIsADepartmentalBudgetDecision")}</p>
         {approvals.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("hod.nothingWaiting")}</p>
@@ -278,25 +324,41 @@ export function HodDashboard() {
                   <th className="px-4 py-3 text-left">{t("lab.col.accession")}</th>
                   <th className="px-4 py-3 text-left">{t("lab.col.test")}</th>
                   <th className="px-4 py-3 text-left">{t("common.status")}</th>
+                  <th className="px-4 py-3 text-left">Ordered</th>
                   <th className="px-4 py-3 text-right">{t("hod.ui.estMinutes")}</th>
                 </tr>
               </thead>
               <tbody>
-                {labOrders.map((o) => (
-                  <tr
-                    key={o.lab_order_item_id}
-                    className="border-b border-border last:border-none"
-                  >
-                    <td className="px-4 py-3 font-mono text-xs">{o.accession_number}</td>
-                    <td className="px-4 py-3">{o.test_name}</td>
-                    <td className="px-4 py-3">{o.status}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">
-                      {/* Null means no published turnaround, which is not the
-                          same as zero. */}
-                      {o.estimated_minutes ?? "—"}
-                    </td>
-                  </tr>
-                ))}
+                {labOrders.map((o) => {
+                  const badge = formatLabStatus(o.status);
+                  const elapsed = o.elapsed_minutes ?? Math.max(0, Math.floor((nowMs - new Date(o.created_at).getTime()) / 60_000));
+                  const overdue = o.is_overdue ?? elapsed > (o.estimated_minutes ?? 24 * 60);
+                  return (
+                    <tr
+                      key={o.lab_order_item_id}
+                      className={`border-b border-border last:border-none ${overdue ? "bg-red-50/50" : ""}`}
+                    >
+                      <td className="px-4 py-3 font-mono text-xs">{o.accession_number}</td>
+                      <td className="px-4 py-3">{o.test_name}</td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${badge.tone}`}>
+                          {badge.label}
+                        </span>
+                        {overdue ? (
+                          <span className="ml-2 inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
+                            Overdue ({formatElapsed(elapsed)})
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground">
+                        {formatDateTime(o.created_at, user!.facility.timezone)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {o.estimated_minutes ?? "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

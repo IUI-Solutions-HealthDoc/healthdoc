@@ -76,7 +76,7 @@ export default function MainLayout({
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background text-foreground">
       <a className="skip-link" href="#main-content">{t("common.ui.skipToMainContent")}</a>
       <Navbar open={open} setOpen={setOpen} />
 

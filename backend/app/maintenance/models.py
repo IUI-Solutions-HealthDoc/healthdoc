@@ -17,7 +17,13 @@ class MachineMaintenanceLog(UUIDPk, Blame, Timestamps, Base):
 
     __tablename__ = "machine_maintenance_logs"
 
-    machine_id: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    machine_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    equipment_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("equipment.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     department_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("departments.id", ondelete="RESTRICT"),
