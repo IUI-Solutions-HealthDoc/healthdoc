@@ -533,6 +533,21 @@ async def ensure_rosters(db: AsyncSession, ctx: Ctx, today: date) -> None:
                      "d": ctx.departments[dept], "s": shift, "r": day, "a": not (off or leave)}, "roster_entries", ctx)
 
 
+def _equipment_dept_code(category: str, location: str | None) -> str | None:
+    loc = (location or "").lower()
+    if category in ("laboratory", "cold_chain") or "path" in loc:
+        return "PATHLAB"
+    if category == "imaging" or "x-ray" in loc or "ultrasound" in loc:
+        return "RADIO"
+    if "emergency" in loc:
+        return "EMERG"
+    if "icu" in loc:
+        return "ICU"
+    if category in ("surgical", "sterilisation") or "theatre" in loc or "cssd" in loc:
+        return "SURG"
+    return "MED"
+
+
 async def ensure_equipment(db: AsyncSession, ctx: Ctx, today: date) -> None:
     admin = ctx.users["sd.admin"]
     labtech = ctx.users["lab.ravi.pal"]
@@ -540,13 +555,20 @@ async def ensure_equipment(db: AsyncSession, ctx: Ctx, today: date) -> None:
     for tag, name, category, location, critical, status, reason in EQUIPMENT:
         eq_id = _id("equipment", tag)
         since = _at(today - timedelta(days=2), 11) if status != "working" else registered
+        dept_code = _equipment_dept_code(category, location)
+        dept_id = ctx.departments.get(dept_code) if dept_code else None
         added = await _exec(db, (
-            "INSERT INTO equipment (id, facility_id, name, category, location, asset_tag, is_critical, status,"
+            "INSERT INTO equipment (id, facility_id, department_id, name, category, location, asset_tag, is_critical, status,"
             " status_since, status_reason, created_by, created_at, updated_at)"
-            " VALUES (:i,:f,:n,:c,:l,:t,:cr,:s,:ss,:r,:u,:ca,:ca) ON CONFLICT DO NOTHING"),
-            {"i": eq_id, "f": ctx.facility_id, "n": name, "c": category, "l": location, "t": tag, "cr": critical,
+            " VALUES (:i,:f,:d,:n,:c,:l,:t,:cr,:s,:ss,:r,:u,:ca,:ca) ON CONFLICT DO NOTHING"),
+            {"i": eq_id, "f": ctx.facility_id, "d": dept_id, "n": name, "c": category, "l": location, "t": tag, "cr": critical,
              "s": status, "ss": since, "r": reason, "u": admin, "ca": registered}, "equipment", ctx)
         if not added:
+            if dept_id is not None:
+                await db.execute(
+                    text("UPDATE equipment SET department_id = :d WHERE id = :i AND department_id IS NULL"),
+                    {"d": dept_id, "i": eq_id},
+                )
             continue
         await db.execute(text(
             "INSERT INTO equipment_status_events (id, equipment_id, facility_id, from_status, to_status, reason,"
@@ -558,6 +580,82 @@ async def ensure_equipment(db: AsyncSession, ctx: Ctx, today: date) -> None:
                 " changed_by, changed_at) VALUES (:i,:e,:f,'working',:s,:r,:u,:t) ON CONFLICT DO NOTHING"),
                 {"i": _id("eq-event", tag, 1), "e": eq_id, "f": ctx.facility_id, "s": status, "r": reason,
                  "u": labtech if category == "laboratory" else admin, "t": since})
+
+
+DEMO_BLOOD_DONORS = [
+    ("SD-DNR-01", "Mahesh Kumar Verma", "male", 31, "o_pos", "9837011201", Decimal("72.0"), Decimal("14.6")),
+    ("SD-DNR-02", "Suresh Chand Sharma", "male", 28, "b_pos", "9837011202", Decimal("68.5"), Decimal("14.2")),
+    ("SD-DNR-03", "Ananya Singh", "female", 26, "a_pos", "9837011203", Decimal("58.0"), Decimal("13.1")),
+    ("SD-DNR-04", "Dinesh Pratap Yadav", "male", 35, "ab_pos", "9837011204", Decimal("75.0"), Decimal("15.0")),
+    ("SD-DNR-05", "Kavita Agrawal", "female", 29, "o_neg", "9837011205", Decimal("56.5"), Decimal("12.9")),
+    ("SD-DNR-06", "Rakesh Kumar Tiwari", "male", 34, "b_neg", "9837011206", Decimal("70.0"), Decimal("14.1")),
+]
+
+
+async def ensure_blood_bank(db: AsyncSession, ctx: Ctx, today: date) -> None:
+    labtech = ctx.users["lab.ravi.pal"]
+    screening_ok = json.dumps({
+        "hiv": "non_reactive",
+        "hbsag": "non_reactive",
+        "hcv": "non_reactive",
+        "vdrl": "non_reactive",
+        "malaria": "negative",
+    })
+    for idx, (code, name, sex, age, bg, mobile, weight, hb) in enumerate(DEMO_BLOOD_DONORS):
+        donor_id = _id("blood-donor", code)
+        collected_day = today - timedelta(days=3 + idx)
+        collected_at = _at(collected_day, 10, 15)
+        next_eligible = collected_day + timedelta(days=90 if sex == "male" else 120)
+        await _exec(
+            db,
+            (
+                "INSERT INTO blood_donors (id, full_name, sex, age_years, blood_group, mobile,"
+                " weight_kg, hemoglobin_g_dl, last_donation_date, next_eligible_date, is_eligible,"
+                " remarks, created_by, updated_by, created_at, updated_at)"
+                " VALUES (:i,:n,:s,:a,:bg,:m,:w,:hb,:ld,:ne,true,'Voluntary NBTC donor',:u,:u,:ca,:ca)"
+                " ON CONFLICT DO NOTHING"
+            ),
+            {
+                "i": donor_id,
+                "n": name,
+                "s": sex,
+                "a": age,
+                "bg": bg,
+                "m": mobile,
+                "w": weight,
+                "hb": hb,
+                "ld": collected_day,
+                "ne": next_eligible,
+                "u": labtech,
+                "ca": collected_at,
+            },
+            "blood_donors",
+            ctx,
+        )
+        bag_no = f"SD-BB-{collected_day.strftime('%y%m')}-{idx + 1:03d}"
+        unit_id = _id("blood-unit", code)
+        await _exec(
+            db,
+            (
+                "INSERT INTO blood_units (id, donor_id, bag_number, blood_group, volume_ml,"
+                " collected_at, expiry_date, screening_status, status, component_type,"
+                " screening_details, created_at, updated_at)"
+                " VALUES (:i,:d,:bag,:bg,350,:ca,:exp,'passed','available','prbc',"
+                " CAST(:sd AS jsonb),:ca,:ca)"
+                " ON CONFLICT DO NOTHING"
+            ),
+            {
+                "i": unit_id,
+                "d": donor_id,
+                "bag": bag_no,
+                "bg": bg,
+                "ca": collected_at,
+                "exp": collected_day + timedelta(days=42),
+                "sd": screening_ok,
+            },
+            "blood_units",
+            ctx,
+        )
 
 
 def _diet_for(icd: str | None, ward_key: str, rng: random.Random) -> tuple[str, str | None]:
@@ -789,6 +887,7 @@ async def main() -> int:
         await add_dispensing(db, ctx, today, args.days)
         await ensure_rosters(db, ctx, today)
         await ensure_equipment(db, ctx, today)
+        await ensure_blood_bank(db, ctx, today)
         await ensure_ward_services(db, ctx, today, rng)
         if args.dry_run:
             await db.rollback()

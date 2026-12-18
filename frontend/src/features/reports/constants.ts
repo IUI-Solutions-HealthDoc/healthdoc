@@ -8,19 +8,26 @@ import { translate } from "@/lib/i18n";
 /** Same facility as admin / billing mock seed. */
 
 /**
- * Exactly the documented kpi_code examples from kpi_snapshots / schema.
- * Tile order for MIS dashboard. Both are core (always-on).
+ * Standard KPI codes produced by backend `KPI_CATALOG` (`app/reports/service.py`).
+ * Tile order for MIS dashboard.
  */
 export const CORE_KPI_CODES: readonly CoreKpiCode[] = [
-  "avg_opd_wait_minutes",
-  "sharp_injury_count",
+  "OPD_REGISTRATIONS",
+  "OPD_VISITS",
+  "OPD_AVG_WAIT_MINS",
+  "ED_CENSUS",
+  "ED_LWBS_RATE",
+  "BED_OCCUPANCY_RATE",
+  "LAB_TURNAROUND_HOURS",
+  "REVENUE_COLLECTED",
 ] as const;
 
 /**
  * Optional ModuleCode required to show a KPI tile.
- * Empty for current core pair; extend when lab/pharmacy KPIs are added.
  */
-export const KPI_MODULE_GATES: Partial<Record<CoreKpiCode, ModuleCode>> = {};
+export const KPI_MODULE_GATES: Partial<Record<CoreKpiCode, ModuleCode>> = {
+  LAB_TURNAROUND_HOURS: "lab",
+};
 
 export const PERIOD_OPTIONS: readonly {
   value: KpiPeriod;
@@ -34,6 +41,12 @@ export const PERIOD_OPTIONS: readonly {
 
 /** Chart series colors (Meridian-aligned, not schema). */
 export const KPI_SERIES_COLORS: Record<CoreKpiCode, string> = {
-  avg_opd_wait_minutes: "#001f54",
-  sharp_injury_count: "#b45309",
+  OPD_REGISTRATIONS: "#001f54",
+  OPD_VISITS: "#0f766e",
+  OPD_AVG_WAIT_MINS: "#1d4ed8",
+  ED_CENSUS: "#b45309",
+  ED_LWBS_RATE: "#dc2626",
+  BED_OCCUPANCY_RATE: "#7c3aed",
+  LAB_TURNAROUND_HOURS: "#0369a1",
+  REVENUE_COLLECTED: "#15803d",
 };

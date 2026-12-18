@@ -17,13 +17,38 @@
  * of scope pending a licensed database"). No homemade interaction table — a
  * partial one is more dangerous than none, because it reads as authoritative.
  */
-import { api } from "@/lib/api";
+import { api, newIdempotencyKey } from "@/lib/api";
 import type {
   AllergyAlert,
   CreatePrescriptionInput,
   Medicine,
   MedicineForm,
 } from "../types";
+
+export interface SavedPrescriptionItem {
+  id: string;
+  prescription_id: string;
+  medicine_item_id: string | null;
+  medicine_name: string;
+  dosage: string | null;
+  frequency: string | null;
+  duration_days: number | null;
+  route: string | null;
+  instructions: string | null;
+  status: string;
+  priority: string;
+}
+
+export interface SavedPrescription {
+  id: string;
+  encounter_id: string;
+  patient_id: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  items: SavedPrescriptionItem[];
+  interaction_warnings?: string[];
+}
 
 interface MedicineSearchResponse {
   items: Array<{
@@ -111,10 +136,20 @@ export async function checkAllergies(
  */
 export async function createPrescription(
   input: CreatePrescriptionInput,
-): Promise<{ id: string }> {
-  const created = await api<{ id: string }>("/orders/prescriptions", {
+  idempotencyKey?: string,
+): Promise<SavedPrescription> {
+  return api<SavedPrescription>("/orders/prescriptions", {
     method: "POST",
     body: JSON.stringify(input),
+    idempotencyKey: idempotencyKey ?? newIdempotencyKey(),
   });
-  return { id: created.id };
+}
+
+export async function listPrescriptions(
+  encounterId: string,
+): Promise<SavedPrescription[]> {
+  const response = await api<{ items: SavedPrescription[] }>(
+    `/orders/prescriptions?encounter_id=${encodeURIComponent(encounterId)}`,
+  );
+  return response.items ?? [];
 }

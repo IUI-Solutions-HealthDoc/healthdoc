@@ -269,7 +269,7 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
                   : PROCEDURE_SETTING_KEYS[option.value as ProcedureSetting];
             return (
               <MenuItem key={option.value} value={option.value}>
-                {t(labelKey)}
+                {labelKey ? t(labelKey) : option.label}
               </MenuItem>
             );
           })}

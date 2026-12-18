@@ -43,7 +43,11 @@ export function DiseaseTrends({ district }: { district: string | null }) {
       {data ? (
         <>
           <p className="text-xs text-muted-foreground">
-            {t("monitor.trendsWeek", { date: data.week_ending })} · {data.spike_rule}
+            {t("monitor.trendsWeek", { date: data.week_ending })} ·{" "}
+            {t("monitor.trendsSpikeCaption", {
+              ratio: data.spike_ratio ?? 2,
+              min: data.spike_min ?? 10,
+            })}
           </p>
           {data.trends.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("monitor.noTrends")}</p>

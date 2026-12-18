@@ -8,7 +8,7 @@ critical never auto-resolves). See docs/database-schema.md §7.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Integer, String, Text, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,6 +21,9 @@ class OutboxEvent(Base, UUIDPk, Timestamps):
 
     aggregate_type: Mapped[str] = mapped_column(String(50), nullable=False)   # 'patient', 'invoice'...
     aggregate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    facility_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)       # created|updated|...
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
     sensitivity: Mapped[str] = mapped_column(String(50), nullable=False, default="normal")
@@ -37,6 +40,9 @@ class OutboxDeadLetter(Base, UUIDPk, Timestamps):
     original_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     aggregate_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     aggregate_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    facility_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     payload_redacted: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     error_message: Mapped[str] = mapped_column(Text, nullable=False)

@@ -11,13 +11,15 @@ MaintenanceType = Literal["preventive", "breakdown", "calibration", "qa_check"]
 
 
 class MaintenanceLogCreate(BaseModel):
-    machine_id: str = Field(min_length=1, max_length=50)
+    machine_id: str = Field(min_length=1, max_length=120)
+    equipment_id: uuid.UUID | None = None
     department_id: uuid.UUID
     maintenance_type: MaintenanceType
     performed_at: datetime
     performed_by_vendor: str | None = Field(default=None, max_length=500)
     downtime_minutes: int | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=10_000)
+    mark_equipment_working: bool = False
 
     @field_validator("machine_id", "performed_by_vendor", "notes")
     @classmethod
@@ -44,6 +46,7 @@ class MaintenanceLogOut(BaseModel):
 
     id: uuid.UUID
     machine_id: str
+    equipment_id: uuid.UUID | None = None
     department_id: uuid.UUID
     maintenance_type: str
     performed_at: datetime

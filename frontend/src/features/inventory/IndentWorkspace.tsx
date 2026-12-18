@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { toast } from "@/components/ui/toast";
 import { listDepartments } from "@/features/admin/api/departments";
 import type { Department } from "@/features/admin/api/departments";
 import { searchMedicines } from "@/features/pharmacy/api";
@@ -42,6 +43,8 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   const roles = user?.roles ?? [];
   const isHod = roles.includes("hod");
   const canIssue = roles.includes("pharmacist") || roles.includes("admin");
+  const isHodDeptLocked = isHod && !canIssue && Boolean(user?.department?.id);
+  const hodDepartmentId = user?.department?.id ?? "";
   const meId = user?.id ?? null;
 
   const [rows, setRows] = useState<IndentListRow[] | null>(null);
@@ -49,7 +52,12 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [departmentId, setDepartmentId] = useState("");
+  const [departmentId, setDepartmentId] = useState(isHodDeptLocked ? hodDepartmentId : "");
+  useEffect(() => {
+    if (isHodDeptLocked && hodDepartmentId) {
+      setDepartmentId(hodDepartmentId);
+    }
+  }, [isHodDeptLocked, hodDepartmentId]);
   const [lines, setLines] = useState<DraftLine[]>(() => prefill ?? []);
   useEffect(() => {
     if (prefill && prefill.length) setLines(prefill);
@@ -102,20 +110,28 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
     };
   }, [term, browsing, t]);
 
+  const hasInvalidQuantity = lines.some(
+    (l) => !l.quantity_requested.trim() || Number(l.quantity_requested) <= 0,
+  );
+
   const submit = async () => {
-    const ready = lines.filter((l) => l.item_id && Number(l.quantity_requested) > 0);
-    if (!departmentId || ready.length === 0) return;
+    if (!departmentId || lines.length === 0 || hasInvalidQuantity) {
+      setError(t("inventory.indent.qtyRequiredError"));
+      return;
+    }
     setBusy(true);
     try {
       await createIndent({
         department_id: departmentId,
-        items: ready.map((l) => ({
+        items: lines.map((l) => ({
           item_id: l.item_id,
           quantity_requested: l.quantity_requested,
         })),
       });
-      setDepartmentId("");
+      if (!isHodDeptLocked) setDepartmentId("");
       setLines([]);
+      setError(null);
+      toast.success(t("inventory.indent.raisedToast"));
       await reload();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("inventory.err.raiseIndent"));
@@ -124,10 +140,11 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
     }
   };
 
-  const act = async (fn: () => Promise<unknown>, failure: string) => {
+  const act = async (fn: () => Promise<unknown>, failure: string, success?: string) => {
     setBusy(true);
     try {
       await fn();
+      if (success) toast.success(success);
       await reload();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : failure);
@@ -154,7 +171,14 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
     const rest = rows.filter((row) => row.status !== "requested");
     return [...waiting, ...rest];
   }, [isHod, rows]);
-  const pendingCount = rows?.filter((row) => row.status === "requested").length ?? 0;
+  const pendingCount =
+    rows?.filter((row) => row.status === "requested" && (!meId || row.created_by !== meId)).length ??
+    0;
+
+  const selectableDepartments = useMemo(
+    () => (isHodDeptLocked ? departments.filter((d) => d.id === hodDepartmentId) : departments),
+    [departments, isHodDeptLocked, hodDepartmentId],
+  );
 
   const departmentById = useMemo(
     () => new Map(departments.map((dept) => [dept.id, dept])),
@@ -180,12 +204,13 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
         <label className="mt-4 block text-sm">
           <span className="block text-gray-700">{t("inventory.indent.requestingDepartment")}</span>
           <select
-            className="mt-1 w-full rounded border border-gray-300 p-2 sm:max-w-sm"
+            className="mt-1 w-full rounded border border-gray-300 p-2 sm:max-w-sm disabled:bg-gray-100"
             value={departmentId}
+            disabled={isHodDeptLocked}
             onChange={(event) => setDepartmentId(event.target.value)}
           >
-            <option value="">{t("common.selectEllipsis")}</option>
-            {departments.map((dept) => (
+            {!isHodDeptLocked ? <option value="">{t("common.selectEllipsis")}</option> : null}
+            {selectableDepartments.map((dept) => (
               <option key={dept.id} value={dept.id}>
                 {localizeField(dept.name, dept.name_hi)}
               </option>
@@ -275,17 +300,19 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
             correct behaviours composed into a dead end with no explanation.
             Saying which precondition is unmet costs one line and turns a bug
             report into a next step. */}
-        {!departmentId || lines.length === 0 ? (
+        {!departmentId || lines.length === 0 || hasInvalidQuantity ? (
           <p className="mt-5 text-sm text-muted-foreground">
             {!departmentId
               ? t("inventory.indent.chooseDepartment")
-              : t("inventory.indent.addLineHint")}
+              : lines.length === 0
+                ? t("inventory.indent.addLineHint")
+                : t("inventory.indent.qtyRequiredError")}
           </p>
         ) : null}
 
         <button
           type="button"
-          disabled={busy || !departmentId || lines.length === 0}
+          disabled={busy || !departmentId || lines.length === 0 || hasInvalidQuantity}
           onClick={() => void submit()}
           className="mt-3 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
@@ -297,7 +324,9 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
       <section>
         <h3 className="text-base font-semibold">
           {t("inventory.indent.listTitle")}
-          {isHod && pendingCount > 0 ? ` · ${pendingCount} awaiting your decision` : ""}
+          {isHod && pendingCount > 0
+            ? ` · ${t("inventory.indent.awaitingDecision", { count: pendingCount })}`
+            : ""}
         </h3>
         {visibleRows === null ? (
           <p className="mt-2 text-sm text-gray-600">{t("common.loading")}</p>
@@ -366,6 +395,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                           void act(
                             () => decideIndent(row.id, { approve: true, reason: null }),
                             t("inventory.err.approveIndent"),
+                            t("inventory.indent.approvedToast"),
                           )
                         }
                         className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
@@ -379,6 +409,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                           void act(
                             () => decideIndent(row.id, { approve: false, reason: null }),
                             t("inventory.err.rejectIndent"),
+                            t("inventory.indent.rejectedToast"),
                           )
                         }
                         className="rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
@@ -396,7 +427,11 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      void act(() => issueIndent(row.id), t("inventory.err.issueIndent"))
+                      void act(
+                        () => issueIndent(row.id),
+                        t("inventory.err.issueIndent"),
+                        t("inventory.indent.issuedToast"),
+                      )
                     }
                     className="mt-2 rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
                   >

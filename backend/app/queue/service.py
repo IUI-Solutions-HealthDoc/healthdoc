@@ -785,10 +785,9 @@ async def display_snapshot(db: AsyncSession, department_id: uuid.UUID) -> list[d
     if department is None:
         return []
     business_date = await get_business_date(db, department.facility_id)
-    rows = (
+    open_queues = (
         await db.execute(
-            select(Queue, QueueToken, User.full_name, Room.room_number)
-            .join(QueueToken, QueueToken.id == Queue.now_serving_token_id)
+            select(Queue, User.full_name, Room.room_number)
             .outerjoin(User, User.id == Queue.doctor_user_id)
             .outerjoin(Room, Room.id == Queue.room_id)
             .where(
@@ -796,21 +795,115 @@ async def display_snapshot(db: AsyncSession, department_id: uuid.UUID) -> list[d
                 Queue.service_date == business_date,
                 Queue.is_open.is_(True),
             )
-            .order_by(QueueToken.called_at.desc().nulls_last())
         )
     ).all()
-    return [
-        {
-            "department_id": str(queue.department_id),
-            "queue_id": str(queue.id),
+    if not open_queues:
+        return []
+
+    queue_ids = [q.id for q, _doc, _rm in open_queues]
+    active_tokens = (
+        await db.execute(
+            select(QueueToken).where(
+                QueueToken.queue_id.in_(queue_ids),
+                QueueToken.status.in_(
+                    (QueueTokenStatus.CALLED.value, QueueTokenStatus.IN_SERVICE.value)
+                ),
+            )
+        )
+    ).scalars().all()
+    tokens_by_id = {t.id: t for t in active_tokens}
+    latest_by_queue: dict[uuid.UUID, QueueToken] = {}
+    for t in active_tokens:
+        prev = latest_by_queue.get(t.queue_id)
+        stamp = t.called_at or t.created_at
+        if prev is None or stamp > (prev.called_at or prev.created_at):
+            latest_by_queue[t.queue_id] = t
+
+    items: list[tuple[datetime | None, dict]] = []
+    for queue, doctor_name, room_number in open_queues:
+        token = (
+            tokens_by_id.get(queue.now_serving_token_id)
+            if queue.now_serving_token_id
+            else None
+        )
+        if token is None:
+            token = latest_by_queue.get(queue.id)
+        if token is None:
+            continue
+        items.append((
+            token.called_at,
+            {
+                "department_id": str(queue.department_id),
+                "queue_id": str(queue.id),
+                "doctor_name": doctor_name,
+                "room_number": room_number,
+                "token_display": token.token_display,
+                "now_serving": token.token_display,
+                "called_at": token.called_at.isoformat() if token.called_at else None,
+            },
+        ))
+    items.sort(key=lambda pair: (pair[0] is not None, pair[0] or datetime.min.replace(tzinfo=UTC)), reverse=True)
+    return [row for _ts, row in items]
+
+
+async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> dict:
+    """PII-free department heading and upcoming token numbers for the wall board.
+
+    Strictly token numbers only — never patient name, UHID or visit id.
+    """
+    department = await db.get(Department, department_id)
+    if department is None:
+        return {"department_name": None, "department_name_hi": None, "waiting_by_queue": []}
+    business_date = await get_business_date(db, department.facility_id)
+    open_queues = (
+        await db.execute(
+            select(Queue, User.full_name, Room.room_number)
+            .outerjoin(User, User.id == Queue.doctor_user_id)
+            .outerjoin(Room, Room.id == Queue.room_id)
+            .where(
+                Queue.department_id == department_id,
+                Queue.service_date == business_date,
+                Queue.is_open.is_(True),
+            )
+        )
+    ).all()
+    if not open_queues:
+        return {
+            "department_name": department.name,
+            "department_name_hi": department.name_hi,
+            "waiting_by_queue": [],
+        }
+
+    queue_ids = [q.id for q, _d, _r in open_queues]
+    waiting_tokens = (
+        await db.execute(
+            select(QueueToken).where(
+                QueueToken.queue_id.in_(queue_ids),
+                QueueToken.status.in_(CALLABLE_STATUSES),
+            )
+        )
+    ).scalars().all()
+    by_queue: dict[uuid.UUID, list[QueueToken]] = {}
+    for tok in waiting_tokens:
+        by_queue.setdefault(tok.queue_id, []).append(tok)
+
+    waiting_by_queue = []
+    for q, doctor_name, room_number in open_queues:
+        q_tokens = by_queue.get(q.id, [])
+        q_tokens.sort(key=lambda t: (t.priority_rank, t.created_at, t.sequence))
+        waiting_by_queue.append({
+            "queue_id": str(q.id),
             "doctor_name": doctor_name,
             "room_number": room_number,
-            "token_display": token.token_display,
-            "now_serving": token.token_display,
-            "called_at": token.called_at.isoformat() if token.called_at else None,
-        }
-        for queue, token, doctor_name, room_number in rows
-    ]
+            "waiting_count": len(q_tokens),
+            "next_tokens": [t.token_display for t in q_tokens[:5]],
+        })
+
+    return {
+        "department_name": department.name,
+        "department_name_hi": department.name_hi,
+        "waiting_by_queue": waiting_by_queue,
+    }
 
 
 # ---------------- ADMIN MANUAL OVERRIDE: CALL NEXT ----------------
@@ -859,6 +952,23 @@ async def _complete_token_and_advance(
     await db.refresh(token)
 
     next_token, pending_event = await _advance_queue(db, queue)
+    if pending_event is None:
+        # Notify waiting-room displays that this counter finished its last
+        # patient so the completed token does not stay frozen on the wall TV.
+        doctor = await db.get(User, queue.doctor_user_id)
+        room = await db.get(Room, queue.room_id) if queue.room_id else None
+        pending_event = {
+            "channel": queue_channel(queue.department_id),
+            "event_type": "queue_idle",
+            "payload": {
+                "department_id": str(queue.department_id),
+                "queue_id": str(queue.id),
+                "doctor_name": doctor.full_name if doctor else None,
+                "room_number": room.room_number if room else None,
+                "token_display": None,
+                "now_serving": None,
+            },
+        }
     return token, next_token, pending_event
 
 
@@ -923,6 +1033,38 @@ async def complete_by_visit_id(
     return await _complete_token_and_advance(db, token)
 
 
+async def complete_for_visit_if_active_with_event(
+    db: AsyncSession, visit_id: uuid.UUID
+) -> tuple[QueueToken | None, dict | None]:
+    """Close the queue token for a visit whose consultation just ended and
+    return the PII-free Redis display event (token_called or queue_idle) so the
+    caller can publish it to the corridor wall board."""
+    token = (
+        await db.execute(
+            select(QueueToken)
+            .where(
+                QueueToken.visit_id == visit_id,
+                QueueToken.status.in_(
+                    (QueueTokenStatus.WAITING.value, QueueTokenStatus.CALLED.value,
+                     QueueTokenStatus.RECALLED.value, QueueTokenStatus.IN_SERVICE.value)
+                ),
+            )
+            .with_for_update()
+        )
+    ).scalars().first()
+    if token is None:
+        return None, None
+
+    if token.status in (QueueTokenStatus.WAITING.value, QueueTokenStatus.RECALLED.value):
+        token.status = QueueTokenStatus.CALLED.value
+        if token.called_at is None:
+            token.called_at = datetime.now(UTC)
+        await db.flush()
+
+    completed, _next_token, pending_event = await _complete_token_and_advance(db, token)
+    return completed, pending_event
+
+
 async def complete_for_visit_if_active(
     db: AsyncSession, visit_id: uuid.UUID
 ) -> QueueToken | None:
@@ -940,39 +1082,7 @@ async def complete_for_visit_if_active(
     teleconsult visit legitimately has none, and closing those notes must not
     fail because the OPD queue has nothing to advance.
     """
-    token = (
-        await db.execute(
-            select(QueueToken)
-            .where(
-                QueueToken.visit_id == visit_id,
-                QueueToken.status.in_(
-                    (QueueTokenStatus.WAITING.value, QueueTokenStatus.CALLED.value,
-                     QueueTokenStatus.RECALLED.value, QueueTokenStatus.IN_SERVICE.value)
-                ),
-            )
-            .with_for_update()
-        )
-    ).scalars().first()
-    if token is None:
-        return None
-
-    if token.status in (QueueTokenStatus.WAITING.value, QueueTokenStatus.RECALLED.value):
-        # Promote through CALLED rather than jumping straight to COMPLETED.
-        # _complete_token_and_advance refuses waiting -> completed, and that
-        # guard is right: a token that was never called has no business being
-        # marked done by the queue's own controls.
-        #
-        # But the consultation ending IS the evidence the patient was seen —
-        # the doctor simply did not press "call next" first. Recording the call
-        # here keeps the history truthful (called, then completed, both
-        # timestamped) instead of leaving a hole, and keeps the invariant
-        # intact instead of relaxing it for everyone.
-        token.status = QueueTokenStatus.CALLED.value
-        if token.called_at is None:
-            token.called_at = datetime.now(UTC)
-        await db.flush()
-
-    completed, _next_token, _event = await _complete_token_and_advance(db, token)
+    completed, _event = await complete_for_visit_if_active_with_event(db, visit_id)
     return completed
 
 
@@ -1639,6 +1749,14 @@ async def get_hod_dashboard_overview(
     for queue in queues:
         result = await list_queue_tokens(db, queue.id, caller_facility_id)
         doctor = await db.get(User, queue.doctor_user_id)
+        completed_count = sum(
+            1 for item in result["items"]
+            if item["status"] == QueueTokenStatus.COMPLETED.value
+        )
+        in_service_count = sum(
+            1 for item in result["items"]
+            if item["status"] in (QueueTokenStatus.CALLED.value, QueueTokenStatus.IN_SERVICE.value)
+        )
         queue_summaries.append({
             "queue_id": queue.id,
             "doctor_user_id": queue.doctor_user_id,
@@ -1647,6 +1765,8 @@ async def get_hod_dashboard_overview(
             "is_open": queue.is_open,
             "waiting_count": result["waiting_count"],
             "now_serving": result["now_serving"],
+            "completed_count": completed_count,
+            "in_service_count": in_service_count,
         })
  
     roster_entries = await list_roster(db, department_id, overview_date, caller_facility_id)
@@ -1709,17 +1829,25 @@ async def get_pending_lab_orders(
     )
     items = result.scalars().all()
  
-    return [
-        {
+    now = datetime.now(UTC)
+    out = []
+    for item in items:
+        created = item.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        elapsed = max(0, int((now - created).total_seconds() // 60))
+        threshold = item.estimated_minutes if item.estimated_minutes is not None else 24 * 60
+        out.append({
             "lab_order_item_id": item.id,
             "accession_number": item.accession_number,
             "test_name": item.test_name,
             "status": item.status,
             "estimated_minutes": item.estimated_minutes,
             "created_at": item.created_at,
-        }
-        for item in items
-    ]
+            "elapsed_minutes": elapsed,
+            "is_overdue": elapsed > threshold,
+        })
+    return out
 
 
 # ---------------- HOD DASHBOARD: REASSIGN TOKEN (hod/admin only) ----------------
@@ -1987,6 +2115,7 @@ async def get_pending_approvals(
     db: AsyncSession,
     department_id: uuid.UUID,
     caller_facility_id: uuid.UUID,
+    exclude_created_by: uuid.UUID | None = None,
 ) -> list[dict]:
     """"Pending approvals" maps to indent approval per the HOD role
     table -- an indent still in status='requested' is waiting on a
@@ -1996,15 +2125,19 @@ async def get_pending_approvals(
     department = await db.get(Department, department_id)
     if department is None or department.facility_id != caller_facility_id:
         raise HTTPException(404, "Department not found")
- 
+
+    conditions = [
+        Indent.department_id == department_id,
+        Indent.status == "requested",
+    ]
+    if exclude_created_by is not None:
+        conditions.append(Indent.created_by != exclude_created_by)
+
     rows = (await db.execute(
         select(Indent, IndentItem, InventoryItem.name.label("item_name"))
         .outerjoin(IndentItem, IndentItem.indent_id == Indent.id)
         .outerjoin(InventoryItem, InventoryItem.id == IndentItem.item_id)
-        .where(
-            Indent.department_id == department_id,
-            Indent.status == "requested",
-        )
+        .where(*conditions)
         .order_by(Indent.created_at.desc(), IndentItem.id)
     )).all()
 
@@ -2048,14 +2181,14 @@ async def _latest_in_service_by_queue(
     return {queue_id: display for queue_id, (_stamp, display) in latest.items()}
 
 
-async def start_service_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> QueueToken | None:
+async def start_service_for_visit_with_event(
+    db: AsyncSession, visit_id: uuid.UUID
+) -> tuple[QueueToken | None, dict | None]:
     """The doctor has opened this patient's consultation: the token is in service.
 
-    Nothing moved a token to in_service, so the queue went from Waiting
-    straight to Completed and the wait clock kept running while the patient
-    was in the room (QA 12 Oct 2026). The first encounter of the visit is the
-    evidence the patient is being seen. Returns None when the visit has no
-    live token (IPD, emergency, teleconsult).
+    Returns both the updated token and the PII-free token_called display event
+    so the waiting-room corridor TV updates live when a doctor starts seeing a
+    patient directly from their worklist (without admin call-next).
     """
     token = (
         await db.execute(
@@ -2071,15 +2204,41 @@ async def start_service_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> Queu
         )
     ).scalars().first()
     if token is None:
-        return None
+        return None, None
     if token.called_at is None:
         token.called_at = datetime.now(UTC)
     token.status = QueueTokenStatus.IN_SERVICE.value
-    # The patient in the room IS who the clinic is serving. A doctor who opens
-    # a consultation straight from the worklist never pressed "call next", so
-    # the card read "NOW SERVING —" beside an In Service token (QA 15 Dec 2026).
     queue = await db.get(Queue, token.queue_id, with_for_update=True)
+    pending_event = None
     if queue is not None:
         queue.now_serving_token_id = token.id
+        doctor = await db.get(User, queue.doctor_user_id)
+        room = await db.get(Room, queue.room_id) if queue.room_id else None
+        payload = {
+            "department_id": str(queue.department_id),
+            "queue_id": str(queue.id),
+            "doctor_name": doctor.full_name if doctor else None,
+            "room_number": room.room_number if room else None,
+            "token_display": token.token_display,
+            "now_serving": token.token_display,
+        }
+        pending_event = {
+            "channel": queue_channel(queue.department_id),
+            "event_type": "token_called",
+            "payload": payload,
+        }
     await db.flush()
+    return token, pending_event
+
+
+async def start_service_for_visit(db: AsyncSession, visit_id: uuid.UUID) -> QueueToken | None:
+    """The doctor has opened this patient's consultation: the token is in service.
+
+    Nothing moved a token to in_service, so the queue went from Waiting
+    straight to Completed and the wait clock kept running while the patient
+    was in the room (QA 12 Oct 2026). The first encounter of the visit is the
+    evidence the patient is being seen. Returns None when the visit has no
+    live token (IPD, emergency, teleconsult).
+    """
+    token, _event = await start_service_for_visit_with_event(db, visit_id)
     return token

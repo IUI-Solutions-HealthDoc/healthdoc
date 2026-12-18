@@ -150,10 +150,12 @@ async def create_encounter(
     )
     db.add(encounter)
     await db.flush()
-    # Opening the consultation is what puts the patient "in service".
-    from app.queue.service import start_service_for_visit
+    # Opening the consultation is what puts the patient "in service" and pushes
+    # the live token_called event to the department waiting-room TV.
+    from app.queue.service import start_service_for_visit_with_event
 
-    await start_service_for_visit(db, payload.visit_id)
+    _tok, pending_queue_event = await start_service_for_visit_with_event(db, payload.visit_id)
+    encounter._pending_queue_event = pending_queue_event  # type: ignore[attr-defined]
     if visit.visit_type == "emergency":
         # A doctor opening the consultation is the moment the patient was seen.
         # The ED board otherwise read "Waiting for clinician" and "No doctor
@@ -253,8 +255,24 @@ async def update_encounter(
     # closed the note write goes back with it, because a consultation recorded
     # as finished while the queue still holds the patient is the exact
     # inconsistency being fixed.
+    pending_queue_event = None
     if closing_now and encounter.visit_id is not None:
-        await queue_service.complete_for_visit_if_active(db, encounter.visit_id)
+        _completed_tok, pending_queue_event = await queue_service.complete_for_visit_if_active_with_event(
+            db, encounter.visit_id
+        )
+        # Auto-complete any checked-in appointment tied to this visit.
+        from app.appointments.models import Appointment
+        appts = (
+            await db.execute(
+                select(Appointment).where(
+                    Appointment.visit_id == encounter.visit_id,
+                    Appointment.status == "checked_in",
+                )
+            )
+        ).scalars().all()
+        for appt in appts:
+            appt.status = "completed"
+    encounter._pending_queue_event = pending_queue_event  # type: ignore[attr-defined]
 
     encounter.updated_by = actor_id
     # Timestamps.updated_at uses SQL ``onupdate=now()``. PostgreSQL expires the

@@ -10,6 +10,7 @@ import { PageHeading } from "@/components/common/PageHeading";
 import {
   createDispense,
   getPrescription,
+  getPrescriptionDispenses,
   searchMedicines,
 } from "@/features/pharmacy/api";
 import { ExpiryTracker } from "@/features/pharmacy/ExpiryTracker";
@@ -18,6 +19,7 @@ import type {
   DispenseResult,
   MedicineSearchResult,
   PrescriptionDetail,
+  PrescriptionDispenseHistory,
   PrescriptionItem,
 } from "@/features/pharmacy/types";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
@@ -67,10 +69,14 @@ function MedicineLabel({
 function DispenseLine({
   item,
   draft,
+  alreadyDispensed,
+  onControlledFlag,
   onChange,
 }: {
   item: PrescriptionItem;
   draft: LineDraft;
+  alreadyDispensed?: string;
+  onControlledFlag: (itemId: string, controlled: boolean) => void;
   onChange: (patch: Partial<LineDraft>) => void;
 }) {
   const { t } = useLocale();
@@ -85,9 +91,10 @@ function DispenseLine({
     searchMedicines(item.medicine_name)
       .then((response) => {
         if (!cancelled) {
-          setPrescribedStock(
-            response.items.find((candidate) => candidate.item_id === item.medicine_item_id) ?? null,
-          );
+          const found =
+            response.items.find((candidate) => candidate.item_id === item.medicine_item_id) ?? null;
+          setPrescribedStock(found);
+          onControlledFlag(item.id, Boolean(found?.is_controlled_drug));
         }
       })
       .catch(() => {
@@ -99,7 +106,7 @@ function DispenseLine({
     return () => {
       cancelled = true;
     };
-  }, [item.medicine_item_id, item.medicine_name]);
+  }, [item.id, item.medicine_item_id, item.medicine_name, onControlledFlag]);
 
   useEffect(() => {
     const term = draft.substituteTerm.trim();
@@ -132,6 +139,16 @@ function DispenseLine({
       <legend className="px-1 font-medium">
         {item.medicine_name}
         {item.dosage ? ` · ${item.dosage}` : ""}
+        {prescribedStock?.is_controlled_drug ? (
+          <span className="ml-2 rounded-full bg-danger-muted px-2 py-0.5 text-xs font-semibold text-danger">
+            {t("pharmacy.dispense.controlledBadge")}
+          </span>
+        ) : null}
+        {alreadyDispensed && !isZero(alreadyDispensed) ? (
+          <span className="ml-2 rounded-full bg-info-muted px-2 py-0.5 text-xs font-medium text-info">
+            {t("pharmacy.dispense.alreadyDispensedBadge", { quantity: alreadyDispensed })}
+          </span>
+        ) : null}
       </legend>
       <p className="text-sm text-muted-foreground">
         {[
@@ -358,6 +375,10 @@ function Dispense() {
   const { t } = useLocale();
   const prescriptionId = useSearchParams().get("prescription") ?? "";
   const [prescription, setPrescription] = useState<PrescriptionDetail | null>(null);
+  const [history, setHistory] = useState<PrescriptionDispenseHistory | null>(null);
+  const [controlledItems, setControlledItems] = useState<Record<string, boolean>>({});
+  const [controlledVerified, setControlledVerified] = useState(false);
+  const [controlledWitness, setControlledWitness] = useState("");
   const [drafts, setDrafts] = useState<Record<string, LineDraft>>({});
   const [allowPartial, setAllowPartial] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState("");
@@ -365,6 +386,12 @@ function Dispense() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const handleControlledFlag = useCallback((itemId: string, controlled: boolean) => {
+    setControlledItems((prev) =>
+      prev[itemId] === controlled ? prev : { ...prev, [itemId]: controlled },
+    );
+  }, []);
 
   useEffect(() => {
     setIdempotencyKey(newIdempotencyKey());
@@ -374,8 +401,15 @@ function Dispense() {
     if (!prescriptionId) return;
     setLoading(true);
     try {
-      const response = await getPrescription(prescriptionId);
+      const [response, dispenseHistory] = await Promise.all([
+        getPrescription(prescriptionId),
+        getPrescriptionDispenses(prescriptionId).catch(() => null),
+      ]);
       setPrescription(response);
+      setHistory(dispenseHistory);
+      setControlledItems({});
+      setControlledVerified(false);
+      setControlledWitness("");
       setDrafts(Object.fromEntries(response.items.map((item) => [item.id, emptyLine()])));
       setResult(null);
       setError(null);
@@ -393,6 +427,14 @@ function Dispense() {
   const selectedCount = useMemo(
     () => Object.values(drafts).filter((draft) => Number(draft.quantity) > 0).length,
     [drafts],
+  );
+
+  const hasSelectedControlled = useMemo(
+    () =>
+      Object.entries(drafts).some(
+        ([id, draft]) => Number(draft.quantity) > 0 && Boolean(controlledItems[id]),
+      ),
+    [drafts, controlledItems],
   );
 
   function updateDraft(itemId: string, patch: Partial<LineDraft>) {
@@ -439,15 +481,33 @@ function Dispense() {
       return;
     }
 
+    if (hasSelectedControlled && !controlledVerified) {
+      setError(t("pharmacy.dispense.controlledVerificationRequired"));
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
     try {
       const response = await createDispense(
-        { prescription_id: prescription.id, items, allow_partial: allowPartial },
+        {
+          prescription_id: prescription.id,
+          items,
+          allow_partial: allowPartial,
+          ...(hasSelectedControlled
+            ? {
+                controlled_drug_verified: controlledVerified,
+                controlled_drug_witness: controlledWitness.trim() || null,
+              }
+            : {}),
+        },
         idempotencyKey,
       );
       setResult(response);
       setIdempotencyKey(newIdempotencyKey());
+      getPrescriptionDispenses(prescription.id)
+        .then(setHistory)
+        .catch(() => {});
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : translate("pharmacy.msg.dispenseCouldNotBeRecorded"));
     } finally {
@@ -517,18 +577,66 @@ function Dispense() {
             ) : null}
           </section>
 
+          {history && history.dispenses.length > 0 ? (
+            <section className="surface-card space-y-2 border border-info/30 bg-info-muted/30 p-4 text-sm">
+              <p className="font-medium">
+                {t("pharmacy.dispense.priorDispensesTitle", { count: history.dispenses.length })}
+              </p>
+              <ul className="space-y-1 text-xs text-muted-foreground">
+                {history.dispenses.map((d) => (
+                  <li key={d.dispense_id}>
+                    v{d.version} · {d.status.replaceAll("_", " ")} · {formatDateTime(d.created_at)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
           <div className="space-y-4">
             {prescription.items.map((item) => (
               <DispenseLine
                 key={item.id}
                 item={item}
                 draft={drafts[item.id] ?? emptyLine()}
+                alreadyDispensed={history?.dispensed_by_item[item.id]}
+                onControlledFlag={handleControlledFlag}
                 onChange={(patch) => updateDraft(item.id, patch)}
               />
             ))}
           </div>
 
           <section className="surface-card space-y-4 p-5">
+            {hasSelectedControlled ? (
+              <div className="space-y-3 rounded-md border border-danger/40 bg-danger-muted/30 p-4 text-sm">
+                <label className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={controlledVerified}
+                    onChange={(event) => setControlledVerified(event.target.checked)}
+                  />
+                  <span>
+                    <strong>{t("pharmacy.dispense.controlledCheckLabel")}</strong>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {t("pharmacy.dispense.controlledCheckHint")}
+                    </span>
+                  </span>
+                </label>
+                <label className="block max-w-md space-y-1 text-xs">
+                  <span className="text-muted-foreground">
+                    {t("pharmacy.dispense.controlledWitnessLabel")}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={controlledWitness}
+                    onChange={(event) => setControlledWitness(event.target.value)}
+                    placeholder={t("pharmacy.dispense.controlledWitnessPlaceholder")}
+                    className="w-full rounded-md border border-border bg-white px-3 py-1.5 text-sm"
+                  />
+                </label>
+              </div>
+            ) : null}
             <label className="flex items-start gap-3 text-sm">
               <input
                 type="checkbox"
@@ -546,7 +654,12 @@ function Dispense() {
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={submitting || selectedCount === 0 || Boolean(result)}
+              disabled={
+                submitting ||
+                selectedCount === 0 ||
+                (hasSelectedControlled && !controlledVerified) ||
+                Boolean(result && result.status === "dispensed")
+              }
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >
               {submitting

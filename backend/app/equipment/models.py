@@ -6,14 +6,16 @@ show rather than a guess. Audited per facility like every clinical module.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -62,6 +64,13 @@ class Equipment(Base, UUIDPk, Timestamps):
         UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), nullable=True
     )
     asset_tag: Mapped[str | None] = mapped_column(String(60))
+    serial_number: Mapped[str | None] = mapped_column(String(100))
+    manufacturer: Mapped[str | None] = mapped_column(String(120))
+    vendor_name: Mapped[str | None] = mapped_column(String(120))
+    amc_expiry_date: Mapped[date | None] = mapped_column(Date)
+    pm_interval_days: Mapped[int | None] = mapped_column(Integer)
+    next_pm_due_at: Mapped[date | None] = mapped_column(Date)
+    next_calibration_due_at: Mapped[date | None] = mapped_column(Date)
     #: A critical machine down turns the facility red, not amber (ventilator, oxygen plant, generator).
     is_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="working", server_default="working")

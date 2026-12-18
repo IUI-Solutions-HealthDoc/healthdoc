@@ -43,6 +43,7 @@ from app.pharmacy.schemas import (
     GrnListItem,
     GrnListOut,
     GrnOut,
+    GrnUpdate,
     GrnVerifyRequest,
     IndentApprovalRequest,
     IndentCreate,
@@ -53,6 +54,8 @@ from app.pharmacy.schemas import (
     MedicineSearchResult,
     PendingSubstitutionOut,
     PendingSubstitutionResponse,
+    PrescriptionDispenseHistoryItem,
+    PrescriptionDispenseHistoryOut,
     PrescriptionQueueItem,
     PrescriptionQueueResponse,
     ReorderAlertItem,
@@ -80,6 +83,7 @@ async def get_prescription_queue(
     status: str | None,
     page: int,
     page_size: int,
+    q: str | None = None,
 ) -> PrescriptionQueueResponse:
     
     page_size = min(page_size, 100)  
@@ -91,6 +95,12 @@ async def get_prescription_queue(
     if department_id is not None:
         where.append("v.department_id = :department_id")
         params["department_id"] = str(department_id)
+
+    if q and q.strip():
+        where.append(
+            "(pt.full_name ILIKE :q OR COALESCE(pt.uhid, '') ILIKE :q OR COALESCE(pt.thid, '') ILIKE :q)"
+        )
+        params["q"] = f"%{q.strip()}%"
 
     if status is not None:
         where.append("pd.status = :status")
@@ -428,9 +438,10 @@ async def create_dispense(
     presc_row = (
         await db.execute(
             text("""
-                SELECT id, patient_id, encounter_id
-                FROM prescriptions
-                WHERE id = :id AND facility_id = :facility_id
+                SELECT p.id, p.patient_id, p.encounter_id, e.visit_id
+                FROM prescriptions p
+                LEFT JOIN encounters e ON e.id = p.encounter_id
+                WHERE p.id = :id AND p.facility_id = :facility_id
             """),
             {"id": str(payload.prescription_id), "facility_id": str(facility_id)},
         )
@@ -440,11 +451,13 @@ async def create_dispense(
 
     _checked_ingredient_codes: list[str] = []
     prescribed_item_ids: dict[UUID, UUID] = {}
+    controlled_items_dispensed: list[str] = []
     for item in payload.items:
         prescribed_row = (
             await db.execute(
                 text("""
-                    SELECT pi.medicine_item_id, ii.ingredient_code
+                    SELECT pi.medicine_item_id, ii.ingredient_code, ii.name AS item_name,
+                           COALESCE(ii.is_controlled_drug, false) AS is_controlled_drug
                     FROM prescription_items pi
                     LEFT JOIN inventory_items ii ON ii.id = pi.medicine_item_id
                     WHERE pi.id = :item_id AND pi.prescription_id = :prescription_id
@@ -464,6 +477,8 @@ async def create_dispense(
                 },
             )
         prescribed_item_ids[item.prescription_item_id] = prescribed_row["medicine_item_id"]
+        if prescribed_row["is_controlled_drug"]:
+            controlled_items_dispensed.append(prescribed_row["item_name"] or str(prescribed_row["medicine_item_id"]))
 
         ingredient_code = prescribed_row["ingredient_code"]
         if item.substitute_item_id is not None:
@@ -692,15 +707,17 @@ async def create_dispense(
         overall_status = DispenseStatus.DISPENSED
 
     dispense_id = str(uuid4())
+    resolved_visit_id = presc_row["visit_id"]
     await db.execute(
         text("""
             INSERT INTO pharmacy_dispenses
-                (id, prescription_id, status, dispensed_by, version, is_current)
+                (id, prescription_id, visit_id, status, dispensed_by, version, is_current)
             VALUES
-                (:id, :prescription_id, :status, :dispensed_by, :version, true)
+                (:id, :prescription_id, :visit_id, :status, :dispensed_by, :version, true)
         """),
         {
             "id": dispense_id, "prescription_id": str(payload.prescription_id),
+            "visit_id": str(resolved_visit_id) if resolved_visit_id else None,
             "status": overall_status, "dispensed_by": str(current_user_id),
             "version": next_version,
         },
@@ -829,18 +846,21 @@ async def create_dispense(
     await write_audit_log(
         db, facility_id=facility_id, user_id=current_user_id, action="create",
         resource_type="pharmacy_dispenses", resource_id=UUID(dispense_id),
-        patient_id=presc_row["patient_id"],
+        patient_id=presc_row["patient_id"], visit_id=resolved_visit_id,
         new_value={
             "prescription_id": str(payload.prescription_id), "version": next_version,
             "status": overall_status,
             "overrides": overrides if overrides else None,
+            "controlled_drugs": controlled_items_dispensed if controlled_items_dispensed else None,
+            "controlled_drug_verified": payload.controlled_drug_verified if controlled_items_dispensed else None,
+            "controlled_drug_witness": payload.controlled_drug_witness if controlled_items_dispensed else None,
         },
     )
 
     await _publish_low_stock_alerts(db, facility_id=facility_id, plan=plan)
 
     return DispenseOut(
-        id=dispense_id, prescription_id=payload.prescription_id, visit_id=None,
+        id=dispense_id, prescription_id=payload.prescription_id, visit_id=resolved_visit_id,
         status=overall_status, dispensed_by=current_user_id, version=next_version,
         is_current=True,
         created_at=(
@@ -850,6 +870,116 @@ async def create_dispense(
             )
         ).scalar_one(),
         items=items_out,
+    )
+
+
+async def list_dispenses_for_prescription(
+    db: AsyncSession,
+    *,
+    prescription_id: UUID,
+    facility_id: UUID,
+) -> PrescriptionDispenseHistoryOut:
+    presc = (
+        await db.execute(
+            text("SELECT id FROM prescriptions WHERE id = :id AND facility_id = :facility_id"),
+            {"id": str(prescription_id), "facility_id": str(facility_id)},
+        )
+    ).first()
+    if presc is None:
+        raise HTTPException(status_code=404, detail="Prescription not found")
+
+    dispenses_rows = (
+        await db.execute(
+            text("""
+                SELECT id, version, status, is_current, created_at
+                FROM pharmacy_dispenses
+                WHERE prescription_id = :id
+                ORDER BY version ASC
+            """),
+            {"id": str(prescription_id)},
+        )
+    ).mappings().all()
+
+    dispensed_totals: dict[str, Decimal] = {}
+    history: list[PrescriptionDispenseHistoryItem] = []
+
+    for drow in dispenses_rows:
+        item_rows = (
+            await db.execute(
+                text("""
+                    SELECT pdi.id, pdi.prescription_item_id, pdi.batch_id,
+                           pdi.quantity_prescribed, pdi.quantity_dispensed,
+                           pdi.is_substitute, pdi.substitute_item_id,
+                           pdi.substitute_reason, pdi.approval_status,
+                           ib.batch_number, ib.expiry_date
+                    FROM pharmacy_dispense_items pdi
+                    LEFT JOIN inventory_batches ib ON ib.id = pdi.batch_id
+                    WHERE pdi.dispense_id = :dispense_id
+                    ORDER BY pdi.created_at ASC
+                """),
+                {"dispense_id": str(drow["id"])},
+            )
+        ).mappings().all()
+
+        grouped: dict[UUID, dict] = {}
+        for r in item_rows:
+            pid_key = r["prescription_item_id"]
+            qty_disp = r["quantity_dispensed"] or Decimal("0")
+            dispensed_totals[str(pid_key)] = dispensed_totals.get(str(pid_key), Decimal("0")) + qty_disp
+            entry = grouped.setdefault(
+                pid_key,
+                {
+                    "item_row_ids": [],
+                    "prescription_item_id": pid_key,
+                    "quantity_prescribed": r["quantity_prescribed"] or Decimal("0"),
+                    "quantity_dispensed": Decimal("0"),
+                    "is_substitute": bool(r["is_substitute"]),
+                    "substitute_item_id": r["substitute_item_id"],
+                    "substitute_reason": r["substitute_reason"],
+                    "approval_status": r["approval_status"] or "not_required",
+                    "batches": [],
+                },
+            )
+            entry["item_row_ids"].append(r["id"])
+            entry["quantity_dispensed"] += qty_disp
+            if r["batch_id"] is not None:
+                entry["batches"].append(
+                    BatchAllocation(
+                        batch_id=r["batch_id"],
+                        batch_number=r["batch_number"] or "",
+                        quantity_from_batch=qty_disp,
+                        expiry_date=(
+                            r["expiry_date"].isoformat()
+                            if hasattr(r["expiry_date"], "isoformat")
+                            else str(r["expiry_date"] or "")
+                        ),
+                    )
+                )
+
+        items_list = [
+            DispenseItemOut(
+                **{
+                    **val,
+                    "is_partial": val["quantity_dispensed"] < (val["quantity_prescribed"] or Decimal("0")),
+                }
+            )
+            for val in grouped.values()
+        ]
+        history.append(
+            PrescriptionDispenseHistoryItem(
+                dispense_id=drow["id"],
+                version=drow["version"],
+                status=drow["status"],
+                is_current=drow["is_current"],
+                created_at=drow["created_at"],
+                items=items_list,
+            )
+        )
+
+    return PrescriptionDispenseHistoryOut(
+        prescription_id=prescription_id,
+        dispensed_by_item=dispensed_totals,
+        dispenses=history,
     )
 
 
@@ -1334,20 +1464,22 @@ async def _validate_grn_purchase_order(
     ).first()
     if supplier is None:
         raise HTTPException(status_code=404, detail="Active supplier not found")
+    item_names: dict[UUID, str] = {}
     for item in payload.items:
         inventory_item = (
             await db.execute(
                 text("""
-                    SELECT ii.id FROM inventory_items ii
+                    SELECT ii.id, ii.name FROM inventory_items ii
                     LEFT JOIN departments d ON d.id = ii.owning_department_id
                     WHERE ii.id = :id AND ii.is_active = true
                       AND (ii.owning_department_id IS NULL OR d.facility_id = :facility_id)
                 """),
                 {"id": str(item.item_id), "facility_id": str(facility_id)},
             )
-        ).first()
+        ).mappings().first()
         if inventory_item is None:
-            raise HTTPException(status_code=404, detail=f"Active item {item.item_id} not found")
+            raise HTTPException(status_code=404, detail="Selected inventory item is not active in this facility")
+        item_names[item.item_id] = inventory_item["name"]
     if payload.purchase_order_id is None:
         return
 
@@ -1392,16 +1524,17 @@ async def _validate_grn_purchase_order(
             requested_by_item.get(item.item_id, Decimal("0")) + item.quantity
         )
     for item_id, requested_quantity in requested_by_item.items():
+        label = item_names.get(item_id, "selected item")
         line = by_item.get(item_id)
         if line is None:
             raise HTTPException(
-                status_code=409, detail=f"Item {item_id} is not on the purchase order"
+                status_code=409, detail=f"{label} is not listed on the selected purchase order"
             )
         remaining = line["quantity"] - line["received_quantity"]
         if requested_quantity > remaining:
             raise HTTPException(
                 status_code=409,
-                detail=f"GRN quantity exceeds remaining purchase order quantity for {item_id}",
+                detail=f"GRN quantity ({requested_quantity}) exceeds remaining purchase order quantity ({remaining}) for {label}",
             )
 
 async def create_grn(
@@ -1440,19 +1573,21 @@ async def create_grn(
         await db.execute(
             text("""
                 INSERT INTO grn_items
-                    (id, grn_id, item_id, batch_number, expiry_date, quantity, unit_price)
+                    (id, grn_id, item_id, batch_number, expiry_date, quantity, unit_price, issue_rate_mrp)
                 VALUES
-                    (:id, :grn_id, :item_id, :batch_number, :expiry_date, :quantity, :unit_price)
+                    (:id, :grn_id, :item_id, :batch_number, :expiry_date, :quantity, :unit_price, :issue_rate_mrp)
             """),
             {
                 "id": str(item_id), "grn_id": str(grn_id), "item_id": str(item.item_id),
                 "batch_number": item.batch_number, "expiry_date": item.expiry_date,
                 "quantity": item.quantity, "unit_price": item.unit_price,
+                "issue_rate_mrp": item.issue_rate_mrp,
             },
         )
         items_out.append(GrnItemOut(
             id=item_id, item_id=item.item_id, batch_number=item.batch_number,
-            expiry_date=item.expiry_date, quantity=item.quantity, unit_price=item.unit_price,
+            expiry_date=item.expiry_date, quantity=item.quantity,
+            unit_price=item.unit_price, issue_rate_mrp=item.issue_rate_mrp,
         ))
 
     await write_audit_log(
@@ -1472,6 +1607,161 @@ async def create_grn(
         purchase_order_id=payload.purchase_order_id, invoice_number=payload.invoice_number,
         received_date=payload.received_date, status="draft", items=items_out,
     )
+
+
+async def get_grn(
+    db: AsyncSession,
+    grn_id: UUID,
+    *,
+    facility_id: UUID,
+) -> GrnOut:
+    grn_row = (
+        await db.execute(
+            text("""
+                SELECT id, supplier_id, purchase_order_id, invoice_number, received_date, status
+                FROM grn WHERE id = :id AND facility_id = :facility_id
+            """),
+            {"id": str(grn_id), "facility_id": str(facility_id)},
+        )
+    ).mappings().first()
+    if grn_row is None:
+        raise HTTPException(status_code=404, detail="GRN not found")
+    grn_items = (
+        await db.execute(
+            text("""
+                SELECT id, item_id, batch_number, expiry_date, quantity, unit_price, issue_rate_mrp
+                FROM grn_items WHERE grn_id = :grn_id
+            """),
+            {"grn_id": str(grn_id)},
+        )
+    ).mappings().all()
+    return GrnOut(
+        id=grn_row["id"],
+        supplier_id=grn_row["supplier_id"],
+        purchase_order_id=grn_row["purchase_order_id"],
+        invoice_number=grn_row["invoice_number"],
+        received_date=grn_row["received_date"],
+        status=grn_row["status"],
+        items=[
+            GrnItemOut(
+                id=gi["id"], item_id=gi["item_id"], batch_number=gi["batch_number"],
+                expiry_date=gi["expiry_date"], quantity=gi["quantity"],
+                unit_price=gi["unit_price"], issue_rate_mrp=gi["issue_rate_mrp"],
+            )
+            for gi in grn_items
+        ],
+    )
+
+
+async def update_grn(
+    db: AsyncSession,
+    grn_id: UUID,
+    payload: GrnUpdate,
+    *,
+    current_user_id: UUID,
+    facility_id: UUID,
+) -> GrnOut:
+    grn_row = (
+        await db.execute(
+            text("""
+                SELECT id, supplier_id, purchase_order_id, invoice_number, received_date, status
+                FROM grn WHERE id = :id AND facility_id = :facility_id FOR UPDATE
+            """),
+            {"id": str(grn_id), "facility_id": str(facility_id)},
+        )
+    ).mappings().first()
+    if grn_row is None:
+        raise HTTPException(status_code=404, detail="GRN not found")
+    if grn_row["status"] != "draft":
+        raise HTTPException(status_code=409, detail="Only draft goods receipts can be edited")
+
+    next_supplier = payload.supplier_id or grn_row["supplier_id"]
+    next_invoice = payload.invoice_number if payload.invoice_number is not None else grn_row["invoice_number"]
+    next_received_date = payload.received_date or grn_row["received_date"]
+
+    if payload.items is not None:
+        validation_payload = GrnCreate(
+            supplier_id=next_supplier,
+            purchase_order_id=grn_row["purchase_order_id"],
+            invoice_number=next_invoice,
+            received_date=next_received_date,
+            items=payload.items,
+        )
+        await _validate_grn_purchase_order(db, validation_payload, facility_id=facility_id)
+
+    await db.execute(
+        text("""
+            UPDATE grn
+            SET supplier_id = :supplier_id, invoice_number = :invoice_number,
+                received_date = :received_date, updated_by = :user_id, updated_at = now()
+            WHERE id = :id
+        """),
+        {
+            "supplier_id": str(next_supplier),
+            "invoice_number": next_invoice,
+            "received_date": next_received_date,
+            "user_id": str(current_user_id),
+            "id": str(grn_id),
+        },
+    )
+
+    if payload.items is not None:
+        await db.execute(text("DELETE FROM grn_items WHERE grn_id = :id"), {"id": str(grn_id)})
+        for item in payload.items:
+            await db.execute(
+                text("""
+                    INSERT INTO grn_items
+                        (id, grn_id, item_id, batch_number, expiry_date, quantity, unit_price, issue_rate_mrp)
+                    VALUES
+                        (:id, :grn_id, :item_id, :batch_number, :expiry_date, :quantity, :unit_price, :issue_rate_mrp)
+                """),
+                {
+                    "id": str(uuid4()), "grn_id": str(grn_id), "item_id": str(item.item_id),
+                    "batch_number": item.batch_number, "expiry_date": item.expiry_date,
+                    "quantity": item.quantity, "unit_price": item.unit_price,
+                    "issue_rate_mrp": item.issue_rate_mrp,
+                },
+            )
+
+    await write_audit_log(
+        db, facility_id=facility_id, user_id=current_user_id, action="update",
+        resource_type="grn", resource_id=grn_id,
+        new_value={"invoice_number": next_invoice, "received_date": str(next_received_date)},
+    )
+    return await get_grn(db, grn_id, facility_id=facility_id)
+
+
+async def cancel_grn(
+    db: AsyncSession,
+    grn_id: UUID,
+    *,
+    current_user_id: UUID,
+    facility_id: UUID,
+) -> GrnOut:
+    grn_row = (
+        await db.execute(
+            text("""
+                SELECT id, supplier_id, purchase_order_id, invoice_number, received_date, status
+                FROM grn WHERE id = :id AND facility_id = :facility_id FOR UPDATE
+            """),
+            {"id": str(grn_id), "facility_id": str(facility_id)},
+        )
+    ).mappings().first()
+    if grn_row is None:
+        raise HTTPException(status_code=404, detail="GRN not found")
+    if grn_row["status"] != "draft":
+        raise HTTPException(status_code=409, detail="Only draft goods receipts can be cancelled")
+
+    await db.execute(
+        text("UPDATE grn SET status = 'cancelled', updated_by = :user_id, updated_at = now() WHERE id = :id"),
+        {"user_id": str(current_user_id), "id": str(grn_id)},
+    )
+    await write_audit_log(
+        db, facility_id=facility_id, user_id=current_user_id, action="cancel",
+        resource_type="grn", resource_id=grn_id,
+        old_value={"status": grn_row["status"]}, new_value={"status": "cancelled"},
+    )
+    return await get_grn(db, grn_id, facility_id=facility_id)
 
 
 async def verify_grn(
@@ -1508,7 +1798,7 @@ async def verify_grn(
     grn_items = (
         await db.execute(
             text("""
-                SELECT id, item_id, batch_number, expiry_date, quantity, unit_price
+                SELECT id, item_id, batch_number, expiry_date, quantity, unit_price, issue_rate_mrp
                 FROM grn_items WHERE grn_id = :grn_id
             """),
             {"grn_id": str(grn_id)},
@@ -1516,7 +1806,7 @@ async def verify_grn(
     ).mappings().all()
     if not grn_items:
         raise HTTPException(status_code=409, detail="GRN has no items")
-    if any(item["batch_number"] is None or item["expiry_date"] is None for item in grn_items):
+    if any(not (item["batch_number"] or "").strip() or item["expiry_date"] is None for item in grn_items):
         raise HTTPException(
             status_code=409,
             detail="Every GRN line needs a batch number and expiry date before verification",
@@ -1535,6 +1825,7 @@ async def verify_grn(
                     "expiry_date": item["expiry_date"],
                     "quantity": item["quantity"],
                     "unit_price": item["unit_price"],
+                    "issue_rate_mrp": item["issue_rate_mrp"],
                 }
                 for item in grn_items
             ],
@@ -1548,7 +1839,7 @@ async def verify_grn(
         existing_batch = (
             await db.execute(
                 text("""
-                    SELECT id, quantity FROM inventory_batches
+                    SELECT id, quantity, issue_rate_mrp FROM inventory_batches
                     WHERE item_id = :item_id AND batch_number = :batch_number
                       AND stock_location_id = :loc_id
                     FOR UPDATE
@@ -1560,23 +1851,30 @@ async def verify_grn(
             )
         ).mappings().first()
 
+        effective_mrp = gi["issue_rate_mrp"] if gi["issue_rate_mrp"] is not None else gi["unit_price"]
         if existing_batch is not None:
             batch_id = existing_batch["id"]
+            if effective_mrp is not None and existing_batch["issue_rate_mrp"] is None:
+                await db.execute(
+                    text("UPDATE inventory_batches SET issue_rate_mrp = :mrp, updated_at = now() WHERE id = :id"),
+                    {"mrp": effective_mrp, "id": str(batch_id)},
+                )
         else:
             batch_id = uuid4()
             await db.execute(
                 text("""
                     INSERT INTO inventory_batches
                         (id, item_id, batch_number, expiry_date, quantity,
-                         purchase_rate, stock_location_id)
+                         purchase_rate, issue_rate_mrp, stock_location_id)
                     VALUES
                         (:id, :item_id, :batch_number, :expiry_date, 0,
-                         :purchase_rate, :loc_id)
+                         :purchase_rate, :issue_rate_mrp, :loc_id)
                 """),
                 {
                     "id": str(batch_id), "item_id": str(gi["item_id"]),
                     "batch_number": gi["batch_number"], "expiry_date": gi["expiry_date"],
                     "purchase_rate": gi["unit_price"],
+                    "issue_rate_mrp": effective_mrp,
                     "loc_id": str(payload.stock_location_id),
                 },
             )
@@ -1599,7 +1897,8 @@ async def verify_grn(
 
         items_out.append(GrnItemOut(
             id=gi["id"], item_id=gi["item_id"], batch_number=gi["batch_number"],
-            expiry_date=gi["expiry_date"], quantity=gi["quantity"], unit_price=gi["unit_price"],
+            expiry_date=gi["expiry_date"], quantity=gi["quantity"],
+            unit_price=gi["unit_price"], issue_rate_mrp=gi["issue_rate_mrp"],
         ))
 
     await db.execute(
@@ -1671,7 +1970,13 @@ async def create_indent(
     *,
     current_user_id: UUID,
     facility_id: UUID,
+    enforce_department_id: UUID | None = None,
 ) -> IndentOut:
+    if enforce_department_id is not None and payload.department_id != enforce_department_id:
+        raise HTTPException(
+            status_code=403,
+            detail="HODs can only raise stock indents for their own department",
+        )
     dept_row = (
         await db.execute(
             text("SELECT id FROM departments WHERE id = :id AND facility_id = :facility_id"),
@@ -1830,10 +2135,28 @@ async def issue_indent(
 
     items = (
         await db.execute(
-            text("SELECT id, item_id, quantity_requested FROM indent_items WHERE indent_id = :id"),
+            text("""
+                SELECT ii_line.id, ii_line.item_id, ii_line.quantity_requested, inv.name AS item_name
+                FROM indent_items ii_line
+                JOIN inventory_items inv ON inv.id = ii_line.item_id
+                WHERE ii_line.indent_id = :id
+            """),
             {"id": str(indent_id)},
         )
     ).mappings().all()
+
+    dest_loc = (
+        await db.execute(
+            text("""
+                SELECT id FROM stock_locations
+                WHERE facility_id = :facility_id AND department_id = :department_id
+                ORDER BY created_at ASC
+                LIMIT 1
+            """),
+            {"facility_id": str(facility_id), "department_id": str(indent_row["department_id"])},
+        )
+    ).mappings().first()
+    dest_loc_id = dest_loc["id"] if dest_loc is not None else None
 
     items_out: list[IndentItemOut] = []
     for it in items:
@@ -1841,13 +2164,17 @@ async def issue_indent(
         batches = (
             await db.execute(
                 text("""
-                    SELECT ib.id, (ib.quantity - ib.reserved_quantity) AS quantity
+                    SELECT ib.id, ib.batch_number, ib.expiry_date, ib.purchase_rate,
+                           ib.issue_rate_mrp, ib.stock_location_id,
+                           (ib.quantity - ib.reserved_quantity) AS quantity
                     FROM inventory_batches ib
                     JOIN stock_locations sl ON sl.id = ib.stock_location_id
+                    JOIN facilities fac ON fac.id = sl.facility_id
                     WHERE ib.item_id = :item_id AND sl.facility_id = :facility_id
                       AND ib.quantity > ib.reserved_quantity
+                      AND ib.expiry_date >= (now() AT TIME ZONE fac.timezone)::date
                     ORDER BY ib.expiry_date ASC
-                    FOR UPDATE
+                    FOR UPDATE OF ib
                 """),
                 {"item_id": str(it["item_id"]), "facility_id": str(facility_id)},
             )
@@ -1857,8 +2184,10 @@ async def issue_indent(
         if available < remaining:
             raise HTTPException(
                 status_code=409,
-                detail=f"Insufficient stock for item {it['item_id']}: "
-                       f"requested {remaining}, available {available}",
+                detail=(
+                    f"Insufficient unexpired stock for {it['item_name']}: "
+                    f"requested {remaining}, available {available}"
+                ),
             )
 
         for batch in batches:
@@ -1881,6 +2210,59 @@ async def issue_indent(
                     "indent_id": str(indent_id), "user_id": str(current_user_id),
                 },
             )
+            # Credit destination department stock location when distinct from source store
+            if dest_loc_id is not None and str(dest_loc_id) != str(batch["stock_location_id"]):
+                existing_dest = (
+                    await db.execute(
+                        text("""
+                            SELECT id FROM inventory_batches
+                            WHERE item_id = :item_id AND batch_number = :batch_number
+                              AND stock_location_id = :dest_loc_id
+                            FOR UPDATE
+                        """),
+                        {
+                            "item_id": str(it["item_id"]),
+                            "batch_number": batch["batch_number"],
+                            "dest_loc_id": str(dest_loc_id),
+                        },
+                    )
+                ).mappings().first()
+                if existing_dest is not None:
+                    dest_batch_id = existing_dest["id"]
+                else:
+                    dest_batch_id = uuid4()
+                    await db.execute(
+                        text("""
+                            INSERT INTO inventory_batches
+                                (id, item_id, batch_number, expiry_date, quantity, reserved_quantity,
+                                 purchase_rate, issue_rate_mrp, stock_location_id)
+                            VALUES
+                                (:id, :item_id, :batch_number, :expiry_date, 0, 0,
+                                 :purchase_rate, :issue_rate_mrp, :dest_loc_id)
+                        """),
+                        {
+                            "id": str(dest_batch_id), "item_id": str(it["item_id"]),
+                            "batch_number": batch["batch_number"], "expiry_date": batch["expiry_date"],
+                            "purchase_rate": batch["purchase_rate"],
+                            "issue_rate_mrp": batch["issue_rate_mrp"],
+                            "dest_loc_id": str(dest_loc_id),
+                        },
+                    )
+                await db.execute(
+                    text("""
+                        INSERT INTO stock_ledger
+                            (id, item_id, batch_id, transaction_type, quantity,
+                             reference_type, reference_id, performed_by, reason)
+                        VALUES
+                            (:id, :item_id, :batch_id, 'transfer', :pos_qty,
+                             'indent', :indent_id, :user_id, 'Indent received into department store')
+                    """),
+                    {
+                        "id": str(uuid4()), "item_id": str(it["item_id"]),
+                        "batch_id": str(dest_batch_id), "pos_qty": take,
+                        "indent_id": str(indent_id), "user_id": str(current_user_id),
+                    },
+                )
             remaining -= take
 
         items_out.append(IndentItemOut(
@@ -2280,13 +2662,13 @@ async def list_grns(
 
 
 async def list_indents(
-    db: AsyncSession, *, facility_id: UUID, status: str | None = None
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    status: str | None = None,
+    department_id: UUID | None = None,
 ) -> IndentListOut:
-    """Department indents for this facility.
-
-    The approver's worklist. Without it an HOD had no way to reach a pending
-    indent at all — the approve endpoint existed and nothing could find its id.
-    """
+    """Department indents for this facility (department-scoped for HODs)."""
     rows = (
         await db.execute(
             text("""
@@ -2302,11 +2684,16 @@ async def list_indents(
                 LEFT JOIN indent_items ii ON ii.indent_id = i.id
                 WHERE i.facility_id = :facility_id
                   AND (CAST(:status AS text) IS NULL OR i.status = CAST(:status AS text))
+                  AND (CAST(:department_id AS uuid) IS NULL OR i.department_id = CAST(:department_id AS uuid))
                 GROUP BY i.id, d.name, d.name_hi, u.full_name, c.full_name, c.username
                 ORDER BY i.created_at DESC
                 LIMIT 200
             """),
-            {"facility_id": str(facility_id), "status": status},
+            {
+                "facility_id": str(facility_id),
+                "status": status,
+                "department_id": str(department_id) if department_id else None,
+            },
         )
     ).mappings().all()
     return IndentListOut(items=[IndentListItem(**dict(r)) for r in rows])
@@ -2371,6 +2758,44 @@ async def create_pharmacy_return(
                    Prescription.facility_id == facility_id))).scalar_one_or_none()
         if dispense is None:
             raise HTTPException(404, "Dispense not found for this patient")
+        # Validate return quantity does not exceed dispensed quantity for this item
+        from sqlalchemy import func as sa_func
+        from app.orders.models import PrescriptionItem
+        from app.pharmacy.models import PharmacyDispenseItem
+
+        dispensed_qty = (
+            await db.execute(
+                select(sa_func.coalesce(sa_func.sum(PharmacyDispenseItem.quantity_dispensed), Decimal("0")))
+                .outerjoin(PrescriptionItem, PrescriptionItem.id == PharmacyDispenseItem.prescription_item_id)
+                .outerjoin(InventoryBatch, InventoryBatch.id == PharmacyDispenseItem.batch_id)
+                .where(
+                    PharmacyDispenseItem.dispense_id == payload.dispense_id,
+                    (InventoryBatch.item_id == payload.item_id)
+                    | (PrescriptionItem.medicine_item_id == payload.item_id)
+                    | (PharmacyDispenseItem.substitute_item_id == payload.item_id),
+                )
+            )
+        ).scalar_one()
+        already_returned = (
+            await db.execute(
+                select(sa_func.coalesce(sa_func.sum(PharmacyReturn.quantity), Decimal("0")))
+                .where(
+                    PharmacyReturn.dispense_id == payload.dispense_id,
+                    PharmacyReturn.item_id == payload.item_id,
+                )
+            )
+        ).scalar_one()
+        if dispensed_qty > 0 and (already_returned + payload.quantity) > dispensed_qty:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "return_exceeds_dispensed",
+                    "message": (
+                        f"Return quantity ({payload.quantity}) plus prior returns ({already_returned}) "
+                        f"exceeds dispensed quantity ({dispensed_qty})."
+                    ),
+                },
+            )
     # 1. Validate patient
     patient_res = await db.execute(
         select(Patient.id).where(Patient.id == payload.patient_id)
@@ -2424,14 +2849,12 @@ async def create_pharmacy_return(
 
     # 5. Stock Ledger & Batch Update:
     # A returned medicine must NEVER automatically become usable stock unless explicitly verified resalable!
+    # On PostgreSQL, trg_stock_ledger_apply_to_batch updates inventory_batches.quantity when
+    # stock_ledger.batch_id IS NOT NULL, and trg_inventory_batches_guard_quantity forbids
+    # direct UPDATEs. Only non-PostgreSQL (SQLite unit tests) apply the manual UPDATE.
+    is_postgres = db.bind is not None and db.bind.dialect.name == "postgresql"
     ledger_id = uuid4()
     if payload.disposition == "resalable":
-        if payload.batch_id:
-            await db.execute(
-                update(InventoryBatch)
-                .where(InventoryBatch.id == payload.batch_id)
-                .values(quantity=InventoryBatch.quantity + payload.quantity)
-            )
         ledger_entry = StockLedger(
             id=ledger_id,
             item_id=payload.item_id,
@@ -2444,18 +2867,27 @@ async def create_pharmacy_return(
             reason=f"Returned to stock (resalable): {payload.return_reason}",
         )
         db.add(ledger_entry)
+        if not is_postgres and payload.batch_id:
+            await db.execute(
+                update(InventoryBatch)
+                .where(InventoryBatch.id == payload.batch_id)
+                .values(quantity=InventoryBatch.quantity + payload.quantity)
+            )
     else:
-        # Quarantine / damaged / expired: Isolated, not added to available batch quantity
+        # Quarantine / damaged / expired: Isolated write-off. batch_id MUST be NULL on
+        # stock_ledger so the trigger does not double-deduct good shelf stock from a batch
+        # whose units were already deducted at dispense time.
+        batch_tag = f" [batch {batch_number}]" if batch_number else ""
         ledger_entry = StockLedger(
             id=ledger_id,
             item_id=payload.item_id,
-            batch_id=payload.batch_id,
+            batch_id=None,
             transaction_type="write_off",
             quantity=-payload.quantity,
             reference_type="pharmacy_return",
             reference_id=return_id,
             performed_by=user_id,
-            reason=f"Quarantined/Damaged return ({payload.disposition}): {payload.return_reason}",
+            reason=f"Quarantined/Damaged return ({payload.disposition}){batch_tag}: {payload.return_reason}",
         )
         db.add(ledger_entry)
 

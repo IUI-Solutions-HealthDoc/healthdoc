@@ -40,13 +40,31 @@ export class UnsupportedWorkflowError extends Error {
   }
 }
 
-export async function getNursingTasks(patientId?: string) {
-  if (patientId) {
-    return api<NursingTask[]>(
-      `/nursing/tasks?patient_id=${encodeURIComponent(patientId)}`,
-    );
+export type NursingTaskFilters = {
+  patientId?: string;
+  wardId?: string;
+  orderType?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export async function getNursingTasks(filters?: string | NursingTaskFilters) {
+  const params = new URLSearchParams();
+  if (typeof filters === "string") {
+    if (filters) params.set("patient_id", filters);
+  } else if (filters) {
+    if (filters.patientId) params.set("patient_id", filters.patientId);
+    if (filters.wardId) params.set("ward_id", filters.wardId);
+    if (filters.orderType) params.set("order_type", filters.orderType);
+    if (filters.dateFrom) params.set("date_from", filters.dateFrom);
+    if (filters.dateTo) params.set("date_to", filters.dateTo);
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
   }
-  return api<NursingTask[]>("/nursing/tasks");
+  const qs = params.toString();
+  return api<NursingTask[]>(qs ? `/nursing/tasks?${qs}` : "/nursing/tasks");
 }
 
 export async function getPatientVitals(patientId: string) {

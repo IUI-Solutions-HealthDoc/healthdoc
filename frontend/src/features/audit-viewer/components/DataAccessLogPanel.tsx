@@ -82,9 +82,15 @@ export function DataAccessLogPanel({
       key: "emergency_access",
       label: translate("consent.flags"),
       render: (r) => {
+        const consentLabel =
+          r.consent_required === false
+            ? t("audit.dataAccess.consentNotRequired")
+            : r.consent_verified
+              ? t("audit.dataAccess.consentOk")
+              : t("audit.dataAccess.noConsent");
         const flags = [
-          r.emergency_access ? "emergency" : null,
-          r.consent_verified ? "consent ok" : "no consent",
+          r.emergency_access ? t("audit.dataAccess.emergencyFlag") : null,
+          consentLabel,
         ].filter(Boolean);
         return flags.join(" · ");
       },

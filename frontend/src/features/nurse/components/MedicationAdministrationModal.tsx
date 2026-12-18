@@ -14,12 +14,30 @@ export interface PrescriptionOption {
   status: string;
 }
 
+function normalizeEmarRoute(raw?: string | null): string {
+  const key = (raw ?? "").trim().toLowerCase();
+  if (!key || key === "oral" || key === "po") return "oral";
+  if (key === "iv" || key === "intravenous") return "IV";
+  if (key === "im" || key === "intramuscular") return "IM";
+  if (key === "sc" || key === "sq" || key === "subcutaneous") return "subcutaneous";
+  if (key === "inhaled" || key === "inhalation" || key === "neb") return "inhalation";
+  if (key === "topical" || key === "dermal") return "topical";
+  if (key === "ophthalmic" || key === "eye" || key === "ocular") return "ophthalmic";
+  if (key === "rectal" || key === "pr") return "rectal";
+  if (key === "sublingual" || key === "sl") return "sublingual";
+  return "other";
+}
+
 interface MedicationAdministrationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
   admissionId: string;
   patientId: string;
+  patientName?: string | null;
+  patientUhid?: string | null;
+  wardName?: string | null;
+  bedNumber?: string | null;
   prescriptionItems?: PrescriptionOption[];
   correctionRecord?: MedicationRecord | null;
 }
@@ -30,6 +48,10 @@ export default function MedicationAdministrationModal({
   onSuccess,
   admissionId,
   patientId,
+  patientName = null,
+  patientUhid = null,
+  wardName = null,
+  bedNumber = null,
   prescriptionItems = [],
   correctionRecord = null,
 }: MedicationAdministrationModalProps) {
@@ -56,7 +78,7 @@ export default function MedicationAdministrationModal({
       setPrescriptionItemId(correctionRecord.prescription_item_id);
       setStatus(correctionRecord.status);
       setDoseGiven(correctionRecord.dose_given ?? correctionRecord.dosage ?? "");
-      setRoute(correctionRecord.route ?? "oral");
+      setRoute(normalizeEmarRoute(correctionRecord.route));
       setScheduledAt(
         correctionRecord.scheduled_at
           ? new Date(correctionRecord.scheduled_at).toISOString().slice(0, 16)
@@ -70,7 +92,7 @@ export default function MedicationAdministrationModal({
       setPrescriptionItemId(firstActive?.id ?? prescriptionItems[0]?.id ?? "");
       setStatus("given");
       setDoseGiven(firstActive?.dosage ?? "");
-      setRoute(firstActive?.route ?? "oral");
+      setRoute(normalizeEmarRoute(firstActive?.route));
       setScheduledAt("");
       setReason("");
       setCorrectionReason("");
@@ -173,6 +195,30 @@ export default function MedicationAdministrationModal({
           </button>
         </div>
 
+        {(patientName || patientUhid || wardName || bedNumber) && (
+          <div
+            data-testid="emar-patient-safety-banner"
+            className="mt-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+          >
+            <div className="font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+              Verify Patient Identity Before Administration
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-foreground">
+              <span>{patientName || "Unnamed Patient"}</span>
+              {patientUhid && (
+                <span className="font-mono text-xs text-muted-foreground">
+                  UHID: {patientUhid}
+                </span>
+              )}
+              {(wardName || bedNumber) && (
+                <span className="text-xs text-muted-foreground">
+                  {[wardName, bedNumber ? `Bed ${bedNumber}` : null].filter(Boolean).join(" / ")}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="mt-4 rounded-md bg-danger/10 border border-danger/30 p-3 text-sm text-danger">
             {error}
@@ -198,7 +244,7 @@ export default function MedicationAdministrationModal({
                   const found = prescriptionItems.find((p) => p.id === id);
                   if (found) {
                     if (found.dosage) setDoseGiven(found.dosage);
-                    if (found.route) setRoute(found.route);
+                    if (found.route) setRoute(normalizeEmarRoute(found.route));
                   }
                 }}
                 required
@@ -254,8 +300,10 @@ export default function MedicationAdministrationModal({
                 <option value="subcutaneous">{t("nurse.ui.subcutaneousSc")}</option>
                 <option value="topical">{t("nurse.ui.topical")}</option>
                 <option value="inhalation">{t("nurse.ui.inhalation")}</option>
+                <option value="ophthalmic">Ophthalmic (Eye)</option>
                 <option value="rectal">{t("nurse.ui.rectal")}</option>
                 <option value="sublingual">{t("nurse.ui.sublingual")}</option>
+                <option value="other">Other</option>
               </select>
             </label>
           </div>

@@ -237,10 +237,19 @@ class SyncSensitivity(CheckedEnum):
 
 class BloodUnitStatus(CheckedEnum):
     AVAILABLE = "available"
+    QUARANTINED = "quarantined"
     RESERVED = "reserved"
     ISSUED = "issued"
     DISCARDED = "discarded"
     EXPIRED = "expired"
+
+
+class BloodComponentType(CheckedEnum):
+    WHOLE_BLOOD = "whole_blood"
+    PACKED_RBC = "packed_rbc"
+    FFP = "ffp"
+    PLATELETS = "platelets"
+    CRYOPRECIPITATE = "cryoprecipitate"
 
 
 class BedStatus(CheckedEnum):

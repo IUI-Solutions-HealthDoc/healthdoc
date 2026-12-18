@@ -105,7 +105,10 @@ export function AuditEntryDetail({ entry, loading }: Props) {
       >
         <Field label={t("consent.resource")} value={`${entry.resource_type} / ${entry.resource_id ?? "—"}`} />
         <Field label={t("consent.user")} value={entry.user_display ?? entry.user_id ?? "—"} />
-        <Field label={t("common.patient")} value={entry.patient_display ?? entry.patient_id ?? "—"} />
+        <Field
+          label={t("common.patient")}
+          value={entry.patient_uhid ?? entry.patient_display ?? entry.patient_id ?? "—"}
+        />
         {entry.ip_address ? <Field label={t("audit.ui.ipAddress")} value={entry.ip_address} /> : null}
         <Field
           label={t("audit.ui.entryHash")}

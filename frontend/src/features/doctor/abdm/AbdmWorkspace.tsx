@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { searchPatients } from "@/features/receptionist/api";
 import type { PatientSearchResult } from "@/features/receptionist/types";
-import { getUserFacingError, newIdempotencyKey } from "@/lib/api";
+import { formatDateTime, getUserFacingError, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { askConsent, askRecords, HI_TYPES, loadWorkspace, type HiType, type Workspace } from "./api";
 import { PageHeading } from "@/components/common/PageHeading";
@@ -13,11 +13,27 @@ import { DocumentSharing } from "./DocumentSharing";
 const inputClass = "w-full rounded-md border border-border bg-background px-3 py-2";
 const buttonClass = "rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50";
 
+const HI_TYPE_LABELS: Record<string, string> = {
+  OPConsultation: "OP Consultation",
+  HealthDocumentRecord: "Health Document",
+  DiagnosticReport: "Diagnostic Report",
+  DischargeSummary: "Discharge Summary",
+  ImmunizationRecord: "Immunization Record",
+  WellnessRecord: "Wellness Record",
+  Prescription: "Prescription",
+  Invoice: "Invoice",
+};
+
+function formatHiType(hiType: string): string {
+  return HI_TYPE_LABELS[hiType] ?? hiType;
+}
+
 export function AbdmWorkspace() {
   const { t } = useLocale();
   const [query, setQuery] = useState("");
   const [dob, setDob] = useState("");
   const [matches, setMatches] = useState<PatientSearchResult[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [selected, setSelected] = useState<PatientSearchResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,10 +44,13 @@ export function AbdmWorkspace() {
     }
     setBusy(true);
     setError(null);
+    setHasSearched(false);
     setMatches([]);
     setSelected(null);
     try {
-      setMatches((await searchPatients({ full_name: query.trim(), dob })).items);
+      const results = (await searchPatients({ full_name: query.trim(), dob })).items;
+      setMatches(results);
+      setHasSearched(true);
     } catch (reason) {
       setError(getUserFacingError(reason, t("doctor.abdm.errSearchFailed")));
     } finally {
@@ -53,7 +72,10 @@ export function AbdmWorkspace() {
           <input
             className={inputClass}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setHasSearched(false);
+            }}
             required
             minLength={2}
             maxLength={120}
@@ -66,7 +88,10 @@ export function AbdmWorkspace() {
             type="date"
             className={inputClass}
             value={dob}
-            onChange={(event) => setDob(event.target.value)}
+            onChange={(event) => {
+              setDob(event.target.value);
+              setHasSearched(false);
+            }}
             required
           />
         </label>
@@ -74,12 +99,18 @@ export function AbdmWorkspace() {
           {busy ? t("common.searching") : t("doctor.abdm.searchPatients")}
         </button>
         {error && <p role="alert" className="text-danger">{error}</p>}
+        {hasSearched && !busy && !error && matches.length === 0 && (
+          <p role="status" className="text-sm text-muted-foreground">
+            No patient found matching your search.
+          </p>
+        )}
         <ul className="space-y-2">
           {matches.map((patient) => (
             <li key={patient.id}>
               <button type="button" className="text-left underline" onClick={() => setSelected(patient)}>
-                {patient.full_name} · {patient.uhid ?? t("doctor.abdm.noUhid")} · {patient.sex} ·{" "}
-                {patient.age_years ?? t("doctor.abdm.unknownAge")}
+                {patient.full_name} · {patient.uhid ?? t("doctor.abdm.noUhid")} ·{" "}
+                {patient.sex ? patient.sex.charAt(0).toUpperCase() + patient.sex.slice(1) : "Unknown"} ·{" "}
+                {patient.age_years != null ? `${patient.age_years} yrs` : t("doctor.abdm.unknownAge")}
               </button>
             </li>
           ))}
@@ -295,7 +326,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                             )
                           }
                         />
-                        {type}
+                        {formatHiType(type)}
                       </label>
                     ))}
                   </div>
@@ -323,10 +354,10 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
             {!workspace.requests.length && <p>{t("doctor.abdm.noConsentRequests")}</p>}
             {workspace.requests.map((request) => (
               <article key={request.id} className="space-y-3 rounded border border-border p-4">
-                <h3 className="font-medium">{request.hi_types.join(", ")}</h3>
+                <h3 className="font-medium">{request.hi_types.map(formatHiType).join(", ")}</h3>
                 <p className="text-sm">
-                  {new Date(request.date_range_from).toLocaleString()} —{" "}
-                  {new Date(request.date_range_to).toLocaleString()}
+                  {formatDateTime(request.date_range_from)} —{" "}
+                  {formatDateTime(request.date_range_to)}
                 </p>
                 <p>
                   {t("doctor.abdm.consentLabel", {
@@ -345,7 +376,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                       {t("doctor.abdm.grantStatus", {
                         status: artefact.status,
                         expiry: artefact.expires_at
-                          ? new Date(artefact.expires_at).toLocaleString()
+                          ? formatDateTime(artefact.expires_at)
                           : t("doctor.abdm.expiryUnknown"),
                       })}
                     </span>
@@ -372,10 +403,10 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                     {transfer.records.map((record) => (
                       <div key={record.id} className="flex flex-wrap items-center gap-3">
                         <span>
-                          {record.hi_type ?? t("doctor.abdm.rejectedRecord")} ·{" "}
+                          {record.hi_type ? formatHiType(record.hi_type) : t("doctor.abdm.rejectedRecord")} ·{" "}
                           {record.source_hip_id ?? t("doctor.abdm.unverifiedSource")} ·{" "}
                           {record.document_at
-                            ? new Date(record.document_at).toLocaleString()
+                            ? formatDateTime(record.document_at)
                             : t("doctor.abdm.unknownDate")}{" "}
                           · {record.status}
                         </span>

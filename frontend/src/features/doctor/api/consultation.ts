@@ -1,4 +1,4 @@
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { StaleWriteError } from "../types";
 import type {
   ActiveEncounter,
@@ -164,11 +164,22 @@ export interface TerminologyConcept {
   category?: string | null;
 }
 
-export interface TerminologySearchResponse {
-  items: TerminologyConcept[];
-  system: string;
-  total: number;
+interface RawTerminologyItem {
+  code: string;
+  title?: string;
+  display?: string;
+  system: "icd10" | "icd11" | "snomed";
+  system_label?: string;
+  system_name?: string;
+  system_uri?: string;
+  category?: string | null;
 }
+
+const TERMINOLOGY_SYSTEM_URIS: Record<string, string> = {
+  icd10: "http://hl7.org/fhir/sid/icd-10",
+  icd11: "http://id.who.int/icd/release/11/mms",
+  snomed: "http://snomed.info/sct",
+};
 
 export async function searchTerminology(
   query: string,
@@ -176,10 +187,18 @@ export async function searchTerminology(
 ): Promise<TerminologyConcept[]> {
   const q = query.trim();
   if (!q) return [];
-  const response = await api<TerminologySearchResponse>(
+  const response = await api<RawTerminologyItem[] | { items: RawTerminologyItem[] }>(
     `/terminology/search?q=${encodeURIComponent(q)}&system=${encodeURIComponent(system)}`,
   );
-  return response.items;
+  const rawItems = Array.isArray(response) ? response : (response?.items ?? []);
+  return rawItems.map((item) => ({
+    code: item.code,
+    display: item.display ?? item.title ?? item.code,
+    system: item.system,
+    system_name: item.system_name ?? item.system_label ?? item.system.toUpperCase(),
+    system_uri: item.system_uri ?? TERMINOLOGY_SYSTEM_URIS[item.system] ?? "",
+    category: item.category ?? null,
+  }));
 }
 
 export interface SpecialtyTemplateField {
@@ -241,6 +260,7 @@ export async function saveEncounterSpecialty(
       specialty_type: specialtyType,
       clinical_data: clinicalData,
     }),
+    idempotencyKey: newIdempotencyKey(),
   });
 }
 

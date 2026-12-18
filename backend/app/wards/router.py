@@ -23,12 +23,12 @@ from app.wards.schemas import (
     BedReconciliationOut,
     WardOut,
 )
-from app.wards.scope import ward_filter
+from app.wards.scope import ensure_ward_in_scope, natural_bed_sort_key, ward_filter
 
 router = APIRouter(prefix="/wards", tags=["wards"])
 
 
-_WARD_ROLES = ("doctor", "nurse", "admin")
+_WARD_ROLES = ("doctor", "nurse", "admin", "hod")
 
 
 # Module-liveness stub. Gated on `admin` for the same reason ot/, outbox/,
@@ -83,6 +83,8 @@ async def list_locations(current_db_user: CurrentDbUser, db: AsyncSession = Depe
         location = out.setdefault(ward_id, LocationOut(ward_id=ward_id, ward_name=ward_name, beds=[]))
         if bed_id is not None:
             location.beds.append(LocationBedOut(bed_id=bed_id, bed_number=bed_number, status=bed_status))
+    for location in out.values():
+        location.beds.sort(key=lambda b: natural_bed_sort_key(b.bed_number))
     return list(out.values())
 
 
@@ -99,6 +101,8 @@ async def list_wards(
     query = select(Ward).where(Ward.facility_id == current_db_user.facility_id)
     if active_only:
         query = query.where(Ward.is_active.is_(True))
+    if (clause := ward_filter(current_db_user)) is not None:
+        query = query.where(clause)
     query = query.order_by(Ward.name)
     rows = (await db.execute(query)).scalars().all()
     return [WardOut.model_validate(row) for row in rows]
@@ -142,6 +146,7 @@ async def get_ward_bed_grid(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
 ) -> BedGridOut:
+    await ensure_ward_in_scope(db, current_db_user, ward_id)
     try:
         grid = await service.get_ward_bed_grid(db, ward_id, current_db_user.facility_id)
     except service.WardNotFound:
@@ -277,6 +282,71 @@ async def change_bed_status(
         db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="beds",
         user_id=current_db_user.id, resource_id=bed.id, old_value={"status": before},
         new_value={"status": bed.status}, reason=payload.reason.strip(),
+    )
+    return BedOut.model_validate(bed)
+
+
+class BedRenameRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    bed_number: str = Field(
+        min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$"
+    )
+    reason: str | None = Field(default=None, max_length=300)
+
+
+@router.patch(
+    "/{ward_id}/beds/{bed_id}",
+    response_model=BedOut,
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def rename_bed(
+    ward_id: uuid.UUID,
+    bed_id: uuid.UUID,
+    payload: BedRenameRequest,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> BedOut:
+    """Rename a bed number within its ward (e.g. fixing legacy malformed bed codes)."""
+    await _scoped_ward(db, ward_id, current_db_user.facility_id)
+    bed = (
+        await db.execute(select(Bed).where(Bed.id == bed_id, Bed.ward_id == ward_id).with_for_update())
+    ).scalar_one_or_none()
+    if bed is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bed not found")
+    new_number = " ".join(payload.bed_number.split()).upper()
+    if new_number == bed.bed_number:
+        return BedOut.model_validate(bed)
+    conflict = (
+        await db.execute(
+            select(Bed.id).where(Bed.ward_id == ward_id, Bed.bed_number == new_number, Bed.id != bed.id)
+        )
+    ).scalar_one_or_none()
+    if conflict is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "bed_number_taken", "message": f"Bed {new_number} already exists in this ward"},
+        )
+    before = bed.bed_number
+    bed.bed_number = new_number
+    try:
+        async with db.begin_nested():
+            await db.flush()
+    except IntegrityError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "bed_number_taken", "message": f"Bed {new_number} already exists in this ward"},
+        ) from None
+    await write_audit_log(
+        db,
+        facility_id=current_db_user.facility_id,
+        action=AuditAction.UPDATE,
+        resource_type="beds",
+        user_id=current_db_user.id,
+        resource_id=bed.id,
+        old_value={"bed_number": before},
+        new_value={"bed_number": new_number},
+        reason=(payload.reason or "Bed number standardized").strip(),
     )
     return BedOut.model_validate(bed)
 

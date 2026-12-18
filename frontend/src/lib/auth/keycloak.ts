@@ -39,6 +39,8 @@ export type SessionUser = {
   sub: string;
   /** Every role on the token, unmapped — what the backend will actually check. */
   roles: string[];
+  /** Keycloak OIDC session identifier for deduplicating login audit entries across reloads. */
+  sessionId?: string | null;
 };
 
 function getKeycloak(): Keycloak {
@@ -122,6 +124,8 @@ export function sessionUserFromKeycloak(kc: Keycloak): SessionUser | null {
   if (!kc.authenticated || !kc.tokenParsed) return null;
   const parsed = kc.tokenParsed as {
     sub?: string;
+    sid?: string;
+    session_state?: string;
     preferred_username?: string;
     name?: string;
     email?: string;
@@ -140,6 +144,7 @@ export function sessionUserFromKeycloak(kc: Keycloak): SessionUser | null {
     email: parsed.email || "",
     role,
     roles,
+    sessionId: kc.sessionId ?? parsed.sid ?? parsed.session_state ?? null,
   };
 }
 

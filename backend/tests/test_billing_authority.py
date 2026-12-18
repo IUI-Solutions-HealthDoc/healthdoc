@@ -22,9 +22,14 @@ EXPECTED: dict[tuple[str, str], set[str]] = {
     # The counter: raise, issue, settle. Pharmacist is present but constrained
     # at runtime to invoices made only of dispensed medicines.
     ("POST", "/billing/visits/{visit_id}/invoice/build"): {"billing", "admin", "pharmacist"},
+    ("POST", "/billing/visits/{visit_id}/invoice/supplementary"): {"billing", "admin", "pharmacist"},
     ("POST", "/billing/invoices/{invoice_id}/issue"): {"billing", "admin", "pharmacist"},
     ("POST", "/billing/invoices/{invoice_id}/payments"): {"billing", "admin", "pharmacist"},
     ("GET", "/billing/invoices/{invoice_id}"): {"billing", "admin", "pharmacist"},
+    # Draft adjustments & unpaid cancellations — billing desk / admin only.
+    ("PATCH", "/billing/invoices/{invoice_id}/scheme"): {"billing", "admin"},
+    ("PATCH", "/billing/invoices/{invoice_id}/discount"): {"billing", "admin"},
+    ("POST", "/billing/invoices/{invoice_id}/cancel"): {"billing", "admin"},
     # Desk-only reads.
     ("GET", "/billing/invoices"): {"billing", "admin"},
     ("GET", "/billing/visits/{visit_id}/invoice/preview"): {"billing", "admin"},

@@ -53,6 +53,7 @@ class TaskCreate(BaseModel):
     task_type: TaskType
     priority: Priority = "routine"
     notes: str | None = Field(default=None, max_length=500)
+    isolation_protocol: bool = False
 
 
 class TaskStart(BaseModel):
@@ -103,14 +104,22 @@ class TaskOut(BaseModel):
     waste_removed: bool
     linen_batch_id: uuid.UUID | None
     cancel_reason: str | None
-    #: Who raised, started and closed it: the card said only "Raised by staff".
+    isolation_protocol: bool = False
+    verified_at: datetime | None = None
+    #: Who raised, started, closed and verified it.
     requested_by_name: str | None = None
     started_by_name: str | None = None
     completed_by_name: str | None = None
+    verified_by_name: str | None = None
 
 
 async def _staff_names(db: AsyncSession, tasks: list[HousekeepingTask]) -> dict[uuid.UUID, str]:
-    ids = {uid for t in tasks for uid in (t.requested_by, t.started_by, t.completed_by) if uid is not None}
+    ids = {
+        uid
+        for t in tasks
+        for uid in (t.requested_by, t.started_by, t.completed_by, t.verified_by)
+        if uid is not None
+    }
     if not ids:
         return {}
     rows = await db.execute(select(User.id, User.full_name, User.username).where(User.id.in_(ids)))
@@ -122,6 +131,7 @@ def _with_names(task: HousekeepingTask, names: dict[uuid.UUID, str]) -> dict:
         "requested_by_name": names.get(task.requested_by) if task.requested_by else None,
         "started_by_name": names.get(task.started_by) if task.started_by else None,
         "completed_by_name": names.get(task.completed_by) if task.completed_by else None,
+        "verified_by_name": names.get(task.verified_by) if task.verified_by else None,
     }
 
 
@@ -251,7 +261,32 @@ async def complete_task(
     return out
 
 
-@router.post("/tasks/{task_id}/cancel", response_model=TaskOut, dependencies=[Depends(require_roles("nurse", "admin", "supervisor"))])
+@router.post(
+    "/tasks/{task_id}/verify",
+    response_model=TaskOut,
+    dependencies=[Depends(require_roles("nurse", "admin", "supervisor", "hod"))],
+)
+async def verify_task(
+    task_id: uuid.UUID,
+    current_db_user: CurrentDbUser,
+    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    db: AsyncSession = Depends(get_db),
+) -> TaskOut:
+    endpoint = f"POST /housekeeping/tasks/{task_id}/verify"
+    if (cached := await _replay_or_none(db, idempotency_key, endpoint, {"task_id": str(task_id)}, current_db_user.id)) is not None:
+        return cached
+    try:
+        task = await service.get_scoped(db, task_id, current_db_user.facility_id, lock=True)
+        await ensure_ward_in_scope(db, current_db_user, task.ward_id)
+        await service.verify(db, task, user_id=current_db_user.id)
+    except service.HousekeepingError as exc:
+        raise _refused(exc) from None
+    out = await _out(db, task)
+    await record_idempotent_response(db, idempotency_key, endpoint, 200, out.model_dump(mode="json"), current_db_user.id)
+    return out
+
+
+@router.post("/tasks/{task_id}/cancel", response_model=TaskOut, dependencies=[Depends(require_roles("nurse", "admin", "supervisor", "hod"))])
 async def cancel_task(
     task_id: uuid.UUID,
     payload: TaskCancel,
@@ -264,6 +299,7 @@ async def cancel_task(
         return cached
     try:
         task = await service.get_scoped(db, task_id, current_db_user.facility_id, lock=True)
+        await ensure_ward_in_scope(db, current_db_user, task.ward_id)
         await service.cancel(db, task, user_id=current_db_user.id, reason=payload.reason)
     except service.HousekeepingError as exc:
         raise _refused(exc) from None

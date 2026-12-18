@@ -2,12 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { buildVisitInvoice, getInvoice, issueInvoice } from "../api";
+import {
+  applyInvoiceDiscount,
+  buildVisitInvoice,
+  cancelInvoice,
+  createSupplementaryInvoice,
+  getInvoice,
+  issueInvoice,
+  previewVisitInvoice,
+  updateInvoiceScheme,
+} from "../api";
 import { fromMoney, toMoney } from "../lib/money";
 import { recomputeInvoiceTotals } from "../lib/calculations";
 import { toast } from "@/components/ui/toast";
 import type {
   AddInvoiceItemInput,
+  InvoicePreviewResponse,
   InvoiceWithItems,
   SchemeOptionCode,
 } from "../types";
@@ -28,22 +38,49 @@ function optionFromSchemeCode(scheme_code: string | null): SchemeOptionCode {
 export function useInvoiceEditor(
   invoice: InvoiceWithItems | null,
   onSaved?: (next: InvoiceWithItems) => void,
+  onSelectInvoice?: (invoiceId: string) => void,
 ) {
   const [draft, setDraft] = useState<InvoiceWithItems | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewData, setPreviewData] = useState<InvoicePreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [buildMessage, setBuildMessage] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(invoice ? structuredClone(invoice) : null);
     setPreviewOpen(false);
+    setPreviewData(null);
+    setPreviewLoading(false);
   }, [invoice]);
 
-  // No backend supports manual financial edits. Drafts can be built and
-  // issued, not edited in browser-only state that will be discarded on issue.
+  useEffect(() => {
+    if (!previewOpen || !draft || draft.status !== "draft") return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    previewVisitInvoice(draft.visit_id)
+      .then((res) => {
+        if (!cancelled) setPreviewData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewOpen, draft]);
+
+  // Manual line-item editing remains disabled; scheme and discount updates use
+  // dedicated audited draft endpoints.
   const canEdit = false;
   const canBuild = draft?.status === "draft";
   const canIssue = canBuild && (draft?.items.length ?? 0) > 0;
+  const canCancel = draft?.status === "draft" || draft?.status === "issued";
+  const canSupplementary =
+    draft?.status === "issued" || draft?.status === "partially_paid" || draft?.status === "paid";
   const schemeOption = optionFromSchemeCode(draft?.scheme_code ?? null);
 
   const isDirty = useMemo(() => {
@@ -134,6 +171,88 @@ export function useInvoiceEditor(
     }
   }, [canBuild, draft, onSaved]);
 
+  const applyScheme = useCallback(
+    async (option: SchemeOptionCode) => {
+      if (!draft || !canBuild) return;
+      setBusy(true);
+      try {
+        const updated = await updateInvoiceScheme(draft.id, schemeCodeFromOption(option));
+        setDraft(updated);
+        onSaved?.(updated);
+        toast.success(translate("billing.msg.schemeUpdated"));
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : translate("billing.msg.schemeUpdateFailed"));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [canBuild, draft, onSaved],
+  );
+
+  const applyDiscount = useCallback(
+    async (discountAmount: number, reason: string) => {
+      if (!draft || !canBuild) return;
+      setBusy(true);
+      try {
+        const updated = await applyInvoiceDiscount(
+          draft.id,
+          Math.max(0, discountAmount).toFixed(2),
+          reason.trim(),
+        );
+        setDraft(updated);
+        onSaved?.(updated);
+        toast.success(translate("billing.msg.discountUpdated"));
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : translate("billing.msg.discountUpdateFailed"));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [canBuild, draft, onSaved],
+  );
+
+  const cancelCurrent = useCallback(
+    async (reason: string, reissue: boolean) => {
+      if (!draft || !canCancel) return;
+      setBusy(true);
+      try {
+        const res = await cancelInvoice(draft.id, reason.trim(), reissue);
+        if (res.replacement_invoice_id) {
+          const replacement = await getInvoice(res.replacement_invoice_id);
+          setDraft(replacement);
+          onSaved?.(replacement);
+          onSelectInvoice?.(replacement.id);
+          toast.success(translate("billing.msg.invoiceReissued"));
+        } else {
+          const refreshed = await getInvoice(draft.id);
+          setDraft(refreshed);
+          onSaved?.(refreshed);
+          toast.success(translate("billing.msg.invoiceCancelled"));
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : translate("billing.msg.cancelFailed"));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [canCancel, draft, onSaved, onSelectInvoice],
+  );
+
+  const createSupplementary = useCallback(async () => {
+    if (!draft || !canSupplementary) return;
+    setBusy(true);
+    try {
+      const created = await createSupplementaryInvoice(draft.visit_id);
+      onSaved?.(created);
+      onSelectInvoice?.(created.id);
+      toast.success(translate("billing.msg.supplementaryCreated"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : translate("billing.msg.supplementaryFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }, [canSupplementary, draft, onSaved, onSelectInvoice]);
+
   const issue = useCallback(async () => {
     if (!draft || !canIssue) return;
     setBusy(true);
@@ -188,6 +307,8 @@ export function useInvoiceEditor(
     canEdit,
     canBuild,
     canIssue,
+    canCancel,
+    canSupplementary,
     build,
     buildMessage,
     busy,
@@ -195,9 +316,15 @@ export function useInvoiceEditor(
     schemeOption,
     previewOpen,
     setPreviewOpen,
+    previewData,
+    previewLoading,
     setScheme,
     setDiscount,
     setSchemeAdjustment,
+    applyScheme,
+    applyDiscount,
+    cancelCurrent,
+    createSupplementary,
     saveDraft,
     issue,
     addItem,

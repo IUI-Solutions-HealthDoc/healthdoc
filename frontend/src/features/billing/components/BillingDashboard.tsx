@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { toast } from "@/components/ui/toast";
@@ -96,14 +97,24 @@ export function BillingDashboard() {
           onSelect={handleSelect}
         />
 
-        <InvoiceWorkspace key={selectedId ?? "none"} selectedId={selectedId} refreshList={refreshList} />
+        <InvoiceWorkspace
+          key={selectedId ?? "none"}
+          selectedId={selectedId}
+          onSelectInvoice={handleSelect}
+          refreshList={refreshList}
+        />
       </Box>
     </Box>
   );
 }
 
-function InvoiceWorkspace({ selectedId, refreshList }: {
+function InvoiceWorkspace({
+  selectedId,
+  onSelectInvoice,
+  refreshList,
+}: {
   selectedId: string | null;
+  onSelectInvoice: (id: string) => void;
   refreshList: () => Promise<void>;
 }) {
   // All invoice-specific state shares this keyed lifetime: detail, editor,
@@ -112,12 +123,16 @@ function InvoiceWorkspace({ selectedId, refreshList }: {
   const { t } = useLocale();
   const { user } = useAuth();
   const [refundBusy, setRefundBusy] = useState(false);
+  const [discountInput, setDiscountInput] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
+  const [cancelPanelOpen, setCancelPanelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
   const { invoice, setInvoice, loading: detailLoading, error: detailError, refresh } = useInvoiceDetail(selectedId);
   const onSaved = useCallback((next: InvoiceWithItems) => {
     setInvoice(next);
     void refreshList();
   }, [refreshList, setInvoice]);
-  const editor = useInvoiceEditor(invoice, onSaved);
+  const editor = useInvoiceEditor(invoice, onSaved, onSelectInvoice);
   const paymentsHook = useInvoicePayments(selectedId, invoice?.row_version);
   const { refresh: refreshPayments } = paymentsHook;
   const onPaymentSaved = useCallback((next: InvoiceWithItems) => {
@@ -179,8 +194,9 @@ function InvoiceWorkspace({ selectedId, refreshList }: {
             <SchemeSelector
               value={editor.schemeOption}
               schemeAdjustment={editor.schemeAdjustmentNumber}
-              disabled={!editor.canEdit || editor.busy}
-              onChange={editor.setScheme}
+              disabled={!editor.canBuild || editor.busy}
+              schemeAdjustmentDisabled
+              onChange={(code) => void editor.applyScheme(code)}
               onSchemeAdjustmentChange={editor.setSchemeAdjustment}
             />
             <InvoiceTotals
@@ -193,6 +209,58 @@ function InvoiceWorkspace({ selectedId, refreshList }: {
             />
           </Box>
 
+          {editor.canBuild ? (
+            <Box
+              sx={{
+                borderRadius: "12px",
+                border: `1px solid ${meridian.border}`,
+                bgcolor: meridian.surface,
+                p: 2,
+              }}
+            >
+              <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, mb: 1.5, color: meridian.textPrimary }}>
+                {t("billing.discount.panelTitle")}
+              </Typography>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ alignItems: { sm: "center" } }}>
+                <TextField
+                  type="number"
+                  size="small"
+                  label={t("billing.ui.discountAmount")}
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  slotProps={{ htmlInput: { min: 0, step: 1 } }}
+                  sx={{ width: { xs: "100%", sm: 160 } }}
+                />
+                <TextField
+                  size="small"
+                  label={t("billing.discount.reasonLabel")}
+                  value={discountReason}
+                  onChange={(e) => setDiscountReason(e.target.value)}
+                  placeholder={t("billing.discount.reasonPlaceholder")}
+                  sx={{ flex: 1 }}
+                />
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={
+                    editor.busy ||
+                    discountInput.trim() === "" ||
+                    Number(discountInput) < 0 ||
+                    discountReason.trim().length < 3
+                  }
+                  onClick={async () => {
+                    await editor.applyDiscount(Number(discountInput), discountReason);
+                    setDiscountInput("");
+                    setDiscountReason("");
+                  }}
+                  sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px", whiteSpace: "nowrap" }}
+                >
+                  {t("billing.discount.applyButton")}
+                </Button>
+              </Stack>
+            </Box>
+          ) : null}
+
           <LineItemsEditor
             items={editor.draft.items}
             canEdit={editor.canEdit}
@@ -203,36 +271,110 @@ function InvoiceWorkspace({ selectedId, refreshList }: {
             onRemove={editor.removeItem}
           />
 
-          {editor.canBuild ? (
-            <Stack direction="row" useFlexGap sx={{ gap: 1.25, flexWrap: "wrap" }}>
+          <Stack direction="row" useFlexGap sx={{ gap: 1.25, flexWrap: "wrap" }}>
+            {editor.canBuild ? (
+              <>
+                <Button
+                  variant="outlined"
+                  disabled={editor.busy}
+                  onClick={() => void editor.build()}
+                  sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
+                >
+                  {t("billing.buildCharges")}
+                </Button>
+                <Button
+                  variant="outlined"
+                  disabled={editor.busy}
+                  onClick={() => editor.setPreviewOpen(true)}
+                  sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
+                >
+                  {t("billing.preview")}
+                </Button>
+                <Button
+                  variant="contained"
+                  disabled={editor.busy || !editor.canIssue}
+                  onClick={() => {
+                    editor.setPreviewOpen(true);
+                    toast.info(translate("billing.msg.reviewTotals"), translate("billing.msg.confirmIssueFromThePreviewDialog"));
+                  }}
+                  sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
+                >
+                  {t("billing.issue")}
+                </Button>
+              </>
+            ) : null}
+            {editor.canSupplementary ? (
               <Button
                 variant="outlined"
                 disabled={editor.busy}
-                onClick={() => void editor.build()}
+                onClick={() => void editor.createSupplementary()}
                 sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
               >
-                {t("billing.buildCharges")}
+                {t("billing.supplementaryInvoice")}
               </Button>
+            ) : null}
+            {editor.canCancel ? (
               <Button
                 variant="outlined"
+                color="error"
                 disabled={editor.busy}
-                onClick={() => editor.setPreviewOpen(true)}
+                onClick={() => setCancelPanelOpen((open) => !open)}
                 sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
               >
-                {t("billing.preview")}
+                {t("billing.cancelOrReissue")}
               </Button>
-              <Button
-                variant="contained"
-                disabled={editor.busy || !editor.canIssue}
-                onClick={() => {
-                  editor.setPreviewOpen(true);
-                  toast.info(translate("billing.msg.reviewTotals"), translate("billing.msg.confirmIssueFromThePreviewDialog"));
-                }}
-                sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
-              >
-                {t("billing.issue")}
-              </Button>
-            </Stack>
+            ) : null}
+          </Stack>
+          {cancelPanelOpen && editor.canCancel ? (
+            <Box
+              sx={{
+                borderRadius: "12px",
+                border: "1px solid #fecaca",
+                bgcolor: "#fef2f2",
+                p: 2,
+              }}
+            >
+              <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, mb: 1, color: "#991b1b" }}>
+                {t("billing.cancelPanelTitle")}
+              </Typography>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ alignItems: { sm: "center" } }}>
+                <TextField
+                  size="small"
+                  label={t("billing.cancelReasonLabel")}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  sx={{ flex: 1, bgcolor: "#fff" }}
+                />
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  disabled={editor.busy || cancelReason.trim().length < 3}
+                  onClick={async () => {
+                    await editor.cancelCurrent(cancelReason, false);
+                    setCancelReason("");
+                    setCancelPanelOpen(false);
+                  }}
+                  sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                  {t("billing.cancelOnly")}
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="error"
+                  disabled={editor.busy || cancelReason.trim().length < 3}
+                  onClick={async () => {
+                    await editor.cancelCurrent(cancelReason, true);
+                    setCancelReason("");
+                    setCancelPanelOpen(false);
+                  }}
+                  sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                  {t("billing.cancelAndReissue")}
+                </Button>
+              </Stack>
+            </Box>
           ) : null}
           {editor.buildMessage ? <Typography role="status">{editor.buildMessage}</Typography> : null}
 
@@ -279,6 +421,8 @@ function InvoiceWorkspace({ selectedId, refreshList }: {
           <InvoicePreviewModal
             open={editor.previewOpen}
             invoice={editor.draft}
+            previewData={editor.previewData}
+            previewLoading={editor.previewLoading}
             canIssue={editor.canIssue}
             busy={editor.busy}
             onClose={() => editor.setPreviewOpen(false)}

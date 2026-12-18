@@ -6,9 +6,49 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.common.business_date import latest_date_anywhere
+
+_SC_ONLY_INSULIN_PATTERN = re.compile(
+    r"\b(lantus|glargine|detemir|degludec|aspart|lispro|mixtard|humalog|novorapid|tresiba|toujeo|levemir|novomix|apidra|insulatard)\b",
+    re.IGNORECASE,
+)
+_INJECTION_NAME_PATTERN = re.compile(r"\b(inj\.?|injection)\b", re.IGNORECASE)
+_MULTI_DOSE_SCHEDULE_PATTERN = re.compile(
+    r"\b(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?\b"
+)
+_SINGLE_DOSE_FREQUENCIES = frozenset({"STAT", "ONCE", "SINGLE", "SINGLE DOSE"})
+_ONCE_OR_DAILY_FREQUENCIES = frozenset({"STAT", "ONCE", "SINGLE", "SINGLE DOSE", "OD"})
+
+
+def normalize_route(route: str | None) -> str:
+    return (route or "").strip().lower()
+
+
+def validate_route_for_medicine(
+    medicine_name: str,
+    route: str | None,
+    *,
+    form: str | None = None,
+    generic_name: str | None = None,
+) -> str | None:
+    """Return an error message if route conflicts with medicine form or insulin class."""
+    r = normalize_route(route)
+    if not r:
+        return None
+    combined_name = f"{medicine_name} {generic_name or ''}"
+    is_sc_insulin = bool(_SC_ONLY_INSULIN_PATTERN.search(combined_name))
+    is_injection = (form or "").strip().lower() == "injection" or bool(
+        _INJECTION_NAME_PATTERN.search(medicine_name)
+    )
+    if is_sc_insulin and r in ("iv", "intravenous", "oral", "po"):
+        return (
+            f"'{medicine_name}' is a subcutaneous-only insulin and cannot be prescribed via '{route}' route (use SC / subcutaneous)."
+        )
+    if is_injection and r in ("oral", "po"):
+        return f"Oral route is not valid for injectable medicine '{medicine_name}'."
+    return None
 
 
 class OrderCreate(BaseModel):
@@ -131,11 +171,55 @@ class PrescriptionItemCreate(BaseModel):
             raise ValueError("Give the dose with its unit, e.g. 500 mg, 2 mL or 1 tab")
         return v
 
+    @model_validator(mode="after")
+    def _validate_clinical_consistency(self) -> "PrescriptionItemCreate":
+        route_err = validate_route_for_medicine(self.medicine_name, self.route)
+        if route_err:
+            raise ValueError(route_err)
+
+        freq = (self.frequency or "").strip().upper()
+        if freq in _SINGLE_DOSE_FREQUENCIES and self.duration_days is not None and self.duration_days > 1:
+            raise ValueError(
+                f"Frequency '{self.frequency}' is a single-dose order and cannot have duration_days > 1."
+            )
+
+        if self.dosage and freq in _ONCE_OR_DAILY_FREQUENCIES:
+            match = _MULTI_DOSE_SCHEDULE_PATTERN.search(self.dosage)
+            if match:
+                nonzero_slots = sum(
+                    1 for g in match.groups() if g is not None and float(g) > 0
+                )
+                if nonzero_slots >= 2:
+                    raise ValueError(
+                        f"Multi-times-daily dosage pattern '{match.group(0)}' conflicts with frequency '{self.frequency}'."
+                    )
+        return self
+
 
 class PrescriptionCreate(BaseModel):
     encounter_id: UUID
     notes: str | None = None
     items: list[PrescriptionItemCreate]
+
+    @model_validator(mode="after")
+    def _no_duplicate_medicines(self) -> "PrescriptionCreate":
+        seen_item_ids: set[UUID] = set()
+        seen_names: set[str] = set()
+        for item in self.items:
+            if item.medicine_item_id is not None:
+                if item.medicine_item_id in seen_item_ids:
+                    raise ValueError(
+                        f"Duplicate medicine in prescription: '{item.medicine_name}'"
+                    )
+                seen_item_ids.add(item.medicine_item_id)
+            norm_name = item.medicine_name.strip().lower()
+            if norm_name:
+                if norm_name in seen_names:
+                    raise ValueError(
+                        f"Duplicate medicine in prescription: '{item.medicine_name}'"
+                    )
+                seen_names.add(norm_name)
+        return self
 
 
 class PrescriptionItemOut(BaseModel):
@@ -174,6 +258,10 @@ class PrescriptionOut(BaseModel):
     patient_age_years: int | None = None
     patient_sex: str | None = None
     model_config = {"from_attributes": True}
+
+
+class PrescriptionListOut(BaseModel):
+    items: list[PrescriptionOut]
 
 
 class ResultWorklistItemOut(BaseModel):

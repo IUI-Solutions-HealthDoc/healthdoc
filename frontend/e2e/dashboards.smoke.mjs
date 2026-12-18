@@ -229,6 +229,8 @@ const ROLE_DASHBOARDS = [
       },
       { path: "/reports", expectCalls: true },
       { path: "/ot", expectCalls: true },
+      { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
+      { path: "/admin/maintenance", expectCalls: true },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },
       { path: "/laundry", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/laundry/batches" }] },
       { path: "/housekeeping", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/housekeeping/tasks" }] },
@@ -242,6 +244,7 @@ const ROLE_DASHBOARDS = [
     dashboards: [
       { path: "/hod/doctors", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/doctor-view/doctors" }] },
       { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
+      { path: "/admin/maintenance", expectCalls: true },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },
       { path: "/laundry", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/laundry/batches" }] },
       { path: "/housekeeping", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/housekeeping/tasks" }] },
@@ -358,6 +361,7 @@ const ROLE_DASHBOARDS = [
         ],
       },
       { path: "/reports", expectCalls: true },
+      { path: "/admin/integration", expectCalls: true },
     ],
   },
   {

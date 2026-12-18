@@ -82,6 +82,34 @@ class InvoiceBuildRequest(BaseModel):
     dry_run: bool = Field(False, description="If true, behaves like /preview — writes nothing.")
 
 
+class InvoiceSchemeUpdate(BaseModel):
+    scheme_code: str | None = Field(
+        default=None,
+        max_length=50,
+        description="Scheme code (e.g. PMJAY, CGHS, ECHS, ESIC) or null to revert to self-pay.",
+    )
+
+
+class InvoiceDiscountUpdate(BaseModel):
+    discount_amount: Money = Field(..., ge=0)
+    reason: str = Field(..., min_length=3, max_length=300)
+
+
+class InvoiceCancelRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=300)
+    reissue: bool = Field(
+        default=False,
+        description="When true, creates a fresh draft replacement invoice for the same visit.",
+    )
+
+
+class InvoiceCancelResponse(BaseModel):
+    cancelled_invoice_id: uuid.UUID
+    cancelled_invoice_number: str
+    replacement_invoice_id: uuid.UUID | None = None
+    replacement_invoice_number: str | None = None
+
+
 class InvoiceBuildResponse(BaseModel):
     visit_id: uuid.UUID
     invoice_id: uuid.UUID

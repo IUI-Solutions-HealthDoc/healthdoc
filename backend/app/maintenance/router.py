@@ -22,11 +22,12 @@ from app.maintenance.schemas import (
     MaintenanceLogOut,
     MaintenanceType,
 )
+from app.wards.scope import is_department_scoped
 
 router = APIRouter(
     prefix="/maintenance",
     tags=["maintenance"],
-    dependencies=[Depends(require_roles("admin", "lab_tech", "radiology_tech"))],
+    dependencies=[Depends(require_roles("admin", "lab_tech", "radiology_tech", "hod", "supervisor"))],
 )
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
@@ -53,6 +54,12 @@ async def create_maintenance_log(
     if cached is not None:
         return MaintenanceLogOut.model_validate(cached.response_body)
 
+    if is_department_scoped(current_db_user):
+        if current_db_user.department_id is None or payload.department_id != current_db_user.department_id:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "department_out_of_scope", "message": "You can only log maintenance for your own department."},
+            )
     try:
         row = await service.create_maintenance_log(
             db,
@@ -83,7 +90,7 @@ async def create_maintenance_log(
 async def list_maintenance_logs(
     current_db_user: CurrentDbUser,
     db: DbSession,
-    machine_id: str | None = Query(default=None, min_length=1, max_length=50),
+    machine_id: str | None = Query(default=None, min_length=1, max_length=120),
     department_id: uuid.UUID | None = None,
     maintenance_type: MaintenanceType | None = None,
     performed_from: datetime | None = None,
@@ -94,11 +101,16 @@ async def list_maintenance_logs(
     if performed_from is not None and performed_to is not None:
         if performed_from > performed_to:
             raise HTTPException(status_code=422, detail="invalid_performed_range")
+    scoped_department_id = department_id
+    if is_department_scoped(current_db_user):
+        if current_db_user.department_id is None:
+            return MaintenanceLogListOut(items=[], page=page, page_size=page_size, total=0)
+        scoped_department_id = current_db_user.department_id
     rows, total = await service.list_maintenance_logs(
         db,
         facility_id=current_db_user.facility_id,
         machine_id=machine_id,
-        department_id=department_id,
+        department_id=scoped_department_id,
         maintenance_type=maintenance_type,
         performed_from=performed_from,
         performed_to=performed_to,
@@ -125,4 +137,7 @@ async def get_maintenance_log(
         )
     except service.MaintenanceLogNotFound:
         raise HTTPException(status_code=404, detail="maintenance_log_not_found") from None
+    if is_department_scoped(current_db_user):
+        if current_db_user.department_id is None or row.department_id != current_db_user.department_id:
+            raise HTTPException(status_code=404, detail="maintenance_log_not_found")
     return MaintenanceLogOut.model_validate(row)

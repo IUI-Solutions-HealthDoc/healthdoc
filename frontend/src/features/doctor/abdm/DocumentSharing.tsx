@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { toast } from "@/components/ui/toast";
 import { api, getUserFacingError, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
@@ -9,6 +10,21 @@ interface LinkStatus { id: string; status: string; care_context_references: stri
 interface UploadedFile { id: string; patient_id: string | null; erased_at: string | null }
 
 const MAX_RELEASE_BYTES = 1024 * 1024;
+
+const HI_TYPE_LABELS: Record<string, string> = {
+  OPConsultation: "OP Consultation",
+  HealthDocumentRecord: "Health Document",
+  DiagnosticReport: "Diagnostic Report",
+  DischargeSummary: "Discharge Summary",
+  ImmunizationRecord: "Immunization Record",
+  WellnessRecord: "Wellness Record",
+  Prescription: "Prescription",
+  Invoice: "Invoice",
+};
+
+function formatHiType(hiType: string): string {
+  return HI_TYPE_LABELS[hiType] ?? hiType;
+}
 
 /** One uploaded PDF released as a HealthDocumentRecord. The upload alone
  * shares nothing; the release offers it for linking. */
@@ -20,6 +36,7 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   // An upload that succeeded is reused if the release then fails, so a retry
   // does not leave a second copy on the chart.
   const uploaded = useRef<{ source: File; id: string } | null>(null);
@@ -54,7 +71,9 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
         idempotencyKey: retry.current.key,
       });
       setNotice(t("doctor.abdm.releaseDone"));
+      toast.success(t("doctor.abdm.releaseDone"));
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setTitle("");
       setDocumentDate("");
       uploaded.current = null;
@@ -72,19 +91,36 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
       <p className="text-sm text-muted-foreground">{t("doctor.abdm.releaseIntro")}</p>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      <label className="block text-sm">
-        {t("doctor.abdm.releaseFile")}
-        <input
-          type="file"
-          accept="application/pdf,.pdf"
-          className="mt-1 block"
-          disabled={busy}
-          onChange={(event) => {
-            setError(null);
-            setFile(event.target.files?.[0] ?? null);
-          }}
-        />
-      </label>
+      <div className="space-y-1 text-sm">
+        <span className="font-medium">{t("doctor.abdm.releaseFile")}</span>
+        <label
+          className={`mt-1 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-5 text-center transition-colors ${
+            busy
+              ? "cursor-not-allowed border-border bg-muted/40 opacity-60"
+              : "border-primary/40 bg-primary/5 hover:border-primary hover:bg-primary/10"
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            className="sr-only"
+            disabled={busy}
+            onChange={(event) => {
+              setError(null);
+              setFile(event.target.files?.[0] ?? null);
+            }}
+          />
+          <span className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white shadow-sm">
+            {file ? "Change PDF File" : "Choose PDF File"}
+          </span>
+          <span className="mt-2 text-xs text-muted-foreground">
+            {file
+              ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`
+              : "PDF document up to 1 MB"}
+          </span>
+        </label>
+      </div>
       <label className="block text-sm">
         {t("doctor.abdm.releaseDocTitle")}
         <input
@@ -203,7 +239,7 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
                   }
                 />
                 <span>
-                  {context.display} · {context.hi_type}
+                  {context.display} · {formatHiType(context.hi_type)}
                   <span className="block text-sm text-muted-foreground">
                     {states.length ? [...new Set(states)].join(", ") : t("doctor.abdm.notLinked")}
                   </span>
@@ -247,7 +283,7 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
         <button
           type="button"
           className="underline disabled:opacity-50"
-          disabled={busy}
+          disabled={busy || contexts.length < 50}
           onClick={() => {
             setSelected([]);
             setOffset(offset + 50);

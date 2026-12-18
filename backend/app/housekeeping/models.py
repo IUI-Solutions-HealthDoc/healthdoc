@@ -84,6 +84,11 @@ class HousekeepingTask(Base, UUIDPk, Timestamps):
         UUID(as_uuid=True), ForeignKey("linen_batches.id", ondelete="RESTRICT")
     )
     cancel_reason: Mapped[str | None] = mapped_column(Text)
+    isolation_protocol: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         CheckConstraint(f"task_type IN ({_in(TASK_TYPES)})", name="ck_housekeeping_tasks_task_type"),
@@ -110,4 +115,5 @@ class HousekeepingTask(Base, UUIDPk, Timestamps):
         Index("ix_housekeeping_tasks_requested_by", "requested_by"),
         Index("ix_housekeeping_tasks_started_by", "started_by"),
         Index("ix_housekeeping_tasks_completed_by", "completed_by"),
+        Index("ix_housekeeping_tasks_verified_by", "verified_by"),
     )

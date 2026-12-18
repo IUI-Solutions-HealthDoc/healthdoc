@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Menu, LogOut, User, Languages, AlertTriangle, FlaskConical, KeyRound } from "lucide-react";
 import { changePasswordWithKeycloak, isKeycloakConfigured } from "@/lib/auth/keycloak";
 import { useAuth } from "@/providers/auth-provider";
+import { workspaceRoles } from "@/lib/auth";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useDeskCounter } from "@/features/receptionist/useDeskCounter";
 import { HealthDocBrand } from "./HealthDocBrand";
@@ -43,11 +44,10 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
   const [alertModalOpen, setAlertModalOpen] = useState(false);
   const reachable = useServerReachable();
 
-  const canSeeAlerts =
-    user?.role === "doctor" ||
-    user?.role === "nurse" ||
-    user?.role === "lab_tech" ||
-    user?.role === "admin";
+  const heldRoles = workspaceRoles(user);
+  const canSeeAlerts = heldRoles.some(
+    (r) => r === "doctor" || r === "nurse" || r === "lab_tech" || r === "admin",
+  );
 
   const refreshAlertCount = async () => {
     if (!canSeeAlerts) return;
@@ -124,7 +124,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {user?.role === "receptionist" && (
+        {heldRoles.includes("receptionist") && (
           <div className="hidden sm:flex items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs shrink-0">
             <span className="font-medium text-muted-foreground hidden lg:inline">{t("counter.label")}:</span>
             <select

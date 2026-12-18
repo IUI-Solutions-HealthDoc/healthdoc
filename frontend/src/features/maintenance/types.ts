@@ -12,9 +12,8 @@ export type MaintenanceType = "preventive" | "breakdown" | "calibration" | "qa_c
 
 export interface MaintenanceLog {
   id: string;
-  /** Free text, not a foreign key — machines are labelled by the department
-   *  that owns them (XR-01, CT-01) and there is no equipment register table. */
   machine_id: string;
+  equipment_id?: string | null;
   department_id: string;
   maintenance_type: string;
   performed_at: string;
@@ -28,12 +27,21 @@ export interface MaintenanceLog {
   updated_at: string;
 }
 
+export interface MaintenanceLogPage {
+  items: MaintenanceLog[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
 export interface CreateMaintenanceLogInput {
   machine_id: string;
+  equipment_id?: string | null;
   department_id: string;
   maintenance_type: MaintenanceType;
   performed_at: string;
   performed_by_vendor: string | null;
   downtime_minutes: number | null;
   notes: string | null;
+  mark_equipment_working?: boolean;
 }

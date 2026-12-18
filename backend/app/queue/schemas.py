@@ -217,6 +217,8 @@ class HodDashboardQueueSummary(BaseModel):
     is_open: bool
     waiting_count: int
     now_serving: str | None
+    completed_count: int = 0
+    in_service_count: int = 0
  
  
 class HodDashboardRosterSummary(BaseModel):
@@ -241,6 +243,8 @@ class PendingLabOrderOut(BaseModel):
     status: str
     estimated_minutes: int | None
     created_at: datetime
+    elapsed_minutes: int = 0
+    is_overdue: bool = False
 
 
 class TokenReassign(BaseModel):

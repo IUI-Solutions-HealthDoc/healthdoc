@@ -199,8 +199,17 @@ async def operations(
         )).scalars()
     } if people else {}
 
+    doc_subs: frozenset[str] = frozenset()
+    try:
+        from app.users.directory import doctor_subs
+        doc_subs = await doctor_subs()
+    except Exception:
+        doc_subs = frozenset()
+
     def is_doctor(u: User) -> bool:
         if u.id in present:
+            return True
+        if doc_subs and u.keycloak_sub in doc_subs:
             return True
         title = f"{u.full_name or ''} {u.designation or ''}".lower()
         return title.startswith("dr") or "dr." in title or "consultant" in title or "physician" in title

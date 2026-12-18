@@ -63,7 +63,10 @@ export const SAMPLE_TYPE_OPTIONS: { value: SampleType; label: string }[] = [
   { value: "plasma", get label() { return translate("doctor.sampleType.plasma"); } },
   { value: "urine", get label() { return translate("mch.urine"); } },
   { value: "stool", get label() { return translate("doctor.sampleType.stool"); } },
+  { value: "sputum", label: "Sputum" },
   { value: "swab", get label() { return translate("doctor.sampleType.swab"); } },
+  { value: "csf", label: "CSF" },
+  { value: "fluid", label: "Body Fluid" },
   { value: "tissue", get label() { return translate("doctor.sampleType.tissue"); } },
 ];
 

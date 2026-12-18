@@ -227,6 +227,7 @@ do not merge out of order.**
 | 0106 | diagnostic_tests | CREATE diagnostic_tests; ALTER lab_order_items, radiology_order_items ADD processing, partner_lab | The hospital's list of pathology tests and imaging studies (X-ray, ultrasound, CT, MRI, mammography), each in_house or outsourced to a named partner lab or imaging centre. A lab or radiology item copies processing and partner_lab from the list when placed (matched on code, then name); a test not on the list is in_house. Existing items are in_house. |
 | 0107 | equipment_department | ALTER equipment ADD department_id → departments (nullable) | The department that owns a machine. An HOD's equipment screen shows only their department's machines, as kitchen, laundry and housekeeping show only wards whose department_id is theirs. Existing machines have none (seen by admin, nurse and supervisor) until an admin assigns one; nothing is guessed from the location text. |
 | 0108 | appointment_service_unique | INDEX uq_appointment_services_active_name on appointment_services (partial, is_active) | One active catalogue entry per facility, department (or Any department) and case-insensitive name. Existing duplicates are retired (is_active = false), keeping the oldest; nothing is deleted and appointments keep their service_id and name snapshot. Entries are edited or retired through PATCH /appointments/services/{id}. |
+| 0109 | audit_workflow_integrity_and_enhancements | ALTER orders, blood_units, wards, ot_schedules, housekeeping_tasks, linen_batches, grn_items, machine_maintenance_logs, equipment, lab_analytes, radiology_order_items, radiology_reports, outbox_events, outbox_dead_letter; INDEX clinical_dispositions, housekeeping_tasks; UPDATE audit_logs trigger | Adds `accepted` to `ck_orders_status` and `quarantined` + component/TTI fields to `blood_units`; adds ward age/sex eligibility, OT department scoping, GRN MRP, equipment NABH PM/calibration fields + maintenance `equipment_id` FK (widening `machine_id` to 120), lab analyte age/sex ranges, radiology clinical/safety/critical fields, linen vendor/challan, housekeeping dedupe + isolation verification, clinical disposition dedupe, outbox `facility_id`, and one-way sealing exception on `trg_audit_logs_block_update`. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -985,10 +986,14 @@ scan_completed_at timestamptz                    -- TAT baseline for reporting (
 status varchar(50) NOT NULL DEFAULT 'placed'     -- RadiologyOrderStatus: placed|scheduled|scanned|reporting|released|cancelled (0020c)
 processing varchar(50) NOT NULL DEFAULT 'in_house' -- in_house|outsourced (0106)
 partner_lab varchar(160) NULL                    -- the imaging centre when outsourced (0106)
+clinical_indication text NULL                    -- 0109
+contrast_used boolean NULL                       -- 0109
+radiation_dose varchar(100) NULL                 -- 0109
+is_critical_finding boolean NOT NULL DEFAULT false -- 0109
 ```
 
 **radiology_reports** — append-only, versioned; same shape as lab_results but
-`findings text` + `impression text` instead of `result_data`.
+`findings text` + `impression text` + `is_critical boolean NOT NULL DEFAULT false` (0109) instead of `result_data`.
 
 ### 0012 / 0013 — inventory, pharmacy (B6, Riya's design adopted with fixes)
 
@@ -1072,7 +1077,7 @@ expiry_override_reason text NULL                -- 0013. trg_pharmacy_dispense_i
 
 **grn** `[Blame]` — `facility_id UUID NOT NULL → facilities · supplier_id → suppliers · invoice_number varchar(50) · received_date date NOT NULL · status varchar(30) (draft|received|verified|cancelled) · purchase_order_id UUID NULL → purchase_orders`
 > `purchase_order_id` remains optional for donations and emergency local purchases. When set, the API enforces facility, supplier, ordered-item and remaining-quantity agreement; verification advances the PO deterministically to `partially_received` or `received`.
-**grn_items** — `grn_id → grn CASCADE · item_id → inventory_items · batch_number · expiry_date · quantity numeric CHECK (>0) · unit_price numeric(12,2)`
+**grn_items** — `grn_id → grn CASCADE · item_id → inventory_items · batch_number · expiry_date · quantity numeric CHECK (>0) · unit_price numeric(12,2) · issue_rate_mrp numeric(12,2) NULL`
 **indents** `[Blame]` — `facility_id UUID NOT NULL → facilities · department_id → departments · status varchar(30) (requested|approved|rejected|issued) · approved_by UUID NULL → users`
 **indent_items** — `indent_id → indents CASCADE · item_id → inventory_items · quantity_requested numeric CHECK (>0)`
 **adjustments** `[Blame]` — dual sign-off:
@@ -1171,7 +1176,7 @@ UNIQUE (facility_id, counter_type, counter_date)`; allocate with
 
 ### 0015 — wards, beds, admissions, discharges (B3)
 
-**wards** — `name text NOT NULL · name_hi text NULL · department_id UUID NULL → departments · facility_id UUID NOT NULL → facilities · is_active bool`
+**wards** — `name text NOT NULL · name_hi text NULL · department_id UUID NULL → departments · facility_id UUID NOT NULL → facilities · is_active bool · ward_type varchar(50) NULL · min_age_years int NULL · max_age_years int NULL · allowed_sex varchar(50) NULL`
 **beds** — `ward_id UUID NOT NULL → wards · bed_number varchar(20) NOT NULL · status varchar(30) DEFAULT 'vacant' (BedStatus; `cleaning` from 0104: vacated, awaiting housekeeping, not admittable) · UNIQUE (ward_id, bed_number)`
 
 **admissions** `[Blame]` — (Aditya: no ward/room/bed varchars — real FKs)
@@ -1218,12 +1223,16 @@ volume_ml int NOT NULL CHECK (> 0)
 collected_at timestamptz · expiry_date date NOT NULL
 screening_status varchar(50) NOT NULL DEFAULT 'pending'  -- pending|passed|failed
 status varchar(50) NOT NULL DEFAULT 'available'          -- BloodUnitStatus enum
+component_type varchar(50) NOT NULL DEFAULT 'whole_blood' -- BloodComponentType enum (0109)
+parent_unit_id UUID NULL → blood_units                   -- 0109
+screening_details jsonb NULL                             -- 0109
+discard_reason text NULL                                 -- 0109
 issued_to_patient_id UUID NULL → patients
 ```
 
 ### 0017 — OT stubs (B3, schema only)
 
-**ot_schedules** `[Blame]` — `facility_id UUID NOT NULL → facilities · visit_id → visits · patient_id → patients · scheduled_start timestamptz · scheduled_end timestamptz · procedure_name text · status varchar(50) (scheduled|in_progress|completed|cancelled) · theatre_number varchar(50) · admission_id UUID NULL → admissions · pre_op_checklist jsonb NULL · cancel_reason text NULL · surgical_safety_confirmed boolean`
+**ot_schedules** `[Blame]` — `facility_id UUID NOT NULL → facilities · department_id UUID NULL → departments · visit_id → visits · patient_id → patients · scheduled_start timestamptz · scheduled_end timestamptz · procedure_name text · status varchar(50) (scheduled|in_progress|completed|cancelled) · theatre_number varchar(50) · admission_id UUID NULL → admissions · pre_op_checklist jsonb NULL · cancel_reason text NULL · surgical_safety_confirmed boolean`
 **ot_records** — `ot_schedule_id → ot_schedules · started_at · ended_at · surgeon_user_id → users · anesthetist_user_id UUID NULL → users · notes text · pre_op_diagnosis text NULL · post_op_diagnosis text NULL · procedure_performed text NULL · anesthesia_type varchar(50) NULL · scrub_nurse text NULL · circulating_nurse text NULL · implants_used jsonb NULL · sponge_needle_count_correct boolean NULL · specimens_sent jsonb NULL · complications text NULL · recovery_status varchar(50) NULL`
 
 ### 0019 — files (B7)
@@ -1551,7 +1560,7 @@ transaction. Cancellation of an in-transit transfer releases the reservation.
 
 **machine_maintenance_logs** (0024, B6/B5) `[Blame]` — radiology/lab equipment
 ```
-machine_id varchar(50) NOT NULL · department_id UUID NULL → departments
+machine_id varchar(120) NOT NULL · equipment_id UUID NULL → equipment · department_id UUID NULL → departments
 maintenance_type varchar(50) (preventive|breakdown|calibration|qa_check)
 performed_at timestamptz NOT NULL · performed_by_vendor text NULL
 downtime_minutes int NULL · notes text NULL
@@ -1910,6 +1919,10 @@ reference_low numeric(10, 3) NULL
 reference_high numeric(10, 3) NULL
 critical_low numeric(10, 3) NULL
 critical_high numeric(10, 3) NULL
+sex varchar(50) NULL
+age_min_days integer NULL
+age_max_days integer NULL
+display_order integer NOT NULL DEFAULT 0
 is_required boolean NOT NULL DEFAULT true
 version integer NOT NULL DEFAULT 1
 ```
@@ -2086,6 +2099,7 @@ is_active boolean NOT NULL
 original_event_id UUID NULL
 aggregate_type varchar(50) NOT NULL
 aggregate_id UUID NOT NULL
+facility_id UUID NULL REFERENCES facilities(id)
 event_type varchar(50) NOT NULL
 payload_redacted jsonb NOT NULL
 error_message text NOT NULL
@@ -2342,6 +2356,13 @@ category varchar(50) NOT NULL                      -- imaging|laboratory|life_su
 location varchar(120)
 department_id UUID NULL → departments              -- 0107: limits an HOD's view; null = facility-wide
 asset_tag varchar(60)                              -- UNIQUE (facility_id, asset_tag)
+serial_number varchar(100)                         -- 0109
+manufacturer varchar(120)                          -- 0109
+vendor_name varchar(120)                           -- 0109
+amc_expiry_date date                               -- 0109
+pm_interval_days integer                           -- 0109
+next_pm_due_at date                                -- 0109
+next_calibration_due_at date                       -- 0109
 is_critical boolean NOT NULL DEFAULT false         -- critical and not working turns the control-room row red
 status varchar(50) NOT NULL DEFAULT 'working'      -- working|down|maintenance|retired
 status_since timestamptz NOT NULL DEFAULT now()
@@ -2399,6 +2420,8 @@ source varchar(120)                                -- required when no ward (API
 is_infected boolean NOT NULL DEFAULT false         -- washed apart; set at collection
 status varchar(50) NOT NULL DEFAULT 'collected'    -- collected|washing|ready|returned, forward one step at a time
 notes text
+vendor_name varchar(120)                           -- 0109
+challan_number varchar(80)                         -- 0109
 collected_by UUID NOT NULL → users · collected_at timestamptz NOT NULL DEFAULT now()
 returned_at timestamptz
 INDEX (facility_id, status), (ward_id), (bed_id), (collected_by)
@@ -2446,6 +2469,9 @@ surfaces_disinfected boolean NOT NULL DEFAULT false
 waste_removed boolean NOT NULL DEFAULT false
 linen_batch_id UUID → linen_batches                -- linen stripped here and sent to the laundry
 cancel_reason text                                 -- required when cancelled (CHECK)
+isolation_protocol boolean NOT NULL DEFAULT false  -- 0109
+verified_by UUID → users                           -- 0109
+verified_at timestamptz                            -- 0109
 UNIQUE (bed_id) WHERE task_type = 'bed_turnover' AND status IN ('pending','in_progress')
 INDEX (facility_id, status) and one per foreign key
 ```
@@ -2608,6 +2634,7 @@ Also carries clinical-note projections to Mongo (§4A.3) so a note can never be 
 ```
 aggregate_type varchar(50) NOT NULL              -- 'patient', 'invoice', 'encounter_note', ...
 aggregate_id   UUID NOT NULL
+facility_id    UUID NULL → facilities            -- 0109
 event_type     varchar(50) NOT NULL
 payload        jsonb NOT NULL
 sensitivity    varchar(50) NOT NULL DEFAULT 'normal'   -- SyncSensitivity; critical never auto-resolves

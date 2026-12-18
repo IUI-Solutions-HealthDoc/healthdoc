@@ -759,11 +759,30 @@ async def discharge_day(db: AsyncSession, ctx: Ctx, day: date, target: int) -> N
              "fu": day + timedelta(days=7), "u": doctor})
         await db.execute(text("UPDATE admissions SET status='discharged', updated_at=:t WHERE id=:i"),
                          {"t": at, "i": adm_id})
-        await db.execute(text("UPDATE visits SET status='completed', updated_at=:t WHERE id=:i"),
+        await db.execute(text("UPDATE visits SET status='discharged', updated_at=:t WHERE id=:i"),
                          {"t": at, "i": visit_id})
+        # Stop any active diet orders for discharged admissions so active diets never exceed admitted patients.
+        await db.execute(
+            text("UPDATE diet_orders SET status='stopped', ended_at=:t, updated_at=:t"
+                 " WHERE admission_id=:a AND status='active'"),
+            {"t": at, "a": adm_id},
+        )
         # The turnover is done by now unless the patient left in the last hour.
+        needs_clean = now - at < timedelta(hours=1)
         await db.execute(text("UPDATE beds SET status=:s WHERE id=:b AND status <> 'maintenance'"),
-                         {"s": "cleaning" if now - at < timedelta(hours=1) else "vacant", "b": bed_id})
+                         {"s": "cleaning" if needs_clean else "vacant", "b": bed_id})
+        if needs_clean:
+            await db.execute(
+                text(
+                    "INSERT INTO housekeeping_tasks (id, facility_id, ward_id, bed_id, admission_id,"
+                    " task_type, priority, source, status, requested_at, notes, created_at, updated_at)"
+                    " VALUES (:i,:f,:w,:b,:a,'bed_turnover','urgent','discharge','pending',:t,"
+                    " 'Post-discharge bed turnover',:t,:t)"
+                    " ON CONFLICT DO NOTHING"
+                ),
+                {"i": _id("daily-turnover", adm_id), "f": ctx.facility.id, "w": _ward, "b": bed_id,
+                 "a": adm_id, "t": at},
+            )
         ctx.stats["discharges"] += 1
 
 

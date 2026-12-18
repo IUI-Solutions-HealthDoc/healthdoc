@@ -19,6 +19,15 @@ export interface EquipmentItem {
   is_critical: boolean;
   /** Owning department; limits which HOD sees it. Null = facility-wide. */
   department_id?: string | null;
+  serial_number?: string | null;
+  manufacturer?: string | null;
+  vendor_name?: string | null;
+  amc_expiry_date?: string | null;
+  pm_interval_days?: number | null;
+  next_pm_due_at?: string | null;
+  next_calibration_due_at?: string | null;
+  pm_overdue?: boolean;
+  calibration_overdue?: boolean;
   status: EquipmentStatus;
   status_since: string;
   status_reason: string | null;
@@ -46,6 +55,13 @@ export function registerEquipment(
     asset_tag: string | null;
     is_critical: boolean;
     department_id: string | null;
+    serial_number?: string | null;
+    manufacturer?: string | null;
+    vendor_name?: string | null;
+    amc_expiry_date?: string | null;
+    pm_interval_days?: number | null;
+    next_pm_due_at?: string | null;
+    next_calibration_due_at?: string | null;
   },
   idempotencyKey: string,
 ): Promise<EquipmentItem> {

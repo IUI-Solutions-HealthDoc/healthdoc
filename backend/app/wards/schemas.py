@@ -12,6 +12,10 @@ class WardOut(BaseModel):
     department_id: uuid.UUID | None
     facility_id: uuid.UUID
     is_active: bool
+    ward_type: str | None = None
+    min_age_years: int | None = None
+    max_age_years: int | None = None
+    allowed_sex: str | None = None
 
     model_config = {"from_attributes": True}
 

@@ -236,6 +236,20 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
 
+  # Operational & compliance background workers: audit hash-chain sealer,
+  # partition pre-creator, daily integrity verifier, 15-min KPI snapshots,
+  # and outbox reaper/shipper.
+  background-workers:
+    <<: *restart
+    image: ${HEALTHDOC_BACKEND_IMAGE:?required}
+    env_file: ../${HEALTHDOC_ENV_FILE:-.env.production}
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    command: ["python", "-m", "scripts.run_background_workers"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
   frontend:
     <<: *restart
     image: ${HEALTHDOC_FRONTEND_IMAGE:?required}

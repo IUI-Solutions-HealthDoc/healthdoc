@@ -18,6 +18,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { toast } from "@/components/ui/toast";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { BatchAvailability, MedicineSearchResult } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
@@ -25,6 +26,7 @@ import { useLocale } from "@/lib/i18n";
 
 import {
   cancelStockTransfer,
+  createStockLocation,
   createStockTransfer,
   dispatchStockTransfer,
   listStockLocations,
@@ -32,6 +34,16 @@ import {
   receiveStockTransfer,
 } from "./api";
 import type { StockLocation, StockTransfer, StockTransferStatus } from "./types";
+
+const STORE_TYPES: StockLocation["location_type"][] = [
+  "central",
+  "pharmacy",
+  "ward",
+  "lab",
+  "radiology",
+  "emergency",
+  "ot",
+];
 
 interface DraftLine {
   item_id: string;
@@ -45,7 +57,7 @@ interface DraftLine {
 function statusTone(status: StockTransferStatus): string {
   if (status === "received") return "bg-green-100 text-green-800";
   if (status === "cancelled") return "bg-red-100 text-red-800";
-  if (status === "dispatched") return "bg-amber-100 text-amber-900";
+  if (status === "in_transit") return "bg-amber-100 text-amber-900";
   return "bg-gray-100 text-gray-700";
 }
 
@@ -62,6 +74,9 @@ export function StockTransferWorkspace() {
   const [term, setTerm] = useState("");
   const [matches, setMatches] = useState<MedicineSearchResult[]>([]);
   const [picking, setPicking] = useState<MedicineSearchResult | null>(null);
+  const [addingStore, setAddingStore] = useState(false);
+  const [newStoreName, setNewStoreName] = useState("");
+  const [newStoreType, setNewStoreType] = useState<StockLocation["location_type"]>("ward");
 
   const reload = useCallback(async () => {
     try {
@@ -161,6 +176,7 @@ export function StockTransferWorkspace() {
       setFromId("");
       setToId("");
       setLines([]);
+      toast.success(t("inventory.transfer.createdToast"));
       await reload();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("inventory.err.createTransfer"));
@@ -169,10 +185,11 @@ export function StockTransferWorkspace() {
     }
   };
 
-  const act = async (fn: () => Promise<unknown>, failure: string) => {
+  const act = async (fn: () => Promise<unknown>, failure: string, success?: string) => {
     setBusy(true);
     try {
       await fn();
+      if (success) toast.success(success);
       await reload();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : failure);
@@ -180,6 +197,26 @@ export function StockTransferWorkspace() {
       setBusy(false);
     }
   };
+
+  const handleAddStore = async () => {
+    if (newStoreName.trim().length < 2) return;
+    setBusy(true);
+    try {
+      await createStockLocation(newStoreName.trim(), newStoreType);
+      setNewStoreName("");
+      setAddingStore(false);
+      toast.success(t("inventory.store.addedToast"));
+      await reload();
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : t("inventory.err.addStore"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pickingBatches = picking
+    ? picking.batches.filter((b) => !fromId || b.stock_location_id === fromId)
+    : [];
 
   return (
     <div className="space-y-8">
@@ -190,8 +227,63 @@ export function StockTransferWorkspace() {
       ) : null}
 
       <section className="rounded border border-gray-200 p-4">
-        <h3 className="text-base font-semibold">{t("inventory.transfer.moveTitle")}</h3>
-        <p className="mt-1 text-sm text-gray-600">{t("inventory.transfer.moveHint")}</p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold">{t("inventory.transfer.moveTitle")}</h3>
+            <p className="mt-1 text-sm text-gray-600">{t("inventory.transfer.moveHint")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAddingStore((open) => !open)}
+            className="rounded border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            {addingStore ? t("common.close") : t("inventory.store.addStoreButton")}
+          </button>
+        </div>
+
+        {(addingStore || locations.length < 2) ? (
+          <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-xs">
+            {locations.length < 2 ? (
+              <p className="mb-2 text-amber-900">{t("inventory.transfer.needTwoStoresHint")}</p>
+            ) : null}
+            <div className="flex flex-wrap items-end gap-2">
+              <label>
+                <span className="block text-gray-700">{t("inventory.store.nameLabel")}</span>
+                <input
+                  value={newStoreName}
+                  onChange={(e) => setNewStoreName(e.target.value)}
+                  maxLength={120}
+                  placeholder={t("inventory.store.namePlaceholder")}
+                  className="mt-1 rounded border border-gray-300 bg-white p-1.5 text-sm"
+                />
+              </label>
+              <label>
+                <span className="block text-gray-700">{t("inventory.store.typeLabel")}</span>
+                <select
+                  value={newStoreType}
+                  onChange={(e) =>
+                    setNewStoreType(e.target.value as StockLocation["location_type"])
+                  }
+                  className="mt-1 rounded border border-gray-300 bg-white p-1.5 text-sm"
+                >
+                  {STORE_TYPES.map((lt) => (
+                    <option key={lt} value={lt}>
+                      {lt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={busy || newStoreName.trim().length < 2}
+                onClick={() => void handleAddStore()}
+                className="rounded bg-blue-700 px-3 py-1.5 text-xs text-white disabled:bg-gray-300"
+              >
+                {t("inventory.store.addStoreButton")}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="text-sm">
@@ -199,7 +291,13 @@ export function StockTransferWorkspace() {
             <select
               className="mt-1 w-full rounded border border-gray-300 p-2"
               value={fromId}
-              onChange={(e) => setFromId(e.target.value)}
+              onChange={(e) => {
+                const nextFrom = e.target.value;
+                setFromId(nextFrom);
+                if (nextFrom === toId) setToId("");
+                setLines([]);
+                setPicking(null);
+              }}
             >
               <option value="">{t("common.selectEllipsis")}</option>
               {locations.map((l) => (
@@ -267,11 +365,11 @@ export function StockTransferWorkspace() {
               <p className="font-medium">
                 {t("inventory.transfer.chooseBatch", { name: picking.name })}
               </p>
-              {picking.batches.length === 0 ? (
+              {pickingBatches.length === 0 ? (
                 <p className="mt-1 text-amber-800">{t("inventory.transfer.noBatches")}</p>
               ) : (
                 <ul className="mt-1">
-                  {picking.batches.map((b) => (
+                  {pickingBatches.map((b) => (
                     <li key={b.batch_id}>
                       <button
                         type="button"
@@ -379,17 +477,21 @@ export function StockTransferWorkspace() {
                   ))}
                 </ul>
 
-                {transfer.status === "dispatched" ? (
+                {transfer.status === "in_transit" ? (
                   <p className="mt-2 text-xs text-amber-900">{t("inventory.transfer.inTransit")}</p>
                 ) : null}
 
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {transfer.status === "draft" ? (
+                  {transfer.status === "requested" ? (
                     <>
                       <button
                         type="button" disabled={busy}
                         onClick={() =>
-                          void act(() => dispatchStockTransfer(transfer.id), t("inventory.err.dispatch"))
+                          void act(
+                            () => dispatchStockTransfer(transfer.id),
+                            t("inventory.err.dispatch"),
+                            t("inventory.transfer.dispatchedToast"),
+                          )
                         }
                         className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
                       >
@@ -398,7 +500,11 @@ export function StockTransferWorkspace() {
                       <button
                         type="button" disabled={busy}
                         onClick={() =>
-                          void act(() => cancelStockTransfer(transfer.id), t("inventory.err.cancelTransfer"))
+                          void act(
+                            () => cancelStockTransfer(transfer.id),
+                            t("inventory.err.cancelTransfer"),
+                            t("inventory.transfer.cancelledToast"),
+                          )
                         }
                         className="rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
                       >
@@ -406,11 +512,15 @@ export function StockTransferWorkspace() {
                       </button>
                     </>
                   ) : null}
-                  {transfer.status === "dispatched" ? (
+                  {transfer.status === "in_transit" ? (
                     <button
                       type="button" disabled={busy}
                       onClick={() =>
-                        void act(() => receiveStockTransfer(transfer.id), t("inventory.err.receive"))
+                        void act(
+                          () => receiveStockTransfer(transfer.id),
+                          t("inventory.err.receive"),
+                          t("inventory.transfer.receivedToast"),
+                        )
                       }
                       className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
                     >

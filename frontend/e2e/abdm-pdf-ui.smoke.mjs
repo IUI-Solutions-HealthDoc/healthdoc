@@ -80,7 +80,7 @@ try {
   await field(page, "Find patient by name", "Synthetic PDF Patient");
   await field(page, "Date of birth", "1996-01-01");
   await click(page, "Search patients");
-  await click(page, "Synthetic PDF Patient · SYNTH-PDF · other · 30");
+  await click(page, "Synthetic PDF Patient · SYNTH-PDF · Other · 30 yrs");
   await click(page, "View record");
   await click(page, "Preview PDF attachment 1");
   await page.waitForFunction(() => {

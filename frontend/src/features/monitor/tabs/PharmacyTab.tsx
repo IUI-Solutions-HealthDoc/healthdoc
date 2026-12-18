@@ -36,7 +36,12 @@ export function PharmacyTab() {
           hint={rupees.format(ph.stock_value)}
         />
         <Stat label={t("monitor.ph.items")} value={whole.format(ph.items)} />
-        <Stat label={t("monitor.an.stockShort")} value={whole.format(ph.below_reorder)} tone={ph.below_reorder ? "text-amber-700" : undefined} />
+        <Stat
+          label={t("monitor.an.stockShort")}
+          value={whole.format(ph.below_reorder)}
+          hint={t("monitor.ph.belowReorderHint", { total: ph.below_reorder + ph.out_of_stock })}
+          tone={ph.below_reorder ? "text-amber-700" : undefined}
+        />
         <Stat label={t("monitor.ph.out")} value={whole.format(ph.out_of_stock)} tone={ph.out_of_stock ? "text-red-700" : undefined} />
         <Stat label={t("monitor.ph.expiring90")} value={whole.format(soon)} hint={t("monitor.ph.batchesHint")} />
         <Stat label={t("monitor.ph.expired")} value={whole.format(expired)} tone={expired ? "text-red-700" : undefined} />
@@ -45,9 +50,9 @@ export function PharmacyTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.an.stockFormTitle")}>
           <ResponsiveContainer>
-            <BarChart data={ph.by_form} margin={{ top: 8, right: 16, bottom: 0, left: 16 }}>
+            <BarChart data={ph.by_form} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="form" tick={{ fontSize: 11 }} />
+              <XAxis dataKey="form" interval={0} angle={-25} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => compactRupees(v)} width={72} />
               <Tooltip formatter={(v: number) => rupees.format(v)} />
               <Bar dataKey="value" name={t("monitor.an.stockValue")} fill={C.orange} />
@@ -57,9 +62,9 @@ export function PharmacyTab() {
 
         <Panel title={t("monitor.an.expiryTitle")} note={t("monitor.an.expiryNote")}>
           <ResponsiveContainer>
-            <BarChart data={ph.expiry} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart data={ph.expiry} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="bucket" tick={{ fontSize: 11 }} />
+              <XAxis dataKey="bucket" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
               <Tooltip />
               <Bar dataKey="batches" name={t("monitor.an.batches")} fill={C.red} />

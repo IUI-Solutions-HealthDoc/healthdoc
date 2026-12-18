@@ -65,6 +65,8 @@ class LinenBatch(Base, UUIDPk, Timestamps):
     is_infected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="collected", server_default="collected")
     notes: Mapped[str | None] = mapped_column(Text)
+    vendor_name: Mapped[str | None] = mapped_column(String(120))
+    challan_number: Mapped[str | None] = mapped_column(String(80))
     collected_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
