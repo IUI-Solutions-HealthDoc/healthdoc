@@ -18,6 +18,7 @@ class OtScheduleCreate(BaseModel):
     scheduled_end: datetime
     procedure_name: str = Field(..., min_length=1)
     admission_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
     pre_op_checklist: dict[str, Any] | None = None
 
 
@@ -56,6 +57,7 @@ class OtScheduleOut(BaseModel):
     procedure_name: str
     status: OtCaseStatus
     admission_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
     pre_op_checklist: dict[str, Any] | None = None
     cancel_reason: str | None = None
     surgical_safety_confirmed: bool = False

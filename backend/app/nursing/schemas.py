@@ -168,6 +168,8 @@ class MedicationAdministrationOut(BaseModel):
     requires_acknowledgement: bool = False
     acknowledged_by: UUID | None = None
     acknowledged_at: datetime | None = None
+    administered_by_name: str | None = None
+    acknowledged_by_name: str | None = None
 
 
 class IntakeOutputCreate(BaseModel):
@@ -231,6 +233,9 @@ class OrderTaskOut(BaseModel):
     patient_uhid: str | None = None
     patient_age_years: int | None = None
     patient_sex: str | None = None
+    ward_id: UUID | None = None
+    ward_name: str | None = None
+    bed_number: str | None = None
 
 
 class OrderCompleteRequest(BaseModel):

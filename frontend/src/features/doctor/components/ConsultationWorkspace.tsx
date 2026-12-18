@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -14,9 +14,14 @@ import Typography from "@mui/material/Typography";
 import { Button } from "@/components/ui/Button";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { meridian } from "@/styles/theme";
+import { getPendingAdmissions, type PendingAdmissionItem } from "@/features/ipd/api/ipd";
+import { listDiagnoses } from "../api/consultation";
+import { listOrders } from "../api/orders";
+import { listPrescriptions, type SavedPrescription } from "../api/prescriptions";
 import { useConsultation } from "../hooks/useConsultation";
-import { doctorButtonSx } from "../panelSx";
-import type { EncounterContext } from "../types";
+import { formatDateTime, frequencyLabel, routeLabel } from "../lib/formatters";
+import { doctorButtonSx, doctorPanelSx } from "../panelSx";
+import type { ActiveEncounter, CreateDiagnosisInput, EncounterContext, PlacedOrder } from "../types";
 import { ChiefComplaintPanel } from "./ChiefComplaintPanel";
 import { DiagnosesPanel } from "./DiagnosesPanel";
 import { EncounterHeaderPanel } from "./EncounterHeaderPanel";
@@ -32,6 +37,184 @@ import { useLocale } from "@/lib/i18n";
 
 export interface ConsultationWorkspaceProps {
   context: EncounterContext;
+}
+
+function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }) {
+  const [diagnoses, setDiagnoses] = useState<Array<CreateDiagnosisInput & { id: string }>>([]);
+  const [orders, setOrders] = useState<PlacedOrder[]>([]);
+  const [prescriptions, setPrescriptions] = useState<SavedPrescription[]>([]);
+  const [dispositions, setDispositions] = useState<PendingAdmissionItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    void Promise.allSettled([
+      listDiagnoses(encounter.id),
+      listOrders(encounter.id),
+      listPrescriptions(encounter.id),
+      getPendingAdmissions(),
+    ])
+      .then(([dxRes, ordRes, rxRes, dispRes]) => {
+        if (!live) return;
+        setDiagnoses(dxRes.status === "fulfilled" ? dxRes.value : []);
+        setOrders(ordRes.status === "fulfilled" ? ordRes.value : []);
+        setPrescriptions(rxRes.status === "fulfilled" ? rxRes.value : []);
+        if (dispRes.status === "fulfilled") {
+          setDispositions(
+            dispRes.value.filter(
+              (d) => d.encounter_id === encounter.id || d.visit_id === encounter.visit_id,
+            ),
+          );
+        } else {
+          setDispositions([]);
+        }
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [encounter.id, encounter.visit_id]);
+
+  return (
+    <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", justifyContent: "space-between" }}>
+        <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>
+          Completed Consultation Summary (Read-Only)
+        </Typography>
+        {encounter.ended_at && (
+          <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
+            Completed {formatDateTime(encounter.ended_at)}
+          </Typography>
+        )}
+      </Stack>
+
+      {loading ? (
+        <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+          Loading recorded clinical summary…
+        </Typography>
+      ) : (
+        <Stack spacing={2}>
+          <Box>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
+              Diagnoses ({diagnoses.length})
+            </Typography>
+            {diagnoses.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+                No diagnoses recorded.
+              </Typography>
+            ) : (
+              <Stack spacing={0.5}>
+                {diagnoses.map((d) => (
+                  <Typography key={d.id} sx={{ fontSize: "0.8125rem" }}>
+                    <strong>{d.icd_code}</strong> ({d.icd_version.toUpperCase()}) — {d.diagnosis_text} ·{" "}
+                    {d.diagnosis_type}
+                    {d.is_primary ? " · Primary" : ""}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
+          </Box>
+
+          <Box>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
+              Orders ({orders.length})
+            </Typography>
+            {orders.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+                No orders placed.
+              </Typography>
+            ) : (
+              <Stack spacing={0.5}>
+                {orders.map((o) => (
+                  <Typography key={o.id} sx={{ fontSize: "0.8125rem" }}>
+                    <strong>{o.order_number}</strong> · {o.item_label} ({o.priority.toUpperCase()}) —{" "}
+                    {o.status.replace("_", " ")}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
+          </Box>
+
+          <Box>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
+              Prescriptions ({prescriptions.length})
+            </Typography>
+            {prescriptions.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+                No prescriptions recorded.
+              </Typography>
+            ) : (
+              <Stack spacing={1}>
+                {prescriptions.map((rx) => (
+                  <Box
+                    key={rx.id}
+                    sx={{
+                      borderRadius: "10px",
+                      border: `1px solid ${meridian.border}`,
+                      p: 1.25,
+                      backgroundColor: meridian.surface,
+                    }}
+                  >
+                    {rx.items.map((item) => (
+                      <Typography key={item.id} sx={{ fontSize: "0.8125rem" }}>
+                        <strong>{item.medicine_name}</strong>
+                        {[
+                          item.dosage,
+                          item.frequency ? frequencyLabel(item.frequency) : null,
+                          item.duration_days ? `${item.duration_days}d` : null,
+                          item.route ? routeLabel(item.route) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                          ? ` — ${[
+                              item.dosage,
+                              item.frequency ? frequencyLabel(item.frequency) : null,
+                              item.duration_days ? `${item.duration_days}d` : null,
+                              item.route ? routeLabel(item.route) : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}`
+                          : ""}
+                      </Typography>
+                    ))}
+                    {rx.notes && (
+                      <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 0.5 }}>
+                        Notes: {rx.notes}
+                      </Typography>
+                    )}
+                  </Box>
+                ))}
+              </Stack>
+            )}
+          </Box>
+
+          <Box>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
+              Clinical Disposition
+            </Typography>
+            {dispositions.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+                No pending admission disposition recorded for this encounter.
+              </Typography>
+            ) : (
+              <Stack spacing={0.5}>
+                {dispositions.map((disp) => (
+                  <Typography key={disp.disposition_id} sx={{ fontSize: "0.8125rem" }}>
+                    <strong>Admit</strong> ({disp.priority.toUpperCase()})
+                    {disp.recommended_ward_name ? ` → ${disp.recommended_ward_name}` : ""}
+                    {disp.reason ? ` — ${disp.reason}` : ""}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
+          </Box>
+        </Stack>
+      )}
+    </Box>
+  );
 }
 
 /**
@@ -133,6 +316,8 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
           <PrescriptionWorkspace context={context} encounter={encounter} />
           <ClinicalDispositionPanel context={context} encounter={encounter} />
         </>
+      ) : ended && encounter ? (
+        <CompletedEncounterSummary encounter={encounter} />
       ) : !ended ? (
         <Alert severity="info">{t("doctor.saveBeforeChildren")}</Alert>
       ) : null}

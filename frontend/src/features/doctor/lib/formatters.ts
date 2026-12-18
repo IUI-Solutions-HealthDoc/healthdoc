@@ -4,7 +4,8 @@ import { FREQUENCY_OPTIONS, ROUTE_OPTIONS } from "../constants";
 export { formatAgeSex } from "@/lib/format-age";
 
 export function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+  return new Date(iso).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
     hour: "2-digit",
     minute: "2-digit",
     day: "2-digit",
@@ -41,16 +42,12 @@ export function formatCountdown(ms: number): string {
   return `${h}:${pad(m)}:${pad(s)}`;
 }
 
-const FREQUENCY_LABELS = Object.fromEntries(
-  FREQUENCY_OPTIONS.map((o) => [o.value, o.label]),
-) as Record<string, string>;
+/** Dynamic lookup per render so switching language updates labels immediately. */
+export const frequencyLabel = (f: string): string =>
+  FREQUENCY_OPTIONS.find((o) => o.value === f)?.label ?? f;
 
-const ROUTE_LABELS = Object.fromEntries(
-  ROUTE_OPTIONS.map((o) => [o.value, o.label]),
-) as Record<string, string>;
-
-export const frequencyLabel = (f: string): string => FREQUENCY_LABELS[f] ?? f;
-export const routeLabel = (r: string): string => ROUTE_LABELS[r] ?? r;
+export const routeLabel = (r: string): string =>
+  ROUTE_OPTIONS.find((o) => o.value === r)?.label ?? r;
 
 /** BMI from height/weight, or undefined if either is missing. Preview only. */
 export function computeBmi(height_cm?: number, weight_kg?: number): number | undefined {

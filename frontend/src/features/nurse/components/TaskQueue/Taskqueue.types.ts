@@ -31,10 +31,14 @@ export interface Order {
   patient_uhid?: string | null;
   patient_age_years?: number | null;
   patient_sex?: string | null;
+  ward_id?: string | null;
+  ward_name?: string | null;
+  bed_number?: string | null;
 }
 
 export interface TaskQueueProps {
   orders: Order[];
   onAccept?: (orderId: string) => void | Promise<void>;
   onCheckOff: (orderId: string) => void | Promise<void>;
+  showHeader?: boolean;
 }

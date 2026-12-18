@@ -38,6 +38,34 @@ import { api, getUserFacingError } from "@/lib/api";
 import { localDateTimeNow } from "@/lib/dates";
 import { formatAgeSexShort } from "@/lib/format-age";
 import { useLocale } from "@/lib/i18n";
+
+function istDateKey(iso: string | Date): string {
+  const d = typeof iso === "string" ? new Date(iso) : iso;
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function formatSlotDateTime(startIso: string, endIso: string): string {
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  const datePart = s.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    timeZone: "Asia/Kolkata",
+  });
+  const startTime = s.toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Kolkata",
+  });
+  const endTime = e.toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Kolkata",
+  });
+  return `${datePart}, ${startTime} – ${endTime}`;
+}
 import { getMe } from "@/features/session/api";
 import type { AdmittableVisit } from "@/features/ipd/api/ipd";
 
@@ -110,7 +138,9 @@ export function OtDashboard() {
   const [patientError, setPatientError] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [completeError, setCompleteError] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [theatreTab, setTheatreTab] = useState<string>("ALL");
+  const [dateFilter, setDateFilter] = useState<string>("");
 
   // Modals state
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -178,10 +208,15 @@ export function OtDashboard() {
     setScheduleModalOpen(true);
   }
 
+  const todayKey = istDateKey(new Date());
+
   const filteredSchedules = useMemo(() => {
-    if (theatreTab === "ALL") return schedules;
-    return schedules.filter((s) => s.theatre_number === theatreTab);
-  }, [schedules, theatreTab]);
+    return schedules.filter((s) => {
+      if (theatreTab !== "ALL" && s.theatre_number !== theatreTab) return false;
+      if (dateFilter && istDateKey(s.scheduled_start) !== dateFilter) return false;
+      return true;
+    });
+  }, [schedules, theatreTab, dateFilter]);
 
   const handleCreateSchedule = async () => {
     if (!patient) {
@@ -238,7 +273,7 @@ export function OtDashboard() {
       toast.success(t("ot.toast.started", { theatre: schedule.theatre_number }));
       void loadSchedules();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : t("ot.toast.startFailed"));
+      toast.error(getUserFacingError(e, t("ot.toast.startFailed")));
     }
   };
 
@@ -279,14 +314,22 @@ export function OtDashboard() {
   };
 
   const handleCancelCase = async () => {
-    if (!activeSchedule || !cancelReason.trim()) return;
+    if (!activeSchedule) return;
+    if (!cancelReason.trim()) {
+      setCancelError(t("ot.errCancelReasonRequired"));
+      return;
+    }
+    setCancelError(null);
     try {
       await cancelOtCase(activeSchedule.id, cancelReason.trim());
       toast.success(t("ot.toast.cancelled"));
+      setCancelReason("");
       setCancelModalOpen(false);
       void loadSchedules();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : t("ot.toast.cancelFailed"));
+      const msg = getUserFacingError(e, t("ot.toast.cancelFailed"));
+      setCancelError(msg);
+      toast.error(msg);
     }
   };
 
@@ -346,7 +389,7 @@ export function OtDashboard() {
               {t("ot.metric.scheduledToday")}
             </Typography>
             <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#1565c0" }}>
-              {schedules.filter((s) => s.status === "scheduled").length}
+              {schedules.filter((s) => s.status === "scheduled" && istDateKey(s.scheduled_start) === todayKey).length}
             </Typography>
           </CardContent>
         </Card>
@@ -368,7 +411,7 @@ export function OtDashboard() {
               {t("ot.metric.whoVerified")}
             </Typography>
             <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#2e7d32" }}>
-              {schedules.filter((s) => s.surgical_safety_confirmed).length}
+              {schedules.filter((s) => s.surgical_safety_confirmed && s.status !== "cancelled").length}
             </Typography>
           </CardContent>
         </Card>
@@ -395,14 +438,47 @@ export function OtDashboard() {
         </Alert>
       )}
 
-      {/* Theatre Selection Tabs */}
-      <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 2 }}>
+      {/* Theatre Selection Tabs & Date Filter */}
+      <Box
+        sx={{
+          borderBottom: 1,
+          borderColor: "divider",
+          mb: 2,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1.5,
+        }}
+      >
         <Tabs value={theatreTab} onChange={(_, v) => setTheatreTab(v)}>
           <Tab label={t("ot.tab.allTheatres")} value="ALL" sx={{ fontWeight: 700 }} />
           <Tab label={t("ot.tab.ot1Main")} value="OT-1" sx={{ fontWeight: 700 }} />
           <Tab label={t("ot.tab.ot2Ortho")} value="OT-2" sx={{ fontWeight: 700 }} />
           <Tab label={t("ot.tab.minorOt")} value="Minor-OT" sx={{ fontWeight: 700 }} />
         </Tabs>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, pb: 0.5 }}>
+          <TextField
+            type="date"
+            size="small"
+            label={t("ot.filterDate")}
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true } }}
+          />
+          <Button
+            size="small"
+            variant={dateFilter === todayKey ? "contained" : "outlined"}
+            onClick={() => setDateFilter(dateFilter === todayKey ? "" : todayKey)}
+          >
+            {t("common.today")}
+          </Button>
+          {dateFilter && (
+            <Button size="small" onClick={() => setDateFilter("")}>
+              {t("common.all")}
+            </Button>
+          )}
+        </Box>
       </Box>
 
       {/* Schedules Table */}
@@ -427,14 +503,14 @@ export function OtDashboard() {
               </TableRow>
             )}
             {filteredSchedules.map((sch) => {
-              const startTime = new Date(sch.scheduled_start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-              const endTime = new Date(sch.scheduled_end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+              const slotLabel = formatSlotDateTime(sch.scheduled_start, sch.scheduled_end);
+              const isFrozen = sch.status === "cancelled" || sch.status === "completed";
 
               return (
                 <TableRow key={sch.id} hover>
                   <TableCell>
                     <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{sch.theatre_number}</Typography>
-                    <Typography variant="caption" color="text.secondary">{startTime} – {endTime}</Typography>
+                    <Typography variant="caption" color="text.secondary">{slotLabel}</Typography>
                   </TableCell>
 
                   <TableCell>
@@ -447,7 +523,15 @@ export function OtDashboard() {
                   </TableCell>
 
                   <TableCell>
-                    {sch.surgical_safety_confirmed ? (
+                    {sch.status === "cancelled" ? (
+                      <Chip
+                        label={t("ot.status.cancelled")}
+                        size="small"
+                        color="default"
+                        variant="outlined"
+                        sx={{ fontWeight: 600 }}
+                      />
+                    ) : sch.surgical_safety_confirmed ? (
                       <Chip
                         icon={<CheckIcon fontSize="small" />}
                         label={t("ot.checklist.verified")}
@@ -479,6 +563,7 @@ export function OtDashboard() {
                         size="small"
                         variant="outlined"
                         startIcon={<FactCheckOutlinedIcon />}
+                        disabled={isFrozen}
                         onClick={() => {
                           setActiveSchedule(sch);
                           setChecklist({
@@ -522,12 +607,14 @@ export function OtDashboard() {
                         </Button>
                       )}
 
-                      {sch.status !== "completed" && sch.status !== "cancelled" && (
+                      {!isFrozen && (
                         <Button
                           size="small"
                           color="error"
                           onClick={() => {
                             setActiveSchedule(sch);
+                            setCancelReason("");
+                            setCancelError(null);
                             setCancelModalOpen(true);
                           }}
                         >
@@ -664,7 +751,19 @@ export function OtDashboard() {
 
           <Box sx={{ p: 1.5, bgcolor: "#e3f2fd", borderRadius: 1.5, border: "1px solid #bbdefb" }}>
             <FormControlLabel
-              control={<Checkbox checked={checklist.sign_in} onChange={(e) => setChecklist({ ...checklist, sign_in: e.target.checked })} />}
+              control={
+                <Checkbox
+                  checked={checklist.sign_in}
+                  onChange={(e) =>
+                    setChecklist({
+                      ...checklist,
+                      sign_in: e.target.checked,
+                      time_out: e.target.checked ? checklist.time_out : false,
+                      sign_out: e.target.checked ? checklist.sign_out : false,
+                    })
+                  }
+                />
+              }
               label={
                 <Box>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{t("ot.ui.1SignInBeforeInductionOf")}</Typography>
@@ -674,9 +773,21 @@ export function OtDashboard() {
             />
           </Box>
 
-          <Box sx={{ p: 1.5, bgcolor: "#fff3e0", borderRadius: 1.5, border: "1px solid #ffe0b2" }}>
+          <Box sx={{ p: 1.5, bgcolor: "#fff3e0", borderRadius: 1.5, border: "1px solid #ffe0b2", opacity: checklist.sign_in ? 1 : 0.6 }}>
             <FormControlLabel
-              control={<Checkbox checked={checklist.time_out} onChange={(e) => setChecklist({ ...checklist, time_out: e.target.checked })} />}
+              control={
+                <Checkbox
+                  checked={checklist.time_out}
+                  disabled={!checklist.sign_in}
+                  onChange={(e) =>
+                    setChecklist({
+                      ...checklist,
+                      time_out: e.target.checked,
+                      sign_out: e.target.checked ? checklist.sign_out : false,
+                    })
+                  }
+                />
+              }
               label={
                 <Box>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{t("ot.ui.2TimeOutBeforeSkinIncision")}</Typography>
@@ -686,13 +797,23 @@ export function OtDashboard() {
             />
           </Box>
 
-          <Box sx={{ p: 1.5, bgcolor: "#e8f5e9", borderRadius: 1.5, border: "1px solid #c8e6c9" }}>
+          <Box sx={{ p: 1.5, bgcolor: "#e8f5e9", borderRadius: 1.5, border: "1px solid #c8e6c9", opacity: checklist.time_out && activeSchedule?.status === "in_progress" ? 1 : 0.6 }}>
             <FormControlLabel
-              control={<Checkbox checked={checklist.sign_out} onChange={(e) => setChecklist({ ...checklist, sign_out: e.target.checked })} />}
+              control={
+                <Checkbox
+                  checked={checklist.sign_out}
+                  disabled={!checklist.time_out || activeSchedule?.status !== "in_progress"}
+                  onChange={(e) => setChecklist({ ...checklist, sign_out: e.target.checked })}
+                />
+              }
               label={
                 <Box>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{t("ot.ui.3SignOutBeforePatientLeaves")}</Typography>
-                  <Typography variant="caption" color="text.secondary">{t("ot.ui.nameOfProcedureRecordedSpongeAnd")}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {activeSchedule?.status !== "in_progress"
+                      ? t("ot.checklist.signOutRequiresInProgress")
+                      : t("ot.ui.nameOfProcedureRecordedSpongeAnd")}
+                  </Typography>
                 </Box>
               }
             />
@@ -825,20 +946,32 @@ export function OtDashboard() {
       <Dialog open={cancelModalOpen} onClose={() => setCancelModalOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>{t("ot.cancelDialogTitle")}</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 1 }}>
+          {cancelError && <Alert severity="error">{cancelError}</Alert>}
           <TextField
             label={t("ot.cancelReason")}
             multiline
             rows={3}
             placeholder={t("ot.cancelReasonPlaceholder")}
             value={cancelReason}
-            onChange={(e) => setCancelReason(e.target.value)}
+            onChange={(e) => {
+              setCancelReason(e.target.value);
+              if (cancelError) setCancelError(null);
+            }}
+            error={Boolean(cancelError)}
+            helperText={cancelError ?? undefined}
             fullWidth
             required
           />
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
           <Button onClick={() => setCancelModalOpen(false)}>{t("common.back")}</Button>
-          <Button variant="contained" color="error" onClick={handleCancelCase} sx={{ fontWeight: 700 }}>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleCancelCase}
+            disabled={!cancelReason.trim()}
+            sx={{ fontWeight: 700 }}
+          >
             {t("ot.confirmCancellation")}
           </Button>
         </DialogActions>

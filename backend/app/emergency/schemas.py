@@ -136,6 +136,7 @@ class EmergencyTriageUpdate(BaseModel):
     clinician_seen: bool | None = None
     disposition: str | None = None
     disposition_notes: str | None = None
+    recommended_ward_id: uuid.UUID | None = None
     # Discharging a priority 1/2 patient home must be deliberate.
     confirm_high_acuity_discharge: bool = False
 
@@ -206,6 +207,7 @@ class EmergencyTriageOut(BaseModel):
     visit_number: str | None = None
     arrived_at: datetime | None = None
     doctor_name: str | None = None
+    awaiting_bed: bool = False
     logs: list[EmergencyTriageLogOut] = []
 
 
@@ -215,6 +217,7 @@ class EmergencyMetricsOut(BaseModel):
     active_census: int
     waiting_count: int
     in_treatment_count: int
+    boarding_count: int = 0
     resuscitation_count: int
     emergent_count: int
     urgent_count: int

@@ -23,13 +23,24 @@ from app.opd.models import Encounter, Visit
 from app.opd.service import _business_date
 from app.orders import order_number
 from app.orders.models import Order, OrderExternalResult, Prescription, PrescriptionItem
-from app.orders.schemas import ExternalResultCreate, OrderCreate, PrescriptionCreate
+from app.orders.schemas import (
+    ExternalResultCreate,
+    OrderCreate,
+    PrescriptionCreate,
+    validate_route_for_medicine,
+)
 from app.users.models import Facility
 
 
 class EncounterNotFound(Exception):
     def __init__(self, encounter_id: UUID):
         self.encounter_id = encounter_id
+
+
+class PrescriptionValidationError(Exception):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
 
 
 class PatientMismatch(Exception):
@@ -279,7 +290,11 @@ async def list_external_results(
 
 
 async def create_prescription(
-    db: AsyncSession, payload: PrescriptionCreate, created_by: UUID,
+    db: AsyncSession,
+    payload: PrescriptionCreate,
+    created_by: UUID,
+    *,
+    facility_id: UUID | None = None,
 ) -> tuple[Prescription, list[str]]:
     """Prescription save with CDS checks wired in.
 
@@ -305,10 +320,28 @@ async def create_prescription(
     encounter = result.scalar_one_or_none()
     if encounter is None:
         raise EncounterNotFound(payload.encounter_id)
+    if facility_id is not None and encounter.facility_id != facility_id:
+        raise EncounterNotFound(payload.encounter_id)
 
     visit = await db.get(Visit, encounter.visit_id)
     if visit is None:
         raise EncounterNotFound(payload.encounter_id)
+
+    # Pre-validate inventory form / generic name vs route before inserting header
+    inventory_cache: dict[UUID, InventoryItem | None] = {}
+    for item in payload.items:
+        inv_item: InventoryItem | None = None
+        if item.medicine_item_id is not None:
+            inv_item = await db.get(InventoryItem, item.medicine_item_id)
+            inventory_cache[item.medicine_item_id] = inv_item
+        route_err = validate_route_for_medicine(
+            item.medicine_name,
+            item.route,
+            form=inv_item.form if inv_item is not None else None,
+            generic_name=inv_item.generic_name if inv_item is not None else None,
+        )
+        if route_err:
+            raise PrescriptionValidationError(route_err)
 
     prescription = Prescription(
         id=uuid.uuid4(),
@@ -327,7 +360,7 @@ async def create_prescription(
     for item in payload.items:
         ingredient_code: str | None = None
         if item.medicine_item_id is not None:
-            inventory_item = await db.get(InventoryItem, item.medicine_item_id)
+            inventory_item = inventory_cache.get(item.medicine_item_id)
             if inventory_item is not None:
                 ingredient_code = inventory_item.ingredient_code
         resolved_ingredient_codes.append(ingredient_code)
@@ -404,6 +437,28 @@ async def get_prescription(
         statement = statement.where(Prescription.facility_id == facility_id)
     result = await db.execute(statement)
     return result.scalar_one_or_none()
+
+
+async def list_prescriptions_for_encounter(
+    db: AsyncSession,
+    encounter_id: UUID,
+    facility_id: UUID,
+) -> list[tuple[Prescription, list[PrescriptionItem]]]:
+    rows = (
+        await db.execute(
+            select(Prescription)
+            .where(
+                Prescription.encounter_id == encounter_id,
+                Prescription.facility_id == facility_id,
+            )
+            .order_by(Prescription.created_at.desc())
+        )
+    ).scalars().all()
+    results: list[tuple[Prescription, list[PrescriptionItem]]] = []
+    for rx in rows:
+        items = await get_prescription_items(db, rx.id)
+        results.append((rx, items))
+    return results
 
 
 async def get_prescription_items(db: AsyncSession, prescription_id: UUID) -> list[PrescriptionItem]:

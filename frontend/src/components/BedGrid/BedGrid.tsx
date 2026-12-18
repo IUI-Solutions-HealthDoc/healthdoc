@@ -24,10 +24,13 @@ export default function BedGrid({
   }
 
   const selectable = typeof onBedClick === "function";
+  const sortedBeds = [...beds].sort((a, b) =>
+    a.bed_number.localeCompare(b.bed_number, undefined, { numeric: true, sensitivity: "base" }),
+  );
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      {beds.map((bed) => {
+      {sortedBeds.map((bed) => {
         const isSelected = bed.bed_id === selectedBedId;
         // An occupant is proof of occupancy; `status` is a mirror that can
         // drift from it. Printing "Vacant" in the corner of a card that names

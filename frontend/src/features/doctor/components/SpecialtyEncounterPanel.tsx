@@ -39,6 +39,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [missingFields, setMissingFields] = React.useState<Set<string>>(new Set());
   const savedRecord = savedRecords[selectedType] ?? null;
 
   // Load templates and existing assessment
@@ -85,9 +86,40 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
       ...prev,
       [fieldName]: val,
     }));
+    setMissingFields((prev) => {
+      if (!prev.has(fieldName)) return prev;
+      const next = new Set(prev);
+      next.delete(fieldName);
+      return next;
+    });
   };
 
   const handleSave = async () => {
+    if (activeTemplate) {
+      const missing: SpecialtyTemplateField[] = [];
+      for (const section of activeTemplate.sections) {
+        for (const field of section.fields) {
+          if (!field.required) continue;
+          const val = formData[field.name];
+          const isEmpty =
+            val === undefined ||
+            val === null ||
+            (typeof val === "string" && val.trim() === "") ||
+            (Array.isArray(val) && val.length === 0);
+          if (isEmpty) {
+            missing.push(field);
+          }
+        }
+      }
+      if (missing.length > 0) {
+        setMissingFields(new Set(missing.map((f) => f.name)));
+        toast.error(
+          `Please fill required field${missing.length > 1 ? "s" : ""}: ${missing.map((f) => f.label).join(", ")}`,
+        );
+        return;
+      }
+    }
+    setMissingFields(new Set());
     setSaving(true);
     try {
       const record = await saveEncounterSpecialty(encounter.id, selectedType, formData);
@@ -107,12 +139,15 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
   const handleTypeSelect = (type: string) => {
     if (type === selectedType) return;
     setSelectedType(type);
+    setMissingFields(new Set());
     setFormData(savedRecords[type]?.clinical_data || {});
   };
 
   const renderField = (field: SpecialtyTemplateField) => {
     const raw = formData[field.name];
+    const isMissing = missingFields.has(field.name);
     const label = field.label + (field.unit ? ` (${field.unit})` : "") + (field.required ? " *" : "");
+    const helper = isMissing ? "This field is required" : field.help_text;
 
     if (field.type === "boolean") {
       const v = raw === true ? "yes" : raw === false ? "no" : "";
@@ -120,6 +155,8 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
         <TextField
           key={field.name}
           select
+          required={field.required}
+          error={isMissing}
           label={label}
           value={v}
           onChange={(e) =>
@@ -127,7 +164,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
           }
           size="small"
           fullWidth
-          helperText={field.help_text}
+          helperText={helper}
         >
           <MenuItem value="">{t("doctor.specialtySelectOption")}</MenuItem>
           <MenuItem value="yes">Yes</MenuItem>
@@ -149,12 +186,14 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
         <TextField
           key={field.name}
           select
+          required={field.required}
+          error={isMissing}
           label={label}
           value={value}
           onChange={(e) => handleFieldChange(field.name, e.target.value)}
           size="small"
           fullWidth
-          helperText={field.help_text}
+          helperText={helper}
           slotProps={multiple ? { select: { multiple: true } } : undefined}
         >
           {!multiple && <MenuItem value="">{t("doctor.specialtySelectOption")}</MenuItem>}
@@ -173,6 +212,8 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
       return (
         <Box key={field.name} sx={{ gridColumn: { sm: "span 2" } }}>
           <TextField
+            required={field.required}
+            error={isMissing}
             label={label}
             multiline
             rows={2}
@@ -180,7 +221,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
             onChange={(e) => handleFieldChange(field.name, e.target.value)}
             size="small"
             fullWidth
-            helperText={field.help_text}
+            helperText={helper}
           />
         </Box>
       );
@@ -189,6 +230,8 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
     return (
       <TextField
         key={field.name}
+        required={field.required}
+        error={isMissing}
         type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
         label={label}
         value={val}
@@ -196,7 +239,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
         size="small"
         fullWidth
         slotProps={field.type === "date" ? { inputLabel: { shrink: true } } : undefined}
-        helperText={field.help_text}
+        helperText={helper}
       />
     );
   };

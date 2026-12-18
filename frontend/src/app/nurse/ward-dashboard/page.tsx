@@ -50,10 +50,25 @@ import {
   type FluidBalance,
   type NursingTask,
 } from "@/features/nurse/api/nursing";
-import { ApiError, formatDateTime } from "@/lib/api";
+import { ApiError, formatDateTime, getUserFacingError } from "@/lib/api";
+import { toast } from "@/components/ui/toast";
 import { useLocale, translate } from "@/lib/i18n";
 
 type PatientAction = "vitals" | "fluid" | "transfer" | "incident" | "handover" | null;
+type TaskDateRange = "today" | "7d" | "30d" | "all";
+
+const TASK_PAGE_SIZE = 50;
+
+function istDateString(offsetDays = 0): string {
+  const date = new Date(Date.now() + offsetDays * 86_400_000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
+}
+
+function isoToIstDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(parsed);
+}
 
 function toOrder(task: NursingTask): Order {
   return {
@@ -74,6 +89,9 @@ function toOrder(task: NursingTask): Order {
     patient_uhid: task.patient_uhid,
     patient_age_years: task.patient_age_years,
     patient_sex: task.patient_sex,
+    ward_id: task.ward_id,
+    ward_name: task.ward_name,
+    bed_number: task.bed_number,
   };
 }
 
@@ -100,6 +118,8 @@ export default function Page() {
   const [selectedBedId, setSelectedBedId] = useState<string | null>(null);
   const [discharges, setDischarges] = useState<Discharge[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [taskRange, setTaskRange] = useState<TaskDateRange>("7d");
+  const [taskPage, setTaskPage] = useState(0);
   const [taskQueueStatus, setTaskQueueStatus] = useState<
     "loading" | "connected" | "error"
   >("loading");
@@ -132,26 +152,53 @@ export default function Page() {
     refresh: refreshIncidents,
   } = useIncidents(selectedPatientId);
 
+  const loadTasks = useCallback(
+    async (wardId: string, range: TaskDateRange, page: number) => {
+      setTaskQueueStatus("loading");
+      try {
+        const today = istDateString(0);
+        const dateFrom =
+          range === "today"
+            ? today
+            : range === "7d"
+              ? istDateString(-6)
+              : range === "30d"
+                ? istDateString(-29)
+                : undefined;
+        const dateTo = range === "all" ? undefined : today;
+        const taskRows = await getNursingTasks({
+          wardId: wardId || undefined,
+          dateFrom,
+          dateTo,
+          limit: TASK_PAGE_SIZE,
+          offset: page * TASK_PAGE_SIZE,
+        });
+        setOrders(taskRows.map(toOrder));
+        setTaskQueueStatus("connected");
+      } catch (reason) {
+        console.error("Unable to load nursing tasks", reason);
+        setTaskQueueStatus("error");
+      }
+    },
+    [],
+  );
+
   const loadBase = useCallback(async () => {
     setLoadError(null);
-    setTaskQueueStatus("loading");
     try {
       const wardRows = await getWards();
-      const [bedGrids, admissionRows, dischargeRows, taskRows] = await Promise.all([
+      const [bedGrids, admissionRows, dischargeRows] = await Promise.all([
         Promise.all(wardRows.map((ward) => getBeds(ward.id))),
         getActiveAdmissions(),
         getDischarges(),
-        getNursingTasks(),
       ]);
       void admissionRows;
       setWards(wardRows);
       setAllBeds(flattenBedGrids(bedGrids));
       setDischarges(dischargeRows);
-      setOrders(taskRows.map(toOrder));
       setSelectedWard((current) =>
         wardRows.some((ward) => ward.id === current) ? current : (wardRows[0]?.id ?? ""),
       );
-      setTaskQueueStatus("connected");
     } catch (reason) {
       console.error("Unable to load live ward data", reason);
       setLoadError(t("nurse.ward.loadLiveError"));
@@ -162,6 +209,11 @@ export default function Page() {
   useEffect(() => {
     void loadBase();
   }, [loadBase]);
+
+  useEffect(() => {
+    if (wards === null) return;
+    void loadTasks(selectedWard, taskRange, taskPage);
+  }, [wards, selectedWard, taskRange, taskPage, loadTasks]);
 
   const selectedBed = useMemo(
     () => allBeds.find((bed) => bed.bed_id === selectedBedId) ?? null,
@@ -219,6 +271,7 @@ export default function Page() {
     setSelectedWard(wardId);
     setSelectedBedId(null);
     setActiveAction(null);
+    setTaskPage(0);
   }
 
   function selectBed(bed: Bed) {
@@ -232,9 +285,10 @@ export default function Page() {
       setOrders((current) =>
         current.map((order) => (order.id === accepted.id ? toOrder(accepted) : order)),
       );
+      toast.success("Order accepted");
     } catch (reason) {
       console.error("Unable to accept nursing task", reason);
-      setTaskQueueStatus("error");
+      toast.error(getUserFacingError(reason, "Unable to accept nursing task"));
     }
   }
 
@@ -244,16 +298,22 @@ export default function Page() {
       setOrders((current) =>
         current.map((order) => (order.id === completed.id ? toOrder(completed) : order)),
       );
+      toast.success("Order marked completed");
     } catch (reason) {
       console.error("Unable to complete nursing task", reason);
-      setTaskQueueStatus("error");
+      toast.error(getUserFacingError(reason, "Unable to complete nursing task"));
     }
   }
 
-  const today = new Date().toDateString();
+  const todayIst = istDateString(0);
   const dischargesToday = discharges.filter(
-    (discharge) => new Date(discharge.discharged_at).toDateString() === today,
+    (discharge) => isoToIstDate(discharge.discharged_at) === todayIst,
   ).length;
+  const occupiedCount = wardBeds.filter((bed) => bed.status === "occupied").length;
+  const reservedCount = wardBeds.filter((bed) => bed.status === "reserved").length;
+  const vacantCount = wardBeds.filter((bed) => bed.status === "vacant").length;
+  const cleaningCount = wardBeds.filter((bed) => bed.status === "cleaning").length;
+  const maintenanceCount = wardBeds.filter((bed) => bed.status === "maintenance").length;
   const patientOrders = occupant
     ? orders.filter((order) => order.patient_id === occupant.patient_id)
     : [];
@@ -314,24 +374,71 @@ export default function Page() {
         </div>
       )}
 
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+        <Metric
+          label="Total beds"
+          value={wardBeds.length}
+          detail={reservedCount > 0 ? `${reservedCount} reserved` : "In selected ward"}
+        />
         <Metric
           label={t("nurse.metricOccupiedBeds")}
-          value={wardBeds.filter((bed) => bed.status === "occupied").length}
+          value={occupiedCount}
           detail={t("nurse.metricOccupiedDetail")}
         />
         <Metric
           label={t("nurse.metricVacantBeds")}
-          value={wardBeds.filter((bed) => bed.status === "vacant").length}
+          value={vacantCount}
           detail={t("nurse.metricVacantDetail")}
         />
-        <Metric label={t("nurse.metricDischargesToday")} value={dischargesToday} detail={t("nurse.metricDischargesDetail")} />
+        <Metric
+          label="Cleaning"
+          value={cleaningCount}
+          detail="Awaiting housekeeping turnover"
+        />
+        <Metric
+          label="Out of Service"
+          value={maintenanceCount}
+          detail="Under maintenance"
+        />
+        <Metric
+          label={t("nurse.metricDischargesToday")}
+          value={dischargesToday}
+          detail={t("nurse.metricDischargesDetail")}
+        />
       </section>
 
       <section className="space-y-4">
-        <div>
-          <h2 className="text-xl font-semibold">{t("nurse.pendingOrdersTitle")}</h2>
-          <p className="text-sm text-muted-foreground">{t("nurse.pendingOrdersSubtitle")}</p>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-semibold">{t("nurse.pendingOrdersTitle")}</h2>
+            <p className="text-sm text-muted-foreground">{t("nurse.pendingOrdersSubtitle")}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { value: "today", label: "Today" },
+                { value: "7d", label: "7d" },
+                { value: "30d", label: "30d" },
+                { value: "all", label: "All" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setTaskRange(opt.value);
+                  setTaskPage(0);
+                }}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  taskRange === opt.value
+                    ? "border-primary bg-primary text-white"
+                    : "border-border bg-background text-foreground hover:bg-muted"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
         <p
           data-testid="nursing-api-status"
@@ -341,6 +448,27 @@ export default function Page() {
           {taskQueueStatus === "error" ? t("nurse.taskQueueError") : translate("nurse.msg.nursingApiTaskqueuestatus", undefined, { taskQueueStatus })}
         </p>
         <TaskQueue orders={orders} onAccept={acceptOrder} onCheckOff={checkOff} />
+        {(taskPage > 0 || orders.length >= TASK_PAGE_SIZE) && (
+          <div className="flex items-center justify-end gap-2 text-xs">
+            <button
+              type="button"
+              disabled={taskPage === 0}
+              onClick={() => setTaskPage((p) => Math.max(0, p - 1))}
+              className="rounded-md border border-border px-2.5 py-1 disabled:opacity-40 hover:bg-muted"
+            >
+              Previous
+            </button>
+            <span className="text-muted-foreground">Page {taskPage + 1}</span>
+            <button
+              type="button"
+              disabled={orders.length < TASK_PAGE_SIZE}
+              onClick={() => setTaskPage((p) => p + 1)}
+              className="rounded-md border border-border px-2.5 py-1 disabled:opacity-40 hover:bg-muted"
+            >
+              Next
+            </button>
+          </div>
+        )}
       </section>
 
       <section className="space-y-4">
@@ -465,7 +593,10 @@ export default function Page() {
                 <h2 className="text-xl font-semibold">{t("nurse.ward.sectionEmarTitle")}</h2>
                 <p className="text-sm text-muted-foreground">{t("nurse.ward.sectionEmarSubtitle")}</p>
               </div>
-              <Link href="/nurse/emar" className="text-sm underline">
+              <Link
+                href={`/nurse/emar?admission_id=${encodeURIComponent(occupant.admission_id)}`}
+                className="text-sm underline"
+              >
                 {t("nurse.ward.openFullEmar")}
               </Link>
             </div>

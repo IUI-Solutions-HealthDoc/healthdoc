@@ -34,6 +34,8 @@ export default function Page() {
   const [beds, setBeds] = useState<BedItem[] | null>(null);
   const [number, setNumber] = useState("");
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [editingBedId, setEditingBedId] = useState<string | null>(null);
+  const [editBedNumber, setEditBedNumber] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -102,6 +104,29 @@ export default function Page() {
     }),
     status === "maintenance" ? translate("admin.msg.bedBedNumberTakenOutOf", undefined, { bed_number: bed.bed_number }) : translate("admin.msg.bedBedNumberBackInService", undefined, { bed_number: bed.bed_number }),
   );
+
+  const saveRenameBed = (bed: BedItem) => {
+    const nextNum = editBedNumber.trim();
+    if (!BED_NUMBER.test(nextNum)) {
+      setMessage(null);
+      setError(`"${nextNum}" is not a valid bed number. Use letters and digits, optionally joined by a single space, dot, slash or hyphen (e.g. 7, A-12, ICU 3).`);
+      return;
+    }
+    void run(
+      () =>
+        api(`/wards/${wardId}/beds/${bed.bed_id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            bed_number: nextNum,
+            reason: (reasons[bed.bed_id] ?? "").trim() || undefined,
+          }),
+        }).then(() => {
+          setEditingBedId(null);
+          setEditBedNumber("");
+        }),
+      t("admin.msg.bedRenamed", { oldNumber: bed.bed_number, newNumber: nextNum.toUpperCase() }),
+    );
+  };
 
   const ward = wards?.find((w) => w.id === wardId) ?? null;
 
@@ -195,7 +220,52 @@ export default function Page() {
                   const reason = (reasons[bed.bed_id] ?? "").trim();
                   return (
                     <tr key={bed.bed_id} className="border-b border-border">
-                      <td className="px-3 py-2 font-mono">{bed.bed_number}</td>
+                      <td className="px-3 py-2 font-mono">
+                        {editingBedId === bed.bed_id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              value={editBedNumber}
+                              maxLength={20}
+                              onChange={(e) => setEditBedNumber(e.target.value)}
+                              className="w-28 rounded-md border border-border px-2 py-1 font-mono text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy || !editBedNumber.trim()}
+                              onClick={() => saveRenameBed(bed)}
+                              className="rounded bg-primary px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
+                            >
+                              {t("common.save")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingBedId(null);
+                                setEditBedNumber("");
+                              }}
+                              className="text-xs text-muted-foreground underline"
+                            >
+                              {t("common.cancel")}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span>{bed.bed_number}</span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingBedId(bed.bed_id);
+                                setEditBedNumber(bed.bed_number);
+                              }}
+                              className="text-xs text-primary underline disabled:opacity-50"
+                            >
+                              {t("admin.ui.renameBed")}
+                            </button>
+                          </div>
+                        )}
+                      </td>
                       <td className="px-3 py-2 capitalize">{occupied ? "occupied" : bed.status}</td>
                       <td className="px-3 py-2">
                         {occupied ? <span className="text-muted-foreground">{t("admin.ui.patientAdmitted")}</span> : (

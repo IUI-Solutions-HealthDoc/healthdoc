@@ -5303,6 +5303,18 @@ export const en = {
   "radiology.ui.addendumReasonPlaceholder": "Reason for addendum (min 5 characters)",
   "radiology.ui.saveAddendum": "Save Addendum",
   "radiology.errAmend": "Could not save report addendum.",
+  "admin.ui.renameBed": "Rename",
+  "admin.msg.bedRenamed": "Bed renamed from {oldNumber} to {newNumber}.",
+  "ipd.dismissOrder": "Dismiss",
+  "ipd.dismissedSuccess": "Admission order dismissed.",
+  "ipd.dismissFailed": "Could not dismiss admission order.",
+  "ipd.toDischargeQueue": "To Discharge Queue",
+  "ipd.toDischargeSubtitle": "Patients with pending discharge orders awaiting ward clearance.",
+  "ipd.noPendingDischargesTitle": "No pending discharge orders",
+  "ipd.proceedDischarge": "Proceed to Discharge",
+  "ot.filterDate": "Filter date",
+  "ot.errCancelReasonRequired": "Please enter a cancellation reason (at least 3 characters).",
+  "ot.checklist.signOutRequiresInProgress": "Start the surgery before completing Sign-Out.",
 } as const;
 
 export type MessageKey = keyof typeof en;

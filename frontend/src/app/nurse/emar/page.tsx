@@ -1,7 +1,8 @@
 "use client";
 
 import { formatAge } from "@/lib/format-age";
-import { useEffect, useState, useCallback } from "react";
+import { Suspense, useEffect, useState, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import { ApiError, api, formatDateTime } from "@/lib/api";
 import EMARTable from "@/components/tables/EMARTable";
 import type { MedicationRecord } from "@/components/tables/EMARTable";
@@ -20,6 +21,11 @@ interface Admission {
   admitted_at: string;
   reason: string | null;
   status: string;
+  patient_name?: string | null;
+  patient_identifier?: string | null;
+  ward_name?: string | null;
+  ward_name_hi?: string | null;
+  bed_number?: string | null;
 }
 
 interface PatientInfo {
@@ -46,8 +52,10 @@ interface AdmissionChart {
   medications: PrescriptionOption[];
 }
 
-export default function Page() {
+function EmarPageContent() {
   const { t, localizeField } = useLocale();
+  const searchParams = useSearchParams();
+  const requestedAdmissionId = searchParams.get("admission_id");
   const [admissions, setAdmissions] = useState<Admission[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [chart, setChart] = useState<AdmissionChart | null>(null);
@@ -65,7 +73,13 @@ export default function Page() {
         if (cancelled) return;
         const active = rows.filter((a) => a.status === "admitted");
         setAdmissions(active);
-        setSelected((current) => current ?? active[0]?.id ?? null);
+        setSelected((current) => {
+          if (requestedAdmissionId && active.some((a) => a.id === requestedAdmissionId)) {
+            return requestedAdmissionId;
+          }
+          if (current && active.some((a) => a.id === current)) return current;
+          return active[0]?.id ?? null;
+        });
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -75,7 +89,7 @@ export default function Page() {
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, [t, requestedAdmissionId]);
 
   const loadChartAndRecords = useCallback(async (admissionId: string) => {
     setError(null);
@@ -124,6 +138,26 @@ export default function Page() {
 
   const selectedAdmission = admissions?.find((a) => a.id === selected);
 
+  function formatAdmissionOption(admission: Admission): string {
+    const patientPart = admission.patient_name
+      ? admission.patient_identifier
+        ? `${admission.patient_name} (${admission.patient_identifier})`
+        : admission.patient_name
+      : formatDateTime(admission.admitted_at);
+    const wardDisplay = admission.ward_name
+      ? localizeField(admission.ward_name, admission.ward_name_hi)
+      : null;
+    const locationPart = wardDisplay
+      ? admission.bed_number
+        ? `${wardDisplay} / Bed ${admission.bed_number}`
+        : wardDisplay
+      : admission.bed_number
+        ? `Bed ${admission.bed_number}`
+        : null;
+    const reasonPart = admission.reason || t("nurse.emarLabelAdmission");
+    return [patientPart, locationPart, reasonPart].filter(Boolean).join(" · ");
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -153,7 +187,7 @@ export default function Page() {
       )}
 
       {admissions && admissions.length > 0 && (
-        <label className="block max-w-md space-y-1 text-sm">
+        <label className="block max-w-2xl space-y-1 text-sm">
           <span className="text-muted-foreground">{t("nurse.emarSelectAdmission")}</span>
           <select
             className="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground"
@@ -162,7 +196,7 @@ export default function Page() {
           >
             {admissions.map((admission) => (
               <option key={admission.id} value={admission.id}>
-                {formatDateTime(admission.admitted_at)} · {admission.reason ?? t("nurse.emarLabelAdmission")}
+                {formatAdmissionOption(admission)}
               </option>
             ))}
           </select>
@@ -236,10 +270,26 @@ export default function Page() {
           }}
           admissionId={selected}
           patientId={selectedAdmission.patient_id}
+          patientName={chart?.patient.full_name ?? selectedAdmission.patient_name ?? null}
+          patientUhid={chart?.patient.uhid ?? selectedAdmission.patient_identifier ?? null}
+          wardName={
+            chart
+              ? localizeField(chart.admission.ward_name, chart.admission.ward_name_hi)
+              : selectedAdmission.ward_name ?? null
+          }
+          bedNumber={chart?.admission.bed_number ?? selectedAdmission.bed_number ?? null}
           prescriptionItems={chart?.medications ?? []}
           correctionRecord={correctionTarget}
         />
       )}
     </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Loading eMAR…</p>}>
+      <EmarPageContent />
+    </Suspense>
   );
 }

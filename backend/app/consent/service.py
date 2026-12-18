@@ -312,6 +312,31 @@ async def create_consent_record(
                 detail={"code": "consent_manager_inactive"},
             )
 
+    # Prevent duplicate active granted consents for the same (patient_id, purpose_id)
+    # (Vani Doctor Bug 7). Expired grants or non-granted requests do not block.
+    now_utc = datetime.now(UTC)
+    if status == ConsentStatus.GRANTED.value and (
+        expires_at is None or (expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)) > now_utc
+    ):
+        existing_active = (
+            await db.execute(
+                sa.select(ConsentRecord.id).where(
+                    ConsentRecord.patient_id == patient_id,
+                    ConsentRecord.purpose_id == purpose_id,
+                    ConsentRecord.status == ConsentStatus.GRANTED.value,
+                    sa.or_(ConsentRecord.expires_at.is_(None), ConsentRecord.expires_at > now_utc),
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing_active is not None:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "consent_already_granted",
+                    "message": "An active consent already exists for this patient and purpose. Withdraw the existing consent before recording a replacement.",
+                },
+            )
+
     async with audited_mutation(
         db,
         facility_id=facility_id,

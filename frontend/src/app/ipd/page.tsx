@@ -17,10 +17,15 @@ import {
   getActiveAdmissions,
   getDischarges,
   getPendingAdmissions,
+  getPendingDischarges,
+  cancelClinicalDisposition,
   type Admission,
   type Discharge,
   type PendingAdmissionItem,
+  type PendingDischargeItem,
 } from "@/features/ipd/api/ipd";
+import { toast } from "@/components/ui/toast";
+import { getUserFacingError } from "@/lib/api";
 import { DEFAULT_NOTIFICATION_PREVIEW } from "@/features/ipd/constants";
 
 import type { Ward } from "@/features/nurse/components/WardSelector/WardSelector.types";
@@ -30,7 +35,7 @@ import { canRoleAccessPath } from "@/lib/auth/routes";
 import { useLocale } from "@/lib/i18n";
 import { useUserRole } from "@/providers/auth-provider";
 
-type Tab = "dashboard" | "to_admit" | "admit" | "transfer" | "discharge";
+type Tab = "dashboard" | "to_admit" | "to_discharge" | "admit" | "transfer" | "discharge";
 
 export default function IpdPage() {
   const { t, localizeField } = useLocale();
@@ -43,6 +48,8 @@ export default function IpdPage() {
   const [admissions, setAdmissions] = useState<Admission[]>([]);
   const [discharges, setDischarges] = useState<Discharge[]>([]);
   const [pendingAdmissions, setPendingAdmissions] = useState<PendingAdmissionItem[]>([]);
+  const [pendingDischarges, setPendingDischarges] = useState<PendingDischargeItem[]>([]);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [selectedAdmissionId, setSelectedAdmissionId] = useState("");
   const [chartAdmissionId, setChartAdmissionId] = useState<string | null>(null);
   const [selectedWardFilter, setSelectedWardFilter] = useState<string>("all");
@@ -56,11 +63,12 @@ export default function IpdPage() {
     try {
       setLoadError(null);
       const wardsRes = await getWards();
-      const [bedGrids, admissionsRes, dischargesRes, pendingRes] = await Promise.all([
+      const [bedGrids, admissionsRes, dischargesRes, pendingRes, pendingDischRes] = await Promise.all([
         Promise.all(wardsRes.map((ward) => getBeds(ward.id))),
         getActiveAdmissions(),
         getDischarges(),
         getPendingAdmissions(),
+        getPendingDischarges().catch(() => [] as PendingDischargeItem[]),
       ]);
 
       setWards(wardsRes);
@@ -68,11 +76,25 @@ export default function IpdPage() {
       setAdmissions(admissionsRes);
       setDischarges(dischargesRes);
       setPendingAdmissions(pendingRes || []);
+      setPendingDischarges(pendingDischRes || []);
     } catch (error) {
       console.error("Unable to load IPD data", error);
       setLoadError(t("ipd.errLoadLive"));
     }
   }, [t]);
+
+  const handleDismissDisposition = async (dispositionId: string) => {
+    setDismissingId(dispositionId);
+    try {
+      await cancelClinicalDisposition(dispositionId, "Dismissed from IPD To-Admit queue");
+      toast.success(t("ipd.dismissedSuccess"));
+      await loadData();
+    } catch (error) {
+      toast.error(getUserFacingError(error, t("ipd.dismissFailed")));
+    } finally {
+      setDismissingId(null);
+    }
+  };
 
   useEffect(() => {
     void loadData();
@@ -109,6 +131,10 @@ export default function IpdPage() {
             {
               id: "to_admit" as const,
               label: `${t("ipd.toAdmitQueue")} (${pendingAdmissions.length})`,
+            },
+            {
+              id: "to_discharge" as const,
+              label: `${t("ipd.toDischargeQueue")} (${pendingDischarges.length})`,
             },
             { id: "admit" as const, labelKey: "ipd.admit" as const },
             { id: "transfer" as const, labelKey: "ipd.wardTransfer" as const },
@@ -203,7 +229,7 @@ export default function IpdPage() {
                   <span className="font-medium text-slate-700">{t("ipd.legendVacant", { count: bedStatusCounts["vacant"] ?? 0 })}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="h-3 w-3 rounded-full bg-indigo-600 ring-2 ring-indigo-200" />
+                  <span className="h-3 w-3 rounded-full bg-danger ring-2 ring-red-200" />
                   <span className="font-medium text-slate-700">{t("ipd.legendOccupied", { count: bedStatusCounts["occupied"] ?? 0 })}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -357,24 +383,93 @@ export default function IpdPage() {
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t flex items-center justify-between">
+                    <div className="mt-4 pt-3 border-t flex items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-400">
                         {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdmitDispositionId(item.disposition_id);
-                          setTab("admit");
-                        }}
-                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition"
-                      >
-                        {t("ipd.admitToBed")}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={dismissingId === item.disposition_id}
+                          onClick={() => void handleDismissDisposition(item.disposition_id)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition"
+                        >
+                          {t("ipd.dismissOrder")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdmitDispositionId(item.disposition_id);
+                            setTab("admit");
+                          }}
+                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition"
+                        >
+                          {t("ipd.admitToBed")}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* To Discharge Queue Tab */}
+      {tab === "to_discharge" && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">{t("ipd.toDischargeQueue")}</h2>
+              <p className="text-sm text-muted-foreground">{t("ipd.toDischargeSubtitle")}</p>
+            </div>
+            <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+              {t("ipd.pendingCount", { count: pendingDischarges.length })}
+            </span>
+          </div>
+
+          {pendingDischarges.length === 0 ? (
+            <div className="surface-card p-10 text-center">
+              <p className="text-base font-semibold text-slate-700">{t("ipd.noPendingDischargesTitle")}</p>
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {pendingDischarges.map((item) => (
+                <div
+                  key={item.admission_id}
+                  className="surface-card flex flex-col justify-between p-4 border rounded-xl shadow-sm"
+                >
+                  <div>
+                    <h3 className="font-bold text-base text-slate-900">{item.patient_name}</h3>
+                    <p className="text-xs text-slate-500">
+                      {item.patient_uhid} · {localizeField(item.ward_name, item.ward_name_hi ?? null)} {t("ipd.bedShort")} {item.bed_number}
+                    </p>
+                    {item.recommended_by_name && (
+                      <p className="mt-2 text-xs text-slate-700">
+                        <strong className="text-slate-900">{t("ipd.doctorLabel")}:</strong> {item.recommended_by_name}
+                      </p>
+                    )}
+                    {item.reason && (
+                      <div className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-700 border border-slate-200/60">
+                        {item.reason}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-4 pt-3 border-t flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAdmissionId(item.admission_id);
+                        setTab("discharge");
+                      }}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition"
+                    >
+                      {t("ipd.proceedDischarge")}
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

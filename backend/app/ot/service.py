@@ -7,11 +7,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admissions.models import Admission
+from app.common.patient_scope import require_patient_scope, require_visit_scope
+from app.opd.models import Visit
 from app.ot.models import OtRecord, OtSchedule
-from app.users.models import User
 from app.ot.schemas import (
     OtRecordCreate,
     OtRecordOut,
@@ -21,14 +23,40 @@ from app.ot.schemas import (
     WhoSafetyChecklistUpdate,
 )
 from app.patients.models import Patient
-from app.admissions.models import Admission
-from app.common.patient_scope import require_patient_scope, require_visit_scope
+from app.users.models import User
+
+MAX_OT_SLOT_HOURS = 12
+
+
+def _aware_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def _ist(value: datetime) -> str:
     """A clash message the theatre desk can read; it carried a schedule UUID."""
-    aware = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    return aware.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %H:%M")
+    return _aware_utc(value).astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %H:%M")
+
+
+def _to_schedule_out(schedule: OtSchedule, patient_name: str | None, patient_uhid: str | None) -> OtScheduleOut:
+    return OtScheduleOut(
+        id=schedule.id,
+        facility_id=schedule.facility_id,
+        patient_id=schedule.patient_id,
+        patient_name=patient_name,
+        patient_uhid=patient_uhid,
+        visit_id=schedule.visit_id,
+        theatre_number=schedule.theatre_number,
+        scheduled_start=schedule.scheduled_start,
+        scheduled_end=schedule.scheduled_end,
+        procedure_name=schedule.procedure_name,
+        status=schedule.status,
+        admission_id=schedule.admission_id,
+        department_id=schedule.department_id,
+        pre_op_checklist=schedule.pre_op_checklist,
+        cancel_reason=schedule.cancel_reason,
+        surgical_safety_confirmed=schedule.surgical_safety_confirmed,
+        created_at=schedule.created_at,
+    )
 
 
 async def create_ot_schedule(
@@ -36,8 +64,12 @@ async def create_ot_schedule(
     facility_id: uuid.UUID,
     body: OtScheduleCreate,
     actor_user_id: uuid.UUID,
+    *,
+    actor_department_id: uuid.UUID | None = None,
+    enforce_department_id: uuid.UUID | None = None,
 ) -> OtScheduleOut:
-    """Create an OT schedule after enforcing ownership and theatre overlap."""
+    """Create an OT schedule after enforcing ownership, duration, past-time,
+    theatre overlap, and same-patient overlap."""
     await require_patient_scope(db, body.patient_id, facility_id)
     await require_visit_scope(db, body.visit_id, body.patient_id, facility_id)
     if body.admission_id:
@@ -46,10 +78,28 @@ async def create_ot_schedule(
         ))).scalar_one_or_none()
         if admission is None:
             raise HTTPException(404, "Admission not found for this visit")
-    if body.scheduled_end <= body.scheduled_start:
+    start_utc = _aware_utc(body.scheduled_start)
+    end_utc = _aware_utc(body.scheduled_end)
+    if end_utc <= start_utc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="scheduled_end must be strictly greater than scheduled_start.",
+        )
+    if end_utc - start_utc > timedelta(hours=MAX_OT_SLOT_HOURS):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "ot_duration_too_long",
+                "message": f"Surgery slot cannot exceed {MAX_OT_SLOT_HOURS} hours. Split staged procedures into separate bookings.",
+            },
+        )
+    if start_utc < datetime.now(timezone.utc) - timedelta(minutes=15):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "scheduled_in_past",
+                "message": "Scheduled surgery start time cannot be in the past.",
+            },
         )
 
     # Concurrency and conflict guard: reject overlapping active cases in the same theatre
@@ -77,15 +127,55 @@ async def create_ot_schedule(
             },
         )
 
+    # Patient-overlap guard: the same patient cannot be in two theatres simultaneously
+    patient_conflict = (
+        await db.execute(
+            select(OtSchedule).where(
+                OtSchedule.facility_id == facility_id,
+                OtSchedule.patient_id == body.patient_id,
+                OtSchedule.status.in_(["scheduled", "in_progress"]),
+                OtSchedule.scheduled_start < body.scheduled_end,
+                OtSchedule.scheduled_end > body.scheduled_start,
+            )
+        )
+    ).scalar_one_or_none()
+    if patient_conflict is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "patient_already_scheduled",
+                "message": (
+                    f"This patient is already booked in {patient_conflict.theatre_number} from "
+                    f"{_ist(patient_conflict.scheduled_start)} to {_ist(patient_conflict.scheduled_end)}."
+                ),
+            },
+        )
+
+    visit = await db.get(Visit, body.visit_id)
+    if enforce_department_id is not None:
+        if body.department_id is not None and body.department_id != enforce_department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "department_out_of_scope", "message": "You can only schedule surgeries for your own department."},
+            )
+        resolved_department_id = enforce_department_id
+    else:
+        resolved_department_id = (
+            body.department_id
+            or (visit.department_id if visit is not None else None)
+            or actor_department_id
+        )
+
     schedule = OtSchedule(
         id=uuid.uuid4(),
         facility_id=facility_id,
+        department_id=resolved_department_id,
         patient_id=body.patient_id,
         visit_id=body.visit_id,
         theatre_number=body.theatre_number,
         scheduled_start=body.scheduled_start,
         scheduled_end=body.scheduled_end,
-        procedure_name=body.procedure_name,
+        procedure_name=body.procedure_name.strip(),
         status="scheduled",
         admission_id=body.admission_id,
         pre_op_checklist=body.pre_op_checklist,
@@ -99,24 +189,7 @@ async def create_ot_schedule(
         await db.execute(select(Patient).where(Patient.id == body.patient_id))
     ).scalar_one_or_none()
 
-    return OtScheduleOut(
-        id=schedule.id,
-        facility_id=schedule.facility_id,
-        patient_id=schedule.patient_id,
-        patient_name=patient.full_name if patient else None,
-        patient_uhid=patient.uhid if patient else None,
-        visit_id=schedule.visit_id,
-        theatre_number=schedule.theatre_number,
-        scheduled_start=schedule.scheduled_start,
-        scheduled_end=schedule.scheduled_end,
-        procedure_name=schedule.procedure_name,
-        status=schedule.status,
-        admission_id=schedule.admission_id,
-        pre_op_checklist=schedule.pre_op_checklist,
-        cancel_reason=schedule.cancel_reason,
-        surgical_safety_confirmed=schedule.surgical_safety_confirmed,
-        created_at=schedule.created_at,
-    )
+    return _to_schedule_out(schedule, patient.full_name if patient else None, patient.uhid if patient else None)
 
 
 async def list_ot_schedules(
@@ -126,6 +199,7 @@ async def list_ot_schedules(
     case_status: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> list[OtScheduleOut]:
     """List OT schedules for a facility with patient metadata."""
     query = (
@@ -134,6 +208,8 @@ async def list_ot_schedules(
         .where(OtSchedule.facility_id == facility_id)
     )
 
+    if dept_clause is not None:
+        query = query.where(dept_clause)
     if theatre_number:
         query = query.where(OtSchedule.theatre_number == theatre_number)
     if case_status:
@@ -141,52 +217,34 @@ async def list_ot_schedules(
     if date_from:
         query = query.where(OtSchedule.scheduled_start >= date_from)
     if date_to:
-        query = query.where(OtSchedule.scheduled_end <= date_to)
+        query = query.where(OtSchedule.scheduled_start <= date_to)
 
     query = query.order_by(OtSchedule.scheduled_start.asc())
     rows = (await db.execute(query)).all()
 
-    return [
-        OtScheduleOut(
-            id=sch.id,
-            facility_id=sch.facility_id,
-            patient_id=sch.patient_id,
-            patient_name=full_name,
-            patient_uhid=uhid,
-            visit_id=sch.visit_id,
-            theatre_number=sch.theatre_number,
-            scheduled_start=sch.scheduled_start,
-            scheduled_end=sch.scheduled_end,
-            procedure_name=sch.procedure_name,
-            status=sch.status,
-            admission_id=sch.admission_id,
-            pre_op_checklist=sch.pre_op_checklist,
-            cancel_reason=sch.cancel_reason,
-            surgical_safety_confirmed=sch.surgical_safety_confirmed,
-            created_at=sch.created_at,
-        )
-        for sch, full_name, uhid in rows
-    ]
+    return [_to_schedule_out(sch, full_name, uhid) for sch, full_name, uhid in rows]
 
 
 async def get_ot_schedule(
     db: AsyncSession,
     schedule_id: uuid.UUID,
     facility_id: uuid.UUID,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> OtScheduleDetailOut:
     """Get single OT schedule and its operative record."""
-    row = (
-        await db.execute(
-            select(OtSchedule, Patient.full_name, Patient.uhid)
-            .join(Patient, Patient.id == OtSchedule.patient_id)
-            .where(OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id)
-        )
-    ).one_or_none()
+    stmt = (
+        select(OtSchedule, Patient.full_name, Patient.uhid)
+        .join(Patient, Patient.id == OtSchedule.patient_id)
+        .where(OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id)
+    )
+    if dept_clause is not None:
+        stmt = stmt.where(dept_clause)
+    row = (await db.execute(stmt)).one_or_none()
 
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"OT Schedule {schedule_id} not found in this facility.",
+            detail="OT schedule not found in this facility.",
         )
 
     sch, full_name, uhid = row
@@ -194,23 +252,9 @@ async def get_ot_schedule(
         await db.execute(select(OtRecord).where(OtRecord.ot_schedule_id == schedule_id))
     ).scalar_one_or_none()
 
+    base = _to_schedule_out(sch, full_name, uhid)
     return OtScheduleDetailOut(
-        id=sch.id,
-        facility_id=sch.facility_id,
-        patient_id=sch.patient_id,
-        patient_name=full_name,
-        patient_uhid=uhid,
-        visit_id=sch.visit_id,
-        theatre_number=sch.theatre_number,
-        scheduled_start=sch.scheduled_start,
-        scheduled_end=sch.scheduled_end,
-        procedure_name=sch.procedure_name,
-        status=sch.status,
-        admission_id=sch.admission_id,
-        pre_op_checklist=sch.pre_op_checklist,
-        cancel_reason=sch.cancel_reason,
-        surgical_safety_confirmed=sch.surgical_safety_confirmed,
-        created_at=sch.created_at,
+        **base.model_dump(),
         record=OtRecordOut.model_validate(record) if record else None,
     )
 
@@ -221,20 +265,28 @@ async def update_who_checklist(
     facility_id: uuid.UUID,
     body: WhoSafetyChecklistUpdate,
     actor_user_id: uuid.UUID,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> OtScheduleOut:
     """Sign off on WHO Surgical Safety Checklist phases (Sign-in, Time-out, Sign-out)."""
-    schedule = (
-        await db.execute(
-            select(OtSchedule).where(
-                OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(OtSchedule).where(
+        OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
+    )
+    if dept_clause is not None:
+        stmt = stmt.where(dept_clause)
+    schedule = (await db.execute(stmt)).scalar_one_or_none()
 
     if schedule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"OT Schedule {schedule_id} not found.",
+            detail="OT schedule not found.",
+        )
+    if schedule.status in ("cancelled", "completed"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "checklist_frozen",
+                "message": f"WHO safety checklist cannot be modified after a case is {schedule.status}.",
+            },
         )
 
     checklist_state = {
@@ -261,24 +313,7 @@ async def update_who_checklist(
         await db.execute(select(Patient).where(Patient.id == schedule.patient_id))
     ).scalar_one_or_none()
 
-    return OtScheduleOut(
-        id=schedule.id,
-        facility_id=schedule.facility_id,
-        patient_id=schedule.patient_id,
-        patient_name=patient.full_name if patient else None,
-        patient_uhid=patient.uhid if patient else None,
-        visit_id=schedule.visit_id,
-        theatre_number=schedule.theatre_number,
-        scheduled_start=schedule.scheduled_start,
-        scheduled_end=schedule.scheduled_end,
-        procedure_name=schedule.procedure_name,
-        status=schedule.status,
-        admission_id=schedule.admission_id,
-        pre_op_checklist=schedule.pre_op_checklist,
-        cancel_reason=schedule.cancel_reason,
-        surgical_safety_confirmed=schedule.surgical_safety_confirmed,
-        created_at=schedule.created_at,
-    )
+    return _to_schedule_out(schedule, patient.full_name if patient else None, patient.uhid if patient else None)
 
 
 async def start_ot_case(
@@ -286,26 +321,36 @@ async def start_ot_case(
     schedule_id: uuid.UUID,
     facility_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> OtScheduleOut:
-    """Transition scheduled case into in_progress."""
-    schedule = (
-        await db.execute(
-            select(OtSchedule).where(
-                OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
-            )
-        )
-    ).scalar_one_or_none()
+    """Transition scheduled case into in_progress after WHO Phase 1 Sign-In."""
+    stmt = select(OtSchedule).where(
+        OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
+    )
+    if dept_clause is not None:
+        stmt = stmt.where(dept_clause)
+    schedule = (await db.execute(stmt)).scalar_one_or_none()
 
     if schedule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"OT Schedule {schedule_id} not found.",
+            detail="OT schedule not found.",
         )
 
     if schedule.status != "scheduled":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Cannot start case with status '{schedule.status}'.",
+        )
+
+    chk = schedule.pre_op_checklist or {}
+    if not bool(chk.get("sign_in")):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "who_sign_in_required",
+                "message": "Complete Phase 1 (Sign-In) of the WHO Surgical Safety Checklist before starting the surgery.",
+            },
         )
 
     schedule.status = "in_progress"
@@ -316,24 +361,7 @@ async def start_ot_case(
         await db.execute(select(Patient).where(Patient.id == schedule.patient_id))
     ).scalar_one_or_none()
 
-    return OtScheduleOut(
-        id=schedule.id,
-        facility_id=schedule.facility_id,
-        patient_id=schedule.patient_id,
-        patient_name=patient.full_name if patient else None,
-        patient_uhid=patient.uhid if patient else None,
-        visit_id=schedule.visit_id,
-        theatre_number=schedule.theatre_number,
-        scheduled_start=schedule.scheduled_start,
-        scheduled_end=schedule.scheduled_end,
-        procedure_name=schedule.procedure_name,
-        status=schedule.status,
-        admission_id=schedule.admission_id,
-        pre_op_checklist=schedule.pre_op_checklist,
-        cancel_reason=schedule.cancel_reason,
-        surgical_safety_confirmed=schedule.surgical_safety_confirmed,
-        created_at=schedule.created_at,
-    )
+    return _to_schedule_out(schedule, patient.full_name if patient else None, patient.uhid if patient else None)
 
 
 async def complete_ot_case(
@@ -342,20 +370,20 @@ async def complete_ot_case(
     facility_id: uuid.UUID,
     body: OtRecordCreate,
     actor_user_id: uuid.UUID,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> OtScheduleDetailOut:
     """Complete case and record operative notes, swab/sponge counts, and team sign-offs."""
-    schedule = (
-        await db.execute(
-            select(OtSchedule).where(
-                OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(OtSchedule).where(
+        OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
+    )
+    if dept_clause is not None:
+        stmt = stmt.where(dept_clause)
+    schedule = (await db.execute(stmt)).scalar_one_or_none()
 
     if schedule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"OT Schedule {schedule_id} not found.",
+            detail="OT schedule not found.",
         )
 
     if schedule.status not in ("scheduled", "in_progress"):
@@ -369,6 +397,17 @@ async def complete_ot_case(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Surgical safety alert: Case completion blocked due to incorrect sponge/needle count.",
+        )
+
+    # WHO Surgical Safety Checklist Phases 1-3 required before completion
+    chk = schedule.pre_op_checklist or {}
+    if not (bool(chk.get("sign_in")) and bool(chk.get("time_out")) and bool(chk.get("sign_out"))):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "who_checklist_incomplete",
+                "message": "Complete all three WHO Surgical Safety Checklist phases (Sign-In, Time-Out, and Sign-Out) before completing the surgery.",
+            },
         )
 
     # Each of these used to reach the database unchecked and come back as a
@@ -445,23 +484,9 @@ async def complete_ot_case(
         await db.execute(select(Patient).where(Patient.id == schedule.patient_id))
     ).scalar_one_or_none()
 
+    base = _to_schedule_out(schedule, patient.full_name if patient else None, patient.uhid if patient else None)
     return OtScheduleDetailOut(
-        id=schedule.id,
-        facility_id=schedule.facility_id,
-        patient_id=schedule.patient_id,
-        patient_name=patient.full_name if patient else None,
-        patient_uhid=patient.uhid if patient else None,
-        visit_id=schedule.visit_id,
-        theatre_number=schedule.theatre_number,
-        scheduled_start=schedule.scheduled_start,
-        scheduled_end=schedule.scheduled_end,
-        procedure_name=schedule.procedure_name,
-        status=schedule.status,
-        admission_id=schedule.admission_id,
-        pre_op_checklist=schedule.pre_op_checklist,
-        cancel_reason=schedule.cancel_reason,
-        surgical_safety_confirmed=schedule.surgical_safety_confirmed,
-        created_at=schedule.created_at,
+        **base.model_dump(),
         record=OtRecordOut.model_validate(record),
     )
 
@@ -472,20 +497,27 @@ async def cancel_ot_case(
     facility_id: uuid.UUID,
     cancel_reason: str,
     actor_user_id: uuid.UUID,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> OtScheduleOut:
     """Cancel an OT schedule with an explicit audit reason."""
-    schedule = (
-        await db.execute(
-            select(OtSchedule).where(
-                OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
-            )
+    reason_clean = (cancel_reason or "").strip()
+    if not reason_clean:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "cancel_reason_required", "message": "Enter a reason for cancelling this surgery."},
         )
-    ).scalar_one_or_none()
+
+    stmt = select(OtSchedule).where(
+        OtSchedule.id == schedule_id, OtSchedule.facility_id == facility_id
+    )
+    if dept_clause is not None:
+        stmt = stmt.where(dept_clause)
+    schedule = (await db.execute(stmt)).scalar_one_or_none()
 
     if schedule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"OT Schedule {schedule_id} not found.",
+            detail="OT schedule not found.",
         )
 
     if schedule.status == "completed":
@@ -495,7 +527,8 @@ async def cancel_ot_case(
         )
 
     schedule.status = "cancelled"
-    schedule.cancel_reason = cancel_reason
+    schedule.cancel_reason = reason_clean
+    schedule.surgical_safety_confirmed = False
     schedule.updated_by = actor_user_id
     await db.flush()
 
@@ -503,40 +536,26 @@ async def cancel_ot_case(
         await db.execute(select(Patient).where(Patient.id == schedule.patient_id))
     ).scalar_one_or_none()
 
-    return OtScheduleOut(
-        id=schedule.id,
-        facility_id=schedule.facility_id,
-        patient_id=schedule.patient_id,
-        patient_name=patient.full_name if patient else None,
-        patient_uhid=patient.uhid if patient else None,
-        visit_id=schedule.visit_id,
-        theatre_number=schedule.theatre_number,
-        scheduled_start=schedule.scheduled_start,
-        scheduled_end=schedule.scheduled_end,
-        procedure_name=schedule.procedure_name,
-        status=schedule.status,
-        admission_id=schedule.admission_id,
-        pre_op_checklist=schedule.pre_op_checklist,
-        cancel_reason=schedule.cancel_reason,
-        surgical_safety_confirmed=schedule.surgical_safety_confirmed,
-        created_at=schedule.created_at,
-    )
+    return _to_schedule_out(schedule, patient.full_name if patient else None, patient.uhid if patient else None)
 
 
 async def get_theatre_day_list(
     db: AsyncSession,
     facility_id: uuid.UUID,
     target_date: date,
+    dept_clause: ColumnElement[bool] | None = None,
 ) -> dict[str, list[OtScheduleOut]]:
-    """Return day's cases grouped by theatre room."""
-    start_dt = datetime.combine(target_date, time.min).replace(tzinfo=timezone.utc)
-    end_dt = datetime.combine(target_date, time.max).replace(tzinfo=timezone.utc)
+    """Return day's cases grouped by theatre room (in IST day boundaries)."""
+    ist = ZoneInfo("Asia/Kolkata")
+    start_dt = datetime.combine(target_date, time.min, tzinfo=ist).astimezone(timezone.utc)
+    end_dt = datetime.combine(target_date, time.max, tzinfo=ist).astimezone(timezone.utc)
 
     schedules = await list_ot_schedules(
         db=db,
         facility_id=facility_id,
         date_from=start_dt,
         date_to=end_dt,
+        dept_clause=dept_clause,
     )
 
     grouped: dict[str, list[OtScheduleOut]] = {}
