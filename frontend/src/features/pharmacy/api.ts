@@ -8,6 +8,7 @@ import type {
   MedicineSearchResponse,
   PendingSubstitutionResponse,
   PrescriptionDetail,
+  PrescriptionDispenseHistory,
   PrescriptionQueueResponse,
   ReorderAlertsResponse,
   PharmacyReturn,
@@ -17,6 +18,7 @@ import type {
 
 export function listPrescriptionQueue(params: {
   status?: string;
+  q?: string;
   page?: number;
   page_size?: number;
 } = {}): Promise<PrescriptionQueueResponse> {
@@ -24,8 +26,17 @@ export function listPrescriptionQueue(params: {
     page: String(params.page ?? 1),
     page_size: String(params.page_size ?? 20),
     ...(params.status ? { status: params.status } : {}),
+    ...(params.q?.trim() ? { q: params.q.trim() } : {}),
   });
   return api<PrescriptionQueueResponse>(`/pharmacy/queue?${query}`);
+}
+
+export function getPrescriptionDispenses(
+  prescriptionId: string,
+): Promise<PrescriptionDispenseHistory> {
+  return api<PrescriptionDispenseHistory>(
+    `/pharmacy/prescriptions/${prescriptionId}/dispenses`,
+  );
 }
 
 export function searchMedicines(term: string): Promise<MedicineSearchResponse> {

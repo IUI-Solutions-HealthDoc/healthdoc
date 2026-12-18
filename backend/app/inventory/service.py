@@ -428,9 +428,11 @@ async def dispatch_stock_transfer(
         await db.execute(
             text("""
                 SELECT sti.batch_id, sti.item_id, sti.quantity,
+                       ib.batch_number, ii.name AS item_name,
                        ib.quantity AS on_hand, ib.reserved_quantity
                 FROM stock_transfer_items sti
                 JOIN inventory_batches ib ON ib.id = sti.batch_id
+                JOIN inventory_items ii ON ii.id = sti.item_id
                 WHERE sti.stock_transfer_id = :id
                 ORDER BY sti.batch_id
                 FOR UPDATE OF ib
@@ -443,7 +445,10 @@ async def dispatch_stock_transfer(
         if available < item["quantity"]:
             raise HTTPException(
                 status_code=409,
-                detail=f"Insufficient available stock for batch {item['batch_id']}",
+                detail=(
+                    f"Insufficient available stock for {item['item_name']} "
+                    f"(batch {item['batch_number']}): requested {item['quantity']}, available {available}."
+                ),
             )
         await db.execute(
             text("""

@@ -283,7 +283,7 @@ async def register_patient(
     # Doctor and nurse workspaces reuse the same masked, facility-scoped picker
     # for consent. Advertising /consent to them while denying this prerequisite
     # made the screen fail before it could request a single consent record.
-    dependencies=[Depends(require_roles("receptionist", "doctor", "nurse", "admin"))],
+    dependencies=[Depends(require_roles("receptionist", "doctor", "nurse", "pharmacist", "admin"))],
 )
 async def search_patients_endpoint(
     payload: PatientSearchRequest,

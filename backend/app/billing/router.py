@@ -70,11 +70,15 @@ from app.billing.schemas import (
     DailyRevenueResponse,
     InvoiceBuildRequest,
     InvoiceBuildResponse,
+    InvoiceCancelRequest,
+    InvoiceCancelResponse,
     InvoiceDetailOut,
+    InvoiceDiscountUpdate,
     InvoiceLineOut,
     InvoiceListItemOut,
     InvoiceListOut,
     InvoicePreviewResponse,
+    InvoiceSchemeUpdate,
     PaymentCreate,
     PaymentOut,
     PaymentWithRefundsOut,
@@ -567,6 +571,162 @@ async def issue_invoice(
         patient_full_name=patient.full_name if patient else "",
         # Same fallback chain as list_invoices above — a THID-only patient has
         # no UHID, and the two must not disagree between the list and this row.
+        patient_identifier=(patient.uhid or patient.thid or "—") if patient else "—",
+        status=invoice.status,
+        gross_amount=invoice.gross_amount,
+        net_amount=invoice.net_amount,
+        scheme_code=invoice.scheme_code,
+        row_version=invoice.row_version,
+        created_at=invoice.created_at,
+    )
+
+
+@router.patch(
+    "/invoices/{invoice_id}/scheme",
+    response_model=InvoiceListItemOut,
+    summary="Tag a draft invoice with a scheme and reprice charge-master lines",
+)
+async def update_invoice_scheme(
+    invoice_id: uuid.UUID,
+    body: InvoiceSchemeUpdate,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles(*_BILLING_ROLES)),
+    _actor: AuditActor = Depends(get_current_actor_dependency),
+) -> InvoiceListItemOut:
+    await _assert_invoice_in_facility(db, invoice_id, current_db_user.facility_id)
+    actor_id = await service.resolve_actor_user_id(
+        db, keycloak_sub=user.sub, fallback_id=current_db_user.id
+    )
+    invoice = await service.update_invoice_scheme(
+        db, invoice_id=invoice_id, scheme_code=body.scheme_code, actor_user_id=actor_id
+    )
+    patient = await db.get(Patient, invoice.patient_id)
+    return InvoiceListItemOut(
+        id=invoice.id,
+        invoice_number=invoice.invoice_number,
+        visit_id=invoice.visit_id,
+        patient_id=invoice.patient_id,
+        patient_full_name=patient.full_name if patient else "",
+        patient_identifier=(patient.uhid or patient.thid or "—") if patient else "—",
+        status=invoice.status,
+        gross_amount=invoice.gross_amount,
+        net_amount=invoice.net_amount,
+        scheme_code=invoice.scheme_code,
+        row_version=invoice.row_version,
+        created_at=invoice.created_at,
+    )
+
+
+@router.patch(
+    "/invoices/{invoice_id}/discount",
+    response_model=InvoiceListItemOut,
+    summary="Apply a discount or waiver to a draft invoice",
+)
+async def update_invoice_discount(
+    invoice_id: uuid.UUID,
+    body: InvoiceDiscountUpdate,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles(*_BILLING_ROLES)),
+    _actor: AuditActor = Depends(get_current_actor_dependency),
+) -> InvoiceListItemOut:
+    await _assert_invoice_in_facility(db, invoice_id, current_db_user.facility_id)
+    actor_id = await service.resolve_actor_user_id(
+        db, keycloak_sub=user.sub, fallback_id=current_db_user.id
+    )
+    is_admin = "admin" in set(getattr(user, "roles", ()) or ())
+    invoice = await service.apply_invoice_discount(
+        db,
+        invoice_id=invoice_id,
+        discount_amount=body.discount_amount,
+        reason=body.reason,
+        actor_user_id=actor_id,
+        is_admin=is_admin,
+    )
+    patient = await db.get(Patient, invoice.patient_id)
+    return InvoiceListItemOut(
+        id=invoice.id,
+        invoice_number=invoice.invoice_number,
+        visit_id=invoice.visit_id,
+        patient_id=invoice.patient_id,
+        patient_full_name=patient.full_name if patient else "",
+        patient_identifier=(patient.uhid or patient.thid or "—") if patient else "—",
+        status=invoice.status,
+        gross_amount=invoice.gross_amount,
+        net_amount=invoice.net_amount,
+        scheme_code=invoice.scheme_code,
+        row_version=invoice.row_version,
+        created_at=invoice.created_at,
+    )
+
+
+@router.post(
+    "/invoices/{invoice_id}/cancel",
+    response_model=InvoiceCancelResponse,
+    summary="Cancel an unpaid invoice and optionally create a fresh draft replacement",
+)
+async def cancel_invoice_endpoint(
+    invoice_id: uuid.UUID,
+    body: InvoiceCancelRequest,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles(*_BILLING_ROLES)),
+    _actor: AuditActor = Depends(get_current_actor_dependency),
+) -> InvoiceCancelResponse:
+    await _assert_invoice_in_facility(db, invoice_id, current_db_user.facility_id)
+    actor_id = await service.resolve_actor_user_id(
+        db, keycloak_sub=user.sub, fallback_id=current_db_user.id
+    )
+    cancelled, replacement = await service.cancel_invoice(
+        db,
+        invoice_id=invoice_id,
+        reason=body.reason,
+        reissue=body.reissue,
+        actor_user_id=actor_id,
+    )
+    return InvoiceCancelResponse(
+        cancelled_invoice_id=cancelled.id,
+        cancelled_invoice_number=cancelled.invoice_number,
+        replacement_invoice_id=replacement.id if replacement else None,
+        replacement_invoice_number=replacement.invoice_number if replacement else None,
+    )
+
+
+@router.post(
+    "/visits/{visit_id}/invoice/supplementary",
+    response_model=InvoiceListItemOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a supplementary or pharmacy-only counter invoice for unbilled charges on a visit",
+)
+async def create_supplementary_invoice_endpoint(
+    visit_id: uuid.UUID,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles(*_PHARMACY_BILLING_ROLES)),
+    _actor: AuditActor = Depends(get_current_actor_dependency),
+) -> InvoiceListItemOut:
+    await _assert_visit_in_facility(db, visit_id, current_db_user.facility_id)
+    only_categories = (
+        frozenset({ChargeCategory.PHARMACY.value}) if _is_pharmacy_counter(user) else None
+    )
+    actor_id = await service.resolve_actor_user_id(
+        db, keycloak_sub=user.sub, fallback_id=current_db_user.id
+    )
+    invoice = await service.create_supplementary_invoice(
+        db,
+        visit_id=visit_id,
+        facility_id=current_db_user.facility_id,
+        actor_user_id=actor_id,
+        only_categories=only_categories,
+    )
+    patient = await db.get(Patient, invoice.patient_id)
+    return InvoiceListItemOut(
+        id=invoice.id,
+        invoice_number=invoice.invoice_number,
+        visit_id=invoice.visit_id,
+        patient_id=invoice.patient_id,
+        patient_full_name=patient.full_name if patient else "",
         patient_identifier=(patient.uhid or patient.thid or "—") if patient else "—",
         status=invoice.status,
         gross_amount=invoice.gross_amount,

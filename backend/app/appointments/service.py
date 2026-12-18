@@ -148,17 +148,24 @@ async def _require_department(db: AsyncSession, department_id: uuid.UUID, facili
         raise AppointmentNotFoundError("Department not found")
 
 
-async def _lock_doctor(db: AsyncSession, doctor_user_id: uuid.UUID, facility_id: uuid.UUID) -> None:
+async def _lock_doctor(
+    db: AsyncSession,
+    doctor_user_id: uuid.UUID,
+    facility_id: uuid.UUID,
+    department_id: uuid.UUID | None = None,
+) -> None:
     """Load the doctor under FOR UPDATE. Two bookings for the same doctor then
     serialise here, so the overlap check that follows cannot race: locking the
     existing appointment rows would not stop a second insert into an empty slot."""
-    found = (await db.execute(
-        select(User.id)
+    row = (await db.execute(
+        select(User.id, User.department_id)
         .where(User.id == doctor_user_id, User.facility_id == facility_id, User.is_active.is_(True))
         .with_for_update()
-    )).scalar_one_or_none()
-    if found is None:
+    )).first()
+    if row is None:
         raise AppointmentNotFoundError("Doctor not found")
+    if department_id is not None and row.department_id is not None and row.department_id != department_id:
+        raise AppointmentValidationError("Selected doctor does not belong to the chosen department")
 
 
 async def _require_service(
@@ -512,7 +519,7 @@ async def create_appointment(
         db, facility_id, payload.patient_id, payload.appointment_date, payload.start_time, end_time,
     )
     if payload.doctor_user_id is not None:
-        await _lock_doctor(db, payload.doctor_user_id, facility_id)
+        await _lock_doctor(db, payload.doctor_user_id, facility_id, department_id=payload.department_id)
         await _check_conflict(
             db, facility_id, payload.doctor_user_id, payload.appointment_date, payload.start_time, end_time,
         )
@@ -579,7 +586,7 @@ async def update_appointment(
             db, facility_id, appt.patient_id, new_date, new_start, new_end, exclude_id=appt.id,
         )
         if new_doctor is not None:
-            await _lock_doctor(db, new_doctor, facility_id)
+            await _lock_doctor(db, new_doctor, facility_id, department_id=appt.department_id)
             await _check_conflict(db, facility_id, new_doctor, new_date, new_start, new_end, exclude_id=appt.id)
         appt.appointment_date = new_date
         appt.start_time = new_start
@@ -654,6 +661,50 @@ async def check_in_appointment(
     if appt.visit_id is not None:
         existing_visit = await db.get(Visit, appt.visit_id)
         existing_token = await db.get(QueueToken, appt.token_id) if appt.token_id else None
+        if existing_token is None:
+            # Backfill if a token was later issued for this visit, or retry issuing if a queue was chosen
+            existing_token = (
+                await db.execute(
+                    select(QueueToken)
+                    .where(QueueToken.visit_id == appt.visit_id)
+                    .order_by(QueueToken.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing_token is not None:
+                appt.token_id = existing_token.id
+                await db.flush()
+            elif existing_visit is not None and existing_visit.visit_type in VisitType.token_issuing():
+                today_retry = datetime.now(ZoneInfo(facility_timezone)).date()
+                retry_queue_id = payload.queue_id
+                retry_reason: str | None = None
+                if retry_queue_id is None:
+                    retry_queue_id, retry_reason = await _resolve_check_in_queue(db, appt, facility_id, today_retry)
+                if retry_queue_id is not None:
+                    try:
+                        async with db.begin_nested():
+                            existing_token = await create_token(
+                                db,
+                                queue_id=retry_queue_id,
+                                visit_id=existing_visit.id,
+                                priority=payload.priority,
+                                caller_facility_id=facility_id,
+                            )
+                        appt.token_id = existing_token.id
+                        appt.updated_by = actor_id
+                        await db.flush()
+                    except HTTPException as exc:
+                        retry_reason = _token_error_reason(exc)
+                return AppointmentCheckInResult(
+                    appointment_id=appt.id,
+                    status=appt.status,
+                    visit_id=appt.visit_id,
+                    visit_number=existing_visit.visit_number if existing_visit else "",
+                    token_id=existing_token.id if existing_token else None,
+                    token_display=existing_token.token_display if existing_token else None,
+                    token_status="issued" if existing_token else "not_issued",
+                    token_not_issued_reason=None if existing_token else (retry_reason or "no_token_at_check_in"),
+                )
         return AppointmentCheckInResult(
             appointment_id=appt.id,
             status=appt.status,
