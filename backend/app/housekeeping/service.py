@@ -8,15 +8,20 @@ the person cancelling is saying it does not need cleaning, on the record.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Bed, Ward
 from app.housekeeping.models import OPEN_STATUSES, HousekeepingTask
 from app.laundry import service as laundry
+
+_DEDUPED_TASK_TYPES = ("routine_clean", "terminal_clean", "linen_change")
+_VALID_NOTE_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]")
 
 
 class HousekeepingError(ValueError):
@@ -68,7 +73,7 @@ async def get_scoped(db: AsyncSession, task_id: uuid.UUID, facility_id: uuid.UUI
 
 async def raise_task(
     db: AsyncSession, *, facility_id: uuid.UUID, user_id: uuid.UUID, ward_id: uuid.UUID, bed_id: uuid.UUID | None,
-    task_type: str, priority: str, notes: str | None,
+    task_type: str, priority: str, notes: str | None, isolation_protocol: bool = False,
 ) -> HousekeepingTask:
     ward = await db.get(Ward, ward_id)
     if ward is None or ward.facility_id != facility_id:
@@ -83,13 +88,37 @@ async def raise_task(
     notes = (notes or "").strip() or None
     if task_type == "other" and notes is None:
         raise HousekeepingError("notes_required", "Say what needs doing", 422)
+    if notes is not None and (len(notes) < 3 or not _VALID_NOTE_RE.search(notes)):
+        raise HousekeepingError("notes_invalid", "Enter a clear note (at least 3 characters)", 422)
+    if task_type in _DEDUPED_TASK_TYPES:
+        dup_stmt = select(HousekeepingTask.id).where(
+            HousekeepingTask.facility_id == facility_id,
+            HousekeepingTask.ward_id == ward_id,
+            HousekeepingTask.task_type == task_type,
+            HousekeepingTask.status.in_(OPEN_STATUSES),
+            HousekeepingTask.bed_id.is_(None) if bed_id is None else HousekeepingTask.bed_id == bed_id,
+        )
+        if (await db.execute(dup_stmt)).scalar_one_or_none() is not None:
+            raise HousekeepingError(
+                "duplicate_open_task",
+                "An open cleaning task of this type already exists for this location",
+                409,
+            )
     task = HousekeepingTask(
         id=uuid.uuid4(), facility_id=facility_id, ward_id=ward_id, bed_id=bed_id, task_type=task_type,
         priority=priority, source="manual", status="pending", notes=notes, requested_by=user_id,
-        requested_at=datetime.now(UTC),
+        requested_at=datetime.now(UTC), isolation_protocol=isolation_protocol,
     )
-    db.add(task)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(task)
+            await db.flush()
+    except IntegrityError:
+        raise HousekeepingError(
+            "duplicate_open_task",
+            "An open cleaning task of this type already exists for this location",
+            409,
+        ) from None
     return task
 
 
@@ -154,6 +183,19 @@ async def complete(
     notes = (notes or "").strip() or None
     if notes:
         task.notes = f"{task.notes}\n{notes}" if task.notes else notes
+    if not task.isolation_protocol:
+        await _free_bed(db, task)
+    await db.flush()
+    return task
+
+
+async def verify(db: AsyncSession, task: HousekeepingTask, *, user_id: uuid.UUID) -> HousekeepingTask:
+    if task.status != "done":
+        raise HousekeepingError("task_not_completed", "Only completed tasks can be verified", 409)
+    if task.verified_at is not None:
+        raise HousekeepingError("task_already_verified", "This task is already verified", 409)
+    task.verified_by = user_id
+    task.verified_at = datetime.now(UTC)
     await _free_bed(db, task)
     await db.flush()
     return task

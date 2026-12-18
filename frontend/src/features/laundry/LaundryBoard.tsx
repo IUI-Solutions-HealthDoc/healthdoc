@@ -10,14 +10,19 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { getWardLocations } from "@/lib/wardLocations";
+import { useAuth } from "@/providers/auth-provider";
 
 import {
   LINEN_ITEM_TYPES,
   NEXT_STATUS,
   advanceBatch,
   collectLinen,
+  getBatchHistory,
+  getLaundrySummary,
   listBatches,
+  type BatchEvent,
   type BatchStatus,
+  type LaundrySummary,
   type LinenBatch,
   type LinenItemType,
 } from "./api";
@@ -37,28 +42,42 @@ function count(value: string): number {
 
 export function LaundryBoard() {
   const { t } = useLocale();
-  const [openOnly, setOpenOnly] = useState(true);
+  const { user } = useAuth();
+  const roles = user?.roles?.length ? user.roles : user?.role ? [user.role] : [];
+  const isDepartmentScoped =
+    roles.includes("hod") &&
+    !roles.some((r) => ["admin", "nurse", "supervisor", "superadmin"].includes(r));
+
+  const [tab, setTab] = useState<"open" | "returned" | "summary">("open");
   const [wards, setWards] = useState<{ id: string; name: string }[]>([]);
   const [batches, setBatches] = useState<LinenBatch[] | null>(null);
+  const [summary, setSummary] = useState<LaundrySummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setBatches(await listBatches(openOnly));
+      if (tab === "summary") {
+        setSummary(await getLaundrySummary());
+      } else {
+        setBatches(await listBatches(tab === "open"));
+      }
       setError(null);
     } catch (reason) {
-      setBatches(null);
+      if (tab === "summary") setSummary(null);
+      else setBatches(null);
       setError(reason instanceof ApiError ? reason.message : t("laundry.errLoad"));
     }
-  }, [openOnly, t]);
+  }, [tab, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   useEffect(() => {
-    getWardLocations().then((list) => setWards(list.map((w) => ({ id: w.ward_id, name: w.ward_name })))).catch(() => setWards([]));
+    getWardLocations()
+      .then((list) => setWards(list.map((w) => ({ id: w.ward_id, name: w.ward_name }))))
+      .catch(() => setWards([]));
   }, []);
 
   return (
@@ -67,37 +86,194 @@ export function LaundryBoard() {
         <h1 className="text-xl font-semibold">{t("laundry.title")}</h1>
         <p className="text-sm text-muted-foreground">{t("laundry.intro")}</p>
       </div>
-      <CollectForm wards={wards} onSaved={(msg) => { setNotice(msg); void load(); }} />
-      <div className="flex gap-2 text-sm">
-        <button type="button" onClick={() => setOpenOnly(true)}
-          className={`rounded-md px-3 py-1 ${openOnly ? "bg-primary text-white" : "border border-border"}`}>{t("laundry.openTab")}</button>
-        <button type="button" onClick={() => setOpenOnly(false)}
-          className={`rounded-md px-3 py-1 ${!openOnly ? "bg-primary text-white" : "border border-border"}`}>{t("laundry.returnedTab")}</button>
+      <CollectForm
+        wards={wards}
+        isDepartmentScoped={isDepartmentScoped}
+        onSaved={(msg) => {
+          setNotice(msg);
+          void load();
+        }}
+      />
+      <div className="flex flex-wrap gap-2 text-sm">
+        <button
+          type="button"
+          onClick={() => setTab("open")}
+          className={`rounded-md px-3 py-1 ${tab === "open" ? "bg-primary text-white" : "border border-border"}`}
+        >
+          {t("laundry.openTab")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("returned")}
+          className={`rounded-md px-3 py-1 ${tab === "returned" ? "bg-primary text-white" : "border border-border"}`}
+        >
+          {t("laundry.returnedTab")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("summary")}
+          className={`rounded-md px-3 py-1 ${tab === "summary" ? "bg-primary text-white" : "border border-border"}`}
+        >
+          Audit summary
+        </button>
       </div>
-      {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
-      {notice ? <p className="text-sm text-success" role="status">{notice}</p> : null}
-      {batches === null && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
-      {batches && batches.length === 0 ? <p className="text-sm text-muted-foreground">{t("laundry.empty")}</p> : null}
-      {batches && batches.length ? (
-        <ul className="space-y-2">
-          {batches.map((batch) => (
-            <BatchRow key={batch.id} batch={batch} onChanged={(msg) => { setNotice(msg); void load(); }} />
-          ))}
-        </ul>
+      {error ? (
+        <p className="text-sm text-danger" role="alert">
+          {error}
+        </p>
       ) : null}
+      {notice ? (
+        <p className="text-sm text-success" role="status">
+          {notice}
+        </p>
+      ) : null}
+
+      {tab === "summary" ? (
+        summary === null && !error ? (
+          <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+        ) : summary ? (
+          <SummaryView summary={summary} />
+        ) : null
+      ) : (
+        <>
+          {batches === null && !error ? (
+            <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+          ) : null}
+          {batches && batches.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("laundry.empty")}</p>
+          ) : null}
+          {batches && batches.length ? (
+            <ul className="space-y-2">
+              {batches.map((batch) => (
+                <BatchRow
+                  key={batch.id}
+                  batch={batch}
+                  onChanged={(msg) => {
+                    setNotice(msg);
+                    void load();
+                  }}
+                />
+              ))}
+            </ul>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
 
-function CollectForm({ wards, onSaved }: { wards: { id: string; name: string }[]; onSaved: (notice: string) => void }) {
+function SummaryView({ summary }: { summary: LaundrySummary }) {
+  const { t } = useLocale();
+  return (
+    <div className="space-y-4 text-sm">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">Open batches</p>
+          <p className="text-lg font-semibold">{summary.total_open_batches}</p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">Overdue (&gt;48h)</p>
+          <p className={`text-lg font-semibold ${summary.overdue_batches > 0 ? "text-red-700" : ""}`}>
+            {summary.overdue_batches}
+          </p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">In wash</p>
+          <p className="text-lg font-semibold">{summary.total_in_wash}</p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">Returned</p>
+          <p className="text-lg font-semibold text-emerald-800">{summary.total_returned}</p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">Condemned</p>
+          <p className="text-lg font-semibold text-amber-800">{summary.total_condemned}</p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">Missing</p>
+          <p className={`text-lg font-semibold ${summary.total_missing > 0 ? "text-red-700" : ""}`}>
+            {summary.total_missing}
+          </p>
+        </div>
+      </div>
+
+      {summary.by_ward.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No linen batches recorded yet.</p>
+      ) : (
+        <div className="overflow-x-auto rounded border border-border">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-border bg-muted/40 text-muted-foreground">
+                <th className="p-2 font-medium">Ward / Source</th>
+                <th className="p-2 font-medium">Open</th>
+                <th className="p-2 font-medium">Overdue</th>
+                <th className="p-2 font-medium">In wash</th>
+                <th className="p-2 font-medium">Returned</th>
+                <th className="p-2 font-medium">Condemned</th>
+                <th className="p-2 font-medium">Missing</th>
+                <th className="p-2 font-medium">By item type</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.by_ward.map((w) => (
+                <tr key={w.ward_id ?? w.ward_name} className="border-b border-border/50">
+                  <td className="p-2 font-medium">{w.ward_name}</td>
+                  <td className="p-2">{w.open_batches}</td>
+                  <td className={`p-2 ${w.overdue_batches > 0 ? "font-semibold text-red-700" : ""}`}>
+                    {w.overdue_batches}
+                  </td>
+                  <td className="p-2">{w.in_wash}</td>
+                  <td className="p-2">{w.returned}</td>
+                  <td className="p-2">{w.condemned}</td>
+                  <td className={`p-2 ${w.missing > 0 ? "font-semibold text-red-700" : ""}`}>
+                    {w.missing}
+                  </td>
+                  <td className="p-2">
+                    {w.by_item_type
+                      .map(
+                        (it) =>
+                          `${t(`laundry.item.${it.item_type}` as "laundry.item.other")}: ${it.in_wash} wash / ${it.returned} ret / ${it.condemned} cond / ${it.missing} miss`,
+                      )
+                      .join(" · ")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CollectForm({
+  wards,
+  isDepartmentScoped,
+  onSaved,
+}: {
+  wards: { id: string; name: string }[];
+  isDepartmentScoped: boolean;
+  onSaved: (notice: string) => void;
+}) {
   const { t } = useLocale();
   const [wardId, setWardId] = useState("");
   const [source, setSource] = useState("");
   const [infected, setInfected] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [vendorName, setVendorName] = useState("");
+  const [challanNumber, setChallanNumber] = useState("");
   const [counts, setCounts] = useState<Partial<Record<LinenItemType, string>>>({});
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Department-scoped HODs collect only from their own department's wards.
+  useEffect(() => {
+    if (isDepartmentScoped && wards.length > 0 && !wardId) {
+      setWardId(wards[0].id);
+      setSource("");
+    }
+  }, [isDepartmentScoped, wards, wardId]);
 
   const items = LINEN_ITEM_TYPES.map((item_type) => ({ item_type, quantity: count(counts[item_type] ?? "") }))
     .filter((line) => line.quantity !== 0);
@@ -109,9 +285,13 @@ function CollectForm({ wards, onSaved }: { wards: { id: string; name: string }[]
       ? `Counts must be whole numbers of 0 or more: check ${badItems.map((l) => t(`laundry.item.${l.item_type}` as "laundry.item.other")).join(", ")}.`
       : items.length === 0
         ? "Enter how many of at least one item are being collected."
-        : wardId === "" && source.trim() === ""
-          ? "Choose the ward, or say where the linen came from."
-          : null;
+        : isDepartmentScoped && !wardId
+          ? wards.length === 0
+            ? "No wards are assigned to your department yet. Ask the facility admin to assign ward ownership."
+            : "Choose one of your department's wards."
+          : wardId === "" && source.trim() === ""
+            ? "Choose the ward, or say where the linen came from."
+            : null;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -123,10 +303,24 @@ function CollectForm({ wards, onSaved }: { wards: { id: string; name: string }[]
     setBusy(true);
     setError(null);
     try {
-      await collectLinen({ ward_id: wardId || null, source: source.trim() || null, is_infected: infected, notes: null, items }, key);
+      await collectLinen(
+        {
+          ward_id: wardId || null,
+          source: wardId ? null : source.trim() || null,
+          is_infected: infected,
+          notes: notes.trim() || null,
+          vendor_name: vendorName.trim() || null,
+          challan_number: challanNumber.trim() || null,
+          items,
+        },
+        key,
+      );
       const total = items.reduce((sum, line) => sum + line.quantity, 0);
       setCounts({});
       setInfected(false);
+      setNotes("");
+      setVendorName("");
+      setChallanNumber("");
       setKey(newIdempotencyKey());
       onSaved(`Linen collected: ${total} item${total === 1 ? "" : "s"} sent to the laundry.`);
     } catch (cause) {
@@ -139,22 +333,66 @@ function CollectForm({ wards, onSaved }: { wards: { id: string; name: string }[]
   return (
     <form onSubmit={submit} noValidate className="space-y-3 rounded border border-border p-4 text-sm">
       <p className="font-medium">{t("laundry.collectTitle")}</p>
+      {isDepartmentScoped && wards.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          No wards are assigned to your department yet. Ask the facility admin to assign ward ownership.
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-3">
         <label>
           <span className="text-muted-foreground">{t("laundry.ward")}</span>
-          <select value={wardId} onChange={(e) => setWardId(e.target.value)} className="mt-1 block rounded-md border border-border px-2 py-1.5">
-            <option value="">{t("laundry.noWard")}</option>
-            {wards.map((ward) => <option key={ward.id} value={ward.id}>{ward.name}</option>)}
+          <select
+            value={wardId}
+            onChange={(e) => {
+              const nextWard = e.target.value;
+              setWardId(nextWard);
+              if (nextWard) setSource("");
+            }}
+            className="mt-1 block rounded-md border border-border px-2 py-1.5"
+          >
+            {!isDepartmentScoped ? <option value="">{t("laundry.noWard")}</option> : null}
+            {isDepartmentScoped && wards.length === 0 ? (
+              <option value="">No department wards</option>
+            ) : null}
+            {wards.map((ward) => (
+              <option key={ward.id} value={ward.id}>
+                {ward.name}
+              </option>
+            ))}
           </select>
         </label>
-        {wardId === "" ? (
+        {!isDepartmentScoped && wardId === "" ? (
           <label>
             <span className="text-muted-foreground">{t("laundry.source")}</span>
-            <input value={source} onChange={(e) => setSource(e.target.value)} maxLength={120}
-              className="mt-1 block rounded-md border border-border px-2 py-1.5" />
+            <input
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              maxLength={120}
+              className="mt-1 block rounded-md border border-border px-2 py-1.5"
+            />
           </label>
         ) : null}
-        <label className="flex items-center gap-2 self-end">
+        <label>
+          <span className="text-muted-foreground">Laundry vendor (optional)</span>
+          <input
+            value={vendorName}
+            onChange={(e) => setVendorName(e.target.value)}
+            maxLength={120}
+            placeholder="e.g. CleanCare Services"
+            className="mt-1 block rounded-md border border-border px-2 py-1.5"
+          />
+        </label>
+        <label>
+          <span className="text-muted-foreground">Challan / gate pass #</span>
+          <input
+            value={challanNumber}
+            onChange={(e) => setChallanNumber(e.target.value)}
+            maxLength={80}
+            placeholder="e.g. CH-2026-041"
+            className="mt-1 block rounded-md border border-border px-2 py-1.5"
+          />
+        </label>
+        <label className="flex items-center gap-2 self-end pb-1">
           <input type="checkbox" checked={infected} onChange={(e) => setInfected(e.target.checked)} />
           {t("laundry.infected")}
         </label>
@@ -163,15 +401,37 @@ function CollectForm({ wards, onSaved }: { wards: { id: string; name: string }[]
         {LINEN_ITEM_TYPES.map((item) => (
           <label key={item} className="text-xs">
             <span className="text-muted-foreground">{t(`laundry.item.${item}` as "laundry.item.other")}</span>
-            <input inputMode="numeric" value={counts[item] ?? ""} onChange={(e) => setCounts((c) => ({ ...c, [item]: e.target.value }))}
-              className="mt-1 w-full rounded-md border border-border px-2 py-1" />
+            <input
+              inputMode="numeric"
+              value={counts[item] ?? ""}
+              onChange={(e) => setCounts((c) => ({ ...c, [item]: e.target.value }))}
+              className="mt-1 w-full rounded-md border border-border px-2 py-1"
+            />
           </label>
         ))}
       </div>
-      <button type="submit" disabled={busy} className="rounded-md bg-primary px-3 py-1.5 font-medium text-white disabled:opacity-50">
+      <label className="block text-xs">
+        <span className="text-muted-foreground">Collection notes (optional)</span>
+        <input
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          maxLength={500}
+          placeholder="Special wash instructions, stain details, or handover remarks"
+          className="mt-1 w-full rounded-md border border-border px-2 py-1.5"
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={busy}
+        className="rounded-md bg-primary px-3 py-1.5 font-medium text-white disabled:opacity-50"
+      >
         {t("laundry.collect")}
       </button>
-      {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+      {error ? (
+        <p className="text-sm text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
     </form>
   );
 }
@@ -184,6 +444,8 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<BatchEvent[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // Returned starts EMPTY: pre-filling it with the number sent let a click
   // record "nothing missing" without anyone counting (QA Dec 2026).
@@ -206,6 +468,21 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
     return null;
   };
 
+  async function toggleHistory() {
+    if (history !== null) {
+      setHistory(null);
+      return;
+    }
+    setHistoryLoading(true);
+    try {
+      setHistory(await getBatchHistory(batch.id));
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : t("laundry.errLoad"));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
   async function move() {
     if (!next || busy) return;
     if (next === "returned") {
@@ -220,12 +497,20 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
     try {
       await advanceBatch(batch.id, next === "returned" ? { status: next, counts: countsFor } : { status: next }, key);
       setKey(newIdempotencyKey());
-      const missing = next === "returned"
-        ? countsFor.reduce((sum, c, i) => sum + (batch.items[i].quantity - c.returned - c.condemned), 0)
-        : 0;
+      if (history !== null) {
+        setHistory(await getBatchHistory(batch.id));
+      }
+      const missing =
+        next === "returned"
+          ? countsFor.reduce((sum, c, i) => sum + (batch.items[i].quantity - c.returned - c.condemned), 0)
+          : 0;
       onChanged(
         `Batch moved to ${t(`laundry.status.${next}` as "laundry.status.collected")}` +
-          (next === "returned" ? (missing > 0 ? `: ${missing} item${missing === 1 ? "" : "s"} missing.` : ": nothing missing.") : "."),
+          (next === "returned"
+            ? missing > 0
+              ? `: ${missing} item${missing === 1 ? "" : "s"} missing.`
+              : ": nothing missing."
+            : "."),
       );
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t("laundry.errSave"));
@@ -235,20 +520,41 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
   }
 
   const where = [batch.ward_name ?? batch.source, batch.bed_number ? t("kitchen.bed", { bed: batch.bed_number }) : null]
-    .filter(Boolean).join(" · ");
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <li className="rounded border border-border p-3 text-sm">
+    <li className={`rounded border p-3 text-sm ${batch.is_overdue ? "border-red-300" : "border-border"}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="font-medium">
             {where || "—"}
-            {batch.is_infected ? <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs text-red-700">{t("laundry.infectedBadge")}</span> : null}
+            {batch.is_infected ? (
+              <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs text-red-700">
+                {t("laundry.infectedBadge")}
+              </span>
+            ) : null}
+            {batch.is_overdue ? (
+              <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-800">
+                Overdue ({batch.hours_in_laundry ?? ">48"}h)
+              </span>
+            ) : null}
           </p>
           <p className="text-xs text-muted-foreground">
             {t("laundry.collectedAt", { when: formatDateTime(batch.collected_at) })}
             {batch.returned_at ? ` · ${t("laundry.returnedAt", { when: formatDateTime(batch.returned_at) })}` : ""}
           </p>
+          {batch.vendor_name || batch.challan_number ? (
+            <p className="text-xs text-muted-foreground">
+              {[
+                batch.vendor_name ? `Vendor: ${batch.vendor_name}` : null,
+                batch.challan_number ? `Challan: ${batch.challan_number}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          ) : null}
+          {batch.notes ? <p className="mt-1 text-xs">{batch.notes}</p> : null}
         </div>
         <span className={`rounded px-2 py-0.5 text-xs font-medium ${BADGE[batch.status]}`}>
           {t(`laundry.status.${batch.status}` as "laundry.status.collected")}
@@ -261,21 +567,33 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
             {line.returned_quantity !== null ? (
               <span className={line.missing_quantity ? "text-red-700" : ""}>
                 {t("laundry.lineReturned", {
-                  sent: line.quantity, returned: line.returned_quantity, condemned: line.condemned_quantity, missing: line.missing_quantity ?? 0,
+                  sent: line.quantity,
+                  returned: line.returned_quantity,
+                  condemned: line.condemned_quantity,
+                  missing: line.missing_quantity ?? 0,
                 })}
               </span>
             ) : next === "returned" ? (
               <>
                 <span>{t("laundry.lineSummary", { sent: line.quantity })}</span>
-                <label className="flex items-center gap-1">{t("laundry.returnedCount")}
-                  <input inputMode="numeric" value={returned[line.item_type] ?? ""} placeholder="count"
+                <label className="flex items-center gap-1">
+                  {t("laundry.returnedCount")}
+                  <input
+                    inputMode="numeric"
+                    value={returned[line.item_type] ?? ""}
+                    placeholder="count"
                     onChange={(e) => setReturned((r) => ({ ...r, [line.item_type]: e.target.value }))}
-                    className="w-16 rounded-md border border-border px-1 py-0.5" />
+                    className="w-16 rounded-md border border-border px-1 py-0.5"
+                  />
                 </label>
-                <label className="flex items-center gap-1">{t("laundry.condemned")}
-                  <input inputMode="numeric" value={condemned[line.item_type] ?? ""}
+                <label className="flex items-center gap-1">
+                  {t("laundry.condemned")}
+                  <input
+                    inputMode="numeric"
+                    value={condemned[line.item_type] ?? ""}
                     onChange={(e) => setCondemned((c) => ({ ...c, [line.item_type]: e.target.value }))}
-                    className="w-16 rounded-md border border-border px-1 py-0.5" />
+                    className="w-16 rounded-md border border-border px-1 py-0.5"
+                  />
                 </label>
               </>
             ) : (
@@ -284,13 +602,41 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
           </li>
         ))}
       </ul>
-      {next ? (
-        <button type="button" disabled={busy} onClick={() => void move()}
-          className="mt-2 rounded-md bg-primary px-3 py-1 text-xs font-medium text-white disabled:opacity-50">
-          {t("laundry.moveTo", { status: t(`laundry.status.${next}` as "laundry.status.collected") })}
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        {next ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void move()}
+            className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+          >
+            {t("laundry.moveTo", { status: t(`laundry.status.${next}` as "laundry.status.collected") })}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          disabled={historyLoading}
+          onClick={() => void toggleHistory()}
+          className="text-xs underline disabled:opacity-50"
+        >
+          {history !== null ? "Hide timeline" : "Timeline"}
         </button>
+      </div>
+      {error ? (
+        <p className="mt-1 text-xs text-danger" role="alert">
+          {error}
+        </p>
       ) : null}
-      {error ? <p className="mt-1 text-xs text-danger" role="alert">{error}</p> : null}
+      {history !== null ? (
+        <ul className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+          {history.map((event, idx) => (
+            <li key={`${event.changed_at}-${idx}`}>
+              {formatDateTime(event.changed_at)} · {event.from_status ?? "—"} → {event.to_status} · {event.changed_by}
+              {event.notes ? ` · ${event.notes}` : ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 }

@@ -31,9 +31,12 @@ export interface HousekeepingTask {
   waste_removed: boolean;
   linen_batch_id: string | null;
   cancel_reason: string | null;
+  isolation_protocol?: boolean;
+  verified_at?: string | null;
   requested_by_name?: string | null;
   started_by_name?: string | null;
   completed_by_name?: string | null;
+  verified_by_name?: string | null;
 }
 
 export interface CompletePayload {
@@ -52,10 +55,21 @@ export function listTasks(state: "open" | "closed"): Promise<HousekeepingTask[]>
 }
 
 export function raiseTask(
-  payload: { ward_id: string; bed_id: string | null; task_type: TaskType; priority: Priority; notes: string | null },
+  payload: {
+    ward_id: string;
+    bed_id: string | null;
+    task_type: TaskType;
+    priority: Priority;
+    notes: string | null;
+    isolation_protocol?: boolean;
+  },
   idempotencyKey: string,
 ): Promise<HousekeepingTask> {
   return api<HousekeepingTask>("/housekeeping/tasks", { method: "POST", idempotencyKey, body: JSON.stringify(payload) });
+}
+
+export function verifyTask(id: string, idempotencyKey: string): Promise<HousekeepingTask> {
+  return api<HousekeepingTask>(`/housekeeping/tasks/${id}/verify`, { method: "POST", idempotencyKey, body: JSON.stringify({}) });
 }
 
 export function startTask(id: string, assignedToName: string | null, idempotencyKey: string): Promise<HousekeepingTask> {

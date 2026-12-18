@@ -7,7 +7,7 @@ on return show what was condemned and what went missing.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -20,7 +20,13 @@ from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.laundry import service
-from app.laundry.models import LINEN_BATCH_STATUSES, LINEN_ITEM_TYPES, LinenBatch, LinenBatchEvent
+from app.laundry.models import (
+    LINEN_BATCH_STATUSES,
+    LINEN_ITEM_TYPES,
+    LinenBatch,
+    LinenBatchEvent,
+    LinenBatchItem,
+)
 from app.users.models import User
 from app.wards.scope import ensure_ward_in_scope, ward_filter
 
@@ -53,7 +59,12 @@ class BatchCreate(BaseModel):
     source: str | None = Field(default=None, max_length=120)
     is_infected: bool = False
     notes: str | None = Field(default=None, max_length=500)
+    vendor_name: str | None = Field(default=None, max_length=120)
+    challan_number: str | None = Field(default=None, max_length=80)
     items: list[LinenLine] = Field(min_length=1, max_length=len(LINEN_ITEM_TYPES))
+
+
+CollectBatchRequest = BatchCreate
 
 
 class ReturnCount(BaseModel):
@@ -93,29 +104,137 @@ class BatchOut(BaseModel):
     is_infected: bool
     status: str
     notes: str | None
+    vendor_name: str | None = None
+    challan_number: str | None = None
+    is_overdue: bool = False
+    hours_in_laundry: int | None = None
     collected_at: datetime
     returned_at: datetime | None
     items: list[LineOut]
 
 
+LinenBatchOut = BatchOut
+
+
+class ItemSummaryOut(BaseModel):
+    item_type: str
+    in_wash: int
+    returned: int
+    condemned: int
+    missing: int
+
+
+class WardSummaryOut(BaseModel):
+    ward_id: uuid.UUID | None
+    ward_name: str
+    open_batches: int
+    overdue_batches: int
+    in_wash: int
+    returned: int
+    condemned: int
+    missing: int
+    by_item_type: list[ItemSummaryOut]
+
+
+class LaundrySummaryOut(BaseModel):
+    total_open_batches: int
+    overdue_batches: int
+    total_in_wash: int
+    total_returned: int
+    total_condemned: int
+    total_missing: int
+    by_item_type: list[ItemSummaryOut]
+    by_ward: list[WardSummaryOut]
+
+
+async def _out_many(db: AsyncSession, batches: list[LinenBatch]) -> list[BatchOut]:
+    if not batches:
+        return []
+    ward_ids = {b.ward_id for b in batches if b.ward_id is not None}
+    bed_ids = {b.bed_id for b in batches if b.bed_id is not None}
+    batch_ids = [b.id for b in batches]
+
+    wards_map: dict[uuid.UUID, str] = {}
+    if ward_ids:
+        wards_map = {
+            wid: name
+            for wid, name in (
+                await db.execute(select(Ward.id, Ward.name).where(Ward.id.in_(ward_ids)))
+            ).all()
+        }
+
+    beds_map: dict[uuid.UUID, str] = {}
+    if bed_ids:
+        beds_map = {
+            bid: num
+            for bid, num in (
+                await db.execute(select(Bed.id, Bed.bed_number).where(Bed.id.in_(bed_ids)))
+            ).all()
+        }
+
+    items_map: dict[uuid.UUID, list[LinenBatchItem]] = {}
+    for line in (
+        await db.execute(
+            select(LinenBatchItem)
+            .where(LinenBatchItem.batch_id.in_(batch_ids))
+            .order_by(LinenBatchItem.item_type)
+        )
+    ).scalars():
+        items_map.setdefault(line.batch_id, []).append(line)
+
+    now = datetime.now(UTC)
+    return [
+        BatchOut(
+            id=batch.id,
+            ward_id=batch.ward_id,
+            ward_name=wards_map.get(batch.ward_id) if batch.ward_id else None,
+            bed_number=beds_map.get(batch.bed_id) if batch.bed_id else None,
+            source=batch.source,
+            is_infected=batch.is_infected,
+            status=batch.status,
+            notes=batch.notes,
+            vendor_name=batch.vendor_name,
+            challan_number=batch.challan_number,
+            is_overdue=service.is_batch_overdue(batch, now=now),
+            hours_in_laundry=service.hours_in_laundry(batch, now=now),
+            collected_at=batch.collected_at,
+            returned_at=batch.returned_at,
+            items=[
+                LineOut(
+                    item_type=line.item_type,
+                    quantity=line.quantity,
+                    returned_quantity=line.returned_quantity,
+                    condemned_quantity=line.condemned_quantity,
+                    missing_quantity=None
+                    if line.returned_quantity is None
+                    else line.quantity - line.returned_quantity - line.condemned_quantity,
+                )
+                for line in items_map.get(batch.id, [])
+            ],
+        )
+        for batch in batches
+    ]
+
+
 async def _out(db: AsyncSession, batch: LinenBatch) -> BatchOut:
-    ward = await db.get(Ward, batch.ward_id) if batch.ward_id else None
-    bed = await db.get(Bed, batch.bed_id) if batch.bed_id else None
-    lines = await service.items_of(db, batch.id)
-    return BatchOut(
-        id=batch.id, ward_id=batch.ward_id, ward_name=ward.name if ward else None,
-        bed_number=bed.bed_number if bed else None, source=batch.source, is_infected=batch.is_infected,
-        status=batch.status, notes=batch.notes, collected_at=batch.collected_at, returned_at=batch.returned_at,
-        items=[
-            LineOut(
-                item_type=line.item_type, quantity=line.quantity, returned_quantity=line.returned_quantity,
-                condemned_quantity=line.condemned_quantity,
-                missing_quantity=None if line.returned_quantity is None
-                else line.quantity - line.returned_quantity - line.condemned_quantity,
-            )
-            for line in lines
-        ],
+    return (await _out_many(db, [batch]))[0]
+
+
+@router.get("/summary", response_model=LaundrySummaryOut)
+async def laundry_summary(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    ward_id: uuid.UUID | None = Query(None),
+) -> LaundrySummaryOut:
+    if ward_id is not None:
+        await ensure_ward_in_scope(db, current_db_user, ward_id)
+    data = await service.summary(
+        db,
+        facility_id=current_db_user.facility_id,
+        ward_id=ward_id,
+        ward_clause=ward_filter(current_db_user),
     )
+    return LaundrySummaryOut.model_validate(data)
 
 
 @router.get("/batches", response_model=list[BatchOut])
@@ -133,8 +252,8 @@ async def list_batches(
     if (clause := ward_filter(current_db_user)) is not None:
         # Batches with no ward (central linen) belong to no department.
         stmt = stmt.where(LinenBatch.ward_id.in_(select(Ward.id).where(clause)))
-    rows = (await db.execute(stmt.order_by(LinenBatch.collected_at.desc()).limit(200))).scalars().all()
-    return [await _out(db, row) for row in rows]
+    rows = list((await db.execute(stmt.order_by(LinenBatch.collected_at.desc()).limit(200))).scalars().all())
+    return await _out_many(db, rows)
 
 
 @router.post("/batches", status_code=201, response_model=BatchOut)
@@ -154,6 +273,7 @@ async def collect_linen(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id,
             items=[(line.item_type, line.quantity) for line in payload.items], ward_id=payload.ward_id,
             bed_id=payload.bed_id, source=payload.source, is_infected=payload.is_infected, notes=payload.notes,
+            vendor_name=payload.vendor_name, challan_number=payload.challan_number,
         )
     except service.LaundryError as exc:
         raise _refused(exc) from None

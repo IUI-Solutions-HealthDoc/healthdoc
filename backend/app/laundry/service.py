@@ -4,13 +4,32 @@ time, and is counted back. What does not come back is reported, not hidden."""
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Bed, Ward
 from app.laundry.models import LINEN_NEXT_STATUS, LinenBatch, LinenBatchEvent, LinenBatchItem
+
+OVERDUE_HOURS = 48
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def is_batch_overdue(batch: LinenBatch, *, now: datetime | None = None) -> bool:
+    if batch.status == "returned":
+        return False
+    ref = now or datetime.now(UTC)
+    return (ref - _as_utc(batch.collected_at)) > timedelta(hours=OVERDUE_HOURS)
+
+
+def hours_in_laundry(batch: LinenBatch, *, now: datetime | None = None) -> int:
+    end = _as_utc(batch.returned_at) if batch.returned_at is not None else (now or datetime.now(UTC))
+    delta = end - _as_utc(batch.collected_at)
+    return max(0, int(delta.total_seconds() // 3600))
 
 
 class LaundryError(ValueError):
@@ -30,6 +49,7 @@ async def collect(
     db: AsyncSession, *, facility_id: uuid.UUID, user_id: uuid.UUID, items: list[tuple[str, int]],
     ward_id: uuid.UUID | None = None, bed_id: uuid.UUID | None = None, source: str | None = None,
     is_infected: bool = False, notes: str | None = None,
+    vendor_name: str | None = None, challan_number: str | None = None,
 ) -> LinenBatch:
     source = (source or "").strip() or None
     if ward_id is None and source is None:
@@ -49,6 +69,8 @@ async def collect(
     batch = LinenBatch(
         id=uuid.uuid4(), facility_id=facility_id, ward_id=ward_id, bed_id=bed_id, source=source,
         is_infected=is_infected, status="collected", notes=(notes or "").strip() or None,
+        vendor_name=(vendor_name or "").strip() or None,
+        challan_number=(challan_number or "").strip() or None,
         collected_by=user_id, collected_at=now,
     )
     db.add(batch)
@@ -117,3 +139,125 @@ async def advance(
     batch.status = to_status
     await db.flush()
     return batch
+
+
+async def summary(
+    db: AsyncSession,
+    *,
+    facility_id: uuid.UUID,
+    ward_id: uuid.UUID | None = None,
+    ward_clause=None,
+) -> dict:
+    """Ward- and item-level linen accountability summary for NABH audits."""
+    stmt = (
+        select(LinenBatch, Ward.name)
+        .outerjoin(Ward, Ward.id == LinenBatch.ward_id)
+        .where(LinenBatch.facility_id == facility_id)
+    )
+    if ward_id is not None:
+        stmt = stmt.where(LinenBatch.ward_id == ward_id)
+    if ward_clause is not None:
+        stmt = stmt.where(LinenBatch.ward_id.in_(select(Ward.id).where(ward_clause)))
+
+    batch_rows = (await db.execute(stmt)).all()
+    if not batch_rows:
+        return {
+            "total_open_batches": 0,
+            "overdue_batches": 0,
+            "total_in_wash": 0,
+            "total_returned": 0,
+            "total_condemned": 0,
+            "total_missing": 0,
+            "by_item_type": [],
+            "by_ward": [],
+        }
+
+    batch_ids = [b.id for b, _ in batch_rows]
+    items_by_batch: dict[uuid.UUID, list[LinenBatchItem]] = {}
+    for line in (
+        await db.execute(select(LinenBatchItem).where(LinenBatchItem.batch_id.in_(batch_ids)))
+    ).scalars():
+        items_by_batch.setdefault(line.batch_id, []).append(line)
+
+    now = datetime.now(UTC)
+    total_open_batches = 0
+    overdue_batches = 0
+    total_in_wash = 0
+    total_returned = 0
+    total_condemned = 0
+    total_missing = 0
+
+    overall_items: dict[str, dict[str, int]] = {}
+    wards_acc: dict[tuple[uuid.UUID | None, str], dict] = {}
+
+    for batch, ward_name in batch_rows:
+        wkey = (batch.ward_id, ward_name or batch.source or "Central / Other")
+        wentry = wards_acc.get(wkey)
+        if wentry is None:
+            wentry = {
+                "ward_id": batch.ward_id,
+                "ward_name": wkey[1],
+                "open_batches": 0,
+                "overdue_batches": 0,
+                "in_wash": 0,
+                "returned": 0,
+                "condemned": 0,
+                "missing": 0,
+                "_items": {},
+            }
+            wards_acc[wkey] = wentry
+
+        is_open = batch.status != "returned"
+        if is_open:
+            total_open_batches += 1
+            wentry["open_batches"] += 1
+            if is_batch_overdue(batch, now=now):
+                overdue_batches += 1
+                wentry["overdue_batches"] += 1
+
+        for line in items_by_batch.get(batch.id, []):
+            in_wash_q = line.quantity if is_open else 0
+            ret_q = line.returned_quantity or 0 if not is_open else 0
+            cond_q = line.condemned_quantity if not is_open else 0
+            miss_q = (
+                max(0, line.quantity - line.returned_quantity - line.condemned_quantity)
+                if (not is_open and line.returned_quantity is not None)
+                else 0
+            )
+
+            total_in_wash += in_wash_q
+            total_returned += ret_q
+            total_condemned += cond_q
+            total_missing += miss_q
+
+            wentry["in_wash"] += in_wash_q
+            wentry["returned"] += ret_q
+            wentry["condemned"] += cond_q
+            wentry["missing"] += miss_q
+
+            for bucket in (overall_items, wentry["_items"]):
+                it = bucket.setdefault(
+                    line.item_type,
+                    {"item_type": line.item_type, "in_wash": 0, "returned": 0, "condemned": 0, "missing": 0},
+                )
+                it["in_wash"] += in_wash_q
+                it["returned"] += ret_q
+                it["condemned"] += cond_q
+                it["missing"] += miss_q
+
+    by_ward = []
+    for entry in sorted(wards_acc.values(), key=lambda w: w["ward_name"].lower()):
+        item_map = entry.pop("_items")
+        entry["by_item_type"] = sorted(item_map.values(), key=lambda x: x["item_type"])
+        by_ward.append(entry)
+
+    return {
+        "total_open_batches": total_open_batches,
+        "overdue_batches": overdue_batches,
+        "total_in_wash": total_in_wash,
+        "total_returned": total_returned,
+        "total_condemned": total_condemned,
+        "total_missing": total_missing,
+        "by_item_type": sorted(overall_items.values(), key=lambda x: x["item_type"]),
+        "by_ward": by_ward,
+    }

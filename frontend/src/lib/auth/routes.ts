@@ -50,7 +50,7 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
   // The existing /emergency page registers a new THID and its POST endpoint
   // intentionally excludes supervisors. Their maker-checker promotion APIs
   // need a separate records-authority screen (#221) at /supervisor/merges.
-  [ROLES.SUPERVISOR]: ["/supervisor", "/reports", "/ot", "/programs", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
+  [ROLES.SUPERVISOR]: ["/supervisor", "/reports", "/ot", "/programs", "/equipment", "/admin/maintenance", "/kitchen", "/laundry", "/housekeeping"],
   //: The billing desk. /reports carries the finance MIS panel it needs.
   [ROLES.BILLING]: ["/billing", "/reports"],
   // The backend accepts admin on some HOD reads for operational support, but
@@ -60,7 +60,7 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
   // `require_roles("hod")` — HOD ONLY — and the approve/reject buttons live on
   // Inventory -> Indents. Without this prefix the one action only a department
   // head can perform was unreachable by every department head.
-  [ROLES.HOD]: ["/hod", "/queue-display", "/inventory", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
+  [ROLES.HOD]: ["/hod", "/queue-display", "/inventory", "/equipment", "/admin/maintenance", "/kitchen", "/laundry", "/housekeeping"],
   [ROLES.AUDITOR]: ["/audit-viewer", "/reports", "/admin/data-protection", "/admin/integration"],
   [ROLES.PATIENT]: ["/patient-portal"],
   [ROLES.SUPERADMIN]: ["/superadmin"],
