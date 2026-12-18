@@ -82,7 +82,8 @@ export function ResultDetailPanel({
               {item.order_type === "lab" ? t("doctor.orderType.lab") : (item.modality?.toUpperCase() ?? t("sidebar.radiology"))}
             </Badge>
             {status && <StatusChip status={status} />}
-            {false && <CriticalBadge />}
+            {(Boolean(labResult?.result_data?._has_critical) ||
+              Boolean((radReport as { is_critical?: boolean } | null)?.is_critical)) && <CriticalBadge />}
           </Stack>
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.5 }}>{t("doctor.ui.patientNameUhidUhidAccessionNumber", { patient_name: item.patient_name, uhid: item.uhid, accession_number: item.accession_number })}</Typography>
         </Box>

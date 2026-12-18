@@ -30,7 +30,8 @@ from statistics import mean, median
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
+from html import escape as html_escape
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,8 +50,10 @@ from app.pathology.schemas import (
     CriticalAlertAcknowledgeRequest,
     CriticalAlertListOut,
     CriticalAlertOut,
+    LabAnalyteCreate,
     LabAnalyteListOut,
     LabAnalyteOut,
+    LabAnalyteUpdate,
     LabMISSummaryOut,
     LabOrderItemCreate,
     LabOrderItemListOut,
@@ -61,6 +64,7 @@ from app.pathology.schemas import (
     LabResultOut,
     LabResultVerify,
     LabSpecimenEventOut,
+    LisIngestRequest,
     PanicFrequencyOut,
     SampleCollectionRequest,
     SpecimenCollectRequest,
@@ -161,6 +165,26 @@ async def create_lab_order_item(
     site = await resolve_processing(
         db, current_db_user.facility_id, category="pathology", code=payload.test_code, name=payload.test_name,
     )
+    estimated_minutes = payload.estimated_minutes
+    if estimated_minutes is None:
+        from app.diagnostics.models import DiagnosticTest
+
+        diag_q = select(DiagnosticTest.turnaround_hours).where(
+            DiagnosticTest.facility_id == current_db_user.facility_id,
+            DiagnosticTest.category == "pathology",
+            DiagnosticTest.is_active.is_(True),
+        )
+        if payload.test_code:
+            diag_row = (
+                await db.execute(diag_q.where(DiagnosticTest.code.ilike(payload.test_code)).limit(1))
+            ).scalar_one_or_none()
+        else:
+            diag_row = (
+                await db.execute(diag_q.where(DiagnosticTest.name.ilike(payload.test_name)).limit(1))
+            ).scalar_one_or_none()
+        if diag_row is not None and diag_row > 0:
+            estimated_minutes = int(diag_row) * 60
+
     item = LabOrderItem(
         order_id=order_id,
         accession_number=accession_number,
@@ -168,7 +192,7 @@ async def create_lab_order_item(
         test_name=payload.test_name,
         sample_type=payload.sample_type,
         department_id=payload.department_id,
-        estimated_minutes=payload.estimated_minutes,
+        estimated_minutes=estimated_minutes,
         status="placed",
         processing=site.processing,
         partner_lab=site.partner_lab,
@@ -443,7 +467,7 @@ async def list_specimen_events(
 @router.get(
     "/order-items",
     response_model=LabOrderItemListOut,
-    dependencies=[Depends(require_roles("lab_tech", "doctor", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "doctor", "hod", "admin"))],
 )
 async def list_lab_order_items(
     current_db_user: CurrentDbUser,
@@ -527,15 +551,136 @@ def _check_critical(result_data: dict) -> list[str]:
 @router.get(
     "/catalogue/{test_code}/analytes",
     response_model=LabAnalyteListOut,
-    dependencies=[Depends(require_roles("lab_tech", "doctor", "nurse", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "doctor", "nurse", "hod", "admin"))],
     summary="Get configured analytes and reference intervals for a lab test (HD-19)",
 )
 async def get_test_analytes(
     test_code: str,
+    sex: str | None = None,
+    age_days: int | None = Query(default=None, ge=0),
     db: AsyncSession = Depends(get_db),
 ) -> LabAnalyteListOut:
-    analytes = await get_analytes_for_test(db, test_code)
+    analytes = await get_analytes_for_test(
+        db, test_code, patient_sex=sex, patient_age_days=age_days
+    )
     return LabAnalyteListOut(items=[LabAnalyteOut.model_validate(a) for a in analytes])
+
+
+@router.post(
+    "/catalogue/analytes",
+    response_model=LabAnalyteOut,
+    status_code=201,
+    dependencies=[Depends(require_roles("admin", "lab_tech"))],
+    summary="Create a new analyte reference interval for a lab test",
+)
+async def create_lab_analyte(
+    current_db_user: CurrentDbUser,
+    payload: LabAnalyteCreate,
+    db: AsyncSession = Depends(get_db),
+) -> LabAnalyteOut:
+    latest_ver = (
+        await db.execute(
+            select(func.max(LabAnalyte.version)).where(
+                LabAnalyte.test_code.ilike(payload.test_code),
+                LabAnalyte.analyte_code.ilike(payload.analyte_code),
+            )
+        )
+    ).scalar_one_or_none() or 0
+    analyte = LabAnalyte(
+        id=uuid.uuid4(),
+        test_code=payload.test_code.strip().upper(),
+        analyte_code=payload.analyte_code.strip().upper(),
+        analyte_name=payload.analyte_name.strip(),
+        value_type=payload.value_type,
+        unit=payload.unit,
+        reference_low=payload.reference_low,
+        reference_high=payload.reference_high,
+        critical_low=payload.critical_low,
+        critical_high=payload.critical_high,
+        sex=payload.sex,
+        age_min_days=payload.age_min_days,
+        age_max_days=payload.age_max_days,
+        display_order=payload.display_order,
+        is_required=payload.is_required,
+        version=int(latest_ver) + 1,
+    )
+    db.add(analyte)
+    await db.flush()
+    await _write_audit_log(
+        db,
+        table_name="lab_analytes",
+        row_id=analyte.id,
+        action="create",
+        actor_id=current_db_user.id,
+        facility_id=current_db_user.facility_id,
+    )
+    await db.refresh(analyte)
+    return LabAnalyteOut.model_validate(analyte)
+
+
+@router.patch(
+    "/catalogue/analytes/{analyte_id}",
+    response_model=LabAnalyteOut,
+    dependencies=[Depends(require_roles("admin", "lab_tech"))],
+    summary="Update reference ranges or display order on an analyte definition",
+)
+async def update_lab_analyte(
+    current_db_user: CurrentDbUser,
+    analyte_id: uuid.UUID,
+    payload: LabAnalyteUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> LabAnalyteOut:
+    analyte = await db.get(LabAnalyte, analyte_id)
+    if analyte is None:
+        raise HTTPException(status_code=404, detail="Lab analyte not found")
+    for field_name, val in payload.model_dump(exclude_unset=True).items():
+        setattr(analyte, field_name, val)
+    await db.flush()
+    await _write_audit_log(
+        db,
+        table_name="lab_analytes",
+        row_id=analyte.id,
+        action="update",
+        actor_id=current_db_user.id,
+        facility_id=current_db_user.facility_id,
+    )
+    await db.refresh(analyte)
+    return LabAnalyteOut.model_validate(analyte)
+
+
+async def _patient_demo_and_prior(
+    db: AsyncSession, item: LabOrderItem
+) -> tuple[str | None, int | None, dict | None]:
+    from app.patients.models import Patient
+
+    order = await db.get(Order, item.order_id)
+    if order is None or order.patient_id is None:
+        return None, None, None
+    patient = await db.get(Patient, order.patient_id)
+    sex = patient.sex if patient else None
+    age_days = int(patient.age_years) * 365 if patient and patient.age_years is not None else None
+    prior_analytes = None
+    if item.test_code:
+        prior_row = (
+            await db.execute(
+                select(LabResult.result_data)
+                .join(LabOrderItem, LabOrderItem.id == LabResult.lab_order_item_id)
+                .join(Order, Order.id == LabOrderItem.order_id)
+                .where(
+                    Order.patient_id == order.patient_id,
+                    Order.facility_id == order.facility_id,
+                    LabOrderItem.test_code.ilike(item.test_code),
+                    LabOrderItem.id != item.id,
+                    LabResult.is_current.is_(True),
+                    LabResult.status.in_(("final", "corrected")),
+                )
+                .order_by(LabResult.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if isinstance(prior_row, dict) and isinstance(prior_row.get("_analytes"), dict):
+            prior_analytes = prior_row["_analytes"]
+    return sex, age_days, prior_analytes
 
 
 @router.post(
@@ -554,6 +699,11 @@ async def enter_result(
     item = await _get_scoped_lab_item(
         db, item_id, current_db_user.facility_id, for_update=True
     )
+    if item.specimen_status == "rejected":
+        raise HTTPException(
+            status_code=409,
+            detail="Specimen was rejected. Recollect the sample before entering results.",
+        )
     if item.status != "in_progress":
         raise HTTPException(
             status_code=409,
@@ -577,9 +727,15 @@ async def enter_result(
             detail={"code": "result_already_exists", "result_id": str(existing.id)},
         )
 
+    p_sex, p_age_days, prior_analytes = await _patient_demo_and_prior(db, item)
     try:
         evaluated_data, flagged = await evaluate_result_analytes(
-            db, item.test_code, payload.result_data
+            db,
+            item.test_code,
+            payload.result_data,
+            patient_sex=p_sex,
+            patient_age_days=p_age_days,
+            prior_analytes=prior_analytes,
         )
     except ValueError as e:
         raise HTTPException(
@@ -693,8 +849,25 @@ async def amend_result(
 
     if current is None:
         raise HTTPException(status_code=404, detail="No result found for this item")
-    if current.status != "final":
-        raise HTTPException(status_code=409, detail="Only a finalized result can be amended")
+    if current.status not in ("final", "corrected"):
+        raise HTTPException(status_code=409, detail="Only a finalized or corrected result can be amended")
+
+    raw_next = payload.result_data if payload.result_data is not None else current.result_data
+    p_sex, p_age_days, prior_analytes = await _patient_demo_and_prior(db, item)
+    try:
+        evaluated_data, flagged = await evaluate_result_analytes(
+            db,
+            item.test_code,
+            dict(raw_next),
+            patient_sex=p_sex,
+            patient_age_days=p_age_days,
+            prior_analytes=prior_analytes,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_result_value", "message": str(e)},
+        )
 
     current.is_current = False
     await db.flush()
@@ -704,13 +877,16 @@ async def amend_result(
         lab_order_item_id=item_id,
         version=current.version + 1,
         is_current=True,
-        result_data=payload.result_data if payload.result_data is not None else current.result_data,
+        result_data=evaluated_data,
         remarks=payload.remarks if payload.remarks is not None else current.remarks,
         status="corrected",
         amendment_reason=payload.amendment_reason,
         created_by=current_db_user.id,
     )
     db.add(amended)
+
+    if flagged:
+        await _publish_critical_alert(db, item, flagged, evaluated_data)
 
     await _write_audit_log(db, table_name="lab_results", row_id=amended.id,
                             action="create", actor_id=current_db_user.id,
@@ -727,6 +903,7 @@ async def amend_result(
 @router.get(
     "/order-items/{item_id}/results/history",
     response_model=LabResultHistoryOut,
+    dependencies=[Depends(require_roles("lab_tech", "doctor", "nurse", "hod", "admin", "auditor"))],
 )
 async def get_result_history(
     current_db_user: CurrentDbUser,
@@ -743,6 +920,155 @@ async def get_result_history(
     if not rows:
         raise HTTPException(status_code=404, detail="No results found for this item")
     return LabResultHistoryOut(items=rows)
+
+
+@router.post(
+    "/lis/ingest",
+    response_model=LabResultOut,
+    status_code=201,
+    dependencies=[Depends(require_roles("lab_tech", "admin"))],
+    summary="Ingest structured analyzer result by specimen barcode or accession number",
+)
+async def ingest_lis_result(
+    current_db_user: CurrentDbUser,
+    payload: LisIngestRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    if not payload.barcode and not payload.accession_number:
+        raise HTTPException(status_code=422, detail="Provide either barcode or accession_number")
+    stmt = (
+        select(LabOrderItem)
+        .join(Order, Order.id == LabOrderItem.order_id)
+        .where(Order.facility_id == current_db_user.facility_id)
+    )
+    if payload.barcode:
+        stmt = stmt.where(LabOrderItem.barcode == payload.barcode.strip())
+    else:
+        stmt = stmt.where(LabOrderItem.accession_number == payload.accession_number.strip())
+    item = (await db.execute(stmt.with_for_update(of=LabOrderItem))).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Matching lab order item not found")
+    if item.specimen_status == "rejected":
+        raise HTTPException(status_code=409, detail="Specimen was rejected and cannot accept analyzer results")
+    if item.status == "placed":
+        item.status = "in_progress"
+        item.specimen_status = "received"
+    if item.status != "in_progress":
+        raise HTTPException(status_code=409, detail="Result already exists for this lab item")
+
+    p_sex, p_age_days, prior_analytes = await _patient_demo_and_prior(db, item)
+    try:
+        evaluated_data, flagged = await evaluate_result_analytes(
+            db,
+            item.test_code,
+            dict(payload.results),
+            patient_sex=p_sex,
+            patient_age_days=p_age_days,
+            prior_analytes=prior_analytes,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail={"code": "invalid_result_value", "message": str(e)})
+
+    remark = payload.remarks or (f"LIS ingest ({payload.analyzer_id})" if payload.analyzer_id else "LIS analyzer ingest")
+    result = LabResult(
+        lab_order_item_id=item.id,
+        version=1,
+        is_current=True,
+        result_data=evaluated_data,
+        remarks=remark,
+        status="preliminary",
+        created_by=current_db_user.id,
+    )
+    db.add(result)
+    item.status = "completed"
+    if flagged:
+        await _publish_critical_alert(db, item, flagged, evaluated_data)
+    await _write_audit_log(
+        db,
+        table_name="lab_results",
+        row_id=result.id,
+        action="create",
+        actor_id=current_db_user.id,
+        facility_id=current_db_user.facility_id,
+    )
+    await db.flush()
+    await db.refresh(result)
+    return result
+
+
+@router.get(
+    "/order-items/{item_id}/report",
+    response_class=HTMLResponse,
+    dependencies=[Depends(require_roles("lab_tech", "doctor", "nurse", "hod", "admin"))],
+    summary="Printable NABL-formatted laboratory report",
+)
+async def get_printable_lab_report(
+    current_db_user: CurrentDbUser,
+    item_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.facilities.models import Facility
+    from app.patients.models import Patient
+
+    item = await _get_scoped_lab_item(db, item_id, current_db_user.facility_id)
+    current = (
+        await db.execute(
+            select(LabResult).where(
+                LabResult.lab_order_item_id == item_id,
+                LabResult.is_current.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if current is None:
+        raise HTTPException(status_code=404, detail="No result available for printable report")
+    order = await db.get(Order, item.order_id)
+    patient = await db.get(Patient, order.patient_id) if order and order.patient_id else None
+    facility = await db.get(Facility, current_db_user.facility_id)
+
+    analytes = (current.result_data or {}).get("_analytes")
+    rows_html = []
+    if isinstance(analytes, dict) and analytes:
+        for code, info in analytes.items():
+            if not isinstance(info, dict):
+                continue
+            ref = "—"
+            if info.get("reference_low") is not None or info.get("reference_high") is not None:
+                ref = f"{info.get('reference_low', '')} – {info.get('reference_high', '')}".strip(" –")
+            flag = str(info.get("flag", "normal"))
+            badge = "" if flag == "normal" else f" <strong>[{html_escape(flag.upper())}]</strong>"
+            rows_html.append(
+                f"<tr><td>{html_escape(str(info.get('analyte_name', code)))}</td>"
+                f"<td>{html_escape(str(info.get('value', '')))}{badge}</td>"
+                f"<td>{html_escape(str(info.get('unit') or '—'))}</td>"
+                f"<td>{html_escape(ref)}</td></tr>"
+            )
+    else:
+        for k, v in (current.result_data or {}).items():
+            if str(k).startswith("_"):
+                continue
+            rows_html.append(
+                f"<tr><td>{html_escape(str(k))}</td><td>{html_escape(str(v))}</td><td>—</td><td>—</td></tr>"
+            )
+
+    html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lab Report {html_escape(item.accession_number)}</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:780px;margin:24px auto;color:#111}}
+table{{width:100%;border-collapse:collapse;margin-top:16px}}th,td{{border:1px solid #d1d5db;padding:8px;text-align:left;font-size:13px}}
+th{{background:#f3f4f6}}.meta{{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px;border:1px solid #e5e7eb;padding:12px;border-radius:8px}}</style>
+</head><body>
+<h2>{html_escape(facility.name if facility else 'HealthDoc Laboratory')}</h2>
+<p><strong>Laboratory Report</strong> · Accession: {html_escape(item.accession_number)} · Status: {html_escape(current.status.upper())}</p>
+<div class="meta">
+  <div><strong>Patient:</strong> {html_escape(patient.full_name if patient else '—')}</div>
+  <div><strong>UHID:</strong> {html_escape((patient.uhid or patient.thid) if patient else '—')}</div>
+  <div><strong>Test:</strong> {html_escape(item.test_name)} ({html_escape(item.test_code or '—')})</div>
+  <div><strong>Sample:</strong> {html_escape(item.sample_type)} · Barcode: {html_escape(item.barcode or '—')}</div>
+</div>
+<table><thead><tr><th>Parameter</th><th>Result</th><th>Unit</th><th>Reference Range</th></tr></thead>
+<tbody>{''.join(rows_html)}</tbody></table>
+<p style="margin-top:14px;font-size:13px"><strong>Remarks:</strong> {html_escape(current.remarks or 'None')}</p>
+</body></html>"""
+    return HTMLResponse(content=html)
 
 
 # --- #231: Lab MIS summary - TAT by test, status counts, panic frequency ---
@@ -789,6 +1115,7 @@ async def lab_mis_summary(
         .join(Order, Order.id == LabOrderItem.order_id)
         .where(
             Order.facility_id == current_db_user.facility_id,
+            LabResult.is_current.is_(True),
             LabResult.created_at >= date_from,
             LabResult.created_at <= date_to,
             LabResult.status.in_(["final", "corrected"]),
@@ -796,12 +1123,33 @@ async def lab_mis_summary(
     )).all()
     total_results = len(results_rows)
 
+    from app.audit.models import AuditLog
+
+    res_ids = [r.id for r, _ in results_rows]
+    verified_times: dict[uuid.UUID, datetime] = {}
+    if res_ids:
+        verified_times = dict(
+            (
+                await db.execute(
+                    select(AuditLog.resource_id, func.min(AuditLog.created_at))
+                    .where(
+                        AuditLog.facility_id == current_db_user.facility_id,
+                        AuditLog.resource_type == "lab_results",
+                        AuditLog.action == "verify",
+                        AuditLog.resource_id.in_(res_ids),
+                    )
+                    .group_by(AuditLog.resource_id)
+                )
+            ).all()
+        )
+
     tat_map: dict[str, list[float]] = {}
     panic_map: dict[str, dict[str, int]] = {}
 
     for result, item in results_rows:
         baseline = item.collected_at or item.created_at
-        tat_minutes = (result.created_at - baseline).total_seconds() / 60
+        release_ts = verified_times.get(result.id) or result.updated_at or result.created_at
+        tat_minutes = max(0.0, (release_ts - baseline).total_seconds() / 60)
         tat_map.setdefault(item.test_name, []).append(tat_minutes)
 
         panic_map.setdefault(item.test_name, {"critical": 0, "total": 0})
@@ -950,12 +1298,20 @@ async def _publish_critical_alert(
             if id(queue) not in delivered:
                 await queue.put(live_message)
                 delivered.add(id(queue))
+        try:
+            from app.common.redis import get_redis
+
+            r = get_redis()
+            if r is not None:
+                await r.publish(f"hd:critical_alerts:{subscriber_key}", live_message)
+        except Exception:
+            pass
 
 
 @router.get(
     "/critical-alerts",
     response_model=CriticalAlertListOut,
-    dependencies=[Depends(require_roles("doctor", "nurse", "lab_tech", "admin"))],
+    dependencies=[Depends(require_roles("doctor", "nurse", "lab_tech", "hod", "admin"))],
 )
 async def list_critical_alerts(
     current_db_user: CurrentDbUser,
@@ -989,9 +1345,42 @@ async def list_critical_alerts(
         count_stmt = count_stmt.where(CriticalAlert.status == status)
     total = (await db.execute(count_stmt)).scalar() or len(items)
 
+    pids = [x.patient_id for x in items if x.patient_id is not None]
+    briefs = await patient_briefs(db, pids, current_db_user.facility_id) if pids else {}
+    ward_by_patient: dict[uuid.UUID, str] = {}
+    if pids:
+        from app.admissions.models import Admission, Ward
+
+        ward_rows = (
+            await db.execute(
+                select(Admission.patient_id, Ward.name)
+                .join(Ward, Ward.id == Admission.ward_id)
+                .where(
+                    Admission.patient_id.in_(pids),
+                    Ward.facility_id == current_db_user.facility_id,
+                    Admission.status == "admitted",
+                )
+            )
+        ).all()
+        ward_by_patient = dict(ward_rows)
+
+    enriched: list[CriticalAlertOut] = []
+    for x in items:
+        out = CriticalAlertOut.model_validate(x)
+        brief = briefs.get(x.patient_id)
+        updates: dict[str, object] = {}
+        if brief is not None:
+            updates["patient_name"] = brief.patient_name
+            updates["patient_uhid"] = brief.patient_uhid
+        if x.patient_id in ward_by_patient:
+            updates["ward_name"] = ward_by_patient[x.patient_id]
+        if updates:
+            out = out.model_copy(update=updates)
+        enriched.append(out)
+
     next_cursor = items[0].created_at.isoformat() if items else None
     return CriticalAlertListOut(
-        items=[CriticalAlertOut.model_validate(x) for x in items],
+        items=enriched,
         cursor=next_cursor,
         total=total,
     )

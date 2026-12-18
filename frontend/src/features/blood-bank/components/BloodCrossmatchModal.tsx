@@ -38,6 +38,7 @@ export function BloodCrossmatchModal({
   } | null>(null);
 
   const [compatibility, setCompatibility] = useState<"compatible" | "incompatible" | "">("");
+  const [recipientBloodGroup, setRecipientBloodGroup] = useState("");
   const [notes, setNotes] = useState("");
   const [issueDirectly, setIssueDirectly] = useState(false);
   const [issuedToWard, setIssuedToWard] = useState("");
@@ -62,6 +63,7 @@ export function BloodCrossmatchModal({
     searchSequence.current += 1;
     setSelectedPatient(null);
     setCompatibility("");
+    setRecipientBloodGroup("");
     setIssueDirectly(false);
     setNotes("");
     setIssuedToWard("");
@@ -125,6 +127,7 @@ export function BloodCrossmatchModal({
         patient_id: selectedPatient.id,
         unit_id: unit.id,
         compatibility_result: compatibility,
+        ...(recipientBloodGroup ? { recipient_blood_group: recipientBloodGroup } : {}),
         notes: notes.trim() || null,
       }, async (payload, key) => {
         const result = await crossmatchBlood(payload, key);
@@ -275,6 +278,25 @@ export function BloodCrossmatchModal({
                     </button>
                   </div>
                 )}
+              </div>
+
+              {/* Recipient Blood Group Verification (Optional ABO/Rh safety guard) */}
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                  Recipient Blood Group (ABO/Rh Safety Check)
+                </label>
+                <select
+                  value={recipientBloodGroup}
+                  onChange={(e) => setRecipientBloodGroup(e.target.value)}
+                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  <option value="">Not specified (use recorded group if available)</option>
+                  {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((bg) => (
+                    <option key={bg} value={bg}>
+                      {bg}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Compatibility Result */}

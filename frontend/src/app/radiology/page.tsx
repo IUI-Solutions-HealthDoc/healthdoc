@@ -7,26 +7,50 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
 import { PageHeading } from "@/components/common/PageHeading";
 import {
+  amendRadiologyReport,
   cancelScan,
   draftRadiologyReport,
   getRadiologyFhirBundle,
   getRadiologyReports,
-  listOrderAttachments,
+  listOrderItemAttachments,
   listRadiologyWork,
   markScanComplete,
   rescheduleScan,
   scheduleScan,
   signOffRadiologyReport,
-  uploadOrderAttachment, radiologyStageCounts } from "@/features/radiology/api";
+  uploadOrderAttachment,
+} from "@/features/radiology/api";
 import type {
   RadiologyAttachment,
   RadiologyOrderItem,
   RadiologyReport,
 } from "@/features/radiology/types";
 import { ApiError, api, downloadBlob, formatDateTime } from "@/lib/api";
+import { workspaceRoles } from "@/lib/auth";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 import { Download, FileUp, Image as ImageIcon } from "lucide-react";
+
+const REPORT_TEMPLATES: { id: string; label: string; findings: string; impression: string }[] = [
+  {
+    id: "cxr_normal",
+    label: "CXR Normal",
+    findings: "Both lung fields are clear with no focal consolidation, pleural effusion, or pneumothorax. Cardiothoracic ratio is within normal limits. Costophrenic angles are sharp. Bony thorax and soft tissues are unremarkable.",
+    impression: "Normal chest radiograph.",
+  },
+  {
+    id: "usg_abd_normal",
+    label: "USG Abdomen Normal",
+    findings: "Liver is normal in size and echotexture with no focal lesion. Gallbladder is well distended with normal wall thickness and no calculus. Pancreas, spleen, and both kidneys are normal in size and echotexture with no hydronephrosis or calculus. Urinary bladder is well distended. No free fluid in peritoneal cavity.",
+    impression: "No significant abnormality detected on abdominal ultrasonography.",
+  },
+  {
+    id: "ct_head_normal",
+    label: "CT Head Normal",
+    findings: "Cerebral and cerebellar parenchyma show normal attenuation with preserved grey-white differentiation. No acute intracranial haemorrhage, infarct, mass effect, or midline shift. Ventricles and basal cisterns are normal. Calvarium and visualized paranasal sinuses are unremarkable.",
+    impression: "Normal non-contrast CT head.",
+  },
+];
 
 const WORKFLOW: { status: string; labelKey: MessageKey; hint: string }[] = [
   { status: "placed", labelKey: "radiology.filter.toSchedule", get hint() { return translate("radiology.msg.orderedNotYetBookedOntoA"); } },
@@ -107,11 +131,12 @@ function StatusChip({ status }: { status: string }) {
 function RadiologyPageContent() {
   const { t } = useLocale();
   const { user } = useAuth();
-  // Match the existing API boundary: technicians operate the machine;
-  // doctors author and sign reports. Read access does not imply both jobs.
-  const canOperate = user?.role === "radiology_tech";
-  const canReport = user?.role === "doctor";
+  const heldRoles = workspaceRoles(user);
+  // Multi-role safe: a doctor who is also HOD keeps reporting rights.
+  const canOperate = heldRoles.includes("radiology_tech");
+  const canReport = heldRoles.includes("doctor");
   const [items, setItems] = useState<RadiologyOrderItem[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +156,8 @@ function RadiologyPageContent() {
   const [findings, setFindings] = useState("");
   const [impression, setImpression] = useState("");
   const [pacsStudyUid, setPacsStudyUid] = useState("");
+  const [isCriticalFinding, setIsCriticalFinding] = useState(false);
+  const [amendReason, setAmendReason] = useState("");
   const [rescheduleReason, setRescheduleReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
   const [rescheduleSlot, setRescheduleSlot] = useState("");
@@ -150,6 +177,9 @@ function RadiologyPageContent() {
     try {
       const response = await listRadiologyWork(filter);
       setItems(response.items);
+      if (response.stage_counts) {
+        setCounts(response.stage_counts);
+      }
       setError(null);
       return response.items;
     } catch (e) {
@@ -179,6 +209,7 @@ function RadiologyPageContent() {
       if (current) {
         setFindings(current.findings);
         setImpression(current.impression);
+        setIsCriticalFinding(Boolean(current.is_critical));
       }
       return history.items;
     } catch {
@@ -187,11 +218,11 @@ function RadiologyPageContent() {
     }
   }, []);
 
-  const loadAttachments = useCallback(async (orderId: string) => {
+  const loadAttachments = useCallback(async (itemId: string) => {
     setAttachmentsLoading(true);
     setAttachmentError(null);
     try {
-      const res = await listOrderAttachments(orderId);
+      const res = await listOrderItemAttachments(itemId);
       setAttachments(res.items);
     } catch {
       setAttachments([]);
@@ -208,6 +239,8 @@ function RadiologyPageContent() {
       setFindings("");
       setImpression("");
       setPacsStudyUid(item.pacs_study_uid ?? "");
+      setIsCriticalFinding(Boolean(item.is_critical_finding));
+      setAmendReason("");
       setRescheduleReason("");
       setCancelReason("");
       setRescheduleSlot("");
@@ -215,7 +248,7 @@ function RadiologyPageContent() {
       setFhirBundle(null);
       setFhirError(null);
       await loadReports(item.id);
-      void loadAttachments(item.order_id);
+      void loadAttachments(item.id);
     },
     [loadReports, loadAttachments],
   );
@@ -227,7 +260,7 @@ function RadiologyPageContent() {
     setAttachmentError(null);
     try {
       await uploadOrderAttachment(selected.order_id, file, selected.id);
-      await loadAttachments(selected.order_id);
+      await loadAttachments(selected.id);
     } catch (err) {
       setAttachmentError(err instanceof Error ? err.message : t("radiology.errUploadAttachment"));
     } finally {
@@ -312,12 +345,6 @@ function RadiologyPageContent() {
 
   // Counted per stage, not from the rows on screen: those are already
   // filtered, so every other tab's count vanished (QA 12 Oct 2026).
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  useEffect(() => {
-    radiologyStageCounts(WORKFLOW.map((stage) => stage.status))
-      .then(setCounts)
-      .catch(() => setCounts({}));
-  }, [items]);
   // A scan from another stage must not stay open under "Nothing in this stage".
   useEffect(() => {
     if (selected && !items.some((item) => item.id === selected.id)) setSelected(null);
@@ -327,7 +354,10 @@ function RadiologyPageContent() {
 
   return (
     <main className="space-y-6 p-6">
-      <PageHeading titleKey="radiology.title" subtitleKey="radiology.subtitle" />
+      <PageHeading
+        titleKey="radiology.title"
+        subtitleKey={canOperate || canReport ? "radiology.subtitle" : "radiology.subtitleReadOnly"}
+      />
 
       <div className="flex flex-wrap gap-2">
         <button
@@ -584,6 +614,24 @@ function RadiologyPageContent() {
                   {!canReport && selected.status !== "released" && (
                     <p className="text-sm text-muted-foreground">{t("radiology.ui.awaitingADoctorSReportAnd")}</p>
                   )}
+                  {canReport && selected.status !== "released" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted-foreground">{t("radiology.ui.templateLabel")}</span>
+                      {REPORT_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => {
+                            setFindings(tpl.findings);
+                            setImpression(tpl.impression);
+                          }}
+                          className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <label className="block space-y-1 text-sm">
                     <span className="text-muted-foreground">{t("radiology.ui.findings")}</span>
                     <textarea
@@ -591,7 +639,7 @@ function RadiologyPageContent() {
                       className="w-full rounded-md border border-border px-3 py-2"
                       value={findings}
                       onChange={(e) => setFindings(e.target.value)}
-                      disabled={!canReport || selected.status === "released"}
+                      disabled={!canReport}
                     />
                   </label>
                   <label className="block space-y-1 text-sm">
@@ -601,8 +649,17 @@ function RadiologyPageContent() {
                       className="w-full rounded-md border border-border px-3 py-2"
                       value={impression}
                       onChange={(e) => setImpression(e.target.value)}
-                      disabled={!canReport || selected.status === "released"}
+                      disabled={!canReport}
                     />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium text-red-700 dark:text-red-400">
+                    <input
+                      type="checkbox"
+                      checked={isCriticalFinding}
+                      onChange={(e) => setIsCriticalFinding(e.target.checked)}
+                      disabled={!canReport}
+                    />
+                    {t("radiology.ui.criticalFindingFlag")}
                   </label>
                   <label className="block space-y-1 text-sm">
                     <span className="text-muted-foreground">{t("radiology.ui.pacsStudyUid")}</span>
@@ -628,6 +685,7 @@ function RadiologyPageContent() {
                               findings,
                               impression,
                               pacsStudyUid,
+                              isCriticalFinding,
                             ),
                           t("radiology.errDraft"),
                         )
@@ -644,13 +702,53 @@ function RadiologyPageContent() {
                       className="rounded-md bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
                       onClick={() =>
                         void run(
-                          () => signOffRadiologyReport(selected.id, findings, impression),
+                          () =>
+                            signOffRadiologyReport(
+                              selected.id,
+                              findings,
+                              impression,
+                              isCriticalFinding,
+                            ),
                           t("radiology.errSignOff"),
                         )
                       }
                     >
                       {t("radiology.signOffFinal")}
                     </button>
+                  )}
+
+                  {canReport && selected.status === "released" && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <p className="text-xs font-semibold text-foreground">{t("radiology.ui.addendumTitle")}</p>
+                      <input
+                        minLength={5}
+                        maxLength={500}
+                        className="w-full rounded-md border border-border px-3 py-2 text-sm"
+                        placeholder={t("radiology.ui.addendumReasonPlaceholder")}
+                        value={amendReason}
+                        onChange={(e) => setAmendReason(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || amendReason.trim().length < 5}
+                        className="rounded-md border border-primary px-4 py-2 text-sm font-medium text-primary disabled:opacity-50"
+                        onClick={() =>
+                          void run(
+                            () =>
+                              amendRadiologyReport(
+                                selected.id,
+                                amendReason,
+                                findings,
+                                impression,
+                                isCriticalFinding,
+                              ),
+                            t("radiology.errAmend"),
+                          )
+                        }
+                      >
+                        {t("radiology.ui.saveAddendum")}
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

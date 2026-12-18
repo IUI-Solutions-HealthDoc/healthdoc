@@ -173,14 +173,20 @@ export function CriticalAlertsModal({
                           {t("lab.critical.inTest", { code: alert.test_code })}
                         </span>
                       </div>
-                      <div className="text-xs text-muted-foreground flex items-center gap-3">
+                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-3">
                         <span className="flex items-center gap-1">
                           <Clock size={12} /> {formatDateTime(alert.created_at)}
                         </span>
-                        <span>
-                          {t("lab.critical.patientId")}{" "}
-                          <code className="text-foreground">{alert.patient_id.slice(0, 8)}...</code>
+                        <span className="font-medium text-foreground">
+                          {alert.patient_name
+                            ? `${alert.patient_name}${alert.patient_uhid ? ` (${alert.patient_uhid})` : ""}`
+                            : `${t("lab.critical.patientId")} ${alert.patient_id.slice(0, 8)}...`}
                         </span>
+                        {alert.ward_name ? (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                            {alert.ward_name}
+                          </span>
+                        ) : null}
                         <span>
                           {t("lab.critical.orderId")}{" "}
                           <code className="text-foreground">{alert.order_id.slice(0, 8)}...</code>
