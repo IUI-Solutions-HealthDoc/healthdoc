@@ -5284,6 +5284,11 @@ export const en = {
   "reports.kpi.recalculating": "Recalculating...",
   "reports.kpi.recalcSuccess": "Recalculated KPIs ({count} snapshots updated).",
   "reports.kpi.recalcError": "Could not recalculate KPI snapshots.",
+  "monitor.ph.belowReorderHint": "Total low/out: {total}",
+  "monitor.rec.visitTypeDayCare": "Day Care",
+  "monitor.rec.visitTypeEmergency": "Emergency",
+  "monitor.svc.bedsTotalHint": "Of {total} total beds",
+  "monitor.trendsSpikeCaption": "Spike rule: at least {ratio}× prior period and {min}+ cases.",
 } as const;
 
 export type MessageKey = keyof typeof en;

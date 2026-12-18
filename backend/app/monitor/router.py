@@ -267,6 +267,8 @@ class TrendOut(BaseModel):
 class TrendsOut(BaseModel):
     week_ending: str
     small_cell_below: int = service.SMALL_CELL
+    spike_ratio: int = service.SPIKE_RATIO
+    spike_min: int = service.SPIKE_MIN
     spike_rule: str = f"this week ≥ {service.SPIKE_RATIO}× last week and ≥ {service.SPIKE_MIN} patients"
     trends: list[TrendOut]
 
@@ -526,7 +528,9 @@ async def get_patient_records(
     today = service.utcnow().astimezone(service.IST).date()
     date_to = date_to or today
     date_from = date_from or date_to
-    if date_from > date_to or date_to > today:
+    if date_from > date_to:
+        raise HTTPException(422, {"code": "bad_range", "message": "From date must be on or before To date"})
+    if date_to > today or date_from > today:
         raise HTTPException(422, {"code": "bad_range", "message": "Choose a range that ends today or earlier"})
     if (date_to - date_from).days >= records.MAX_RECORD_DAYS:
         raise HTTPException(422, {"code": "range_too_long", "message": f"At most {records.MAX_RECORD_DAYS} days at a time"})

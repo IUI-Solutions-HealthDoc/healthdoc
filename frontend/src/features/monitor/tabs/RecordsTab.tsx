@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
+import { sexLabel } from "@/lib/sex-label";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 
 import { Loading, Stat, StatGrid, whole } from "../charts";
@@ -19,8 +20,25 @@ function istToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 }
 
-function time(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" }) : "—";
+function visitTime(iso: string | null, multiDay: boolean): string {
+  if (!iso) return "—";
+  if (multiDay) return formatDateTime(iso, "Asia/Kolkata");
+  return new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
+}
+
+function formatVisitType(vtype: string, t: ReturnType<typeof useLocale>["t"]): string {
+  switch (vtype.toLowerCase()) {
+    case "opd":
+      return t("doctorView.opd");
+    case "ipd":
+      return t("doctorView.ipd");
+    case "emergency":
+      return t("monitor.rec.visitTypeEmergency");
+    case "day_care":
+      return t("monitor.rec.visitTypeDayCare");
+    default:
+      return vtype.replaceAll("_", " ");
+  }
 }
 
 const DISPENSE_TONE: Record<string, string> = {
@@ -29,7 +47,7 @@ const DISPENSE_TONE: Record<string, string> = {
   not_dispensed: "bg-muted text-muted-foreground",
 };
 
-function Record({ r }: { r: PatientRecord }) {
+function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
   return (
@@ -40,12 +58,12 @@ function Record({ r }: { r: PatientRecord }) {
           <span className="text-base font-semibold">{r.patient_name}</span>
           <span className="ml-2 font-mono text-xs text-muted-foreground">{r.patient_uhid}</span>
           <span className="ml-2 text-xs text-muted-foreground">
-            {[r.patient_age_years != null ? `${r.patient_age_years}y` : null, r.patient_sex].filter(Boolean).join(" · ")}
+            {[r.patient_age_years != null ? `${r.patient_age_years}y` : null, r.patient_sex ? sexLabel(t, r.patient_sex) : null].filter(Boolean).join(" · ")}
           </span>
-          <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs uppercase">{r.visit_type}</span>
+          <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{formatVisitType(r.visit_type, t)}</span>
         </span>
         <span className="text-xs text-muted-foreground">
-          {t("monitor.rec.arrived")} {time(r.arrived_at)} · {t("monitor.rec.seen")} {time(r.seen_at)}
+          {t("monitor.rec.arrived")} {visitTime(r.arrived_at, multiDay)} · {t("monitor.rec.seen")} {visitTime(r.seen_at, multiDay)}
           {r.wait_minutes != null ? ` · ${t("monitor.rec.waited", { n: Math.round(r.wait_minutes) })}` : ""}
           {" · "}{r.doctors.join(", ") || t("monitor.rec.notSeen")}
         </span>
@@ -149,6 +167,16 @@ export function RecordsTab() {
   useEffect(() => { void load(); }, [load]);
 
   const s = data?.summary;
+  const todayStr = istToday();
+  const multiDay = dateFrom !== dateTo;
+  const visitBreakdownParts = s
+    ? [
+        `${t("doctorView.opd")} ${s.opd}`,
+        `${t("doctorView.ipd")} ${s.ipd}`,
+        ...(s.emergency ? [`${t("monitor.rec.visitTypeEmergency")} ${s.emergency}`] : []),
+        ...(s.day_care ? [`${t("monitor.rec.visitTypeDayCare")} ${s.day_care}`] : []),
+      ]
+    : [];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3 text-sm">
@@ -163,12 +191,12 @@ export function RecordsTab() {
         ) : null}
         <label>
           <span className="block text-muted-foreground">{t("diagnostics.from")}</span>
-          <input type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
+          <input type="date" value={dateFrom} max={dateTo && dateTo < todayStr ? dateTo : todayStr} onChange={(e) => setDateFrom(e.target.value)}
             className="mt-1 rounded-md border border-border px-2 py-1.5" />
         </label>
         <label>
           <span className="block text-muted-foreground">{t("diagnostics.to")}</span>
-          <input type="date" value={dateTo} min={dateFrom} max={istToday()} onChange={(e) => setDateTo(e.target.value)}
+          <input type="date" value={dateTo} min={dateFrom} max={todayStr} onChange={(e) => setDateTo(e.target.value)}
             className="mt-1 rounded-md border border-border px-2 py-1.5" />
         </label>
         <label>
@@ -190,7 +218,7 @@ export function RecordsTab() {
       {s ? (
         <>
           <StatGrid>
-            <Stat label={t("monitor.rec.visits")} value={whole.format(s.visits)} hint={`${t("doctorView.opd")} ${s.opd} · ${t("doctorView.ipd")} ${s.ipd}`} />
+            <Stat label={t("monitor.rec.visits")} value={whole.format(s.visits)} hint={visitBreakdownParts.join(" · ")} />
             <Stat label={t("doctorView.patients")} value={whole.format(s.patients)} />
             <Stat label={t("monitor.rec.seenByDoctor")} value={whole.format(s.seen)} />
             <Stat label={t("monitor.rec.medianWait")} value={s.median_wait_minutes != null ? `${Math.round(s.median_wait_minutes)} min` : "—"} />
@@ -202,7 +230,7 @@ export function RecordsTab() {
           </StatGrid>
           {data!.records.length === 0 ? <p className="text-sm text-muted-foreground">{t("doctorView.none")}</p> : null}
           <div className="space-y-2">
-            {data!.records.map((r) => <Record key={r.visit_id} r={r} />)}
+            {data!.records.map((r) => <Record key={r.visit_id} r={r} multiDay={multiDay} />)}
           </div>
           {data!.truncated ? <p className="text-xs text-amber-800">{t("diagnostics.truncated")}</p> : null}
         </>

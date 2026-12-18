@@ -158,7 +158,8 @@ async def patient_records(
             .join(PrescriptionItem, PrescriptionItem.prescription_id == Prescription.id)
             .where(Prescription.encounter_id.in_(enc_ids))
         )).all()
-        dispensed: dict[uuid.UUID, tuple[str, object]] = {}
+        dispensed_qty: dict[uuid.UUID, float] = defaultdict(float)
+        dispensed_status: dict[uuid.UUID, str] = {}
         if items:
             for item_id, status, qty in (await db.execute(
                 select(PharmacyDispenseItem.prescription_item_id, PharmacyDispense.status,
@@ -167,9 +168,14 @@ async def patient_records(
                 .where(PharmacyDispenseItem.prescription_item_id.in_([i.id for _e, i in items]),
                        PharmacyDispense.is_current.is_(True))
             )).all():
-                dispensed[item_id] = (status, qty)
+                if qty is not None:
+                    dispensed_qty[item_id] += float(qty)
+                prev = dispensed_status.get(item_id)
+                if prev != "dispensed":
+                    dispensed_status[item_id] = status
         for enc_id, item in items:
-            status, qty = dispensed.get(item.id, (None, None))
+            status = dispensed_status.get(item.id)
+            qty = dispensed_qty.get(item.id) if item.id in dispensed_status else None
             medicines[enc_to_visit[enc_id]].append({
                 "medicine": item.medicine_name, "dosage": item.dosage, "frequency": item.frequency,
                 "duration_days": item.duration_days, "route": item.route,
@@ -255,7 +261,9 @@ async def patient_records(
         "visits": len(records),
         "patients": len({r["patient_id"] for r in records}),
         "opd": sum(r["visit_type"] == "opd" for r in records),
-        "ipd": sum(r["visit_type"] in ("ipd", "day_care") for r in records),
+        "ipd": sum(r["visit_type"] == "ipd" for r in records),
+        "day_care": sum(r["visit_type"] == "day_care" for r in records),
+        "emergency": sum(r["visit_type"] == "emergency" for r in records),
         "seen": sum(r["seen_at"] is not None for r in records),
         "median_wait_minutes": _median(waits),
         "medicines": len(all_meds),
@@ -265,10 +273,24 @@ async def patient_records(
         "outsourced": sum(t["processing"] == "outsourced" for t in all_labs + all_imaging),
         "results_pending": sum(t["status"] not in _DONE for t in all_labs + all_imaging),
     }
+    doc_subs: frozenset[str] = frozenset()
+    try:
+        from app.users.directory import doctor_subs
+        doc_subs = await doctor_subs()
+    except Exception:
+        doc_subs = frozenset()
+
+    encounter_provider_ids = select(Encounter.provider_user_id).where(Encounter.facility_id == facility_id)
+    doc_clause = User.id.in_(encounter_provider_ids)
+    if doc_subs:
+        doc_clause = doc_clause | User.keycloak_sub.in_(doc_subs)
+    else:
+        doc_clause = doc_clause | func.lower(func.coalesce(User.full_name, "")).like("dr%")
     doctors = (await db.execute(
         select(User.id, User.full_name).where(
-            User.facility_id == facility_id, User.is_active.is_(True),
-            User.id.in_(select(Encounter.provider_user_id).where(Encounter.facility_id == facility_id)),
+            User.facility_id == facility_id,
+            User.is_active.is_(True),
+            doc_clause,
         ).order_by(User.full_name)
     )).all()
     return {
@@ -384,7 +406,7 @@ async def services(db: AsyncSession, facility_id: uuid.UUID, *, today: date, now
     ward_names = {}
     for ward_id, ward_name, bed_id, status in (await db.execute(
         select(Ward.id, Ward.name, Bed.id, Bed.status).join(Bed, Bed.ward_id == Ward.id)
-        .where(Ward.facility_id == facility_id).order_by(Ward.name)
+        .where(Ward.facility_id == facility_id, Ward.is_active.is_(True)).order_by(Ward.name)
     )).all():
         ward_names[ward_id] = ward_name
         c = by_ward[ward_id]
@@ -392,7 +414,8 @@ async def services(db: AsyncSession, facility_id: uuid.UUID, *, today: date, now
         # Occupancy from the admission, not the bed mirror (CLAUDE.md: mirrors drift).
         c["occupied" if bed_id in occupied_beds else status] += 1
     for ward_id, c in by_ward.items():
-        wards.append({"ward": ward_names[ward_id], "total": c["total"], "occupied": c["occupied"],
+        usable = max(0, c["total"] - c["maintenance"])
+        wards.append({"ward": ward_names[ward_id], "total": c["total"], "usable": usable, "occupied": c["occupied"],
                       "vacant": c["vacant"], "cleaning": c["cleaning"], "maintenance": c["maintenance"],
                       "reserved": c["reserved"]})
 
@@ -410,8 +433,14 @@ async def services(db: AsyncSession, facility_id: uuid.UUID, *, today: date, now
     )).scalar_one()
 
     diets = dict((await db.execute(
-        select(DietOrder.diet_type, func.count()).where(DietOrder.facility_id == facility_id,
-                                                        DietOrder.status == "active").group_by(DietOrder.diet_type)
+        select(DietOrder.diet_type, func.count())
+        .join(Admission, Admission.id == DietOrder.admission_id)
+        .where(
+            DietOrder.facility_id == facility_id,
+            DietOrder.status == "active",
+            Admission.status == "admitted",
+        )
+        .group_by(DietOrder.diet_type)
     )).all())
     meals = defaultdict(Counter)
     for meal, status, n in (await db.execute(

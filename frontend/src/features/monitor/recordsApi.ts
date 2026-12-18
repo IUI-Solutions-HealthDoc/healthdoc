@@ -27,7 +27,7 @@ export interface PatientRecords {
   facility_id: string; facility_name: string; date_from: string; date_to: string;
   facilities: FacilityChoice[]; doctors: { id: string; name: string }[];
   summary: {
-    visits: number; patients: number; opd: number; ipd: number; seen: number; median_wait_minutes: number | null;
+    visits: number; patients: number; opd: number; ipd: number; day_care?: number; emergency?: number; seen: number; median_wait_minutes: number | null;
     medicines: number; medicines_dispensed: number; lab_tests: number; imaging: number; outsourced: number; results_pending: number;
   };
   records: PatientRecord[]; truncated: boolean; named: boolean;
@@ -59,7 +59,7 @@ export function getMonitorDiagnostics(district: string | null, days: number): Pr
 
 export interface MonitorServices {
   facility_id: string; facility_name: string; facilities: FacilityChoice[];
-  wards: { ward: string; total: number; occupied: number; vacant: number; cleaning: number; maintenance: number; reserved: number }[];
+  wards: { ward: string; total: number; usable?: number; occupied: number; vacant: number; cleaning: number; maintenance: number; reserved: number }[];
   housekeeping: {
     open: { task: string; status: string; priority: string; requested_at: string; assigned_to: string | null; ward: string; bed: string | null; waiting_minutes: number | null }[];
     done_today: number;

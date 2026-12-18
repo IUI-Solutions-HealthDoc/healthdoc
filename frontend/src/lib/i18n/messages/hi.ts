@@ -5266,4 +5266,9 @@ export const hi = {
   "reports.kpi.recalculating": "पुनर्गणना हो रही है...",
   "reports.kpi.recalcSuccess": "केपीआई पुनर्गणित ({count} स्नैपशॉट अपडेट किए गए)।",
   "reports.kpi.recalcError": "केपीआई स्नैपशॉट पुनर्गणित नहीं हो सके।",
+  "monitor.ph.belowReorderHint": "कुल कम/खत्म स्टॉक: {total}",
+  "monitor.rec.visitTypeDayCare": "डे केयर",
+  "monitor.rec.visitTypeEmergency": "आपातकालीन",
+  "monitor.svc.bedsTotalHint": "कुल {total} बिस्तरों में से",
+  "monitor.trendsSpikeCaption": "स्पाइक नियम: पिछली अवधि से कम से कम {ratio}× और {min}+ मामले।",
 } as const satisfies Record<MessageKey, string>;

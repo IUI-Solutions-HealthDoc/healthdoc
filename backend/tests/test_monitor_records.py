@@ -100,6 +100,6 @@ async def test_services_read_occupancy_from_admissions_and_list_equipment(db, se
                      status="down", status_reason="Motor", created_by=doctor.id, is_critical=False))
     await db.flush()
     out = await records.services(db, dept.facility_id, today=_today(), now=datetime.now(UTC))
-    assert out["wards"] == [{"ward": "Male ward", "total": 2, "occupied": 1, "vacant": 0, "cleaning": 1,
+    assert out["wards"] == [{"ward": "Male ward", "total": 2, "usable": 2, "occupied": 1, "vacant": 0, "cleaning": 1,
                              "maintenance": 0, "reserved": 0}]
     assert [(e["name"], e["status"]) for e in out["equipment"]] == [("Centrifuge", "down")]
