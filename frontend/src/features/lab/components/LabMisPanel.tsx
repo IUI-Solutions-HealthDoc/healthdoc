@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 
 import { getLabMisSummary } from "@/features/lab/api";
 import type { LabMisSummary } from "@/features/lab/types";
-import { ApiError } from "@/lib/api";
+import { ApiError, formatDateTime } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
+import { toast } from "@/components/ui/toast";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 
 function defaultRange(): { from: string; to: string } {
@@ -40,21 +42,24 @@ export function LabMisPanel() {
   const [summary, setSummary] = useState<LabMisSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
     setLoading(true);
     try {
       const fromIso = `${dateFrom}T00:00:00.000Z`;
       const toIso = `${dateTo}T23:59:59.999Z`;
       setSummary(await getLabMisSummary(fromIso, toIso));
+      setLastUpdated(new Date().toISOString());
       setError(null);
+      if (manual) toast.success(t("lab.mis.refreshed"));
     } catch (reason) {
       setSummary(null);
       setError(reason instanceof ApiError ? reason.message : t("lab.errLoadMis"));
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, t]);
 
   useEffect(() => {
     void load();
@@ -83,11 +88,18 @@ export function LabMisPanel() {
         </label>
         <button
           type="button"
-          className="rounded-md border border-border px-4 py-2 text-sm"
-          onClick={() => void load()}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          onClick={() => void load(true)}
         >
-          {t("common.refresh")}
+          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+          {loading ? t("common.loading") : t("common.refresh")}
         </button>
+        {lastUpdated ? (
+          <span className="text-xs text-muted-foreground">
+            {t("lab.mis.lastUpdated", { time: formatDateTime(lastUpdated, "Asia/Kolkata") })}
+          </span>
+        ) : null}
       </div>
 
       {loading && !summary ? <LoadingState label={t("lab.mis.loading")} /> : null}
@@ -104,7 +116,7 @@ export function LabMisPanel() {
             />
             <MetricCard
               label={t("lab.mis.panicTests")}
-              value={String(summary.panic_frequency.length)}
+              value={String(summary.panic_frequency.filter((row) => row.critical_count > 0).length)}
             />
           </div>
 

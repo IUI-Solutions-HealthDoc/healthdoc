@@ -1,12 +1,16 @@
 import { api } from "@/lib/api";
 import type {
+  BloodComponentSplitRequest,
   BloodCrossmatch,
   BloodCrossmatchCreate,
   BloodDonor,
   BloodDonorCreate,
+  BloodDonorUpdate,
   BloodIssueRequest,
+  BloodReactionRequest,
   BloodUnit,
   BloodUnitCreate,
+  BloodUnitUpdate,
 } from "./types";
 
 export function fetchBloodDonors(params: {
@@ -23,6 +27,13 @@ export function registerBloodDonor(payload: BloodDonorCreate, idempotencyKey: st
   return api<BloodDonor>("/blood-bank/donors", {
     method: "POST",
     idempotencyKey,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateBloodDonor(donorId: string, payload: BloodDonorUpdate): Promise<BloodDonor> {
+  return api<BloodDonor>(`/blood-bank/donors/${donorId}`, {
+    method: "PATCH",
     body: JSON.stringify(payload),
   });
 }
@@ -47,6 +58,37 @@ export function createBloodUnit(payload: BloodUnitCreate, idempotencyKey: string
   });
 }
 
+export function updateBloodUnit(unitId: string, payload: BloodUnitUpdate): Promise<BloodUnit> {
+  return api<BloodUnit>(`/blood-bank/units/${unitId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function splitBloodUnitComponents(
+  unitId: string,
+  payload: BloodComponentSplitRequest,
+  idempotencyKey: string,
+): Promise<BloodUnit[]> {
+  return api<BloodUnit[]>(`/blood-bank/units/${unitId}/components`, {
+    method: "POST",
+    idempotencyKey,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchBloodCrossmatches(params: {
+  patient_id?: string;
+  unit_id?: string;
+  pending_issue_only?: boolean;
+} = {}): Promise<BloodCrossmatch[]> {
+  const q = new URLSearchParams();
+  if (params.patient_id) q.set("patient_id", params.patient_id);
+  if (params.unit_id) q.set("unit_id", params.unit_id);
+  if (params.pending_issue_only) q.set("pending_issue_only", "true");
+  return api<BloodCrossmatch[]>(`/blood-bank/crossmatches?${q.toString()}`);
+}
+
 export function crossmatchBlood(payload: BloodCrossmatchCreate, idempotencyKey: string): Promise<BloodCrossmatch> {
   return api<BloodCrossmatch>("/blood-bank/crossmatch", {
     method: "POST",
@@ -57,6 +99,18 @@ export function crossmatchBlood(payload: BloodCrossmatchCreate, idempotencyKey: 
 
 export function issueBloodUnit(payload: BloodIssueRequest, idempotencyKey: string): Promise<BloodCrossmatch> {
   return api<BloodCrossmatch>("/blood-bank/issue", {
+    method: "POST",
+    idempotencyKey,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function recordTransfusionReaction(
+  crossmatchId: string,
+  payload: BloodReactionRequest,
+  idempotencyKey: string,
+): Promise<BloodCrossmatch> {
+  return api<BloodCrossmatch>(`/blood-bank/crossmatches/${crossmatchId}/reaction`, {
     method: "POST",
     idempotencyKey,
     body: JSON.stringify(payload),

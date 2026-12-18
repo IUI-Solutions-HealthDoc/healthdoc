@@ -5289,6 +5289,20 @@ export const en = {
   "monitor.rec.visitTypeEmergency": "Emergency",
   "monitor.svc.bedsTotalHint": "Of {total} total beds",
   "monitor.trendsSpikeCaption": "Spike rule: at least {ratio}× prior period and {min}+ cases.",
+  "lab.subtitleReadOnly": "View laboratory orders, analyte results, and reports.",
+  "lab.col.unit": "Unit",
+  "lab.col.referenceRange": "Reference Range",
+  "lab.col.flag": "Flag",
+  "lab.mis.lastUpdated": "Last updated {time}",
+  "lab.mis.refreshed": "Lab MIS refreshed",
+  "lab.ui.printReport": "Print NABL Report",
+  "radiology.subtitleReadOnly": "View imaging orders, scans, and released radiology reports.",
+  "radiology.ui.templateLabel": "Quick template:",
+  "radiology.ui.criticalFindingFlag": "Flag as critical imaging finding",
+  "radiology.ui.addendumTitle": "Addendum / Amendment",
+  "radiology.ui.addendumReasonPlaceholder": "Reason for addendum (min 5 characters)",
+  "radiology.ui.saveAddendum": "Save Addendum",
+  "radiology.errAmend": "Could not save report addendum.",
 } as const;
 
 export type MessageKey = keyof typeof en;

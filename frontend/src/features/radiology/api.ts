@@ -98,6 +98,7 @@ export function draftRadiologyReport(
   findings: string,
   impression: string,
   pacsStudyUid?: string,
+  isCritical = false,
 ): Promise<RadiologyReport> {
   return api<RadiologyReport>(`/radiology/order-items/${itemId}/reports`, {
     method: "POST",
@@ -106,29 +107,41 @@ export function draftRadiologyReport(
       findings,
       impression,
       pacs_study_uid: pacsStudyUid?.trim() || null,
+      is_critical: isCritical,
     }),
   });
 }
 
-/**
- * Sign off — supersedes the preliminary version with a `final` one and moves
- * the item to `released`.
- *
- * Reports are append-only and versioned: signing does not edit the draft, it
- * writes version N+1 and flips `is_current`. The preliminary read stays
- * readable, which is the point — a revised finding is a clinically meaningful
- * event, not an embarrassment to overwrite.
- */
 export function signOffRadiologyReport(
   itemId: string,
   findings?: string,
   impression?: string,
+  isCritical?: boolean,
 ): Promise<RadiologyReport> {
   return api<RadiologyReport>(`/radiology/order-items/${itemId}/reports/sign-off`, {
     method: "PUT",
     body: JSON.stringify({
       findings: findings?.trim() || null,
       impression: impression?.trim() || null,
+      ...(typeof isCritical === "boolean" ? { is_critical: isCritical } : {}),
+    }),
+  });
+}
+
+export function amendRadiologyReport(
+  itemId: string,
+  amendmentReason: string,
+  findings?: string,
+  impression?: string,
+  isCritical?: boolean,
+): Promise<RadiologyReport> {
+  return api<RadiologyReport>(`/radiology/order-items/${itemId}/reports/amend`, {
+    method: "PUT",
+    body: JSON.stringify({
+      amendment_reason: amendmentReason.trim(),
+      findings: findings?.trim() || null,
+      impression: impression?.trim() || null,
+      ...(typeof isCritical === "boolean" ? { is_critical: isCritical } : {}),
     }),
   });
 }
