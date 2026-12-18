@@ -92,6 +92,8 @@ export function getMonitorFacility(facilityId: string): Promise<MonitorFacilityD
 export interface MonitorTrends {
   week_ending: string;
   small_cell_below: number;
+  spike_ratio?: number;
+  spike_min?: number;
   spike_rule: string;
   trends: {
     district: string | null;
@@ -177,6 +179,7 @@ export interface MonitorAnalytics {
     stock_value: number;
     below_reorder: number;
     out_of_stock: number;
+    short_total?: number;
     by_form: { form: string; items: number; value: number }[];
     expiry: { bucket: string; batches: number }[];
     short_items?: { name: string; form: string; available: number; reorder_level: number | null; status: "low" | "out" }[];

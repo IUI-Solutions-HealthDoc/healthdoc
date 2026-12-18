@@ -240,8 +240,19 @@ test("blood bank: a failed read is a failure with retry, not an empty inventory,
   const unitLoads = [];
   let grid;
   const h = componentHarness((runtime) => compile(source("features/blood-bank/BloodBankPage.tsx"), {
-    ...runtime, "lucide-react": icons("AlertCircle", "Droplets", "Heart", "Package", "RefreshCw"),
-    "./api": { fetchBloodUnits: () => { const d = deferred(); unitLoads.push(d); return d.promise; }, fetchBloodDonors: async () => [] },
+    ...runtime,
+    "lucide-react": icons("AlertCircle", "AlertTriangle", "CheckCircle2", "Droplets", "Heart", "Package", "RefreshCw", "Send", "ShieldAlert", "TestTube", "X"),
+    "@/lib/api": { formatDateTime: (v) => String(v ?? "") },
+    "@/lib/auth": { workspaceRoles: () => ["lab_tech"] },
+    "@/providers/auth-provider": { useAuth: () => ({ user: { role: "lab_tech", roles: ["lab_tech"] } }) },
+    "./types": { formatBloodGroup: (v) => v ?? "", formatComponentType: (v) => v ?? "" },
+    "./api": {
+      fetchBloodUnits: () => { const d = deferred(); unitLoads.push(d); return d.promise; },
+      fetchBloodDonors: async () => [],
+      fetchBloodCrossmatches: async () => [],
+      issueBloodUnit: async () => ({}),
+      recordTransfusionReaction: async () => ({}),
+    },
     "./components/BloodCrossmatchModal": { BloodCrossmatchModal() { return null; } },
     "./components/BloodDonorRegistry": { BloodDonorRegistry() { return null; } },
     "./components/BloodInventoryGrid": { BloodInventoryGrid(props) { grid = props; return { type: "grid", props: { units: props.units } }; } },

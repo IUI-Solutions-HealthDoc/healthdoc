@@ -113,7 +113,7 @@ async def prepared_blood(db):
 @pytest.mark.parametrize("state,screening,expired", [
     ("available", "passed", True), ("available", "failed", False),
     ("available", "pending", False), ("quarantined", "passed", False),
-    ("discarded", "passed", False), ("reserved", "passed", False),
+    ("discarded", "passed", False), ("issued", "passed", False),
 ])
 async def test_issue_rechecks_current_expiry_screening_and_state(db, state, screening, expired):
     _, staff, _, unit, xm = await prepared_blood(db)

@@ -30,7 +30,8 @@ import type {
   LabResult,
   LabSpecimenEvent,
 } from "@/features/lab/types";
-import { ApiError, formatDateTime } from "@/lib/api";
+import { ApiError, API_BASE_URL, formatDateTime, getAccessToken } from "@/lib/api";
+import { workspaceRoles } from "@/lib/auth";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
@@ -119,6 +120,100 @@ function SpecimenStatusChip({ status, itemStatus }: { status?: string | null; it
   );
 }
 
+type EvaluatedAnalyteRow = {
+  value?: unknown;
+  unit?: string | null;
+  flag?: string;
+  analyte_name?: string;
+  reference_low?: number | null;
+  reference_high?: number | null;
+  delta_pct?: number | null;
+  delta_warning?: boolean;
+};
+
+function ResultTable({ data }: { data: Record<string, unknown> }) {
+  const analytes =
+    data._analytes && typeof data._analytes === "object" && !Array.isArray(data._analytes)
+      ? (data._analytes as Record<string, EvaluatedAnalyteRow>)
+      : null;
+  const structured = analytes ? Object.entries(analytes) : [];
+  const plain = Object.entries(data).filter(([k]) => !k.startsWith("_"));
+
+  if (structured.length > 0) {
+    return (
+      <div className="mt-3 overflow-x-auto rounded-md border border-border">
+        <table className="min-w-full border-collapse text-xs">
+          <thead className="bg-muted text-left text-muted-foreground">
+            <tr>
+              <th className="px-3 py-1.5">Parameter</th>
+              <th className="px-3 py-1.5 text-right">Value</th>
+              <th className="px-3 py-1.5">Unit</th>
+              <th className="px-3 py-1.5">Reference</th>
+              <th className="px-3 py-1.5">Flag</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {structured.map(([code, info]) => {
+              const flag = info.flag ?? "normal";
+              const isCrit = flag.startsWith("critical");
+              const isAbn = flag.startsWith("abnormal");
+              const ref =
+                info.reference_low != null || info.reference_high != null
+                  ? `${info.reference_low ?? ""} – ${info.reference_high ?? ""}`.trim()
+                  : "—";
+              return (
+                <tr key={code}>
+                  <td className="px-3 py-1.5 font-medium">{info.analyte_name ?? code}</td>
+                  <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
+                    {String(info.value ?? "—")}
+                  </td>
+                  <td className="px-3 py-1.5 text-muted-foreground">{info.unit ?? "—"}</td>
+                  <td className="px-3 py-1.5 text-muted-foreground tabular-nums">{ref}</td>
+                  <td className="px-3 py-1.5">
+                    {isCrit ? (
+                      <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                        {flag.replaceAll("_", " ").toUpperCase()}
+                      </span>
+                    ) : isAbn ? (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        {flag === "abnormal_low" ? "LOW" : "HIGH"}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">Normal</span>
+                    )}
+                    {info.delta_warning && info.delta_pct != null ? (
+                      <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
+                        Δ {info.delta_pct > 0 ? `+${info.delta_pct}%` : `${info.delta_pct}%`}
+                      </span>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3 overflow-x-auto rounded-md border border-border">
+      <table className="min-w-full border-collapse text-xs">
+        <tbody className="divide-y divide-border">
+          {plain.map(([k, v]) => (
+            <tr key={k}>
+              <td className="px-3 py-1.5 font-medium text-muted-foreground">{k}</td>
+              <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
+                {v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ResultHistory({ items }: { items: LabResult[] }) {
   const { t } = useLocale();
   if (items.length === 0) return null;
@@ -134,9 +229,7 @@ function ResultHistory({ items }: { items: LabResult[] }) {
           {result.amendment_reason ? (
             <p className="mt-2 text-warning">{t("lab.ui.amendmentAmendmentReason", { amendment_reason: result.amendment_reason })}</p>
           ) : null}
-          <pre className="mt-3 overflow-x-auto rounded-md bg-muted p-3 text-xs">
-            {JSON.stringify(result.result_data, null, 2)}
-          </pre>
+          <ResultTable data={result.result_data ?? {}} />
           {result.remarks ? <p className="mt-2">{t("lab.ui.remarksRemarks", { remarks: result.remarks })}</p> : null}
           {result.tat_minutes != null ? (
             <p className="mt-1 text-muted-foreground">{t("lab.ui.tatTatMinutesMinutes", { tat_minutes: result.tat_minutes })}</p>
@@ -150,7 +243,7 @@ function ResultHistory({ items }: { items: LabResult[] }) {
 export function LabWorklistPanel() {
   const { t } = useLocale();
   const { user } = useAuth();
-  const canManageResults = user?.role === "lab_tech";
+  const canManageResults = workspaceRoles(user).includes("lab_tech");
   const [rows, setRows] = useState<LabOrderItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -516,7 +609,13 @@ export function LabWorklistPanel() {
                 </thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.id} className="border-b border-border last:border-none">
+                    <tr
+                      key={row.id}
+                      onClick={() => selectRow(row)}
+                      className={`cursor-pointer border-b border-border last:border-none transition-colors ${
+                        selectedId === row.id ? "bg-primary/10" : "hover:bg-muted/40"
+                      }`}
+                    >
                       <td className="px-4 py-3 font-mono">{row.accession_number}</td>
                       <td className="px-4 py-3"><PatientIdentityCell row={row} /></td>
                       <td className="px-4 py-3 font-medium">
@@ -533,7 +632,14 @@ export function LabWorklistPanel() {
                       </td>
                       <td className="px-4 py-3">{formatDateTime(row.created_at)}</td>
                       <td className="px-4 py-3 text-right">
-                        <button type="button" className="underline" onClick={() => selectRow(row)}>
+                        <button
+                          type="button"
+                          className="font-medium text-primary underline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectRow(row);
+                          }}
+                        >
                           {t("common.open")}
                         </button>
                       </td>
@@ -569,23 +675,64 @@ export function LabWorklistPanel() {
       ) : null}
 
       {selected ? (
-        <section className="surface-card space-y-5 p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-medium">{selected.test_name}</h2>
-              <p className="text-sm text-muted-foreground">
-                {selected.accession_number} · {selected.sample_type}
-              </p>
-              <p className="text-sm"><PatientIdentityCell row={selected} /></p>
-              {selected.patient_age_years == null || selected.patient_age_years < 18 ? (
-                <p role="note" className="mt-1 text-xs font-medium text-amber-800">
-                  {/* No approved age-specific ranges exist yet (QA 12 Oct 2026):
-                      say so rather than flag a child against adult values silently. */}{t("lab.ui.referenceRangesAndFlagsHereAre")}{selected.patient_age_years == null ? " the patient's age" : " paediatric ranges"}.
+        <div
+          className="fixed inset-0 z-40 flex justify-end bg-black/40 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selected.test_name}
+          onClick={() => setSelectedId(null)}
+        >
+          <section
+            className="h-full w-full max-w-2xl overflow-y-auto bg-card p-6 shadow-2xl space-y-5 border-l border-border"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">{selected.test_name}</h2>
+                <p className="text-sm text-muted-foreground">
+                  {selected.accession_number} · {selected.sample_type}
                 </p>
-              ) : null}
+                <p className="text-sm"><PatientIdentityCell row={selected} /></p>
+                {selected.patient_age_years == null || selected.patient_age_years < 18 ? (
+                  <p role="note" className="mt-1 text-xs font-medium text-amber-800">
+                    {t("lab.ui.referenceRangesAndFlagsHereAre")}{selected.patient_age_years == null ? " the patient's age" : " paediatric ranges"}.
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                {history.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const token = getAccessToken();
+                      const res = await fetch(`${API_BASE_URL}/pathology/order-items/${selected.id}/report`, {
+                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                      });
+                      if (!res.ok) return;
+                      const html = await res.text();
+                      const w = window.open("", "_blank", "noopener,noreferrer");
+                      if (w) {
+                        w.document.open();
+                        w.document.write(html);
+                        w.document.close();
+                      }
+                    }}
+                    className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    {t("lab.ui.printReport")}
+                  </button>
+                ) : null}
+                <StatusChip status={selected.status} />
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  aria-label={t("common.close")}
+                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X size={18} />
+                </button>
+              </div>
             </div>
-            <StatusChip status={selected.status} />
-          </div>
 
           {!canManageResults && (
             <p className="text-sm text-muted-foreground">{t("lab.ui.readOnlyResultViewSampleCollection")}</p>
@@ -834,7 +981,8 @@ export function LabWorklistPanel() {
           ) : null}
 
           <ResultHistory items={history} />
-        </section>
+          </section>
+        </div>
       ) : null}
 
       {/* Specimen Rejection Modal */}

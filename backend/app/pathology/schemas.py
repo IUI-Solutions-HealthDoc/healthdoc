@@ -139,10 +139,54 @@ class LabAnalyteOut(BaseModel):
     reference_high: float | None = None
     critical_low: float | None = None
     critical_high: float | None = None
+    sex: str | None = None
+    age_min_days: int | None = None
+    age_max_days: int | None = None
+    display_order: int = 0
     is_required: bool
     version: int
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LabAnalyteCreate(BaseModel):
+    test_code: str = Field(..., min_length=1, max_length=50)
+    analyte_code: str = Field(..., min_length=1, max_length=50)
+    analyte_name: str = Field(..., min_length=1, max_length=120)
+    value_type: str = Field(default="numeric", pattern="^(numeric|text|boolean)$")
+    unit: str | None = Field(default=None, max_length=30)
+    reference_low: float | None = None
+    reference_high: float | None = None
+    critical_low: float | None = None
+    critical_high: float | None = None
+    sex: str | None = Field(default=None, pattern="^(male|female|other|all)$")
+    age_min_days: int | None = Field(default=None, ge=0)
+    age_max_days: int | None = Field(default=None, ge=0)
+    display_order: int = Field(default=0, ge=0)
+    is_required: bool = True
+
+
+class LabAnalyteUpdate(BaseModel):
+    analyte_name: str | None = Field(default=None, min_length=1, max_length=120)
+    unit: str | None = Field(default=None, max_length=30)
+    reference_low: float | None = None
+    reference_high: float | None = None
+    critical_low: float | None = None
+    critical_high: float | None = None
+    sex: str | None = Field(default=None, pattern="^(male|female|other|all)$")
+    age_min_days: int | None = Field(default=None, ge=0)
+    age_max_days: int | None = Field(default=None, ge=0)
+    display_order: int | None = Field(default=None, ge=0)
+    is_required: bool | None = None
+
+
+class LisIngestRequest(BaseModel):
+    """Structured LIS / analyzer ingest payload keyed by barcode or accession_number."""
+    barcode: str | None = None
+    accession_number: str | None = None
+    analyzer_id: str | None = Field(default=None, max_length=100)
+    results: dict = Field(..., min_length=1)
+    remarks: str | None = None
 
 
 class LabAnalyteListOut(BaseModel):
@@ -194,6 +238,9 @@ class CriticalAlertOut(BaseModel):
     acknowledged_at: datetime | None = None
     acknowledgement_note: str | None = None
     created_at: datetime
+    patient_name: str | None = None
+    patient_uhid: str | None = None
+    ward_name: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

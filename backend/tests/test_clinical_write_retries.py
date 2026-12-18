@@ -42,6 +42,17 @@ async def writes(db):
         blood_group="O+", expiry_date=date.today() + timedelta(days=10), screening_status="passed"), staff.id)
     crossmatch = await create_crossmatch(db, BloodCrossmatchCreate(unit_id=unit.id,
         patient_id=patient.id, compatibility_result="compatible"), staff.id)
+    # Dedicated fresh donor & available unit for POST /blood-bank/units and
+    # POST /blood-bank/crossmatch retry tests (donor above is now in 90d NBTC
+    # deferral and unit above is reserved for `crossmatch`).
+    donor_for_unit = await create_donor(db, BloodDonorCreate(full_name="Synthetic eligible donor",
+        blood_group="O+", weight_kg=60, hemoglobin_g_dl=14), staff.id)
+    donor_for_xm = await create_donor(db, BloodDonorCreate(full_name="Synthetic xm donor",
+        blood_group="O+", weight_kg=60, hemoglobin_g_dl=14), staff.id)
+    unit_for_xm = await create_unit(db, BloodUnitCreate(donor_id=donor_for_xm.id, bag_number="TEST-XM-BASE",
+        blood_group="O+", expiry_date=date.today() + timedelta(days=10), screening_status="passed"), staff.id)
+    donor_for_dup = await create_donor(db, BloodDonorCreate(full_name="Synthetic dup donor",
+        blood_group="O+", weight_kg=60, hemoglobin_g_dl=14), staff.id)
     await db.commit()
     caller = DbUser(id=staff.id, keycloak_sub=staff.keycloak_sub, username=staff.username,
                     facility_id=facility.id, roles=["admin", "doctor", "nurse", "lab_tech"])
@@ -69,9 +80,9 @@ async def writes(db):
             "batch_number": "TEST-BATCH", "expiry_date": "2099-01-01"}, ImmunizationRecord, "batch_number", "CHANGED"),
         "blood-bank/donors": ({"full_name": "Synthetic new donor", "sex": "male", "blood_group": "O+",
             "weight_kg": 60, "hemoglobin_g_dl": 14}, BloodDonor, "full_name", "Changed donor"),
-        "blood-bank/units": ({"donor_id": str(donor.id), "bag_number": "NEW-BAG", "blood_group": "O+",
+        "blood-bank/units": ({"donor_id": str(donor_for_unit.id), "bag_number": "NEW-BAG", "blood_group": "O+",
             "expiry_date": "2099-01-01"}, BloodUnit, "bag_number", "CHANGED"),
-        "blood-bank/crossmatch": ({"patient_id": str(patient.id), "unit_id": str(unit.id),
+        "blood-bank/crossmatch": ({"patient_id": str(patient.id), "unit_id": str(unit_for_xm.id),
             "compatibility_result": "compatible"}, BloodCrossmatch, "notes", "Changed"),
         "blood-bank/issue": ({"crossmatch_id": str(crossmatch.id), "notes": "Synthetic issue"},
             BloodCrossmatch, "notes", "Changed issue"),
@@ -82,7 +93,7 @@ async def writes(db):
     }
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         yield {"client": client, "payloads": payloads, "actor": actor, "staff": staff,
-               "patient": patient, "facility": facility, "unit": unit}
+               "patient": patient, "facility": facility, "unit": unit, "donor_for_dup": donor_for_dup}
 
 
 ENDPOINTS = ["forms/definitions", "forms/submissions", "immunization/records", "blood-bank/donors",
@@ -133,7 +144,7 @@ async def test_receipt_failure_rolls_back_the_clinical_write(db, writes, endpoin
     assert await db.scalar(select(func.count()).select_from(IdempotencyKey).where(IdempotencyKey.key == key)) == 0
     if endpoint == "blood-bank/issue":
         unit = await db.get(BloodUnit, writes["unit"].id)
-        assert unit.status == "available"
+        assert unit.status == "reserved"
     retry = await writes["client"].post("/" + endpoint, json=payload, headers={"Idempotency-Key": key})
     assert retry.status_code in (200, 201), retry.text
 
@@ -204,7 +215,8 @@ async def test_database_constraint_refusal_is_explicit_and_not_a_partial_write(d
     assert (await client.post("/blood-bank/units", json=payload,
         headers={"Idempotency-Key": str(uuid.uuid4())})).status_code == 201
     key = str(uuid.uuid4())
-    duplicate = await client.post("/blood-bank/units", json=payload, headers={"Idempotency-Key": key})
+    dup_payload = {**payload, "donor_id": str(writes["donor_for_dup"].id)}
+    duplicate = await client.post("/blood-bank/units", json=dup_payload, headers={"Idempotency-Key": key})
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "clinical_write_rejected"
     assert await db.scalar(select(func.count()).select_from(IdempotencyKey).where(IdempotencyKey.key == key)) == 0

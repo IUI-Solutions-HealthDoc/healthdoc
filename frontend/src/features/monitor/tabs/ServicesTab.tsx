@@ -36,14 +36,26 @@ export function ServicesTab() {
 
   if (!data) return <Loading error={error} loading={t("common.loading")} />;
   const beds = data.wards.reduce(
-    (acc, w) => ({ total: acc.total + w.total, occupied: acc.occupied + w.occupied, cleaning: acc.cleaning + w.cleaning, maintenance: acc.maintenance + w.maintenance }),
-    { total: 0, occupied: 0, cleaning: 0, maintenance: 0 },
+    (acc, w) => {
+      const usable = w.usable ?? Math.max(0, w.total - w.maintenance);
+      return {
+        total: acc.total + w.total,
+        usable: acc.usable + usable,
+        occupied: acc.occupied + w.occupied,
+        cleaning: acc.cleaning + w.cleaning,
+        maintenance: acc.maintenance + w.maintenance,
+      };
+    },
+    { total: 0, usable: 0, occupied: 0, cleaning: 0, maintenance: 0 },
   );
   const mealsToday = Object.values(data.kitchen.meals_today).reduce(
     (acc, m) => ({ served: acc.served + (m.served ?? 0), refused: acc.refused + (m.refused ?? 0), not_served: acc.not_served + (m.not_served ?? 0) }),
     { served: 0, refused: 0, not_served: 0 },
   );
   const down = data.equipment.filter((e) => e.status !== "working").length;
+  const distinctStaffOnDuty = new Set(
+    data.roster_today.filter((r) => r.on_duty).map((r) => r.staff),
+  ).size;
   const byShift = ["morning", "evening", "night"].map((shift) => ({
     shift, rows: data.roster_today.filter((r) => r.shift === shift),
   }));
@@ -61,13 +73,17 @@ export function ServicesTab() {
       ) : <p className="text-sm font-medium">{data.facility_name}</p>}
 
       <StatGrid>
-        <Stat label={t("monitor.svc.bedsOccupied")} value={`${beds.occupied}/${beds.total}`} />
+        <Stat
+          label={t("monitor.svc.bedsOccupied")}
+          value={`${beds.occupied}/${beds.usable}`}
+          hint={beds.maintenance > 0 ? t("monitor.svc.bedsTotalHint", { total: beds.total }) : undefined}
+        />
         <Stat label={t("monitor.svc.bedsCleaning")} value={whole.format(beds.cleaning)} tone={beds.cleaning ? "text-amber-700" : undefined} />
         <Stat label={t("monitor.svc.bedsOut")} value={whole.format(beds.maintenance)} />
         <Stat label={t("monitor.svc.cleaningOpen")} value={whole.format(data.housekeeping.open.length)} hint={t("monitor.svc.doneToday", { n: data.housekeeping.done_today })} />
         <Stat label={t("monitor.svc.mealsServed")} value={whole.format(mealsToday.served)} hint={t("monitor.svc.mealsRefused", { r: mealsToday.refused, n: mealsToday.not_served })} />
         <Stat label={t("monitor.svc.machinesDown")} value={whole.format(down)} tone={down ? "text-red-700" : undefined} />
-        <Stat label={t("monitor.svc.onRoster")} value={whole.format(data.roster_today.filter((r) => r.on_duty).length)} />
+        <Stat label={t("monitor.svc.onRoster")} value={whole.format(distinctStaffOnDuty)} />
       </StatGrid>
 
       <div className="grid gap-3 lg:grid-cols-2">
@@ -84,15 +100,18 @@ export function ServicesTab() {
               </tr>
             </thead>
             <tbody>
-              {data.wards.map((w) => (
+              {data.wards.map((w) => {
+                const usable = w.usable ?? Math.max(0, w.total - w.maintenance);
+                return (
                 <tr key={w.ward} className="border-b border-border">
                   <td className="py-1">{w.ward}</td>
-                  <td className="py-1 text-right tabular-nums">{w.occupied}/{w.total}</td>
+                  <td className="py-1 text-right tabular-nums">{w.occupied}/{usable}</td>
                   <td className="py-1 text-right tabular-nums">{w.vacant}</td>
                   <td className="py-1 text-right tabular-nums">{w.cleaning}</td>
                   <td className="py-1 text-right tabular-nums">{w.maintenance}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </section>
