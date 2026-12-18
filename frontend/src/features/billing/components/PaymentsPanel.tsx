@@ -108,6 +108,11 @@ export function PaymentsPanel({
         <Stack spacing={1.25}>
           {payments.map((p) => {
             const active = selected?.id === p.id;
+            const refundedOnReceipt = (p.refunds ?? []).reduce(
+              (sum, refund) => sum + fromMoney(refund.amount),
+              0,
+            );
+            const hasRefundableBalance = fromMoney(p.amount) - refundedOnReceipt > 0.005;
             return (
               <Box
                 key={p.id}
@@ -152,7 +157,7 @@ export function PaymentsPanel({
                       onClick={() => setPrintTarget(p)}
                       sx={{ textTransform: "none", borderRadius: "10px" }}
                     >{t("common.ui.print")}</Button>
-                    {canRefund && p.status === "success" ? (
+                    {canRefund && p.status === "success" && hasRefundableBalance ? (
                       <Button
                         size="small"
                         variant="outlined"

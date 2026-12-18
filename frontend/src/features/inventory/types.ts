@@ -50,6 +50,7 @@ export interface GrnItem {
   expiry_date: string | null;
   quantity: string;
   unit_price: string | null;
+  issue_rate_mrp?: string | null;
 }
 
 export interface Grn {
@@ -69,6 +70,7 @@ export interface GrnItemDraft {
   expiry_date: string;
   quantity: string;
   unit_price: string;
+  issue_rate_mrp: string;
 }
 
 export interface CreateGrnInput {
@@ -78,10 +80,11 @@ export interface CreateGrnInput {
   received_date: string;
   items: Array<{
     item_id: string;
-    batch_number: string | null;
-    expiry_date: string | null;
+    batch_number: string;
+    expiry_date: string;
     quantity: string;
     unit_price: string | null;
+    issue_rate_mrp?: string | null;
   }>;
 }
 
@@ -245,8 +248,8 @@ export interface CreatePurchaseOrderInput {
 }
 
 export type StockTransferStatus =
-  | "draft"
-  | "dispatched"
+  | "requested"
+  | "in_transit"
   | "received"
   | "cancelled";
 

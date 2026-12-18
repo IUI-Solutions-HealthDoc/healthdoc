@@ -3,8 +3,12 @@ export {
   getInvoice,
   getInvoiceDetail,
   issueInvoice,
+  updateInvoiceScheme,
+  applyInvoiceDiscount,
+  cancelInvoice,
+  createSupplementaryInvoice,
 } from "./invoices";
-export type { InvoiceDetail } from "./invoices";
+export type { InvoiceDetail, InvoiceCancelResult } from "./invoices";
 
 export {
   listPayments,

@@ -82,6 +82,20 @@ try {
       else void json(request, data, status);
       return;
     }
+    const previewRow = rows.find((r) => route === `/api/v1/billing/visits/${r.visit_id}/invoice/preview`);
+    if (previewRow && request.method() === "GET") {
+      return void json(request, {
+        visit_id: previewRow.visit_id,
+        patient_id: previewRow.patient_id,
+        invoice_id: previewRow.id,
+        invoice_status: previewRow.status,
+        already_billed_count: previewRow.lines.length,
+        new_charge_lines: [],
+        unpriced_count: 0,
+        projected_new_charges_total: "0.00",
+        projected_gross_amount: previewRow.gross_amount,
+      });
+    }
     const invoice = rows.find((r) => route === `/api/v1/billing/invoices/${r.id}/payments`
       || route === `/api/v1/billing/invoices/${r.id}/issue` || route === `/api/v1/billing/visits/${r.visit_id}/invoice/build`);
     if (invoice && request.method() === "POST") {

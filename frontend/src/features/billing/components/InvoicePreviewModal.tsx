@@ -9,11 +9,13 @@ import { meridian } from "@/styles/theme";
 import { useLocale } from "@/lib/i18n";
 import { chargeCategoryLabel } from "../lib/labels";
 import { formatINR } from "../lib/formatters";
-import type { InvoiceWithItems } from "../types";
+import type { InvoicePreviewResponse, InvoiceWithItems } from "../types";
 
 type Props = {
   open: boolean;
   invoice: InvoiceWithItems | null;
+  previewData?: InvoicePreviewResponse | null;
+  previewLoading?: boolean;
   canIssue: boolean;
   busy?: boolean;
   onClose: () => void;
@@ -23,6 +25,8 @@ type Props = {
 export function InvoicePreviewModal({
   open,
   invoice,
+  previewData,
+  previewLoading,
   canIssue,
   busy,
   onClose,
@@ -77,6 +81,48 @@ export function InvoicePreviewModal({
             </Stack>
           ))}
         </Stack>
+
+        {previewLoading ? (
+          <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+            {t("billing.preview.checkingUnbilled")}
+          </Typography>
+        ) : previewData && previewData.new_charge_lines.length > 0 ? (
+          <Stack
+            spacing={0.75}
+            sx={{
+              borderRadius: "10px",
+              border: "1px solid #f59e0b",
+              backgroundColor: "#fffbeb",
+              p: 1.5,
+            }}
+          >
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, color: "#92400e" }}>
+              {t("billing.preview.unbilledNotice", { count: previewData.new_charge_lines.length })}
+            </Typography>
+            {previewData.new_charge_lines.map((line) => (
+              <Stack
+                key={`${line.reference_type}:${line.reference_id}`}
+                direction="row"
+                sx={{ justifyContent: "space-between", gap: 2 }}
+              >
+                <Typography sx={{ fontSize: "0.75rem", color: "#78350f" }}>
+                  {chargeCategoryLabel(t, line.charge_category)} — {line.description} ×{" "}
+                  {line.quantity}
+                  {!line.priced ? ` (${t("billing.preview.unpricedTag")})` : ""}
+                </Typography>
+                <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: "#78350f" }}>
+                  {line.priced
+                    ? formatINR(
+                        typeof line.amount === "object"
+                          ? line.amount
+                          : Number(line.amount as unknown as string),
+                      )
+                    : "—"}
+                </Typography>
+              </Stack>
+            ))}
+          </Stack>
+        ) : null}
 
         <Stack spacing={0.75} sx={{ borderTop: `1px solid ${meridian.border}`, pt: 1.5 }}>
           <Typography sx={{ fontSize: "0.875rem" }}>{t("billing.ui.grossGrossAmount", { gross_amount: formatINR(invoice.gross_amount) })}</Typography>
