@@ -56,10 +56,12 @@ class DataAccessLogOut(BaseModel):
     accessed_at: str
     consent_id: uuid.UUID | None
     user_id: uuid.UUID | None
+    user_display: str | None = None
     role: str | None
     resource_type: str | None
     resource_id: uuid.UUID | None
     patient_id: uuid.UUID | None
+    patient_display: str | None = None
     purpose_code: str | None
     access_channel: str | None
     emergency_access: bool | None
@@ -81,7 +83,9 @@ class FileAccessLogOut(BaseModel):
 
     id: uuid.UUID
     file_id: uuid.UUID
+    file_name: str | None = None
     user_id: uuid.UUID | None
+    user_display: str | None = None
     action: str
     ip_address: str | None
     accessed_at: str
@@ -160,8 +164,11 @@ async def list_data_access_logs(
     auditor has to interpret. `unattributed_in_page` counts them so the screen
     can say so out loud.
     """
+    from sqlalchemy import func as sa_func
+
     from app.consent.models import DataAccessLog
     from app.patients.models import Patient
+    from app.users.models import User
 
     scoped_patient_ids = select(Patient.id).where(
         Patient.facility_id == current_db_user.facility_id
@@ -185,6 +192,32 @@ async def list_data_access_logs(
     )
     rows = list((await db.execute(q)).scalars().all())
 
+    user_ids = {r.user_id for r in rows if r.user_id is not None}
+    patient_ids = {r.patient_id for r in rows if r.patient_id is not None}
+    users_map = {
+        uid: f"{full_name} ({username})" if full_name else username
+        for uid, full_name, username in (
+            await db.execute(
+                select(User.id, User.full_name, User.username).where(User.id.in_(user_ids))
+            )
+        ).all()
+    } if user_ids else {}
+    patients_map = {
+        pid: f"{code} — {full_name}" if code and full_name else (code or full_name)
+        for pid, code, full_name in (
+            await db.execute(
+                select(
+                    Patient.id,
+                    sa_func.coalesce(Patient.uhid, Patient.thid),
+                    Patient.full_name,
+                ).where(
+                    Patient.id.in_(patient_ids),
+                    Patient.facility_id == current_db_user.facility_id,
+                )
+            )
+        ).all()
+    } if patient_ids else {}
+
     return DataAccessLogListOut(
         items=[
             DataAccessLogOut(
@@ -192,10 +225,12 @@ async def list_data_access_logs(
                 accessed_at=_iso(r.accessed_at),
                 consent_id=r.consent_id,
                 user_id=r.user_id,
+                user_display=users_map.get(r.user_id) if r.user_id else None,
                 role=r.role,
                 resource_type=r.resource_type,
                 resource_id=r.resource_id,
                 patient_id=r.patient_id,
+                patient_display=patients_map.get(r.patient_id) if r.patient_id else None,
                 purpose_code=r.purpose_code,
                 access_channel=r.access_channel,
                 emergency_access=r.emergency_access,
@@ -224,9 +259,10 @@ async def list_file_access_logs(
     every row attributes to exactly one facility and none can be lost.
     """
     from app.files.models import FileAccessLog, FileRecord
+    from app.users.models import User
 
     q = (
-        select(FileAccessLog)
+        select(FileAccessLog, FileRecord.original_name)
         .join(FileRecord, FileRecord.id == FileAccessLog.file_id)
         .where(FileRecord.facility_id == current_db_user.facility_id)
     )
@@ -238,16 +274,30 @@ async def list_file_access_logs(
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
-    rows = (await db.execute(q)).scalars().all()
+    pairs = (await db.execute(q)).all()
+    user_ids = {r.user_id for r, _fname in pairs if r.user_id is not None}
+    users_map = {
+        uid: f"{full_name} ({username})" if full_name else username
+        for uid, full_name, username in (
+            await db.execute(
+                select(User.id, User.full_name, User.username).where(User.id.in_(user_ids))
+            )
+        ).all()
+    } if user_ids else {}
 
     return FileAccessLogListOut(
         items=[
             FileAccessLogOut(
-                id=r.id, file_id=r.file_id, user_id=r.user_id, action=r.action,
+                id=r.id,
+                file_id=r.file_id,
+                file_name=fname,
+                user_id=r.user_id,
+                user_display=users_map.get(r.user_id) if r.user_id else None,
+                action=r.action,
                 ip_address=str(r.ip_address) if r.ip_address is not None else None,
                 accessed_at=_iso(r.accessed_at),
             )
-            for r in rows
+            for r, fname in pairs
         ],
         page=page,
         page_size=page_size,
@@ -326,4 +376,46 @@ async def list_archives(
             )
             for r in rows
         ]
+    )
+
+
+class SealSummaryOut(BaseModel):
+    sealed_count: int
+    facilities_processed: int
+
+
+class VerifySummaryOut(BaseModel):
+    sealed_count: int
+    checks_created: int
+    any_chain_invalid: bool
+
+
+@router.post("/seal", response_model=SealSummaryOut, dependencies=_AUDITOR)
+async def seal_facility_audit_logs(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> SealSummaryOut:
+    """Seal pending audit_logs entries for the caller's facility into the hash chain."""
+    from app.audit.sealer import seal_unsealed_logs
+
+    res = await seal_unsealed_logs(db, facility_id=current_db_user.facility_id)
+    await db.commit()
+    return SealSummaryOut(**res)
+
+
+@router.post("/integrity-checks/run", response_model=VerifySummaryOut, dependencies=_AUDITOR)
+async def run_facility_integrity_check(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> VerifySummaryOut:
+    """Seal any unsealed rows for this facility and verify every partition hash chain."""
+    from app.audit.sealer import seal_unsealed_logs, verify_facility_chains
+
+    seal_res = await seal_unsealed_logs(db, facility_id=current_db_user.facility_id)
+    checks = await verify_facility_chains(db, facility_id=current_db_user.facility_id)
+    await db.commit()
+    return VerifySummaryOut(
+        sealed_count=seal_res["sealed_count"],
+        checks_created=len(checks),
+        any_chain_invalid=any(c.chain_valid is False for c in checks),
     )

@@ -2,8 +2,16 @@
 
 import { useEffect, useMemo, useState } from "react";
 import AccessTimeOutlinedIcon from "@mui/icons-material/AccessTimeOutlined";
+import CurrencyRupeeOutlinedIcon from "@mui/icons-material/CurrencyRupeeOutlined";
+import EmergencyOutlinedIcon from "@mui/icons-material/EmergencyOutlined";
+import HotelOutlinedIcon from "@mui/icons-material/HotelOutlined";
+import HowToRegOutlinedIcon from "@mui/icons-material/HowToRegOutlined";
+import LocalHospitalOutlinedIcon from "@mui/icons-material/LocalHospitalOutlined";
+import RefreshOutlinedIcon from "@mui/icons-material/RefreshOutlined";
+import ScienceOutlinedIcon from "@mui/icons-material/ScienceOutlined";
 import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
@@ -15,10 +23,13 @@ import { MetricCard } from "@/components/ui/MetricCard";
 import { toast } from "@/components/ui/toast";
 import { getFacilityCapabilities } from "@/features/admin/api";
 import type { FacilityCapabilities } from "@/features/admin/types";
+import { localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
-import { kpiSnapshotToMetricCardProps, kpiLabel } from "@/lib/kpi";
+import { kpiSnapshotToMetricCardProps, kpiLabel, kpiUnit } from "@/lib/kpi";
+import { useAuth } from "@/providers/auth-provider";
 import { meridian } from "@/styles/theme";
 
+import { produceKpis } from "../api";
 import { KPI_SERIES_COLORS, PERIOD_OPTIONS } from "../constants";
 import { KPI_PERIOD_MESSAGE_KEYS } from "../lib/periodLabels";
 import { useKpis } from "../hooks";
@@ -39,25 +50,98 @@ import { KpiTrendChart } from "./KpiTrendChart";
 import "../mis-print.css";
 
 const KPI_ICONS: Record<CoreKpiCode, React.ReactNode> = {
-  avg_opd_wait_minutes: <AccessTimeOutlinedIcon />,
-  sharp_injury_count: <WarningAmberOutlinedIcon />,
+  OPD_REGISTRATIONS: <HowToRegOutlinedIcon />,
+  OPD_VISITS: <LocalHospitalOutlinedIcon />,
+  OPD_AVG_WAIT_MINS: <AccessTimeOutlinedIcon />,
+  ED_CENSUS: <EmergencyOutlinedIcon />,
+  ED_LWBS_RATE: <WarningAmberOutlinedIcon />,
+  BED_OCCUPANCY_RATE: <HotelOutlinedIcon />,
+  LAB_TURNAROUND_HOURS: <ScienceOutlinedIcon />,
+  REVENUE_COLLECTED: <CurrencyRupeeOutlinedIcon />,
 };
+
+function isoDateDaysAgo(daysAgo: number): string {
+  const now = new Date();
+  const target = new Date(now.getTime() - daysAgo * 86_400_000);
+  return localToday(target);
+}
 
 export function MisDashboard() {
   const { t } = useLocale();
+  const { user } = useAuth();
+  const canProduce = Boolean(
+    user?.roles?.some((r) => r === "admin" || r === "supervisor") ||
+      user?.role === "admin" ||
+      user?.role === "supervisor",
+  );
 
   const formatDeltaLabel = (diff: number, code: CoreKpiCode): string => {
     const abs = Math.abs(diff);
-    const unit = code === "avg_opd_wait_minutes" ? t("reports.reception.minSuffix") : "";
+    const rawUnit = kpiUnit(code);
+    const unit =
+      code === "OPD_AVG_WAIT_MINS"
+        ? ` ${t("reports.reception.minSuffix")}`
+        : rawUnit === "%"
+          ? "%"
+          : rawUnit
+            ? ` ${rawUnit}`
+            : "";
     const sign = diff > 0 ? "+" : diff < 0 ? "−" : "";
-    const formatted =
-      code === "sharp_injury_count" ? String(abs) : abs.toFixed(abs >= 10 ? 0 : 1);
+    const isCount =
+      code === "OPD_REGISTRATIONS" ||
+      code === "OPD_VISITS" ||
+      code === "ED_CENSUS" ||
+      code === "REVENUE_COLLECTED";
+    const formatted = isCount ? String(Math.round(abs)) : abs.toFixed(abs >= 10 ? 0 : 1);
     return t("reports.kpi.deltaVsPrior", { sign, formatted, unit });
   };
-  const { items, loading, error, period, setPeriod, customFrom, customTo, setCustomFrom, setCustomTo } = useKpis("7d");
+  const {
+    items,
+    loading,
+    error,
+    period,
+    setPeriod,
+    customFrom,
+    customTo,
+    setCustomFrom,
+    setCustomTo,
+    refresh,
+  } = useKpis("7d");
   const [focusCode, setFocusCode] = useState<CoreKpiCode | null>(null);
   const [capabilities, setCapabilities] = useState<FacilityCapabilities | null>(null);
+  const [recalculating, setRecalculating] = useState(false);
   const customRangeInvalid = Boolean(customFrom && customTo && customFrom > customTo);
+
+  const handleRecalculate = async () => {
+    if (customRangeInvalid) return;
+    setRecalculating(true);
+    try {
+      const today = localToday();
+      const targetStart =
+        period === "custom" && customFrom
+          ? customFrom
+          : period === "today"
+            ? today
+            : period === "7d"
+              ? isoDateDaysAgo(6)
+              : isoDateDaysAgo(29);
+      const targetEnd = period === "custom" && customTo ? customTo : today;
+      const res = await produceKpis({
+        period_start: targetStart,
+        period_end: targetEnd,
+      });
+      toast.success(
+        t("reports.kpi.recalcSuccess", { count: res.snapshots_created }),
+      );
+      await refresh();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : t("reports.kpi.recalcError"),
+      );
+    } finally {
+      setRecalculating(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -289,6 +373,29 @@ export function MisDashboard() {
                 />
               </Stack>
             ) : null}
+            {canProduce ? (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<RefreshOutlinedIcon fontSize="small" />}
+                disabled={recalculating || customRangeInvalid}
+                onClick={() => void handleRecalculate()}
+                sx={{
+                  bgcolor: "rgb(255 255 255 / 0.14)",
+                  color: "#ffffff",
+                  borderColor: "rgb(255 255 255 / 0.35)",
+                  textTransform: "none",
+                  fontWeight: 700,
+                  borderRadius: "10px",
+                  "&:hover": {
+                    bgcolor: "rgb(255 255 255 / 0.24)",
+                    borderColor: "#ffffff",
+                  },
+                }}
+              >
+                {recalculating ? t("reports.kpi.recalculating") : t("reports.kpi.recalculate")}
+              </Button>
+            ) : null}
             <ExportButton
               onExport={handleExport}
               formats={["csv", "pdf"]}
@@ -330,6 +437,7 @@ export function MisDashboard() {
           gridTemplateColumns: {
             xs: "1fr",
             sm: "repeat(2, 1fr)",
+            lg: "repeat(4, 1fr)",
           },
         }}
       >

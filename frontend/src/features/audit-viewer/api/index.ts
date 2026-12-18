@@ -7,4 +7,5 @@ export {
   listDataAccessLogs,
   listFileAccessLogs,
   listIntegrityChecks,
+  runAuditIntegrityCheck,
 } from "./audit";

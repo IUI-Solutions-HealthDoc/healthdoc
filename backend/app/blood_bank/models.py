@@ -1,5 +1,5 @@
 from sqlalchemy import Column, String, Text, Integer, Numeric, Date, DateTime, Boolean, ForeignKey, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from app.common.models import UUIDPk, Timestamps, Blame
 from app.common.db import Base
 
@@ -37,6 +37,11 @@ class BloodUnit(Base, UUIDPk, Timestamps):
     expiry_date = Column(Date, nullable=False)
     screening_status = Column(String(50), nullable=False, server_default="pending")
     status = Column(String(50), nullable=False, server_default="available")
+    component_type = Column(String(50), nullable=False, server_default="whole_blood")
+    parent_unit_id = Column(UUID(as_uuid=True), ForeignKey("blood_units.id", ondelete="RESTRICT"),
+                            nullable=True, index=True)
+    screening_details = Column(JSONB, nullable=True)
+    discard_reason = Column(Text, nullable=True)
 
     issued_to_patient_id = Column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="RESTRICT"),
                                    nullable=True, index=True)

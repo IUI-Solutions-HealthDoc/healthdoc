@@ -16,12 +16,13 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status as http_status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.redis import publish_event
 from app.encounters import service
 from app.encounters.schemas import (
     DiagnosisCreate, DiagnosisOut, DoctorReviewCreate, DoctorReviewOut,
@@ -55,7 +56,8 @@ async def create_encounter(payload: EncounterCreate, current_db_user: CurrentDbU
                             db: AsyncSession = Depends(get_db),
                             idempotency_key: Annotated[
                                 str | None, Header(alias="Idempotency-Key")
-                            ] = None) -> EncounterOut:
+                            ] = None,
+                            background_tasks: BackgroundTasks = None) -> EncounterOut:  # type: ignore[assignment]
     """Open an encounter.
 
     This handler took `current_db_user` and never referenced it. Authorship,
@@ -87,6 +89,14 @@ async def create_encounter(payload: EncounterCreate, current_db_user: CurrentDbU
             detail="provider_not_in_facility",
         )
     response = EncounterOut.model_validate(encounter)
+    pending_event = getattr(encounter, "_pending_queue_event", None)
+    if pending_event is not None and background_tasks is not None:
+        background_tasks.add_task(
+            publish_event,
+            pending_event["channel"],
+            pending_event["event_type"],
+            pending_event["payload"],
+        )
     if idempotency_key:
         await record_idempotent_response(
             db,
@@ -132,7 +142,8 @@ async def update_encounter(encounter_id: UUID, payload: EncounterUpdate, current
                             db: AsyncSession = Depends(get_db),
                             if_match: Annotated[
                                 str | None, Header(alias="If-Match")
-                            ] = None) -> EncounterOut:
+                            ] = None,
+                            background_tasks: BackgroundTasks = None) -> EncounterOut:  # type: ignore[assignment]
     encounter = await _get_scoped_encounter(db, encounter_id, current_db_user.facility_id)
     if if_match is None:
         raise HTTPException(
@@ -165,6 +176,14 @@ async def update_encounter(encounter_id: UUID, payload: EncounterUpdate, current
         ) from exc
     except service.EncounterIncomplete as exc:
         raise HTTPException(422, {"code": exc.code, "message": exc.message}) from exc
+    pending_event = getattr(encounter, "_pending_queue_event", None)
+    if pending_event is not None and background_tasks is not None:
+        background_tasks.add_task(
+            publish_event,
+            pending_event["channel"],
+            pending_event["event_type"],
+            pending_event["payload"],
+        )
     return EncounterOut.model_validate(encounter)
 
 

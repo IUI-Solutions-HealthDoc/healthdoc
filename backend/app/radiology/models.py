@@ -20,6 +20,10 @@ class RadiologyOrderItem(Base, UUIDPk, Timestamps, Blame):
     # 0106: done here or at a partner imaging centre; see pathology.LabOrderItem.
     processing = Column(String(50), nullable=False, server_default="in_house")
     partner_lab = Column(String(160), nullable=True)
+    clinical_indication = Column(Text, nullable=True)
+    contrast_used = Column(Boolean, nullable=True, default=False)
+    radiation_dose = Column(String(100), nullable=True)
+    is_critical_finding = Column(Boolean, nullable=False, default=False, server_default="false")
 
 
 class RadiologyReport(Base, UUIDPk, Timestamps):
@@ -37,6 +41,7 @@ class RadiologyReport(Base, UUIDPk, Timestamps):
     findings = Column(Text, nullable=False)
     impression = Column(Text, nullable=False)
     status = Column(String(50), nullable=False)     # ResultStatus enum
+    is_critical = Column(Boolean, nullable=False, default=False, server_default="false")
 
     # NOTE: not using Blame here -- same reason as LabResult in pathology:
     # radiology_reports (migration 0011_radiology.py) only has created_by,

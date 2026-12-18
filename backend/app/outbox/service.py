@@ -16,12 +16,12 @@ A failed publish NEVER rolls back the business write.
 Run one shipper for streams that require sequence order. Concurrent shippers preserve
 at-least-once delivery but can send unrelated unlocked rows out of sequence.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.outbox.models import OutboxDeadLetter, OutboxEvent
@@ -29,36 +29,120 @@ from app.outbox.models import OutboxDeadLetter, OutboxEvent
 MAX_ATTEMPTS = 5
 
 
-async def enqueue(db: AsyncSession, *, aggregate_type: str, aggregate_id: str,
-                  event_type: str, payload: dict[str, Any], sensitivity: str = "normal") -> None:
+def _facility_clause(column, facility_id: uuid.UUID | None):
+    if facility_id is None:
+        return None
+    # Keep pre-0109 legacy rows with NULL facility_id visible while isolating
+    # rows belonging to other facilities.
+    return or_(column == facility_id, column.is_(None))
+
+
+async def enqueue(
+    db: AsyncSession,
+    *,
+    aggregate_type: str,
+    aggregate_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+    sensitivity: str = "normal",
+    facility_id: uuid.UUID | str | None = None,
+) -> None:
     """Call inside the SAME transaction as the business write."""
     # CAST(... AS jsonb) is Postgres-only. Under SQLite it silently
     # coerces the JSON text to 0 (no numeric prefix -> NUMERIC affinity
     # -> 0), so this is dialect-gated rather than a bare literal.
-    payload_expr = "CAST(:pl AS jsonb)" if db.bind.dialect.name == "postgresql" else ":pl"
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    payload_expr = "CAST(:pl AS jsonb)" if is_pg else ":pl"
+    fac_val = str(facility_id) if facility_id is not None else None
     new_id = str(uuid.uuid4())
-    await db.execute(text(f"""
+    await db.execute(
+        text(
+            f"""
         INSERT INTO outbox_events
-            (id, aggregate_type, aggregate_id, event_type, payload, sensitivity, status, attempts)
-        VALUES (:id, :at, :aid, :et, {payload_expr}, :sev, 'pending', 0)
-    """), {"id": new_id, "at": aggregate_type, "aid": aggregate_id, "et": event_type,
-           "pl": json.dumps(payload), "sev": sensitivity})
+            (id, aggregate_type, aggregate_id, facility_id, event_type, payload, sensitivity, status, attempts)
+        VALUES (:id, :at, :aid, :fid, :et, {payload_expr}, :sev, 'pending', 0)
+    """
+        ),
+        {
+            "id": new_id,
+            "at": aggregate_type,
+            "aid": aggregate_id,
+            "fid": fac_val,
+            "et": event_type,
+            "pl": json.dumps(payload),
+            "sev": sensitivity,
+        },
+    )
+
+
+def _decode_payload(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+            return {"value": parsed}
+        except Exception:
+            return {"raw": raw}
+    return {}
 
 
 async def ship_pending(db: AsyncSession, cloud_send, batch: int = 100) -> int:
-    """Worker step: claim → send → mark. At-least-once with idempotency key."""
-    rows = (await db.execute(text("""
-        UPDATE outbox_events
-        SET status = 'in_flight', updated_at = now()
-        WHERE id IN (
-            SELECT id FROM outbox_events
-            WHERE status = 'pending'
-            ORDER BY sequence ASC
-            LIMIT :n
-            FOR UPDATE SKIP LOCKED
-        )
-        RETURNING id, aggregate_type, aggregate_id, event_type, payload, sensitivity
-    """), {"n": batch})).mappings().all()
+    """Worker step: claim -> send -> mark. At-least-once with idempotency key.
+
+    Exhausted rows (`attempts + 1 >= MAX_ATTEMPTS`) are marked `dead_letter`
+    AND copied with PHI/secret redaction into `outbox_dead_letter` so operators
+    can inspect and replay them from the Integration Console.
+    """
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    if is_pg:
+        rows = (
+            await db.execute(
+                text(
+                    """
+            UPDATE outbox_events
+            SET status = 'in_flight', updated_at = now()
+            WHERE id IN (
+                SELECT id FROM outbox_events
+                WHERE status = 'pending'
+                ORDER BY sequence ASC
+                LIMIT :n
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id, aggregate_type, aggregate_id, facility_id, event_type, payload, sensitivity, attempts
+        """
+                ),
+                {"n": batch},
+            )
+        ).mappings().all()
+    else:
+        claimed = (
+            await db.execute(
+                select(OutboxEvent)
+                .where(OutboxEvent.status == "pending")
+                .order_by(OutboxEvent.sequence.asc())
+                .limit(batch)
+            )
+        ).scalars().all()
+        rows = []
+        now = datetime.now(timezone.utc)
+        for ev in claimed:
+            ev.status = "in_flight"
+            ev.updated_at = now
+            rows.append(
+                {
+                    "id": ev.id,
+                    "aggregate_type": ev.aggregate_type,
+                    "aggregate_id": ev.aggregate_id,
+                    "facility_id": ev.facility_id,
+                    "event_type": ev.event_type,
+                    "payload": ev.payload,
+                    "sensitivity": ev.sensitivity,
+                    "attempts": ev.attempts,
+                }
+            )
 
     if not rows:
         return 0
@@ -68,26 +152,64 @@ async def ship_pending(db: AsyncSession, cloud_send, batch: int = 100) -> int:
     sent = 0
     for r in rows:
         row_dict = dict(r)
-        ok = await cloud_send(row_dict)
+        err_msg: str | None = None
+        try:
+            ok = bool(await cloud_send(row_dict))
+        except Exception as exc:
+            ok = False
+            err_msg = f"{type(exc).__name__}: {exc}"
+
+        now = datetime.now(timezone.utc)
+        new_attempts = int(r["attempts"] or 0) + 1
         if ok:
-            await db.execute(text("""
+            await db.execute(
+                text(
+                    """
                 UPDATE outbox_events
-                SET status = 'sent', attempts = attempts + 1, sent_at = now(), updated_at = now()
+                SET status = 'sent', attempts = :attempts, sent_at = :now, updated_at = :now
                 WHERE id = :id
-            """), {"id": r["id"]})
+            """
+                ),
+                {"id": r["id"], "attempts": new_attempts, "now": now},
+            )
             sent += 1
         else:
-            await db.execute(text("""
+            failure_reason = err_msg or f"send failed at attempt {new_attempts}"
+            exhausted = new_attempts >= MAX_ATTEMPTS
+            next_status = "dead_letter" if exhausted else "pending"
+            await db.execute(
+                text(
+                    """
                 UPDATE outbox_events
-                SET status = CASE
-                        WHEN attempts + 1 >= :max THEN 'dead_letter'
-                        ELSE 'pending'
-                    END,
-                    attempts = attempts + 1,
-                    last_error = 'send failed at attempt ' || (attempts + 1)::text,
-                    updated_at = now()
+                SET status = :status,
+                    attempts = :attempts,
+                    last_error = :err,
+                    updated_at = :now
                 WHERE id = :id
-            """), {"id": r["id"], "max": MAX_ATTEMPTS})
+            """
+                ),
+                {
+                    "id": r["id"],
+                    "status": next_status,
+                    "attempts": new_attempts,
+                    "err": failure_reason,
+                    "now": now,
+                },
+            )
+            if exhausted:
+                dl = OutboxDeadLetter(
+                    id=uuid.uuid4(),
+                    original_event_id=uuid.UUID(str(r["id"])),
+                    aggregate_type=r["aggregate_type"],
+                    aggregate_id=uuid.UUID(str(r["aggregate_id"])),
+                    facility_id=uuid.UUID(str(r["facility_id"])) if r.get("facility_id") else None,
+                    event_type=r["event_type"],
+                    payload_redacted=redact_payload(_decode_payload(r.get("payload"))),
+                    error_message=failure_reason,
+                    failed_at=now,
+                    replay_count=0,
+                )
+                db.add(dl)
         await db.commit()
 
     return sent
@@ -95,14 +217,34 @@ async def ship_pending(db: AsyncSession, cloud_send, batch: int = 100) -> int:
 
 async def reap_stranded(db: AsyncSession, stale_minutes: int = 10) -> int:
     """Return in_flight rows older than `stale_minutes` back to pending."""
-    result = await db.execute(text("""
-        UPDATE outbox_events
-        SET status = 'pending'
-        WHERE status = 'in_flight'
-          AND updated_at < now() - make_interval(mins => :mins)
-        RETURNING id
-    """), {"mins": stale_minutes})
-    reaped = len(result.all())
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    if is_pg:
+        result = await db.execute(
+            text(
+                """
+            UPDATE outbox_events
+            SET status = 'pending', updated_at = now()
+            WHERE status = 'in_flight'
+              AND updated_at < :cutoff
+            RETURNING id
+        """
+            ),
+            {"cutoff": cutoff},
+        )
+        reaped = len(result.all())
+    else:
+        rows = (
+            await db.execute(
+                select(OutboxEvent).where(
+                    OutboxEvent.status == "in_flight",
+                    OutboxEvent.updated_at < cutoff,
+                )
+            )
+        ).scalars().all()
+        reaped = len(rows)
+        for ev in rows:
+            ev.status = "pending"
     if reaped:
         await db.commit()
     return reaped
@@ -128,8 +270,12 @@ async def list_events(
     status_filter: str | None = None,
     aggregate_type: str | None = None,
     limit: int = 100,
+    facility_id: uuid.UUID | None = None,
 ) -> list[OutboxEvent]:
     query = select(OutboxEvent).order_by(OutboxEvent.sequence.desc()).limit(limit)
+    fac_clause = _facility_clause(OutboxEvent.facility_id, facility_id)
+    if fac_clause is not None:
+        query = query.where(fac_clause)
     if status_filter:
         query = query.where(OutboxEvent.status == status_filter.strip())
     if aggregate_type:
@@ -141,21 +287,25 @@ async def list_events(
 async def list_dead_letters(
     db: AsyncSession,
     limit: int = 100,
+    facility_id: uuid.UUID | None = None,
 ) -> list[OutboxDeadLetter]:
-    res = await db.execute(
-        select(OutboxDeadLetter).order_by(OutboxDeadLetter.failed_at.desc()).limit(limit)
-    )
+    query = select(OutboxDeadLetter).order_by(OutboxDeadLetter.failed_at.desc()).limit(limit)
+    fac_clause = _facility_clause(OutboxDeadLetter.facility_id, facility_id)
+    if fac_clause is not None:
+        query = query.where(fac_clause)
+    res = await db.execute(query)
     return list(res.scalars().all())
 
 
 async def replay_dead_letter(
     db: AsyncSession,
     dead_letter_id: uuid.UUID | str,
+    facility_id: uuid.UUID | None = None,
 ) -> OutboxEvent:
     uid = uuid.UUID(str(dead_letter_id))
     dl_res = await db.execute(select(OutboxDeadLetter).where(OutboxDeadLetter.id == uid))
     dl = dl_res.scalar_one_or_none()
-    if not dl:
+    if not dl or (facility_id is not None and dl.facility_id is not None and dl.facility_id != facility_id):
         raise ValueError(f"Dead letter record {dead_letter_id} not found")
 
     dl.replay_count += 1
@@ -163,6 +313,7 @@ async def replay_dead_letter(
         id=uuid.uuid4(),
         aggregate_type=dl.aggregate_type,
         aggregate_id=dl.aggregate_id,
+        facility_id=dl.facility_id or facility_id,
         event_type=dl.event_type,
         payload=dl.payload_redacted,
         sensitivity="normal",
@@ -175,17 +326,33 @@ async def replay_dead_letter(
     return new_event
 
 
-async def get_metrics(db: AsyncSession) -> dict[str, Any]:
-    pending_count = (await db.execute(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.status == "pending"))).scalar() or 0
-    in_flight_count = (await db.execute(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.status == "in_flight"))).scalar() or 0
-    sent_count = (await db.execute(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.status == "sent"))).scalar() or 0
-    dl_count = (await db.execute(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.status == "dead_letter"))).scalar() or 0
-    total_count = (await db.execute(select(func.count()).select_from(OutboxEvent))).scalar() or 0
-    dl_table_count = (await db.execute(select(func.count()).select_from(OutboxDeadLetter))).scalar() or 0
+async def get_metrics(db: AsyncSession, facility_id: uuid.UUID | None = None) -> dict[str, Any]:
+    ev_fac = _facility_clause(OutboxEvent.facility_id, facility_id)
+    dl_fac = _facility_clause(OutboxDeadLetter.facility_id, facility_id)
 
-    oldest_pending = (await db.execute(
-        select(func.min(OutboxEvent.created_at)).where(OutboxEvent.status == "pending")
-    )).scalar()
+    def _ev_q(extra=None):
+        q = select(func.count()).select_from(OutboxEvent)
+        if ev_fac is not None:
+            q = q.where(ev_fac)
+        if extra is not None:
+            q = q.where(extra)
+        return q
+
+    pending_count = (await db.execute(_ev_q(OutboxEvent.status == "pending"))).scalar() or 0
+    in_flight_count = (await db.execute(_ev_q(OutboxEvent.status == "in_flight"))).scalar() or 0
+    sent_count = (await db.execute(_ev_q(OutboxEvent.status == "sent"))).scalar() or 0
+    dl_count = (await db.execute(_ev_q(OutboxEvent.status == "dead_letter"))).scalar() or 0
+    total_count = (await db.execute(_ev_q())).scalar() or 0
+
+    dl_q = select(func.count()).select_from(OutboxDeadLetter)
+    if dl_fac is not None:
+        dl_q = dl_q.where(dl_fac)
+    dl_table_count = (await db.execute(dl_q)).scalar() or 0
+
+    oldest_q = select(func.min(OutboxEvent.created_at)).where(OutboxEvent.status == "pending")
+    if ev_fac is not None:
+        oldest_q = oldest_q.where(ev_fac)
+    oldest_pending = (await db.execute(oldest_q)).scalar()
     lag_seconds = 0.0
     if oldest_pending:
         now_dt = datetime.now(timezone.utc)

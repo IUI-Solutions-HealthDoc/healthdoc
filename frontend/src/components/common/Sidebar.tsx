@@ -87,7 +87,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/mch", labelKey: "sidebar.mch", icon: Baby, area: "clinical", roles: [ROLES.DOCTOR, ROLES.NURSE] },
   {
     href: "/equipment", labelKey: "sidebar.equipment", icon: Wrench, area: "clinical",
-    roles: [ROLES.ADMIN, ROLES.HOD, ROLES.DOCTOR, ROLES.NURSE, ROLES.LAB_TECH, ROLES.RADIOLOGY_TECH],
+    roles: [ROLES.ADMIN, ROLES.HOD, ROLES.SUPERVISOR, ROLES.DOCTOR, ROLES.NURSE, ROLES.LAB_TECH, ROLES.RADIOLOGY_TECH],
   },
   // Ward services (0104): food, linen and cleaning for admitted patients.
   {
@@ -157,7 +157,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/hfr", labelKey: "sidebar.hfr", icon: Building2, area: "admin", roles: [ROLES.ADMIN] },
   { href: "/admin/data-protection", labelKey: "sidebar.dataProtection", icon: Shield, area: "admin", roles: [ROLES.ADMIN, ROLES.AUDITOR] },
   { href: "/admin/maintenance", labelKey: "sidebar.equipmentMaintenance", icon: Building2, area: "admin", roles: [ROLES.ADMIN, ROLES.LAB_TECH, ROLES.RADIOLOGY_TECH] },
-  { href: "/admin/integration", labelKey: "sidebar.integrationDlq", icon: Radio, area: "admin", roles: [ROLES.ADMIN] },
+  { href: "/admin/integration", labelKey: "sidebar.integrationDlq", icon: Radio, area: "admin", roles: [ROLES.ADMIN, ROLES.AUDITOR] },
 ];
 
 interface SidebarProps {
@@ -267,13 +267,15 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("sidebar.searchModules")}
-            className="w-full h-10 rounded-lg border border-border/80 bg-muted/40 pl-10 pr-3 text-xs font-medium outline-none focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/20 transition"
+            className="w-full h-10 rounded-lg border border-border/80 bg-muted/40 pl-10 pr-3 text-xs font-medium text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/20 transition"
           />
         </div>
 
         <nav aria-label={t("common.ui.healthdocModules")} className="space-y-4">
           {groups.length === 0 ? (
-            <p className="px-2 text-xs text-foreground/70">{t("sidebar.noScreens")}</p>
+            <p className="px-2 text-xs text-foreground/70">
+              {query.trim() ? t("sidebar.noMatchingModules") : t("sidebar.noScreens")}
+            </p>
           ) : (
             groups.map(([group, items]) => (
               <div key={group} className="space-y-1">

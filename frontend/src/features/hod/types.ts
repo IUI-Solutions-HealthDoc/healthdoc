@@ -20,6 +20,8 @@ export interface HodQueueSummary {
   is_open: boolean;
   waiting_count: number;
   now_serving: string | null;
+  completed_count?: number;
+  in_service_count?: number;
 }
 
 export interface HodRosterSummary {
@@ -95,6 +97,8 @@ export interface PendingLabOrder {
   /** Null when the test has no published turnaround estimate. */
   estimated_minutes: number | null;
   created_at: string;
+  elapsed_minutes?: number;
+  is_overdue?: boolean;
 }
 
 export interface PendingApprovalItem {

@@ -24,15 +24,23 @@ import type {
 } from "../types";
 import { translate } from "@/lib/i18n";
 
+function toStartOfIstDay(raw: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+05:30` : raw;
+}
+
+function toEndOfIstDay(raw: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T23:59:59.999+05:30` : raw;
+}
+
 function auditParams(filters: AuditLogFilters): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.user_id) params.set("user_id", filters.user_id);
   if (filters.patient_id) params.set("patient_id", filters.patient_id);
-  // The UI calls these from/to; the endpoint calls them date_from/date_to.
-  // Mapped rather than renamed on the type, because the screen's labels are
-  // fine and the wire name is the server's to choose.
-  if (filters.from) params.set("date_from", filters.from);
-  if (filters.to) params.set("date_to", filters.to);
+  // Bare YYYY-MM-DD dates are expanded to full inclusive IST day boundaries so
+  // selecting "To: 2026-12-18" includes all events on 18 Dec rather than cutting
+  // off at 00:00:00 midnight.
+  if (filters.from) params.set("date_from", toStartOfIstDay(filters.from));
+  if (filters.to) params.set("date_to", toEndOfIstDay(filters.to));
   // "all" is the dropdown's own placeholder, not a resource type the server
   // has ever stored. Sending it asks for rows whose resource_type is literally
   // "all", which matches nothing — so the DEFAULT view of the audit trail came
@@ -76,7 +84,17 @@ function refineLoadedPage(rows: AuditLog[], filters: AuditLogFilters): AuditLog[
       return false;
     }
     if (!q) return true;
-    return [row.id, row.user_id, row.role, row.action, row.resource_type, row.resource_id]
+    return [
+      row.id,
+      row.user_id,
+      row.user_display,
+      row.patient_uhid,
+      row.patient_display,
+      row.role,
+      row.action,
+      row.resource_type,
+      row.resource_id,
+    ]
       .filter(Boolean)
       .join(" ")
       .toLowerCase()
@@ -84,21 +102,12 @@ function refineLoadedPage(rows: AuditLog[], filters: AuditLogFilters): AuditLog[
   });
 }
 
-/**
- * GET /audit/logs.
- *
- * Only the five filters the backend accepts are sent. app/audit/router.py's
- * docstring is explicit that anything beyond them — an `action` filter,
- * cross-facility visibility — is a product decision rather than something to
- * add silently, so a filter the fixture supported client-side and the server
- * does not is deliberately dropped rather than faked over one page.
- */
 export async function listAuditLogs(
   filters: AuditLogFilters = {},
 ): Promise<AuditLogListResponse> {
   const params = auditParams(filters);
   params.set("page", String(filters.page ?? 1));
-  params.set("page_size", String(Math.min(filters.page_size ?? 100, 100)));
+  params.set("page_size", String(Math.min(filters.page_size ?? 25, 100)));
 
   const page = await api<AuditLogListResponse>(`/audit/logs?${params.toString()}`);
   return { ...page, items: refineLoadedPage(page.items, filters) };
@@ -184,7 +193,16 @@ export async function listDataAccessLogs(
   const items = response.items.filter((row) => {
     if (channel && channel !== "all" && row.access_channel !== channel) return false;
     if (!q) return true;
-    return [row.id, row.user_id, row.patient_id, row.access_channel, row.purpose_code, row.resource_type]
+    return [
+      row.id,
+      row.user_id,
+      row.user_display,
+      row.patient_id,
+      row.patient_display,
+      row.access_channel,
+      row.purpose_code,
+      row.resource_type,
+    ]
       .filter(Boolean)
       .join(" ")
       .toLowerCase()
@@ -215,7 +233,7 @@ export async function listFileAccessLogs(
       return false;
     }
     if (!q) return true;
-    return [row.id, row.file_id, row.user_id, row.action, row.ip_address]
+    return [row.id, row.file_id, row.file_name, row.user_id, row.user_display, row.action, row.ip_address]
       .filter(Boolean)
       .join(" ")
       .toLowerCase()
@@ -258,4 +276,16 @@ export async function listArchives(): Promise<AuditLogArchive[]> {
 export async function listAuditResourceTypes(): Promise<string[]> {
   const response = await api<{ items: string[] }>("/audit/resource-types");
   return response.items;
+}
+
+/** POST /audit/integrity-checks/run — seal pending rows & verify hash chain for this facility. */
+export async function runAuditIntegrityCheck(): Promise<{
+  sealed_count: number;
+  checks_created: number;
+  any_chain_invalid: boolean;
+}> {
+  return api<{ sealed_count: number; checks_created: number; any_chain_invalid: boolean }>(
+    "/audit/integrity-checks/run",
+    { method: "POST" },
+  );
 }

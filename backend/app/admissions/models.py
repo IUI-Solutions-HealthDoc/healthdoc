@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.common.db import Base
@@ -17,7 +17,11 @@ class Ward(Base, UUIDPk, Timestamps):
     facility_id = Column(
         UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False
     )
-    is_active = Column(Boolean, nullable=False, server_default="true")
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    ward_type = Column(String(50), nullable=True)
+    min_age_years = Column(Integer, nullable=True)
+    max_age_years = Column(Integer, nullable=True)
+    allowed_sex = Column(String(50), nullable=True)
 
     __table_args__ = (
         Index("ix_wards_department_id", "department_id"),

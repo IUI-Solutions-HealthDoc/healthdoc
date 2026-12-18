@@ -85,6 +85,7 @@ async def _record_bundle(db: AsyncSession, visit: Visit, bundle: dict) -> FhirBu
         event_type=f"{bundle['record_type'].lower()}_bundle_built",
         payload=bundle,
         sensitivity="important",
+        facility_id=visit.facility_id,
     )
 
     txn = FhirBundleTransaction(
@@ -201,6 +202,7 @@ async def record_discharge_bundle(
         event_type="discharge_summary_bundle_built",
         payload=bundle,
         sensitivity="important",
+        facility_id=facility_id,
     )
 
     txn = FhirBundleTransaction(

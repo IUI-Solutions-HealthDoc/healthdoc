@@ -373,6 +373,16 @@ class Settings(BaseSettings):
     # inside an ephemeral container filesystem doesn't.
     data_access_log_fallback_path: str = "/var/log/healthdoc/data_access_log_fallback.jsonl"
 
+    # Audit hash-chain signing (app/audit/sealer.py). Falls back to pii_encryption_key
+    # when unset so local/staging sealers run out of the box without silent unsigned rows.
+    audit_signing_key: str | None = Field(default=None, repr=False)
+    audit_signer_key_id: str = "hmac-sha256-v1"
+
+    # Optional cloud sink for the transactional outbox shipper (scripts/run_background_workers.py).
+    # Unset on standalone hospital installations (worker reaps stranded rows without dead-lettering).
+    outbox_cloud_endpoint: str | None = None
+    outbox_cloud_token: str | None = Field(default=None, repr=False)
+
 
 def allowed_jwt_issuers(settings: "Settings") -> tuple[str, ...]:
     """Every issuer string a token may legitimately carry.
