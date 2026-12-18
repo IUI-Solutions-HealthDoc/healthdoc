@@ -4,15 +4,16 @@
  */
 import { api, newIdempotencyKey } from "@/lib/api";
 
-import type { CreateMaintenanceLogInput, MaintenanceLog } from "./types";
+import type { CreateMaintenanceLogInput, MaintenanceLog, MaintenanceLogPage } from "./types";
 
-export async function listMaintenanceLogs(machineId?: string): Promise<MaintenanceLog[]> {
-  const params = new URLSearchParams({ page: "1", page_size: "50" });
+export async function listMaintenanceLogs(
+  machineId?: string,
+  page = 1,
+  pageSize = 20,
+): Promise<MaintenanceLogPage> {
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (machineId) params.set("machine_id", machineId);
-  const response = await api<{ items: MaintenanceLog[] }>(
-    `/maintenance/logs?${params.toString()}`,
-  );
-  return response.items;
+  return api<MaintenanceLogPage>(`/maintenance/logs?${params.toString()}`);
 }
 
 export function createMaintenanceLog(

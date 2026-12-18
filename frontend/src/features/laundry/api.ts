@@ -25,18 +25,76 @@ export interface LinenBatch {
   is_infected: boolean;
   status: BatchStatus;
   notes: string | null;
+  vendor_name?: string | null;
+  challan_number?: string | null;
+  is_overdue?: boolean;
+  hours_in_laundry?: number | null;
   collected_at: string;
   returned_at: string | null;
   items: LinenLine[];
+}
+
+export interface BatchEvent {
+  from_status: BatchStatus | null;
+  to_status: BatchStatus;
+  notes: string | null;
+  changed_by: string;
+  changed_at: string;
+}
+
+export interface ItemSummary {
+  item_type: LinenItemType;
+  in_wash: number;
+  returned: number;
+  condemned: number;
+  missing: number;
+}
+
+export interface WardSummary {
+  ward_id: string | null;
+  ward_name: string;
+  open_batches: number;
+  overdue_batches: number;
+  in_wash: number;
+  returned: number;
+  condemned: number;
+  missing: number;
+  by_item_type: ItemSummary[];
+}
+
+export interface LaundrySummary {
+  total_open_batches: number;
+  overdue_batches: number;
+  total_in_wash: number;
+  total_returned: number;
+  total_condemned: number;
+  total_missing: number;
+  by_item_type: ItemSummary[];
+  by_ward: WardSummary[];
 }
 
 export function listBatches(openOnly: boolean): Promise<LinenBatch[]> {
   return api<LinenBatch[]>(openOnly ? "/laundry/batches?open_only=true" : "/laundry/batches?status=returned");
 }
 
+export function getBatchHistory(id: string): Promise<BatchEvent[]> {
+  return api<BatchEvent[]>(`/laundry/batches/${id}/history`);
+}
+
+export function getLaundrySummary(wardId?: string | null): Promise<LaundrySummary> {
+  const params = new URLSearchParams();
+  if (wardId) params.set("ward_id", wardId);
+  return api<LaundrySummary>(`/laundry/summary?${params.toString()}`);
+}
+
 export function collectLinen(
   payload: {
-    ward_id: string | null; source: string | null; is_infected: boolean; notes: string | null;
+    ward_id: string | null;
+    source: string | null;
+    is_infected: boolean;
+    notes: string | null;
+    vendor_name?: string | null;
+    challan_number?: string | null;
     items: { item_type: LinenItemType; quantity: number }[];
   },
   idempotencyKey: string,

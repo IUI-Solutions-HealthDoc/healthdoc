@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.patient_scope import facility_today
 from app.dietary import service
 from app.dietary.models import DIET_TYPES, MEAL_STATUSES, MEALS, DietOrder
 from app.wards.scope import ensure_ward_in_scope, ward_filter
@@ -78,6 +79,25 @@ class MealCreate(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+class MealCorrection(BaseModel):
+    status: MealStatus
+    notes: str | None = Field(default=None, max_length=500)
+    correction_reason: str = Field(min_length=1, max_length=500)
+
+
+class BulkMealCreate(BaseModel):
+    ward_id: uuid.UUID
+    service_date: date
+    meal: Meal
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class BulkMealResult(BaseModel):
+    recorded: int
+    skipped_npo: int
+    already_recorded: int
+
+
 class MealOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -91,6 +111,12 @@ class MealOut(BaseModel):
     recorded_at: datetime
 
 
+class PatientAllergyOut(BaseModel):
+    substance_text: str
+    allergen_type: str
+    severity: str
+
+
 class BoardRow(BaseModel):
     admission_id: uuid.UUID
     ward_id: uuid.UUID
@@ -100,12 +126,46 @@ class BoardRow(BaseModel):
     uhid: str | None
     diet: DietOrderOut | None
     meals: list[MealOut]
+    recorded_allergies: list[PatientAllergyOut] = Field(default_factory=list)
+
+
+class WardTallyOut(BaseModel):
+    ward_id: uuid.UUID
+    ward_name: str
+    total_patients: int
+    no_order_count: int
+    npo_count: int
+    diet_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class KitchenBoard(BaseModel):
     service_date: date
     meals: list[str]
     rows: list[BoardRow]
+    diet_tally: dict[str, int] = Field(default_factory=dict)
+    ward_tally: list[WardTallyOut] = Field(default_factory=list)
+
+
+class ProductionSheetOut(BaseModel):
+    service_date: date
+    total_patients: int
+    no_order_count: int
+    npo_count: int
+    diet_tally: dict[str, int]
+    ward_tally: list[WardTallyOut]
+    rows: list[BoardRow]
+
+
+def _serialize_board_rows(rows: list[dict]) -> list[BoardRow]:
+    return [
+        BoardRow(
+            **{k: v for k, v in row.items() if k not in ("diet", "meals", "recorded_allergies")},
+            diet=DietOrderOut.model_validate(row["diet"]) if row["diet"] else None,
+            meals=[MealOut.model_validate(m) for m in row["meals"]],
+            recorded_allergies=[PatientAllergyOut.model_validate(a) for a in row.get("recorded_allergies", [])],
+        )
+        for row in rows
+    ]
 
 
 @router.get("/board", response_model=KitchenBoard)
@@ -115,21 +175,40 @@ async def kitchen_board(
     service_date: date | None = Query(None, alias="date"),
     ward_id: uuid.UUID | None = Query(None),
 ) -> KitchenBoard:
-    day = service_date or service.ward_today()
+    day = service_date or await facility_today(db, current_db_user.facility_id)
     rows = await service.kitchen_board(
         db, current_db_user.facility_id, day, ward_id, ward_clause=ward_filter(current_db_user)
     )
+    diet_tally, ward_tally = service.build_tallies(rows)
     return KitchenBoard(
         service_date=day,
         meals=list(MEALS),
-        rows=[
-            BoardRow(
-                **{k: v for k, v in row.items() if k not in ("diet", "meals")},
-                diet=DietOrderOut.model_validate(row["diet"]) if row["diet"] else None,
-                meals=[MealOut.model_validate(m) for m in row["meals"]],
-            )
-            for row in rows
-        ],
+        rows=_serialize_board_rows(rows),
+        diet_tally=diet_tally,
+        ward_tally=[WardTallyOut.model_validate(w) for w in ward_tally],
+    )
+
+
+@router.get("/production-sheet", response_model=ProductionSheetOut)
+async def production_sheet(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    service_date: date | None = Query(None, alias="date"),
+    ward_id: uuid.UUID | None = Query(None),
+) -> ProductionSheetOut:
+    day = service_date or await facility_today(db, current_db_user.facility_id)
+    rows = await service.kitchen_board(
+        db, current_db_user.facility_id, day, ward_id, ward_clause=ward_filter(current_db_user)
+    )
+    diet_tally, ward_tally = service.build_tallies(rows)
+    return ProductionSheetOut(
+        service_date=day,
+        total_patients=len(rows),
+        no_order_count=diet_tally.get("no_order", 0),
+        npo_count=diet_tally.get("npo", 0),
+        diet_tally=diet_tally,
+        ward_tally=[WardTallyOut.model_validate(w) for w in ward_tally],
+        rows=_serialize_board_rows(rows),
     )
 
 
@@ -162,6 +241,11 @@ async def order_diet(
     if cached is not None:
         return DietOrderOut.model_validate(cached.response_body)
     try:
+        admission = await service.scoped_admission(db, payload.admission_id, current_db_user.facility_id)
+    except service.DietError as exc:
+        raise _refused(exc) from None
+    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    try:
         order = await service.order_diet(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, **payload.model_dump()
         )
@@ -184,6 +268,12 @@ async def stop_diet(
     cached = await check_idempotency(db, idempotency_key, endpoint, request_hash, current_db_user.id)
     if cached is not None:
         return DietOrderOut.model_validate(cached.response_body)
+    try:
+        existing = await service.scoped_order(db, order_id, current_db_user.facility_id)
+        admission = await service.scoped_admission(db, existing.admission_id, current_db_user.facility_id)
+    except service.DietError as exc:
+        raise _refused(exc) from None
+    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
     try:
         order = await service.stop_diet(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, order_id=order_id,
@@ -219,5 +309,62 @@ async def record_meal(
     except service.DietError as exc:
         raise _refused(exc) from None
     out = MealOut.model_validate(meal)
+    await record_idempotent_response(db, idempotency_key, endpoint, 201, out.model_dump(mode="json"), current_db_user.id)
+    return out
+
+
+@router.patch("/meals/{meal_id}", response_model=MealOut, dependencies=[Depends(require_roles(*_SERVE))])
+async def correct_meal(
+    meal_id: uuid.UUID,
+    payload: MealCorrection,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> MealOut:
+    try:
+        existing = await service.scoped_meal(db, meal_id, current_db_user.facility_id)
+        admission = await service.scoped_admission(db, existing.admission_id, current_db_user.facility_id)
+    except service.DietError as exc:
+        raise _refused(exc) from None
+    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    try:
+        meal = await service.correct_meal(
+            db,
+            facility_id=current_db_user.facility_id,
+            user_id=current_db_user.id,
+            meal_id=meal_id,
+            status=payload.status,
+            notes=payload.notes,
+            correction_reason=payload.correction_reason,
+        )
+    except service.DietError as exc:
+        raise _refused(exc) from None
+    return MealOut.model_validate(meal)
+
+
+@router.post("/meals/bulk", status_code=201, response_model=BulkMealResult, dependencies=[Depends(require_roles(*_SERVE))])
+async def bulk_record_meals(
+    payload: BulkMealCreate,
+    current_db_user: CurrentDbUser,
+    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    db: AsyncSession = Depends(get_db),
+) -> BulkMealResult:
+    endpoint, request_hash = "POST /dietary/meals/bulk", hash_request_body(payload)
+    cached = await check_idempotency(db, idempotency_key, endpoint, request_hash, current_db_user.id)
+    if cached is not None:
+        return BulkMealResult.model_validate(cached.response_body)
+    await ensure_ward_in_scope(db, current_db_user, payload.ward_id)
+    try:
+        counts = await service.bulk_record_meals(
+            db,
+            facility_id=current_db_user.facility_id,
+            user_id=current_db_user.id,
+            ward_id=payload.ward_id,
+            service_date=payload.service_date,
+            meal=payload.meal,
+            notes=payload.notes,
+        )
+    except service.DietError as exc:
+        raise _refused(exc) from None
+    out = BulkMealResult.model_validate(counts)
     await record_idempotent_response(db, idempotency_key, endpoint, 201, out.model_dump(mode="json"), current_db_user.id)
     return out

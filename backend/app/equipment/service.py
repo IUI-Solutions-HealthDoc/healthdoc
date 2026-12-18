@@ -7,8 +7,9 @@ retired machine stays retired.
 
 from __future__ import annotations
 
+import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from app.equipment.models import Equipment, EquipmentStatusEvent
 
 #: Not usable now. The control room counts these as "not working".
 NOT_WORKING = ("down", "maintenance")
+_HAS_LETTER_RE = re.compile(r"[A-Za-z\u0900-\u097F]")
 
 
 class EquipmentError(ValueError):
@@ -39,7 +41,20 @@ async def get_scoped(db: AsyncSession, equipment_id: uuid.UUID, facility_id: uui
 async def register(
     db: AsyncSession, *, facility_id: uuid.UUID, user_id: uuid.UUID, name: str, category: str,
     location: str | None, asset_tag: str | None, is_critical: bool, department_id: uuid.UUID | None = None,
+    serial_number: str | None = None, manufacturer: str | None = None, vendor_name: str | None = None,
+    amc_expiry_date: date | None = None, pm_interval_days: int | None = None,
+    next_pm_due_at: date | None = None, next_calibration_due_at: date | None = None,
 ) -> Equipment:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise EquipmentError("name_required", "Enter a valid equipment name", 422)
+    clean_location = (location or "").strip() or None
+    if clean_location is not None and not _HAS_LETTER_RE.search(clean_location):
+        raise EquipmentError(
+            "invalid_location",
+            "Location must name a ward, room, or area (not numbers only)",
+            422,
+        )
     # One physical tag, whatever case it is typed in: XR-01 was refused but
     # xr-01 registered a second machine under it (QA 16 Oct 2026).
     tag = asset_tag.strip().upper() if asset_tag and asset_tag.strip() else None
@@ -57,10 +72,17 @@ async def register(
             raise EquipmentError("department_not_found", "Department not found", 404)
     now = datetime.now(UTC)
     equipment = Equipment(
-        id=uuid.uuid4(), facility_id=facility_id, name=name.strip(), category=category,
-        location=(location or "").strip() or None, asset_tag=tag, is_critical=is_critical,
+        id=uuid.uuid4(), facility_id=facility_id, name=clean_name, category=category,
+        location=clean_location, asset_tag=tag, is_critical=is_critical,
         status="working", status_since=now, created_by=user_id,
         department_id=department_id,
+        serial_number=(serial_number or "").strip() or None,
+        manufacturer=(manufacturer or "").strip() or None,
+        vendor_name=(vendor_name or "").strip() or None,
+        amc_expiry_date=amc_expiry_date,
+        pm_interval_days=pm_interval_days,
+        next_pm_due_at=next_pm_due_at,
+        next_calibration_due_at=next_calibration_due_at,
     )
     db.add(equipment)
     db.add(EquipmentStatusEvent(
