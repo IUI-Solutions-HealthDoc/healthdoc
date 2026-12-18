@@ -299,37 +299,48 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
     usable = case((InventoryBatch.expiry_date >= today,
                    InventoryBatch.quantity - InventoryBatch.reserved_quantity), else_=0)
     batches = (
-        select(InventoryBatch.item_id, InventoryBatch.quantity, InventoryBatch.expiry_date,
-               InventoryBatch.issue_rate_mrp, usable.label("usable"))
+        select(StockLocation.facility_id, InventoryBatch.item_id, InventoryBatch.quantity,
+               InventoryBatch.expiry_date, InventoryBatch.issue_rate_mrp, usable.label("usable"))
         .join(StockLocation, StockLocation.id == InventoryBatch.stock_location_id)
         .where(StockLocation.facility_id.in_(facility_ids))
         .subquery()
     )
-    per_item = (await db.execute(
-        select(InventoryItem.name, InventoryItem.form, InventoryItem.reorder_level, func.sum(batches.c.usable),
+    per_fac_item = (await db.execute(
+        select(batches.c.facility_id, InventoryItem.id, InventoryItem.name, InventoryItem.form,
+               InventoryItem.reorder_level, func.sum(batches.c.usable),
                func.sum(batches.c.usable * func.coalesce(batches.c.issue_rate_mrp, 0)))
         .join(batches, batches.c.item_id == InventoryItem.id)
-        .group_by(InventoryItem.id, InventoryItem.name, InventoryItem.form, InventoryItem.reorder_level)
+        .where(InventoryItem.is_active.is_(True))
+        .group_by(batches.c.facility_id, InventoryItem.id, InventoryItem.name, InventoryItem.form,
+                  InventoryItem.reorder_level)
     )).all()
     by_form: dict[str, dict] = {}
+    seen_items: set[uuid.UUID] = set()
     below = out_of_stock = 0
     value = 0.0
     short: list[dict] = []
-    for name, form, reorder, qty, val in per_item:
+    for _fid, item_id, name, form, reorder, qty, val in per_fac_item:
         qty, val = float(qty or 0), float(val or 0)
         label = (form or "other").replace("_", " ")
         slot = by_form.setdefault(label, {"form": label, "items": 0, "value": 0.0})
-        slot["items"] += 1
+        if item_id not in seen_items:
+            seen_items.add(item_id)
+            slot["items"] += 1
         slot["value"] += val
         value += val
-        if qty <= 0:
+        has_reorder = reorder is not None and float(reorder) > 0
+        if qty <= 0 and has_reorder:
             out_of_stock += 1
-        elif reorder and qty < float(reorder):
-            below += 1
-        if qty <= 0 or (reorder and qty < float(reorder)):
             short.append({"name": name, "form": label, "available": round(qty, 2),
-                          "reorder_level": float(reorder) if reorder is not None else None,
-                          "status": "out" if qty <= 0 else "low"})
+                          "reorder_level": float(reorder), "status": "out"})
+        elif has_reorder and qty < float(reorder):
+            below += 1
+            short.append({"name": name, "form": label, "available": round(qty, 2),
+                          "reorder_level": float(reorder), "status": "low"})
+        elif qty <= 0 and not has_reorder:
+            out_of_stock += 1
+            short.append({"name": name, "form": label, "available": round(qty, 2),
+                          "reorder_level": None, "status": "out"})
     expiry = []
     for label, lo, hi in EXPIRY_BUCKETS:
         cond = [batches.c.quantity > 0]
@@ -342,10 +353,11 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
         n = (await db.execute(select(func.count()).select_from(batches).where(*cond))).scalar_one()
         expiry.append({"bucket": label, "batches": int(n or 0)})
     return {
-        "items": len(per_item),
+        "items": len(seen_items),
         "stock_value": round(value, 2),
         "below_reorder": below,
         "out_of_stock": out_of_stock,
+        "short_total": below + out_of_stock,
         "by_form": sorted(({**v, "value": round(v["value"], 2)} for v in by_form.values()), key=lambda r: -r["value"]),
         "expiry": expiry,
         # Out of stock first, then the lowest against its reorder level.

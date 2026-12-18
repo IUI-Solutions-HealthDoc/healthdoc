@@ -33,6 +33,7 @@ from app.radiology.schemas import (
     RadiologyOrderItemCreate,
     RadiologyOrderItemListOut,
     RadiologyOrderItemOut,
+    RadiologyReportAmend,
     RadiologyReportCreate,
     RadiologyReportHistoryOut,
     RadiologyReportOut,
@@ -41,6 +42,14 @@ from app.radiology.schemas import (
     ScanCompletionRequest,
     ScheduleRequest,
 )
+
+ALLOWED_RADIOLOGY_MIMES = frozenset({
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
+    "application/dicom",
+})
 
 router = APIRouter(prefix="/radiology", tags=["radiology"])
 
@@ -154,6 +163,8 @@ async def create_radiology_order_item(
         modality=payload.modality,
         scan_type=payload.scan_type,
         machine_id=payload.machine_id,
+        clinical_indication=payload.clinical_indication,
+        contrast_used=payload.contrast_used,
         status="placed",
         processing=site.processing,
         partner_lab=site.partner_lab,
@@ -367,6 +378,12 @@ async def mark_scan_complete(
         raise HTTPException(status_code=409, detail="Item must be scheduled before marking scan complete")
 
     item.scan_completed_at = payload.completed_at or datetime.now(UTC)
+    if payload.contrast_used is not None:
+        item.contrast_used = payload.contrast_used
+    if payload.radiation_dose is not None:
+        item.radiation_dose = payload.radiation_dose.strip() or None
+    if payload.pacs_study_uid is not None:
+        item.pacs_study_uid = payload.pacs_study_uid.strip() or None
     item.status = "scanned"
 
     await _write_audit_log(db, table_name="radiology_order_items", row_id=item.id,
@@ -386,13 +403,20 @@ async def list_radiology_order_items(
     db: AsyncSession = Depends(get_db),
     # Was `get_current_user` with no role dependency, so any authenticated
     # account of any role could page the worklist.
-    current_user=Depends(require_roles("doctor", "radiology_tech", "admin")),
+    current_user=Depends(require_roles("doctor", "radiology_tech", "hod", "admin")),
 ):
     from app.orders.models import Order
 
-    # `select(RadiologyOrderItem)` with no join returned every radiology item in
-    # the deployment, paged and filterable by status — a worklist of every
-    # hospital's scans, with accession numbers.
+    stage_rows = (
+        await db.execute(
+            select(RadiologyOrderItem.status, func.count())
+            .join(Order, Order.id == RadiologyOrderItem.order_id)
+            .where(Order.facility_id == current_db_user.facility_id)
+            .group_by(RadiologyOrderItem.status)
+        )
+    ).all()
+    stage_counts = {st: int(cnt) for st, cnt in stage_rows}
+
     query = (
         select(RadiologyOrderItem, Order.patient_id)
         .join(Order, Order.id == RadiologyOrderItem.order_id)
@@ -414,7 +438,9 @@ async def list_radiology_order_items(
         if pid in briefs:
             out = out.model_copy(update=briefs[pid].model_dump())
         items.append(out)
-    return RadiologyOrderItemListOut(items=items, page=page, page_size=page_size, total=total)
+    return RadiologyOrderItemListOut(
+        items=items, page=page, page_size=page_size, total=total, stage_counts=stage_counts
+    )
 
 
 @router.get("/order-items/{item_id}/reports", response_model=RadiologyReportHistoryOut)
@@ -422,7 +448,7 @@ async def list_radiology_reports(
     current_db_user: CurrentDbUser,
     item_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(require_roles("doctor", "radiology_tech", "admin")),
+    current_user=Depends(require_roles("doctor", "radiology_tech", "hod", "admin")),
 ):
     """Every version of the report for this scan, newest first.
 
@@ -456,6 +482,35 @@ async def list_radiology_reports(
     )
 
 
+async def _raise_radiology_critical_alert(
+    db: AsyncSession,
+    item: RadiologyOrderItem,
+    report: RadiologyReport,
+    facility_id: uuid.UUID,
+) -> None:
+    from app.pathology.models import CriticalAlert
+
+    order = await db.get(Order, item.order_id)
+    if order is None or order.patient_id is None:
+        return
+    alert = CriticalAlert(
+        id=uuid.uuid4(),
+        facility_id=facility_id,
+        patient_id=order.patient_id,
+        visit_id=order.visit_id,
+        order_id=order.id,
+        test_code=item.modality.upper()[:20],
+        analyte_code="RAD_CRITICAL",
+        analyte_name=f"{item.scan_type} — {report.impression[:100]}",
+        value=1.0,
+        unit="critical_finding",
+        severity="critical",
+        status="unacknowledged",
+    )
+    db.add(alert)
+    await db.flush()
+
+
 @router.post("/order-items/{item_id}/reports", response_model=RadiologyReportOut, status_code=201)
 async def draft_radiology_report(
     current_db_user: CurrentDbUser,
@@ -466,9 +521,29 @@ async def draft_radiology_report(
 
 ):
     item = await _scoped_item(db, item_id, current_db_user.facility_id)
+    if item.status == "cancelled":
+        raise HTTPException(status_code=409, detail="Cannot report a cancelled scan")
+    if item.status == "released":
+        raise HTTPException(status_code=409, detail="Report is already finalized. Use amend to add an addendum.")
+
+    existing = (
+        await db.execute(
+            select(RadiologyReport).where(
+                RadiologyReport.radiology_order_item_id == item_id,
+                RadiologyReport.is_current.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="A report already exists for this scan. Sign off or amend the current report.",
+        )
 
     if payload.pacs_study_uid:
         item.pacs_study_uid = payload.pacs_study_uid
+    if payload.is_critical:
+        item.is_critical_finding = True
 
     report = RadiologyReport(
         radiology_order_item_id=item_id,
@@ -476,11 +551,15 @@ async def draft_radiology_report(
         is_current=True,
         findings=payload.findings,
         impression=payload.impression,
+        is_critical=payload.is_critical,
         status="preliminary",
         created_by=current_db_user.id,
     )
     db.add(report)
     item.status = "reporting"
+
+    if payload.is_critical:
+        await _raise_radiology_critical_alert(db, item, report, current_db_user.facility_id)
 
     await _write_audit_log(db, table_name="radiology_reports", row_id=report.id,
                             action="create", actor_id=current_db_user.id,
@@ -499,11 +578,6 @@ async def sign_off_radiology_report(
     current_user=Depends(require_roles("doctor")),
 
 ):
-    # Scoped before the report is read, not after. This is the most serious of
-    # the six: it writes a *final*, signed radiology report — the version a
-    # clinician acts on — and the old code reached the item by bare id only to
-    # set its status, several statements after the report had already been
-    # superseded.
     item = await _scoped_item(db, item_id, current_db_user.facility_id)
 
     current = (await db.execute(
@@ -513,7 +587,13 @@ async def sign_off_radiology_report(
 
     if current is None:
         raise HTTPException(status_code=404, detail="No report found for this item")
+    if current.status != "preliminary":
+        raise HTTPException(
+            status_code=409,
+            detail="Only a preliminary report can be signed off. Use amend to record an addendum.",
+        )
 
+    is_critical = payload.is_critical if payload.is_critical is not None else bool(current.is_critical)
     current.is_current = False
     await db.flush()
 
@@ -524,12 +604,17 @@ async def sign_off_radiology_report(
         is_current=True,
         findings=payload.findings if payload.findings is not None else current.findings,
         impression=payload.impression if payload.impression is not None else current.impression,
+        is_critical=is_critical,
         status="final",
         created_by=current_db_user.id,
     )
     db.add(new_report)
 
     item.status = "released"
+    if is_critical:
+        item.is_critical_finding = True
+        if not current.is_critical:
+            await _raise_radiology_critical_alert(db, item, new_report, current_db_user.facility_id)
 
     await _write_audit_log(db, table_name="radiology_reports", row_id=new_report.id,
                             action="create", actor_id=current_db_user.id,
@@ -545,6 +630,155 @@ async def sign_off_radiology_report(
     report_out = RadiologyReportOut.model_validate(new_report)
     report_out.tat_minutes = int(tat_delta.total_seconds() // 60)
     return report_out
+
+
+@router.put("/order-items/{item_id}/reports/amend", response_model=RadiologyReportOut)
+async def amend_radiology_report(
+    current_db_user: CurrentDbUser,
+    item_id: uuid.UUID,
+    payload: RadiologyReportAmend,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles("doctor")),
+):
+    """Record a formal versioned addendum/amendment to a signed-off radiology report."""
+    item = await _scoped_item(db, item_id, current_db_user.facility_id)
+    current = (
+        await db.execute(
+            select(RadiologyReport).where(
+                RadiologyReport.radiology_order_item_id == item_id,
+                RadiologyReport.is_current.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if current is None:
+        raise HTTPException(status_code=404, detail="No report found for this item")
+    if current.status not in ("final", "corrected"):
+        raise HTTPException(
+            status_code=409,
+            detail="Only a finalized report can be amended.",
+        )
+
+    is_critical = payload.is_critical if payload.is_critical is not None else bool(current.is_critical)
+    current.is_current = False
+    await db.flush()
+
+    amended = RadiologyReport(
+        id=uuid.uuid4(),
+        radiology_order_item_id=item_id,
+        version=current.version + 1,
+        is_current=True,
+        findings=payload.findings if payload.findings is not None else current.findings,
+        impression=payload.impression if payload.impression is not None else current.impression,
+        is_critical=is_critical,
+        status="corrected",
+        created_by=current_db_user.id,
+    )
+    db.add(amended)
+    if is_critical:
+        item.is_critical_finding = True
+        if not current.is_critical:
+            await _raise_radiology_critical_alert(db, item, amended, current_db_user.facility_id)
+
+    await _write_audit_log(
+        db,
+        table_name="radiology_reports",
+        row_id=amended.id,
+        action="amend",
+        actor_id=current_db_user.id,
+        facility_id=current_db_user.facility_id,
+        old_value={"version": current.version, "status": current.status},
+        new_value={"version": amended.version, "status": "corrected", "is_critical": is_critical},
+        reason=payload.amendment_reason,
+    )
+    await db.flush()
+    await db.refresh(amended)
+    from app.integrations.abdm.hip.publisher import publish_order_document
+
+    await publish_order_document(
+        db,
+        kind="radiology-report",
+        source_id=amended.id,
+        order_id=item.order_id,
+        actor_id=current_db_user.id,
+    )
+    return RadiologyReportOut.model_validate(amended)
+
+
+@router.get(
+    "/mis/summary",
+    dependencies=[Depends(require_roles("doctor", "radiology_tech", "hod", "admin"))],
+)
+async def radiology_mis_summary(
+    current_db_user: CurrentDbUser,
+    date_from: datetime = Query(...),
+    date_to: datetime = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from statistics import mean, median
+
+    items = list(
+        (
+            await db.execute(
+                select(RadiologyOrderItem)
+                .join(Order, Order.id == RadiologyOrderItem.order_id)
+                .where(
+                    Order.facility_id == current_db_user.facility_id,
+                    RadiologyOrderItem.created_at >= date_from,
+                    RadiologyOrderItem.created_at <= date_to,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_status: dict[str, int] = {}
+    by_modality: dict[str, int] = {}
+    for it in items:
+        by_status[it.status] = by_status.get(it.status, 0) + 1
+        by_modality[it.modality] = by_modality.get(it.modality, 0) + 1
+
+    reports = (
+        await db.execute(
+            select(RadiologyReport, RadiologyOrderItem)
+            .join(RadiologyOrderItem, RadiologyOrderItem.id == RadiologyReport.radiology_order_item_id)
+            .join(Order, Order.id == RadiologyOrderItem.order_id)
+            .where(
+                Order.facility_id == current_db_user.facility_id,
+                RadiologyReport.is_current.is_(True),
+                RadiologyReport.status.in_(("final", "corrected")),
+                RadiologyReport.created_at >= date_from,
+                RadiologyReport.created_at <= date_to,
+            )
+        )
+    ).all()
+
+    tat_by_mod: dict[str, list[float]] = {}
+    critical_count = 0
+    for rep, it in reports:
+        base = it.scan_completed_at or it.created_at
+        mins = max(0.0, (rep.created_at - base).total_seconds() / 60.0)
+        tat_by_mod.setdefault(it.modality, []).append(mins)
+        if rep.is_critical or it.is_critical_finding:
+            critical_count += 1
+
+    return {
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat(),
+        "total_orders": len(items),
+        "total_reports": len(reports),
+        "critical_findings": critical_count,
+        "by_status": by_status,
+        "by_modality": by_modality,
+        "tat_by_modality": [
+            {
+                "modality": mod,
+                "count": len(vals),
+                "avg_tat_minutes": round(mean(vals), 1),
+                "median_tat_minutes": round(median(vals), 1),
+            }
+            for mod, vals in sorted(tat_by_mod.items())
+        ],
+    }
 
 
 @router.get("/order-items/{item_id}/fhir-bundle")
@@ -656,6 +890,14 @@ async def upload_order_attachment(
         )
 
     mime_type = sniff_content_type(data) or file.content_type or "application/octet-stream"
+    is_dicom_file = (file.filename or "").lower().endswith(".dcm") or (len(data) > 132 and data[128:132] == b"DICM")
+    if is_dicom_file:
+        mime_type = "application/dicom"
+    if mime_type not in ALLOWED_RADIOLOGY_MIMES:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported attachment format. Upload JPEG, PNG, WebP, PDF, or DICOM (.dcm) files only.",
+        )
     checksum = hashlib.sha256(data).hexdigest()
 
     file_id = uuid.uuid4()
@@ -759,7 +1001,10 @@ async def list_item_attachments(
         .where(
             RadiologyAttachment.facility_id == current_db_user.facility_id,
             (RadiologyAttachment.radiology_order_item_id == item_id)
-            | (RadiologyAttachment.order_id == item.order_id),
+            | (
+                RadiologyAttachment.radiology_order_item_id.is_(None)
+                & (RadiologyAttachment.order_id == item.order_id)
+            ),
         )
         .order_by(RadiologyAttachment.uploaded_at.desc())
     )
@@ -799,11 +1044,13 @@ async def download_attachment(
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Failed to fetch object from storage: {e}")
 
+    safe_name = (attachment.file_name or "attachment").replace('"', "").replace("\n", "").replace("\r", "")
     return StreamingResponse(
         io.BytesIO(data),
         media_type=attachment.mime_type,
         headers={
-            "Content-Disposition": f'inline; filename="{attachment.file_name}"',
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
             "Content-Length": str(len(data)),
         },
     )

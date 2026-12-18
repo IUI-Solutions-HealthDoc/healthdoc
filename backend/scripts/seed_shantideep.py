@@ -380,12 +380,27 @@ async def ensure_structure(db: AsyncSession, ctx: Context) -> None:
         else:
             dept_id = row[0]
         ctx.departments[code] = dept_id
+    ward_rules = {
+        "MALE": ("general", 15, None, "male"),
+        "FEMALE": ("general", 15, None, "female"),
+        "SURG": ("surgical", None, None, "any"),
+        "ORTHO": ("orthopaedic", None, None, "any"),
+        "MAT": ("maternity", 12, None, "female"),
+        "PAED": ("paediatric", 0, 14, "any"),
+        "ICU": ("icu", None, None, "any"),
+    }
     for key, name, name_hi, dept, prefix, count in WARDS:
         ward_id = _id("ward", key)
+        w_type, min_age, max_age, allowed_sex = ward_rules.get(key, (None, None, None, None))
         await db.execute(text(
-            "INSERT INTO wards (id, name, name_hi, department_id, facility_id) VALUES (:i,:n,:h,:d,:f)"
-            " ON CONFLICT (id) DO NOTHING"),
-            {"i": ward_id, "n": name, "h": name_hi, "d": ctx.departments[dept], "f": fid})
+            "INSERT INTO wards (id, name, name_hi, department_id, facility_id, ward_type, min_age_years, max_age_years, allowed_sex)"
+            " VALUES (:i,:n,:h,:d,:f,:wt,:mina,:maxa,:sex)"
+            " ON CONFLICT (id) DO UPDATE SET ward_type=COALESCE(wards.ward_type, EXCLUDED.ward_type),"
+            " min_age_years=COALESCE(wards.min_age_years, EXCLUDED.min_age_years),"
+            " max_age_years=COALESCE(wards.max_age_years, EXCLUDED.max_age_years),"
+            " allowed_sex=COALESCE(wards.allowed_sex, EXCLUDED.allowed_sex)"),
+            {"i": ward_id, "n": name, "h": name_hi, "d": ctx.departments[dept], "f": fid,
+             "wt": w_type, "mina": min_age, "maxa": max_age, "sex": allowed_sex})
         ctx.wards[key] = ward_id
         ctx.beds[key] = []
         for n in range(1, count + 1):
@@ -394,10 +409,15 @@ async def ensure_structure(db: AsyncSession, ctx: Context) -> None:
                 "INSERT INTO beds (id, ward_id, bed_number, status) VALUES (:i,:w,:b,'vacant')"
                 " ON CONFLICT (id) DO NOTHING"), {"i": bed_id, "w": ward_id, "b": f"{prefix}-{n:02d}"})
             ctx.beds[key].append(bed_id)
-    await db.execute(text(
-        "INSERT INTO stock_locations (id, name, location_type, department_id, facility_id)"
-        " VALUES (:i,'Main Pharmacy','pharmacy',:d,:f) ON CONFLICT (id) DO NOTHING"),
-        {"i": _id("pharmacy"), "d": ctx.departments["PHARM"], "f": fid})
+    for loc_key, loc_name, loc_type, dept_key in (
+        ("pharmacy", "Main Pharmacy", "pharmacy", "PHARM"),
+        ("central_store", "Central Medical Store", "central_store", "PHARM"),
+        ("icu_store", "ICU Ward Store", "ward_store", "ICU"),
+    ):
+        await db.execute(text(
+            "INSERT INTO stock_locations (id, name, location_type, department_id, facility_id)"
+            " VALUES (:i,:n,:t,:d,:f) ON CONFLICT (id) DO NOTHING"),
+            {"i": _id(loc_key), "n": loc_name, "t": loc_type, "d": ctx.departments[dept_key], "f": fid})
 
 
 async def ensure_staff(db: AsyncSession, ctx: Context, credentials: list[dict], *, keycloak: bool) -> None:

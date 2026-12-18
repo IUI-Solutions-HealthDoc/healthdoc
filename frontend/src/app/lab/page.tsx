@@ -6,7 +6,9 @@ import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
 import { PageHeading } from "@/components/common/PageHeading";
 import { LabMisPanel } from "@/features/lab/components/LabMisPanel";
 import { LabWorklistPanel } from "@/features/lab/components/LabWorklistPanel";
+import { workspaceRoles } from "@/lib/auth";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { useAuth } from "@/providers/auth-provider";
 
 type LabTab = "worklist" | "mis";
 
@@ -17,11 +19,16 @@ const LAB_TABS: { id: LabTab; labelKey: MessageKey }[] = [
 
 function LabPageContent() {
   const { t } = useLocale();
+  const { user } = useAuth();
+  const canManageLab = workspaceRoles(user).includes("lab_tech");
   const [tab, setTab] = useState<LabTab>("worklist");
 
   return (
     <div className="space-y-6 p-6">
-      <PageHeading titleKey="lab.title" subtitleKey="lab.subtitle" />
+      <PageHeading
+        titleKey="lab.title"
+        subtitleKey={canManageLab ? "lab.subtitle" : "lab.subtitleReadOnly"}
+      />
 
       <div className="flex gap-1 border-b border-border">
         {LAB_TABS.map((entry) => (

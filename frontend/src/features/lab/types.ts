@@ -53,6 +53,9 @@ export interface CriticalAlert {
   acknowledged_at: string | null;
   acknowledgement_note: string | null;
   created_at: string;
+  patient_name?: string | null;
+  patient_uhid?: string | null;
+  ward_name?: string | null;
 }
 
 export interface CriticalAlertList {

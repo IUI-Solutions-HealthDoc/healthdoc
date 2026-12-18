@@ -26,6 +26,10 @@ export interface RadiologyOrderItem {
   /** 0106: in_house, or outsourced to partner_lab. */
   processing?: "in_house" | "outsourced" | string;
   partner_lab?: string | null;
+  clinical_indication?: string | null;
+  contrast_used?: boolean;
+  radiation_dose?: string | null;
+  is_critical_finding?: boolean;
   patient_id?: string | null;
   patient_name?: string | null;
   patient_uhid?: string | null;
@@ -38,6 +42,7 @@ export interface RadiologyOrderItemList {
   page: number;
   page_size: number;
   total: number;
+  stage_counts?: Record<string, number> | null;
 }
 
 /** radiology_reports — append-only and versioned, like lab_results. */
@@ -49,6 +54,7 @@ export interface RadiologyReport {
   findings: string;
   impression: string;
   status: string;
+  is_critical?: boolean;
   created_by: string;
   created_at: string;
   /** Turnaround: report created_at minus scan_completed_at. Signed reports only. */

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { API_BASE_URL, getAccessToken } from "@/lib/api";
+import { workspaceRoles } from "@/lib/auth";
 import { retryDelayMs } from "@/lib/resilience.mjs";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -70,9 +71,11 @@ async function readEventStream(response: Response, signal: AbortSignal) {
 
 export function CriticalAlertListener() {
   const { user, isLoading } = useAuth();
+  const heldKey = workspaceRoles(user).join(",");
 
   useEffect(() => {
-    if (isLoading || !user?.role || !["doctor", "lab_tech"].includes(user.role)) return;
+    const roles = heldKey ? heldKey.split(",") : [];
+    if (isLoading || !roles.some((r) => r === "doctor" || r === "lab_tech")) return;
     const controller = new AbortController();
 
     async function connect() {
@@ -105,7 +108,7 @@ export function CriticalAlertListener() {
 
     void connect();
     return () => controller.abort();
-  }, [isLoading, user?.role]);
+  }, [isLoading, heldKey]);
 
   return null;
 }
