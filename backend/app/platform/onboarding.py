@@ -64,6 +64,13 @@ async def _hfr_id_free(db: AsyncSession, hfr_id: str | None, *, except_id: uuid.
         raise OnboardingError("hfr_id_in_use", "Another facility already has this HFR id")
 
 
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 async def create_facility(
     db: AsyncSession,
     *,
@@ -74,15 +81,30 @@ async def create_facility(
     ownership: str | None,
     hfr_facility_id: str | None,
     district: str | None = None,
+    name_hi: str | None = None,
+    facility_type: str | None = None,
 ) -> Facility:
     if not FACILITY_CODE.match(code):
         raise OnboardingError("invalid_code", "Use 1 to 20 letters, digits or underscores", 422)
+    cleaned_name = name.strip()
+    if not cleaned_name:
+        raise OnboardingError("invalid_name", "Facility name is required", 422)
+    cleaned_hfr = _clean_optional_text(hfr_facility_id)
     if (await db.execute(select(Facility.id).where(Facility.code == code))).first() is not None:
         raise OnboardingError("code_in_use", "Another facility already has this code")
-    await _hfr_id_free(db, hfr_facility_id)
+    await _hfr_id_free(db, cleaned_hfr)
     facility = Facility(
-        id=uuid.uuid4(), code=code, name=name.strip(), state_code=state_code, timezone=check_timezone(timezone),
-        ownership=ownership, hfr_facility_id=hfr_facility_id, district=district, is_active=True,
+        id=uuid.uuid4(),
+        code=code,
+        name=cleaned_name,
+        name_hi=_clean_optional_text(name_hi),
+        state_code=state_code.strip().upper(),
+        timezone=check_timezone(timezone),
+        ownership=ownership,
+        hfr_facility_id=cleaned_hfr,
+        district=_clean_optional_text(district),
+        facility_type=_clean_optional_text(facility_type),
+        is_active=True,
     )
     db.add(facility)
     await db.flush()
@@ -90,12 +112,21 @@ async def create_facility(
 
 
 async def update_facility(db: AsyncSession, facility: Facility, changes: dict) -> Facility:
-    if "hfr_facility_id" in changes:
-        await _hfr_id_free(db, changes["hfr_facility_id"], except_id=facility.id)
-    if "timezone" in changes:
-        check_timezone(changes["timezone"])
-    for field, value in changes.items():
-        setattr(facility, field, value.strip() if isinstance(value, str) and field == "name" else value)
+    normalized = dict(changes)
+    if "name" in normalized:
+        cleaned_name = (normalized["name"] or "").strip() if isinstance(normalized["name"], str) else ""
+        if not cleaned_name:
+            raise OnboardingError("invalid_name", "Facility name is required", 422)
+        normalized["name"] = cleaned_name
+    for opt_field in ("name_hi", "district", "facility_type", "hfr_facility_id"):
+        if opt_field in normalized and isinstance(normalized[opt_field], str):
+            normalized[opt_field] = _clean_optional_text(normalized[opt_field])
+    if "hfr_facility_id" in normalized:
+        await _hfr_id_free(db, normalized["hfr_facility_id"], except_id=facility.id)
+    if "timezone" in normalized:
+        check_timezone(normalized["timezone"])
+    for field, value in normalized.items():
+        setattr(facility, field, value)
     await db.flush()
     return facility
 

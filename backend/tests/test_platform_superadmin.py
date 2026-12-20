@@ -56,6 +56,9 @@ async def test_platform_lists_only_facility_metadata(db) -> None:
         "district",
         "facility_type",
         "hfr_facility_id",
+        # 0090: government | private facility ownership metadata needed by
+        # superadmin onboarding and ABHA consent wording; never clinical data.
+        "ownership",
         "timezone",
         "is_active",
         # 0101: whether the facility publishes its bed and blood counts on the
