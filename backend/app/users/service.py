@@ -34,22 +34,76 @@ class KeycloakAdmin:
     ) -> str:
         """Creates the Keycloak user + assigns realm roles. Returns keycloak_sub."""
         async with httpx.AsyncClient(timeout=10) as client:
-            token = await self._token(client)
-            headers = {"Authorization": f"Bearer {token}"}
-            base = f"{self.base}/admin/realms/{self.realm}"
+            try:
+                token = await self._token(client)
+                headers = {"Authorization": f"Bearer {token}"}
+                base = f"{self.base}/admin/realms/{self.realm}"
 
-            first, _, last = full_name.partition(" ")
-            resp = await client.post(f"{base}/users", headers=headers, json={
-                "username": username,
-                "email": email,
-                "firstName": first,
-                "lastName": last or "-",
-                "enabled": True,
-                "credentials": [{"type": "password", "value": temporary_password,
-                                 "temporary": True}],
-            })
+                first, _, last = full_name.partition(" ")
+                resp = await client.post(f"{base}/users", headers=headers, json={
+                    "username": username,
+                    "email": email,
+                    "firstName": first,
+                    "lastName": last or "-",
+                    "enabled": True,
+                    "credentials": [{"type": "password", "value": temporary_password,
+                                     "temporary": True}],
+                })
+            except httpx.HTTPError as exc:
+                raise HTTPException(503, "Identity service is temporarily unreachable. Try again shortly.") from exc
+
             if resp.status_code == 409:
-                raise HTTPException(409, f"Keycloak user '{username}' already exists")
+                body_lower = resp.text.lower()
+                if "email" in body_lower:
+                    raise HTTPException(
+                        409,
+                        {"code": "email_in_use", "message": "An account with this email already exists."},
+                    )
+                raise HTTPException(
+                    409,
+                    {"code": "username_in_use", "message": f"Keycloak user '{username}' already exists"},
+                )
+            if resp.status_code == 400:
+                detail_text = ""
+                try:
+                    parsed = resp.json()
+                    if isinstance(parsed, dict):
+                        detail_text = str(
+                            parsed.get("errorMessage")
+                            or parsed.get("error_description")
+                            or parsed.get("error")
+                            or ""
+                        )
+                except ValueError:
+                    detail_text = resp.text[:200]
+                lower = detail_text.lower()
+                if "password" in lower or "policy" in lower:
+                    raise HTTPException(
+                        422,
+                        {
+                            "code": "password_policy_violation",
+                            "message": (
+                                "Temporary password does not meet the password policy. "
+                                "Use at least 12 characters with uppercase, lowercase, a digit, "
+                                "and a special character, and do not include the username."
+                            ),
+                        },
+                    )
+                if "email" in lower:
+                    raise HTTPException(
+                        422,
+                        {
+                            "code": "invalid_email",
+                            "message": "Enter a valid email address or leave the email field blank.",
+                        },
+                    )
+                raise HTTPException(
+                    422,
+                    {
+                        "code": "invalid_user_details",
+                        "message": "Account details were rejected by the identity provider. Check username, email, and password.",
+                    },
+                )
             if resp.status_code not in (200, 201):
                 raise HTTPException(502, f"Keycloak user create failed: {resp.text[:200]}")
             sub = resp.headers["Location"].rsplit("/", 1)[-1]

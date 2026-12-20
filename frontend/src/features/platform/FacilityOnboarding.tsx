@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Building2, Copy, ExternalLink, Globe, ShieldAlert, UserPlus } from "lucide-react";
 
-import { useLocale, translate } from "@/lib/i18n";
-
+import { Modal } from "@/components/ui/Modal";
 import { ApiError, getUserFacingError } from "@/lib/api";
+import { translate, useLocale, type MessageKey } from "@/lib/i18n";
 
 import {
   copyPlatformFacilitySetup,
@@ -14,239 +15,1140 @@ import {
   type PlatformFacility,
 } from "./api";
 
-const input = "w-full rounded-md border border-border px-3 py-2 text-sm";
-const primary = "rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50";
+const inputCls =
+  "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+const labelCls = "block text-xs font-medium text-foreground";
+const primaryBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50";
+const secondaryBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50";
+const dangerBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-danger px-4 py-2 text-sm font-medium text-white hover:opacity-95 disabled:opacity-50";
+
 const HFR_ID = /^IN\d{10}$/;
 const CODE = /^[A-Za-z0-9_]{1,20}$/;
-// The server's own rules (users/schemas.StaffUsername, EmailStr): an email-style
-// username was refused with a bare 422 that the panel could not explain (6 Oct 2026).
+const STATE_CODE = /^[A-Z]{2,5}$/;
 const USERNAME = /^[A-Za-z0-9._-]{3,100}$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
-/** A 422's field-by-field reasons, so the superadmin sees what to change. */
-function said(reason: unknown, fallback: string): string {
-  if (reason instanceof ApiError && reason.code === 422) {
-    // api() passes the bare 422 list; older callers wrapped it as {detail}.
-    const payload = reason.payload as unknown;
-    const detail = Array.isArray(payload) ? payload : (payload as { detail?: unknown } | undefined)?.detail;
-    if (Array.isArray(detail)) {
-      const parts = detail
-        .map((d: { loc?: unknown[]; msg?: unknown }) => `${(d.loc ?? []).slice(-1).join("")}: ${String(d.msg ?? "")}`)
-        .filter((text) => text.length > 2);
-      if (parts.length) return parts.join("; ");
-    }
+export const FACILITY_TYPE_OPTIONS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
+  { value: "hospital", labelKey: "platform.facilityTypeHospital" },
+  { value: "clinic", labelKey: "platform.facilityTypeClinic" },
+  { value: "phc", labelKey: "platform.facilityTypePhc" },
+  { value: "chc", labelKey: "platform.facilityTypeChc" },
+  { value: "district_hospital", labelKey: "platform.facilityTypeDistrictHospital" },
+  { value: "medical_college", labelKey: "platform.facilityTypeMedicalCollege" },
+  { value: "nursing_home", labelKey: "platform.facilityTypeNursingHome" },
+  { value: "diagnostic_center", labelKey: "platform.facilityTypeDiagnosticCenter" },
+];
+
+export function formatFacilityType(
+  value: string | null | undefined,
+  t: (key: MessageKey) => string,
+): string | null {
+  if (!value) return null;
+  const match = FACILITY_TYPE_OPTIONS.find((opt) => opt.value === value);
+  return match ? t(match.labelKey) : value;
+}
+
+function errorCodeOf(reason: unknown): string | undefined {
+  if (!(reason instanceof ApiError)) return undefined;
+  const p = reason.payload as { code?: unknown; detail?: { code?: unknown } } | undefined;
+  if (typeof p?.code === "string") return p.code;
+  if (typeof p?.detail?.code === "string") return p.detail.code;
+  return undefined;
+}
+
+function extract422Fields(reason: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!(reason instanceof ApiError) || reason.code !== 422) return out;
+  const payload = reason.payload as unknown;
+  const detail = Array.isArray(payload)
+    ? payload
+    : (payload as { detail?: unknown } | undefined)?.detail;
+  if (!Array.isArray(detail)) return out;
+  for (const item of detail as Array<{ loc?: unknown[]; msg?: unknown }>) {
+    const field = String((item.loc ?? []).slice(-1)[0] ?? "");
+    const msg = String(item.msg ?? "").trim();
+    if (field && msg && !out[field]) out[field] = msg;
   }
+  return out;
+}
+
+function said(reason: unknown, fallback: string): string {
+  const fields = extract422Fields(reason);
+  const parts = Object.entries(fields).map(([k, v]) => `${k}: ${v}`);
+  if (parts.length > 0) return parts.join("; ");
   return getUserFacingError(reason, fallback);
 }
 
-/**
- * Bring a facility into this deployment: create it, give it its first admin,
- * copy another facility's setup (departments, rooms, wards, stores, today's
- * tariff). That admin adds the rest of the staff from the Users screen.
- * Speaking to ABDM as this facility also needs its HFR id linked to the bridge
- * and listed in ABDM_ADDITIONAL_HFR_FACILITY_IDS by operations.
- */
-export function FacilityOnboarding({ facilities, onChanged }: {
-  facilities: PlatformFacility[];
-  onChanged: () => void;
+function FacilityTypeSelect({
+  id,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  value: string;
+  onChange: (next: string) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useLocale();
+  const hasCustom = Boolean(value) && !FACILITY_TYPE_OPTIONS.some((o) => o.value === value);
+  return (
+    <select
+      id={id}
+      className={inputCls}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{t("platform.facilityTypeChoose")}</option>
+      {FACILITY_TYPE_OPTIONS.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {t(opt.labelKey)}
+        </option>
+      ))}
+      {hasCustom ? <option value={value}>{value}</option> : null}
+    </select>
+  );
+}
+
+// =============================================================================
+// 1. Add Facility Modal
+// =============================================================================
+
+type CreateFieldErrors = Partial<
+  Record<"code" | "name" | "state_code" | "hfr_facility_id", string>
+>;
+
+export function AddFacilityModal({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (created: PlatformFacility, notice: string) => void;
 }) {
   const { t } = useLocale();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [form, setForm] = useState({ code: "", name: "", state_code: "", ownership: "", hfr_facility_id: "" });
-  const [selected, setSelected] = useState("");
-  const [hfr, setHfr] = useState("");
-  const [admin, setAdmin] = useState({ username: "", full_name: "", email: "", temporary_password: "" });
-  const [source, setSource] = useState("");
-  const target = facilities.find((f) => f.id === selected);
-  // The Create buttons stayed disabled until every rule held, so a click said
-  // nothing about what was wrong (QA 17 Oct 2026). They now always answer.
-  const [triedCreate, setTriedCreate] = useState(false);
-  const [triedAdmin, setTriedAdmin] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<CreateFieldErrors>({});
+  const [form, setForm] = useState({
+    code: "",
+    name: "",
+    name_hi: "",
+    facility_type: "",
+    state_code: "",
+    district: "",
+    ownership: "",
+    hfr_facility_id: "",
+  });
 
-  async function run(action: () => Promise<string>, fallback: string) {
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setFieldErrors({});
+  }, [open]);
+
+  function validate(): CreateFieldErrors {
+    const errs: CreateFieldErrors = {};
+    if (!CODE.test(form.code.trim())) errs.code = t("platform.errFieldCode");
+    if (!form.name.trim()) errs.name = t("platform.errFieldName");
+    if (!STATE_CODE.test(form.state_code.trim())) errs.state_code = t("platform.errFieldState");
+    if (form.hfr_facility_id.trim() && !HFR_ID.test(form.hfr_facility_id.trim())) {
+      errs.hfr_facility_id = t("platform.errFieldHfr");
+    }
+    return errs;
+  }
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const errs = validate();
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setError(null);
+      return;
+    }
     setBusy(true);
     setError(null);
-    setNotice(null);
+    setFieldErrors({});
     try {
-      setNotice(await action());
-      onChanged();
+      const created = await createPlatformFacility({
+        code: form.code.trim(),
+        name: form.name.trim(),
+        name_hi: form.name_hi.trim() || null,
+        facility_type: form.facility_type.trim() || null,
+        state_code: form.state_code.trim().toUpperCase(),
+        district: form.district.trim() || null,
+        ownership: (form.ownership || null) as "government" | "private" | null,
+        hfr_facility_id: form.hfr_facility_id.trim() || null,
+      });
+      setForm({
+        code: "",
+        name: "",
+        name_hi: "",
+        facility_type: "",
+        state_code: "",
+        district: "",
+        ownership: "",
+        hfr_facility_id: "",
+      });
+      onCreated(
+        created,
+        translate("platform.msg.nameCreatedNowGiveItIts", undefined, { name: created.name }),
+      );
     } catch (reason) {
-      setError(said(reason, fallback));
+      const code = errorCodeOf(reason);
+      if (code === "code_in_use" || code === "invalid_code") {
+        setFieldErrors({ code: getUserFacingError(reason, t("platform.errFieldCode")) });
+      } else if (code === "hfr_id_in_use" || code === "invalid_hfr_id") {
+        setFieldErrors({ hfr_facility_id: getUserFacingError(reason, t("platform.errFieldHfr")) });
+      } else {
+        setError(said(reason, t("platform.errFacility")));
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  const createProblems = {
-    code: !CODE.test(form.code),
-    name: !form.name.trim(),
-    state_code: !/^[A-Z]{2,5}$/.test(form.state_code),
-    hfr: Boolean(form.hfr_facility_id) && !HFR_ID.test(form.hfr_facility_id),
-  };
-  const canCreate = !Object.values(createProblems).some(Boolean);
-  const adminProblems = {
-    username: !USERNAME.test(admin.username),
-    full_name: !admin.full_name.trim(),
-    email: admin.email !== "" && !EMAIL.test(admin.email),
-    password: admin.temporary_password.length < 8,
-  };
-  const canAdmin = !Object.values(adminProblems).some(Boolean);
-  const mark = (tried: boolean, bad: boolean) => (tried && bad ? true : undefined);
-
   return (
-    <section className="surface-card space-y-5 p-5" aria-label={t("platform.onboardTitle")}>
-      <div>
-        <h2 className="text-lg font-medium">{t("platform.onboardTitle")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t("platform.onboardIntro")}</p>
-      </div>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("platform.addFacilityTitle")}
+      size="md"
+      disableClose={busy}
+      actions={
+        <>
+          <button type="button" className={secondaryBtn} onClick={onClose} disabled={busy}>
+            {t("common.cancel")}
+          </button>
+          <button type="submit" form="add-facility-form" className={primaryBtn} disabled={busy}>
+            {t("platform.createFacility")}
+          </button>
+        </>
+      }
+    >
+      <form id="add-facility-form" autoComplete="off" className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
+        <p className="text-sm text-muted-foreground">{t("platform.addFacilitySubtitle")}</p>
 
-      <div className="grid gap-3 sm:grid-cols-5">
-        <input aria-label={t("platform.code")} placeholder={t("platform.codePlaceholder")} className={input} value={form.code}
-          aria-invalid={mark(triedCreate, createProblems.code)}
-          onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} />
-        <input aria-label={t("platform.name")} placeholder={t("platform.facilityName")} className={`${input} sm:col-span-2`} value={form.name}
-          aria-invalid={mark(triedCreate, createProblems.name)}
-          onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-        <input aria-label={t("platform.stateCode")} placeholder={t("platform.statePlaceholder")} className={input} value={form.state_code}
-          aria-invalid={mark(triedCreate, createProblems.state_code)}
-          onChange={(e) => setForm((f) => ({ ...f, state_code: e.target.value.toUpperCase() }))} />
-        <select aria-label={t("platform.ownership")} className={input} value={form.ownership}
-          onChange={(e) => setForm((f) => ({ ...f, ownership: e.target.value }))}>
-          <option value="">{t("platform.ownership")}</option>
-          <option value="private">{t("platform.private")}</option>
-          <option value="government">{t("platform.government")}</option>
-        </select>
-        <input aria-label={t("platform.hfrId")} placeholder={t("platform.hfrOptional")} className={`${input} sm:col-span-2`}
-          aria-invalid={mark(triedCreate, createProblems.hfr)}
-          value={form.hfr_facility_id} onChange={(e) => setForm((f) => ({ ...f, hfr_facility_id: e.target.value.trim() }))} />
-        <button type="button" className={primary} disabled={busy}
-          onClick={() => {
-            if (!canCreate) {
-              setTriedCreate(true);
-              setNotice(null);
-              setError(t("platform.createFacilityFields"));
-              return;
-            }
-            setTriedCreate(false);
-            void run(async () => {
-            const created = await createPlatformFacility({
-              code: form.code, name: form.name.trim(), state_code: form.state_code,
-              ownership: (form.ownership || null) as "government" | "private" | null,
-              hfr_facility_id: form.hfr_facility_id || null,
-            });
-            setSelected(created.id);
-            setForm({ code: "", name: "", state_code: "", ownership: "", hfr_facility_id: "" });
-            return translate("platform.msg.nameCreatedNowGiveItIts", undefined, { name: created.name });
-          }, t("platform.errFacility"));
-          }}>{t("platform.createFacility")}</button>
-      </div>
-
-      <label className="block space-y-1 text-sm">
-        <span className="text-muted-foreground">{t("platform.facilityToSetUp")}</span>
-        <select aria-label={t("platform.facilityToSetUp")} className={input} value={selected}
-          onChange={(e) => { setSelected(e.target.value); setHfr(facilities.find((f) => f.id === e.target.value)?.hfr_facility_id ?? ""); }}>
-          <option value="">{t("platform.choose")}</option>
-          {facilities.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.code})</option>)}
-        </select>
-      </label>
-
-      {target ? (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="flex-1 space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("platform.hfrId")}</span>
-              <input aria-label={t("platform.setHfr")} className={input} value={hfr} placeholder={t("platform.ui.in0910034387")}
-                onChange={(e) => setHfr(e.target.value.trim())} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="create-facility-code" className={labelCls}>
+              {t("platform.code")} *
             </label>
-            <button type="button" className={primary} disabled={busy || (hfr !== "" && !HFR_ID.test(hfr))}
-              onClick={() => void run(async () => {
-                await updatePlatformFacility(target.id, { hfr_facility_id: hfr || null });
-                return hfr ? translate("platform.msg.hfrIdHfrSavedForName", undefined, { hfr, name: target.name }) : translate("platform.msg.hfrIdClearedForName", undefined, { name: target.name });
-              }, t("platform.errHfr"))}>{t("platform.saveHfr")}</button>
+            <input
+              id="create-facility-code"
+              name="facility_code"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.codePlaceholder")}
+              value={form.code}
+              maxLength={20}
+              aria-invalid={Boolean(fieldErrors.code) || undefined}
+              onChange={(e) => {
+                setForm((f) => ({ ...f, code: e.target.value }));
+                setFieldErrors((fe) => ({ ...fe, code: undefined }));
+              }}
+            />
+            {fieldErrors.code ? (
+              <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.code}</p>
+            ) : null}
           </div>
 
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(target.publish_availability)} disabled={busy}
+          <div>
+            <label htmlFor="create-facility-state" className={labelCls}>
+              {t("platform.stateCode")} *
+            </label>
+            <input
+              id="create-facility-state"
+              name="facility_state"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.statePlaceholder")}
+              value={form.state_code}
+              maxLength={5}
+              aria-invalid={Boolean(fieldErrors.state_code) || undefined}
               onChange={(e) => {
-                const publish = e.target.checked;
-                void run(async () => {
-                  await updatePlatformFacility(target.id, { publish_availability: publish });
-                  return publish
-                    ? translate("platform.msg.nameSFreeBedsAndBlood", undefined, { name: target.name })
-                    : translate("platform.msg.nameIsNoLongerOnThe", undefined, { name: target.name });
-                }, t("platform.errPublish"));
-              }} />{t("platform.publishAvailability")}</label>
+                setForm((f) => ({ ...f, state_code: e.target.value.toUpperCase() }));
+                setFieldErrors((fe) => ({ ...fe, state_code: undefined }));
+              }}
+            />
+            {fieldErrors.state_code ? (
+              <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.state_code}</p>
+            ) : null}
+          </div>
 
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(target.publish_pharmacy_stock)} disabled={busy}
+          <div className="sm:col-span-2">
+            <label htmlFor="create-facility-name" className={labelCls}>
+              {t("platform.facilityName")} *
+            </label>
+            <input
+              id="create-facility-name"
+              name="facility_name"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.facilityName")}
+              value={form.name}
+              maxLength={200}
+              aria-invalid={Boolean(fieldErrors.name) || undefined}
               onChange={(e) => {
-                const publish = e.target.checked;
-                void run(async () => {
-                  await updatePlatformFacility(target.id, { publish_pharmacy_stock: publish });
-                  return `${t("platform.publishPharmacyStock")}: ${publish ? t("common.yes") : t("common.no")}`;
-                }, t("platform.errPublish"));
-              }} />{t("platform.publishPharmacyStock")}</label>
+                setForm((f) => ({ ...f, name: e.target.value }));
+                setFieldErrors((fe) => ({ ...fe, name: undefined }));
+              }}
+            />
+            {fieldErrors.name ? (
+              <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.name}</p>
+            ) : null}
+          </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div className="space-y-1">
-              <input aria-label={t("platform.adminUsername")} placeholder={t("platform.adminUsername")} className={input} value={admin.username}
-                aria-invalid={(admin.username !== "" || triedAdmin) && !USERNAME.test(admin.username)}
-                onChange={(e) => setAdmin((a) => ({ ...a, username: e.target.value.trim() }))} />
-              {admin.username !== "" && !USERNAME.test(admin.username) ? (
-                <p role="alert" className="text-xs text-danger">{t("platform.usernameRule")}</p>
-              ) : null}
+          <div className="sm:col-span-2">
+            <label htmlFor="create-facility-name-hi" className={labelCls}>
+              {t("platform.nameHi")}
+            </label>
+            <input
+              id="create-facility-name-hi"
+              name="facility_name_hi"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.nameHiPlaceholder")}
+              value={form.name_hi}
+              maxLength={200}
+              onChange={(e) => setForm((f) => ({ ...f, name_hi: e.target.value }))}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="create-facility-district" className={labelCls}>
+              {t("platform.districtOptional")}
+            </label>
+            <input
+              id="create-facility-district"
+              name="facility_district"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.districtPlaceholder")}
+              value={form.district}
+              maxLength={100}
+              onChange={(e) => setForm((f) => ({ ...f, district: e.target.value }))}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="create-facility-type" className={labelCls}>
+              {t("platform.facilityType")}
+            </label>
+            <div className="mt-1.5">
+              <FacilityTypeSelect
+                id="create-facility-type"
+                value={form.facility_type}
+                onChange={(v) => setForm((f) => ({ ...f, facility_type: v }))}
+                disabled={busy}
+              />
             </div>
-            <input aria-label={t("platform.adminFullName")} placeholder={t("platform.fullName")} className={input} value={admin.full_name}
-              aria-invalid={mark(triedAdmin, adminProblems.full_name)}
-              onChange={(e) => setAdmin((a) => ({ ...a, full_name: e.target.value }))} />
-            <input aria-label={t("platform.adminEmail")} placeholder={t("platform.emailOptional")} className={input} value={admin.email}
-              aria-invalid={mark(triedAdmin, adminProblems.email)}
-              onChange={(e) => setAdmin((a) => ({ ...a, email: e.target.value.trim() }))} />
-            <input aria-label={t("platform.tempPassword")} type="password" placeholder={t("platform.tempPassword8")} className={input}
-              aria-invalid={mark(triedAdmin, adminProblems.password)}
-              value={admin.temporary_password} onChange={(e) => setAdmin((a) => ({ ...a, temporary_password: e.target.value }))} />
-            <button type="button" className={primary} disabled={busy}
-              onClick={() => {
-                if (!canAdmin) {
-                  setTriedAdmin(true);
-                  setNotice(null);
-                  setError(t("platform.createAdminFields"));
-                  return;
-                }
-                setTriedAdmin(false);
-                void run(async () => {
-                const created = await createPlatformFacilityAdmin(target.id, {
-                  username: admin.username, full_name: admin.full_name.trim(),
-                  email: admin.email || null, temporary_password: admin.temporary_password,
-                });
-                setAdmin({ username: "", full_name: "", email: "", temporary_password: "" });
-                return translate("platform.msg.adminUsernameCreatedAtNameThey", undefined, { username: created.username, name: target.name });
-              }, t("platform.errAdmin"));
-              }}>{t("platform.createFirstAdmin")}</button>
           </div>
 
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="flex-1 space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("platform.copySetupFrom")}</span>
-              <select aria-label={t("platform.copySetupFrom")} className={input} value={source} onChange={(e) => setSource(e.target.value)}>
-                <option value="">{t("platform.choose")}</option>
-                {facilities.filter((f) => f.id !== target.id).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.code})</option>)}
-              </select>
+          <div>
+            <label htmlFor="create-facility-ownership" className={labelCls}>
+              {t("platform.ownership")}
             </label>
-            <button type="button" className={primary} disabled={busy || !source}
-              onClick={() => void run(async () => {
-                const copied = await copyPlatformFacilitySetup(target.id, source);
-                return translate("platform.msg.copiedDepartmentsDepartmentsRoomsRoomsWards", undefined, { departments: copied.departments, rooms: copied.rooms, wards: copied.wards })
-                  + translate("platform.msg.stockLocationsStoresAndTariffRows", undefined, { stock_locations: copied.stock_locations, tariff_rows: copied.tariff_rows });
-              }, t("platform.errCopy"))}>{t("platform.copySetup")}</button>
+            <select
+              id="create-facility-ownership"
+              className={`mt-1.5 ${inputCls}`}
+              value={form.ownership}
+              onChange={(e) => setForm((f) => ({ ...f, ownership: e.target.value }))}
+            >
+              <option value="">{t("platform.ownershipUnset")}</option>
+              <option value="private">{t("platform.private")}</option>
+              <option value="government">{t("platform.government")}</option>
+            </select>
+            <p className="mt-1 text-[11px] text-muted-foreground">{t("platform.ownershipHelper")}</p>
+          </div>
+
+          <div>
+            <label htmlFor="create-facility-hfr" className={labelCls}>
+              {t("platform.hfrId")}
+            </label>
+            <input
+              id="create-facility-hfr"
+              name="facility_hfr_id"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.ui.in0910034387")}
+              value={form.hfr_facility_id}
+              aria-invalid={Boolean(fieldErrors.hfr_facility_id) || undefined}
+              onChange={(e) => {
+                setForm((f) => ({ ...f, hfr_facility_id: e.target.value.trim() }));
+                setFieldErrors((fe) => ({ ...fe, hfr_facility_id: undefined }));
+              }}
+            />
+            {fieldErrors.hfr_facility_id ? (
+              <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.hfr_facility_id}</p>
+            ) : null}
           </div>
         </div>
-      ) : null}
 
-      {notice ? <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">{notice}</p> : null}
-      {error ? <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">{error}</p> : null}
-    </section>
+        {error ? (
+          <p role="alert" className="rounded-lg bg-danger-muted p-3 text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </Modal>
+  );
+}
+
+// =============================================================================
+// 2. Manage Facility Modal (4 clear sections)
+// =============================================================================
+
+type DetailsFieldErrors = Partial<Record<"name" | "hfr_facility_id", string>>;
+type AdminFieldErrors = Partial<
+  Record<"username" | "full_name" | "email" | "temporary_password", string>
+>;
+
+export function ManageFacilityModal({
+  facility,
+  facilities,
+  initialNotice,
+  onClose,
+  onChanged,
+}: {
+  facility: PlatformFacility | null;
+  facilities: PlatformFacility[];
+  initialNotice?: string | null;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { t } = useLocale();
+  const [busySection, setBusySection] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Section 1: Facility details
+  const [details, setDetails] = useState({
+    name: "",
+    name_hi: "",
+    facility_type: "",
+    district: "",
+    ownership: "",
+    hfr_facility_id: "",
+  });
+  const [detailErrors, setDetailErrors] = useState<DetailsFieldErrors>({});
+
+  // Section 2A: Create First Admin
+  const [admin, setAdmin] = useState({
+    username: "",
+    full_name: "",
+    email: "",
+    temporary_password: "",
+  });
+  const [adminErrors, setAdminErrors] = useState<AdminFieldErrors>({});
+
+  // Section 2B: Copy Setup
+  const [sourceId, setSourceId] = useState("");
+
+  // Section 4: Status confirmation
+  const [confirmStatusToggle, setConfirmStatusToggle] = useState(false);
+
+  const facilityId = facility?.id ?? null;
+
+  useEffect(() => {
+    if (!facility) return;
+    setDetails({
+      name: facility.name ?? "",
+      name_hi: facility.name_hi ?? "",
+      facility_type: facility.facility_type ?? "",
+      district: facility.district ?? "",
+      ownership: facility.ownership ?? "",
+      hfr_facility_id: facility.hfr_facility_id ?? "",
+    });
+    setDetailErrors({});
+  }, [facility]);
+
+  useEffect(() => {
+    setAdmin({ username: "", full_name: "", email: "", temporary_password: "" });
+    setAdminErrors({});
+    setSourceId("");
+    setConfirmStatusToggle(false);
+    setError(null);
+    setNotice(initialNotice ?? null);
+  }, [facilityId, initialNotice]);
+
+  if (!facility) return null;
+  const current = facility;
+  const busy = busySection !== null;
+
+  async function saveDetails(event: React.FormEvent) {
+    event.preventDefault();
+    const errs: DetailsFieldErrors = {};
+    if (!details.name.trim()) errs.name = t("platform.errFieldName");
+    if (details.hfr_facility_id.trim() && !HFR_ID.test(details.hfr_facility_id.trim())) {
+      errs.hfr_facility_id = t("platform.errFieldHfr");
+    }
+    if (Object.keys(errs).length > 0) {
+      setDetailErrors(errs);
+      setError(null);
+      return;
+    }
+
+    setBusySection("details");
+    setError(null);
+    setNotice(null);
+    setDetailErrors({});
+    try {
+      const updated = await updatePlatformFacility(current.id, {
+        name: details.name.trim(),
+        name_hi: details.name_hi.trim() || null,
+        facility_type: details.facility_type.trim() || null,
+        district: details.district.trim() || null,
+        ownership: (details.ownership || null) as "government" | "private" | null,
+        hfr_facility_id: details.hfr_facility_id.trim() || null,
+      });
+      setNotice(translate("platform.detailsSaved", undefined, { name: updated.name }));
+      onChanged();
+    } catch (reason) {
+      const code = errorCodeOf(reason);
+      if (code === "hfr_id_in_use" || code === "invalid_hfr_id") {
+        setDetailErrors({ hfr_facility_id: getUserFacingError(reason, t("platform.errFieldHfr")) });
+      } else if (code === "invalid_name") {
+        setDetailErrors({ name: getUserFacingError(reason, t("platform.errFieldName")) });
+      } else {
+        setError(said(reason, t("platform.errDetails")));
+      }
+    } finally {
+      setBusySection(null);
+    }
+  }
+
+  async function submitFirstAdmin(event: React.FormEvent) {
+    event.preventDefault();
+    const errs: AdminFieldErrors = {};
+    if (!USERNAME.test(admin.username.trim())) errs.username = t("platform.errFieldUsername");
+    if (!admin.full_name.trim()) errs.full_name = t("platform.errFieldFullName");
+    if (admin.email.trim() && !EMAIL.test(admin.email.trim())) errs.email = t("platform.errFieldEmail");
+    if (admin.temporary_password.length < 8) errs.temporary_password = t("platform.errFieldPassword");
+    if (Object.keys(errs).length > 0) {
+      setAdminErrors(errs);
+      setError(null);
+      return;
+    }
+
+    setBusySection("admin");
+    setError(null);
+    setNotice(null);
+    setAdminErrors({});
+    try {
+      const created = await createPlatformFacilityAdmin(current.id, {
+        username: admin.username.trim(),
+        full_name: admin.full_name.trim(),
+        email: admin.email.trim() || null,
+        temporary_password: admin.temporary_password,
+      });
+      setAdmin({ username: "", full_name: "", email: "", temporary_password: "" });
+      setNotice(
+        translate("platform.msg.adminUsernameCreatedAtNameThey", undefined, {
+          username: created.username,
+          name: current.name,
+        }),
+      );
+      onChanged();
+    } catch (reason) {
+      const code = errorCodeOf(reason);
+      const serverFields = extract422Fields(reason);
+      if (code === "password_policy_violation") {
+        setAdminErrors({
+          temporary_password: getUserFacingError(reason, t("platform.errFieldPassword")),
+        });
+      } else if (code === "username_in_use" || code === "username_taken") {
+        setAdminErrors({ username: getUserFacingError(reason, t("platform.errFieldUsername")) });
+      } else if (code === "email_in_use" || code === "invalid_email") {
+        setAdminErrors({ email: getUserFacingError(reason, t("platform.errFieldEmail")) });
+      } else if (Object.keys(serverFields).length > 0) {
+        setAdminErrors({
+          username: serverFields.username,
+          full_name: serverFields.full_name,
+          email: serverFields.email,
+          temporary_password: serverFields.temporary_password,
+        });
+      } else {
+        setError(said(reason, t("platform.errAdmin")));
+      }
+    } finally {
+      setBusySection(null);
+    }
+  }
+
+  async function runCopySetup() {
+    if (!sourceId) return;
+    setBusySection("copy");
+    setError(null);
+    setNotice(null);
+    try {
+      const copied = await copyPlatformFacilitySetup(current.id, sourceId);
+      setNotice(
+        translate("platform.msg.copiedDepartmentsDepartmentsRoomsRoomsWards", undefined, {
+          departments: copied.departments,
+          rooms: copied.rooms,
+          wards: copied.wards,
+        }) +
+          translate("platform.msg.stockLocationsStoresAndTariffRows", undefined, {
+            stock_locations: copied.stock_locations,
+            tariff_rows: copied.tariff_rows,
+          }),
+      );
+      onChanged();
+    } catch (reason) {
+      setError(said(reason, t("platform.errCopy")));
+    } finally {
+      setBusySection(null);
+    }
+  }
+
+  async function togglePublish(field: "publish_availability" | "publish_pharmacy_stock", next: boolean) {
+    setBusySection(field);
+    setError(null);
+    setNotice(null);
+    try {
+      await updatePlatformFacility(current.id, { [field]: next });
+      if (field === "publish_availability") {
+        setNotice(
+          next
+            ? translate("platform.msg.nameSFreeBedsAndBlood", undefined, { name: current.name })
+            : translate("platform.msg.nameIsNoLongerOnThe", undefined, { name: current.name }),
+        );
+      } else {
+        setNotice(`${t("platform.publishPharmacyStock")}: ${next ? t("common.yes") : t("common.no")}`);
+      }
+      onChanged();
+    } catch (reason) {
+      setError(said(reason, t("platform.errPublish")));
+    } finally {
+      setBusySection(null);
+    }
+  }
+
+  async function toggleActiveStatus() {
+    const nextActive = !current.is_active;
+    setBusySection("status");
+    setError(null);
+    setNotice(null);
+    try {
+      await updatePlatformFacility(current.id, { is_active: nextActive });
+      setConfirmStatusToggle(false);
+      setNotice(
+        nextActive
+          ? translate("platform.facilityReactivated", undefined, { name: current.name })
+          : translate("platform.facilityDeactivated", undefined, { name: current.name }),
+      );
+      onChanged();
+    } catch (reason) {
+      setError(said(reason, t("platform.errStatus")));
+    } finally {
+      setBusySection(null);
+    }
+  }
+
+  const otherFacilities = facilities.filter((f) => f.id !== current.id);
+
+  return (
+    <Modal
+      open={Boolean(facility)}
+      onClose={onClose}
+      title={translate("platform.manageFacilityTitle", undefined, { name: current.name })}
+      size="md"
+      disableClose={busy}
+      actions={
+        <button type="button" className={secondaryBtn} onClick={onClose} disabled={busy}>
+          {t("common.close")}
+        </button>
+      }
+    >
+      <div className="space-y-6">
+        {notice ? (
+          <p role="status" className="rounded-lg bg-success-muted p-3 text-sm text-success">
+            {notice}
+          </p>
+        ) : null}
+        {error ? (
+          <p role="alert" className="rounded-lg bg-danger-muted p-3 text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+
+        {/* Section 1: Facility Details */}
+        <section className="space-y-4">
+          <div className="flex items-start gap-2.5">
+            <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">{t("platform.sectionDetails")}</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.sectionDetailsDesc")}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+            <span className="font-semibold text-muted-foreground">{t("platform.lockedIdentifiers")}:</span>
+            <span className="rounded bg-card px-2 py-0.5 font-mono text-foreground border border-border">
+              {t("platform.code")}: {current.code}
+            </span>
+            <span className="rounded bg-card px-2 py-0.5 font-mono text-foreground border border-border">
+              {t("platform.state")}: {current.state_code}
+            </span>
+            <span className="rounded bg-card px-2 py-0.5 font-mono text-foreground border border-border">
+              {t("platform.timezone")}: {current.timezone}
+            </span>
+          </div>
+
+          <form autoComplete="off" className="space-y-4" onSubmit={(e) => void saveDetails(e)}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-facility-name" className={labelCls}>
+                  {t("platform.facilityName")} *
+                </label>
+                <input
+                  id="edit-facility-name"
+                  className={`mt-1.5 ${inputCls}`}
+                  value={details.name}
+                  maxLength={200}
+                  disabled={busy}
+                  aria-invalid={Boolean(detailErrors.name) || undefined}
+                  onChange={(e) => {
+                    setDetails((d) => ({ ...d, name: e.target.value }));
+                    setDetailErrors((fe) => ({ ...fe, name: undefined }));
+                  }}
+                />
+                {detailErrors.name ? (
+                  <p role="alert" className="mt-1 text-xs text-danger">{detailErrors.name}</p>
+                ) : null}
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-facility-name-hi" className={labelCls}>
+                  {t("platform.nameHi")}
+                </label>
+                <input
+                  id="edit-facility-name-hi"
+                  className={`mt-1.5 ${inputCls}`}
+                  placeholder={t("platform.nameHiPlaceholder")}
+                  value={details.name_hi}
+                  maxLength={200}
+                  disabled={busy}
+                  onChange={(e) => setDetails((d) => ({ ...d, name_hi: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-facility-district" className={labelCls}>
+                  {t("platform.district")}
+                </label>
+                <input
+                  id="edit-facility-district"
+                  className={`mt-1.5 ${inputCls}`}
+                  placeholder={t("platform.districtPlaceholder")}
+                  value={details.district}
+                  maxLength={100}
+                  disabled={busy}
+                  onChange={(e) => setDetails((d) => ({ ...d, district: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-facility-type" className={labelCls}>
+                  {t("platform.facilityType")}
+                </label>
+                <div className="mt-1.5">
+                  <FacilityTypeSelect
+                    id="edit-facility-type"
+                    value={details.facility_type}
+                    onChange={(v) => setDetails((d) => ({ ...d, facility_type: v }))}
+                    disabled={busy}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-facility-ownership" className={labelCls}>
+                  {t("platform.ownership")}
+                </label>
+                <select
+                  id="edit-facility-ownership"
+                  className={`mt-1.5 ${inputCls}`}
+                  value={details.ownership}
+                  disabled={busy}
+                  onChange={(e) => setDetails((d) => ({ ...d, ownership: e.target.value }))}
+                >
+                  <option value="">{t("platform.ownershipUnset")}</option>
+                  <option value="private">{t("platform.private")}</option>
+                  <option value="government">{t("platform.government")}</option>
+                </select>
+                <p className="mt-1 text-[11px] text-muted-foreground">{t("platform.ownershipHelper")}</p>
+              </div>
+
+              <div>
+                <label htmlFor="edit-facility-hfr" className={labelCls}>
+                  {t("platform.hfrId")}
+                </label>
+                <input
+                  id="edit-facility-hfr"
+                  aria-label={t("platform.setHfr")}
+                  className={`mt-1.5 ${inputCls}`}
+                  placeholder={t("platform.ui.in0910034387")}
+                  value={details.hfr_facility_id}
+                  disabled={busy}
+                  aria-invalid={Boolean(detailErrors.hfr_facility_id) || undefined}
+                  onChange={(e) => {
+                    setDetails((d) => ({ ...d, hfr_facility_id: e.target.value.trim() }));
+                    setDetailErrors((fe) => ({ ...fe, hfr_facility_id: undefined }));
+                  }}
+                />
+                {detailErrors.hfr_facility_id ? (
+                  <p role="alert" className="mt-1 text-xs text-danger">{detailErrors.hfr_facility_id}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button type="submit" className={primaryBtn} disabled={busy}>
+                {t("platform.saveDetails")}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <hr className="border-border" />
+
+        {/* Section 2: Initial Onboarding (Two Clearly Separated Cards) */}
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">{t("platform.sectionOnboarding")}</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.sectionOnboardingDesc")}</p>
+          </div>
+
+          {/* Step 2A: Create First Admin */}
+          <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
+            <div className="flex items-start gap-2">
+              <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              <div>
+                <h4 className="text-sm font-semibold text-foreground">{t("platform.stepCreateAdmin")}</h4>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.stepCreateAdminDesc")}</p>
+              </div>
+            </div>
+
+            {!current.is_active ? (
+              <p className="rounded-md bg-warning-muted px-3 py-2 text-xs text-warning">
+                {t("platform.inactiveAdminWarning")}
+              </p>
+            ) : null}
+
+            <form autoComplete="off" className="space-y-3" onSubmit={(e) => void submitFirstAdmin(e)}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="facility-admin-username" className={labelCls}>
+                    {t("platform.adminUsername")} *
+                  </label>
+                  <input
+                    id="facility-admin-username"
+                    name="facility_admin_username"
+                    autoComplete="off"
+                    className={`mt-1.5 ${inputCls}`}
+                    placeholder={t("platform.adminUsername")}
+                    value={admin.username}
+                    disabled={busy || !current.is_active}
+                    aria-invalid={
+                      Boolean(
+                        adminErrors.username ||
+                          (admin.username !== "" && !USERNAME.test(admin.username)),
+                      ) || undefined
+                    }
+                    onChange={(e) => {
+                      setAdmin((a) => ({ ...a, username: e.target.value.trim() }));
+                      setAdminErrors((fe) => ({ ...fe, username: undefined }));
+                    }}
+                  />
+                  {adminErrors.username ? (
+                    <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.username}</p>
+                  ) : admin.username !== "" && !USERNAME.test(admin.username) ? (
+                    <p role="alert" className="mt-1 text-xs text-danger">{t("platform.usernameRule")}</p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label htmlFor="facility-admin-fullname" className={labelCls}>
+                    {t("platform.adminFullName")} *
+                  </label>
+                  <input
+                    id="facility-admin-fullname"
+                    name="facility_admin_fullname"
+                    autoComplete="off"
+                    className={`mt-1.5 ${inputCls}`}
+                    placeholder={t("platform.fullName")}
+                    value={admin.full_name}
+                    disabled={busy || !current.is_active}
+                    aria-invalid={Boolean(adminErrors.full_name) || undefined}
+                    onChange={(e) => {
+                      setAdmin((a) => ({ ...a, full_name: e.target.value }));
+                      setAdminErrors((fe) => ({ ...fe, full_name: undefined }));
+                    }}
+                  />
+                  {adminErrors.full_name ? (
+                    <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.full_name}</p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label htmlFor="facility-admin-email" className={labelCls}>
+                    {t("platform.emailOptional")}
+                  </label>
+                  <input
+                    id="facility-admin-email"
+                    name="facility_admin_email"
+                    type="email"
+                    autoComplete="off"
+                    className={`mt-1.5 ${inputCls}`}
+                    placeholder={t("platform.emailOptional")}
+                    value={admin.email}
+                    disabled={busy || !current.is_active}
+                    aria-invalid={Boolean(adminErrors.email) || undefined}
+                    onChange={(e) => {
+                      setAdmin((a) => ({ ...a, email: e.target.value.trim() }));
+                      setAdminErrors((fe) => ({ ...fe, email: undefined }));
+                    }}
+                  />
+                  {adminErrors.email ? (
+                    <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.email}</p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label htmlFor="facility-admin-password" className={labelCls}>
+                    {t("platform.tempPassword")} *
+                  </label>
+                  <input
+                    id="facility-admin-password"
+                    name="facility_admin_temp_password"
+                    type="password"
+                    autoComplete="new-password"
+                    className={`mt-1.5 ${inputCls}`}
+                    placeholder={t("platform.tempPassword8")}
+                    value={admin.temporary_password}
+                    disabled={busy || !current.is_active}
+                    aria-invalid={Boolean(adminErrors.temporary_password) || undefined}
+                    onChange={(e) => {
+                      setAdmin((a) => ({ ...a, temporary_password: e.target.value }));
+                      setAdminErrors((fe) => ({ ...fe, temporary_password: undefined }));
+                    }}
+                  />
+                  {adminErrors.temporary_password ? (
+                    <p role="alert" className="mt-1 text-xs text-danger">
+                      {adminErrors.temporary_password}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      {t("platform.passwordPolicyHint")}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button type="submit" className={primaryBtn} disabled={busy || !current.is_active}>
+                  {t("platform.createFirstAdmin")}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Step 2B: Copy Setup */}
+          <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
+            <div className="flex items-start gap-2">
+              <Copy className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              <div>
+                <h4 className="text-sm font-semibold text-foreground">{t("platform.stepCopySetup")}</h4>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.stepCopySetupDesc")}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="flex-1">
+                <label htmlFor="copy-setup-source" className={labelCls}>
+                  {t("platform.copySetupFrom")}
+                </label>
+                <select
+                  id="copy-setup-source"
+                  className={`mt-1.5 ${inputCls}`}
+                  value={sourceId}
+                  disabled={busy}
+                  onChange={(e) => setSourceId(e.target.value)}
+                >
+                  <option value="">{t("platform.choose")}</option>
+                  {otherFacilities.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                className={primaryBtn}
+                disabled={busy || !sourceId}
+                onClick={() => void runCopySetup()}
+              >
+                {t("platform.copySetup")}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <hr className="border-border" />
+
+        {/* Section 3: Public Visibility */}
+        <section className="space-y-3">
+          <div className="flex items-start gap-2.5">
+            <Globe className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                {t("platform.sectionPublicVisibility")}
+              </h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("platform.sectionPublicVisibilityDesc")}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-3">
+              <label className="flex flex-1 cursor-pointer items-start gap-2.5 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-border"
+                  checked={Boolean(current.publish_availability)}
+                  disabled={busy}
+                  onChange={(e) => void togglePublish("publish_availability", e.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium text-foreground">
+                    {t("platform.publishAvailability")}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {t("platform.publicAvailabilityHelper")}
+                  </span>
+                </span>
+              </label>
+              <a
+                href="/availability"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              >
+                {t("platform.openPublicAvailability")}
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border p-3">
+              <label className="flex flex-1 cursor-pointer items-start gap-2.5 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-border"
+                  checked={Boolean(current.publish_pharmacy_stock)}
+                  disabled={busy}
+                  onChange={(e) => void togglePublish("publish_pharmacy_stock", e.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium text-foreground">
+                    {t("platform.publishPharmacyStock")}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {t("platform.publicPharmacyHelper")}
+                  </span>
+                </span>
+              </label>
+              <a
+                href={`/pharmacy-stock/${current.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              >
+                {t("platform.openPharmacyStock")}
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <hr className="border-border" />
+
+        {/* Section 4: Facility Status */}
+        <section className="space-y-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">{t("platform.sectionStatus")}</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.sectionStatusDesc")}</p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-muted/20 p-4">
+            {!confirmStatusToggle ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">{t("common.status")}:</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      current.is_active
+                        ? "bg-success-muted text-success"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {current.is_active ? t("superadmin.active") : t("superadmin.inactive")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={current.is_active ? dangerBtn : primaryBtn}
+                  onClick={() => setConfirmStatusToggle(true)}
+                >
+                  {current.is_active
+                    ? t("platform.deactivateFacility")
+                    : t("platform.reactivateFacility")}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm font-medium text-foreground">
+                  {current.is_active
+                    ? translate("platform.confirmDeactivatePrompt", undefined, { name: current.name })
+                    : translate("platform.confirmReactivatePrompt", undefined, { name: current.name })}
+                </p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    className={secondaryBtn}
+                    disabled={busy}
+                    onClick={() => setConfirmStatusToggle(false)}
+                  >
+                    {t("common.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className={current.is_active ? dangerBtn : primaryBtn}
+                    disabled={busy}
+                    onClick={() => void toggleActiveStatus()}
+                  >
+                    {current.is_active
+                      ? t("platform.confirmDeactivate")
+                      : t("platform.confirmReactivate")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </Modal>
   );
 }

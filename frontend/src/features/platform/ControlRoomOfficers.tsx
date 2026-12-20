@@ -8,10 +8,11 @@
  * board (it is refused, never shown empty).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { MapPin, Plus, Shield, Trash2 } from "lucide-react";
 
-import { useLocale, translate } from "@/lib/i18n";
-
+import { Modal } from "@/components/ui/Modal";
 import { ApiError, getUserFacingError } from "@/lib/api";
+import { translate, useLocale } from "@/lib/i18n";
 
 import {
   addMonitorScope,
@@ -22,51 +23,100 @@ import {
   type PlatformFacility,
 } from "./api";
 
-const input = "w-full rounded-md border border-border px-3 py-2 text-sm";
-const primary = "rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50";
-// Same rules the server applies (users/schemas.StaffUsername, EmailStr).
-// Officers additionally start with a letter (platform/router.OfficerUsername):
-// a bare number such as 86496 was accepted and identified nobody.
+const inputCls =
+  "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+const labelCls = "block text-xs font-medium text-foreground";
+const primaryBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50";
+const secondaryBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50";
+
+// Same rules the server applies (platform/router.OfficerUsername, EmailStr).
 const USERNAME = /^(?=.{3,100}$)[A-Za-z][A-Za-z0-9._-]*[A-Za-z0-9]$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const STATE = /^[A-Z]{2,5}$/;
 
-function said(reason: unknown, fallback: string): string {
-  if (reason instanceof ApiError && reason.code === 422) {
-    const detail = (reason.payload as { detail?: unknown } | undefined)?.detail;
-    if (Array.isArray(detail)) {
-      const parts = detail
-        .map((d: { loc?: unknown[]; msg?: unknown }) => `${(d.loc ?? []).slice(-1).join("")}: ${String(d.msg ?? "")}`)
-        .filter((text) => text.length > 2);
-      if (parts.length) return parts.join("; ");
-    }
+type OfficerFieldErrors = Partial<
+  Record<"username" | "full_name" | "email" | "temporary_password" | "state_code", string>
+>;
+
+function errorCodeOf(reason: unknown): string | undefined {
+  if (!(reason instanceof ApiError)) return undefined;
+  const p = reason.payload as { code?: unknown; detail?: { code?: unknown } } | undefined;
+  if (typeof p?.code === "string") return p.code;
+  if (typeof p?.detail?.code === "string") return p.detail.code;
+  return undefined;
+}
+
+function extract422Fields(reason: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!(reason instanceof ApiError) || reason.code !== 422) return out;
+  const payload = reason.payload as unknown;
+  const detail = Array.isArray(payload)
+    ? payload
+    : (payload as { detail?: unknown } | undefined)?.detail;
+  if (!Array.isArray(detail)) return out;
+  for (const item of detail as Array<{ loc?: unknown[]; msg?: unknown }>) {
+    const field = String((item.loc ?? []).slice(-1)[0] ?? "");
+    const msg = String(item.msg ?? "").trim();
+    if (field && msg && !out[field]) out[field] = msg;
   }
+  return out;
+}
+
+function said(reason: unknown, fallback: string): string {
+  const fields = extract422Fields(reason);
+  const parts = Object.entries(fields).map(([k, v]) => `${k}: ${v}`);
+  if (parts.length > 0) return parts.join("; ");
   return getUserFacingError(reason, fallback);
 }
 
-function area(scope: Pick<MonitorScope, "state_code" | "district">): string {
-  return scope.district ? `${scope.district}, ${scope.state_code}` : translate("platform.msg.stateCodeWholeState", undefined, { state_code: scope.state_code });
+function areaLabel(scope: Pick<MonitorScope, "state_code" | "district">): string {
+  return scope.district
+    ? `${scope.district}, ${scope.state_code}`
+    : translate("platform.msg.stateCodeWholeState", undefined, { state_code: scope.state_code });
 }
 
-export function ControlRoomOfficers({ facilities }: { facilities: PlatformFacility[] }) {
+export function ControlRoomOfficers({
+  facilities,
+  createOpen,
+  onOpenCreate,
+  onCloseCreate,
+}: {
+  facilities: PlatformFacility[];
+  createOpen: boolean;
+  onOpenCreate: () => void;
+  onCloseCreate: () => void;
+}) {
   const { t } = useLocale();
   const [scopes, setScopes] = useState<MonitorScope[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Modal create form state
   const [form, setForm] = useState({
-    username: "", full_name: "", email: "", temporary_password: "", state_code: "", district: "",
+    username: "",
+    full_name: "",
+    email: "",
+    temporary_password: "",
+    state_code: "",
+    district: "",
   });
+  const [fieldErrors, setFieldErrors] = useState<OfficerFieldErrors>({});
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  // Per-officer "Add area" drafts & errors
   const [extra, setExtra] = useState<Record<string, { state_code: string; district: string }>>({});
+  const [extraError, setExtraError] = useState<Record<string, string | undefined>>({});
 
   const load = useCallback(async () => {
     try {
       setScopes(await listMonitorScopes());
       setLoadError(null);
     } catch (reason) {
-      // Shown as a failure, never as "no officers yet".
-      setLoadError(getUserFacingError(reason, t("platform.errOfficersLoad")));
+      setLoadError(getUserFacingError(reason, translate("platform.errOfficersLoad")));
     }
   }, []);
 
@@ -74,8 +124,13 @@ export function ControlRoomOfficers({ facilities }: { facilities: PlatformFacili
     void load();
   }, [load]);
 
-  // Districts the deployment actually has, per state, so a grant matches the
-  // facilities' own spelling (the board compares case-blind, not by fuzzy match).
+  useEffect(() => {
+    if (!createOpen) return;
+    setModalError(null);
+    setFieldErrors({});
+  }, [createOpen]);
+
+  // Districts the deployment actually has, per state, so grants match spelling.
   const districts = useMemo(() => {
     const byState = new Map<string, Set<string>>();
     for (const facility of facilities) {
@@ -97,138 +152,489 @@ export function ControlRoomOfficers({ facilities }: { facilities: PlatformFacili
     return [...grouped.entries()].sort((a, b) => a[1].username.localeCompare(b[1].username));
   }, [scopes]);
 
-  async function run(action: () => Promise<string>, fallback: string) {
+  function districtList(id: string, state: string) {
+    return (
+      <datalist id={id}>
+        {[...(districts.get(state) ?? [])].sort().map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+    );
+  }
+
+  function validateCreate(): OfficerFieldErrors {
+    const errs: OfficerFieldErrors = {};
+    if (!USERNAME.test(form.username.trim())) {
+      errs.username = t("platform.errFieldOfficerUsername");
+    }
+    if (!form.full_name.trim()) {
+      errs.full_name = t("platform.errFieldFullName");
+    }
+    if (form.email.trim() && !EMAIL.test(form.email.trim())) {
+      errs.email = t("platform.errFieldEmail");
+    }
+    if (form.temporary_password.length < 8) {
+      errs.temporary_password = t("platform.errFieldPassword");
+    }
+    if (!STATE.test(form.state_code.trim())) {
+      errs.state_code = t("platform.errFieldState");
+    }
+    return errs;
+  }
+
+  async function handleCreateOfficer(event: React.FormEvent) {
+    event.preventDefault();
+    const errs = validateCreate();
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setModalError(null);
+      return;
+    }
+
     setBusy(true);
+    setModalError(null);
+    setFieldErrors({});
     setError(null);
     setNotice(null);
     try {
-      setNotice(await action());
+      const created = await createMonitor({
+        username: form.username.trim(),
+        full_name: form.full_name.trim(),
+        email: form.email.trim() || null,
+        temporary_password: form.temporary_password,
+        state_code: form.state_code.trim().toUpperCase(),
+        district: form.district.trim() || null,
+      });
+      setForm({
+        username: "",
+        full_name: "",
+        email: "",
+        temporary_password: "",
+        state_code: "",
+        district: "",
+      });
+      setNotice(
+        translate("platform.msg.usernameCanSignInAndSee", undefined, {
+          username: created.username,
+          created: areaLabel(created),
+        }),
+      );
+      onCloseCreate();
       await load();
     } catch (reason) {
-      setError(said(reason, fallback));
+      const code = errorCodeOf(reason);
+      const serverFields = extract422Fields(reason);
+      if (code === "password_policy_violation") {
+        setFieldErrors({
+          temporary_password: getUserFacingError(reason, t("platform.errFieldPassword")),
+        });
+      } else if (code === "username_in_use" || code === "username_taken") {
+        setFieldErrors({
+          username: getUserFacingError(reason, t("platform.errFieldOfficerUsername")),
+        });
+      } else if (code === "email_in_use" || code === "invalid_email") {
+        setFieldErrors({ email: getUserFacingError(reason, t("platform.errFieldEmail")) });
+      } else if (Object.keys(serverFields).length > 0) {
+        setFieldErrors({
+          username: serverFields.username,
+          full_name: serverFields.full_name,
+          email: serverFields.email,
+          temporary_password: serverFields.temporary_password,
+          state_code: serverFields.state_code,
+        });
+      } else {
+        setModalError(said(reason, t("platform.errOfficer")));
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  const problems = {
-    username: !USERNAME.test(form.username),
-    full_name: !form.full_name.trim(),
-    email: form.email !== "" && !EMAIL.test(form.email),
-    password: form.temporary_password.length < 8,
-    state: !STATE.test(form.state_code),
-  };
-  const canCreate = !Object.values(problems).some(Boolean);
-  // Create officer stayed disabled with no hint of what was missing
-  // (QA 17 Oct 2026); it now answers and marks the fields.
-  const [tried, setTried] = useState(false);
-  const bad = (flag: boolean) => (tried && flag ? true : undefined);
+  async function handleRemoveScope(scope: MonitorScope, officer: { username: string; scopes: MonitorScope[] }) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await removeMonitorScope(scope.id);
+      setNotice(
+        officer.scopes.length === 1
+          ? translate("platform.msg.usernameHasNoAreaLeftTheir", undefined, {
+              username: officer.username,
+            })
+          : translate("platform.msg.scopeRemovedFromUsername", undefined, {
+              scope: areaLabel(scope),
+              username: officer.username,
+            }),
+      );
+      await load();
+    } catch (reason) {
+      setError(said(reason, t("platform.errRemoveArea")));
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  function districtList(id: string, state: string) {
-    return (
-      <datalist id={id}>
-        {[...(districts.get(state) ?? [])].sort().map((name) => <option key={name} value={name} />)}
-      </datalist>
-    );
+  async function handleAddScope(sub: string, username: string) {
+    const draft = extra[sub] ?? { state_code: "", district: "" };
+    const st = draft.state_code.trim().toUpperCase();
+    if (!STATE.test(st)) {
+      setExtraError((prev) => ({ ...prev, [sub]: t("platform.errFieldState") }));
+      return;
+    }
+    setExtraError((prev) => ({ ...prev, [sub]: undefined }));
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const added = await addMonitorScope(sub, {
+        state_code: st,
+        district: draft.district.trim() || null,
+      });
+      setExtra((all) => ({ ...all, [sub]: { state_code: "", district: "" } }));
+      setNotice(
+        translate("platform.msg.usernameCanNowAlsoSeeAdded", undefined, {
+          username,
+          added: areaLabel(added),
+        }),
+      );
+      await load();
+    } catch (reason) {
+      setError(said(reason, t("platform.errAddArea")));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <section className="surface-card space-y-5 p-5" aria-label={t("platform.officersTitle")}>
-      <div>
-        <h2 className="text-lg font-medium">{t("platform.officersTitle")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t("platform.officersIntro")}</p>
-      </div>
+    <>
+      <section className="surface-card overflow-hidden" aria-label={t("platform.officersTitle")}>
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-5 py-4">
+          <div className="max-w-3xl">
+            <h2 className="flex items-center gap-2 text-lg font-medium text-foreground">
+              <Shield className="h-4 w-4 text-primary" />
+              {t("platform.officersTitle")}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t("platform.officersIntro")}</p>
+          </div>
+          <button type="button" className={secondaryBtn} onClick={onOpenCreate}>
+            <Plus className="h-4 w-4" />
+            {t("superadmin.addOfficer")}
+          </button>
+        </div>
 
-      <div className="grid gap-3 sm:grid-cols-6">
-        <input aria-label={t("platform.officerUsername")} placeholder={t("platform.officerUsernamePlaceholder")} className={input}
-          aria-invalid={bad(problems.username)} value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value.trim() }))} />
-        <input aria-label={t("platform.officerFullName")} placeholder={t("platform.fullName")} className={`${input} sm:col-span-2`}
-          aria-invalid={bad(problems.full_name)} value={form.full_name} onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))} />
-        <input aria-label={t("platform.officerEmail")} placeholder={t("platform.emailOptional")} className={input}
-          aria-invalid={bad(problems.email)} value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value.trim() }))} />
-        <input aria-label={t("platform.officerPassword")} type="password" placeholder={t("platform.tempPassword8short")} className={`${input} sm:col-span-2`}
-          aria-invalid={bad(problems.password)} value={form.temporary_password} onChange={(e) => setForm((f) => ({ ...f, temporary_password: e.target.value }))} />
-        <input aria-label={t("platform.officerState")} placeholder={t("platform.statePlaceholder")} className={input}
-          aria-invalid={bad(problems.state)} value={form.state_code} onChange={(e) => setForm((f) => ({ ...f, state_code: e.target.value.toUpperCase().trim() }))} />
-        <input aria-label={t("platform.officerDistrict")} placeholder={t("platform.districtBlank")} list="new-officer-districts"
-          className={`${input} sm:col-span-2`} value={form.district}
-          onChange={(e) => setForm((f) => ({ ...f, district: e.target.value }))} />
-        {districtList("new-officer-districts", form.state_code)}
-        <button type="button" className={`${primary} sm:col-span-3`} disabled={busy}
-          onClick={() => {
-            if (!canCreate) {
-              setTried(true);
-              setNotice(null);
-              setError(
-                problems.username
-                  ? `${t("platform.createOfficerFields")} Username must start with a letter and use only letters, digits, dot, underscore or hyphen (e.g. patna.cmo).`
-                  : t("platform.createOfficerFields"),
-              );
-              return;
-            }
-            setTried(false);
-            void run(async () => {
-            const created = await createMonitor({
-              username: form.username, full_name: form.full_name.trim(), email: form.email || null,
-              temporary_password: form.temporary_password, state_code: form.state_code,
-              district: form.district.trim() || null,
-            });
-            setForm({ username: "", full_name: "", email: "", temporary_password: "", state_code: "", district: "" });
-            return translate("platform.msg.usernameCanSignInAndSee", undefined, { username: created.username, created: area(created) });
-          }, t("platform.errOfficer"));
-          }}>{t("platform.createOfficer")}</button>
-      </div>
+        <div className="space-y-4 p-5">
+          {error ? (
+            <p className="rounded-lg bg-danger-muted p-3 text-sm text-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
+          {notice ? (
+            <p className="rounded-lg bg-success-muted p-3 text-sm text-success" role="status">
+              {notice}
+            </p>
+          ) : null}
+          {loadError ? (
+            <p className="rounded-lg bg-danger-muted p-3 text-sm text-danger" role="alert">
+              {loadError}
+            </p>
+          ) : null}
+          {scopes === null && !loadError ? (
+            <p className="text-sm text-muted-foreground">{t("platform.loadingOfficers")}</p>
+          ) : null}
+          {scopes !== null && officers.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("platform.noOfficers")}</p>
+          ) : null}
 
-      {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
-      {notice ? <p className="text-sm text-success" role="status">{notice}</p> : null}
-      {loadError ? <p className="text-sm text-danger" role="alert">{loadError}</p> : null}
-      {scopes === null && !loadError ? <p className="text-sm text-muted-foreground">{t("platform.loadingOfficers")}</p> : null}
-      {scopes !== null && officers.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("platform.noOfficers")}</p>
-      ) : null}
+          {officers.length > 0 ? (
+            <ul className="space-y-4">
+              {officers.map(([sub, officer]) => {
+                const draft = extra[sub] ?? { state_code: "", district: "" };
+                const listId = `districts-${sub}`;
+                const stErr = extraError[sub];
+                return (
+                  <li key={sub} className="rounded-xl border border-border bg-muted/15 p-4 text-sm space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-foreground">{officer.username}</p>
+                      <span className="text-xs text-muted-foreground">
+                        {t("platform.assignedAreas")}: {officer.scopes.length}
+                      </span>
+                    </div>
 
-      <ul className="space-y-3">
-        {officers.map(([sub, officer]) => {
-          const draft = extra[sub] ?? { state_code: "", district: "" };
-          const listId = `districts-${sub}`;
-          return (
-            <li key={sub} className="rounded border border-border p-3 text-sm">
-              <p className="font-medium">{officer.username}</p>
-              <ul className="mt-2 flex flex-wrap gap-2">
-                {officer.scopes.map((scope) => (
-                  <li key={scope.id} className="flex items-center gap-2 rounded border border-border px-2 py-1 text-xs">
-                    {area(scope)}
-                    <button type="button" className="underline disabled:opacity-50" disabled={busy}
-                      aria-label={translate("platform.msg.removeScopeFromUsername", undefined, { scope: area(scope), username: officer.username })}
-                      onClick={() => void run(async () => {
-                        await removeMonitorScope(scope.id);
-                        return officer.scopes.length === 1
-                          ? translate("platform.msg.usernameHasNoAreaLeftTheir", undefined, { username: officer.username })
-                          : translate("platform.msg.scopeRemovedFromUsername", undefined, { scope: area(scope), username: officer.username });
-                      }, t("platform.errRemoveArea"))}>{t("platform.remove")}</button>
+                    <ul className="flex flex-wrap gap-2">
+                      {officer.scopes.map((scope) => (
+                        <li
+                          key={scope.id}
+                          className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground"
+                        >
+                          <MapPin className="h-3.5 w-3.5 text-primary" />
+                          <span>{areaLabel(scope)}</span>
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 text-danger hover:underline disabled:opacity-50"
+                            disabled={busy}
+                            aria-label={translate("platform.msg.removeScopeFromUsername", undefined, {
+                              scope: areaLabel(scope),
+                              username: officer.username,
+                            })}
+                            onClick={() => void handleRemoveScope(scope, officer)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            {t("platform.remove")}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="border-t border-border/70 pt-3">
+                      <p className="mb-2 text-xs font-medium text-muted-foreground">
+                        {t("platform.addAreaLabel")}
+                      </p>
+                      <div className="grid gap-3 sm:grid-cols-[120px_1fr_auto] sm:items-start">
+                        <div>
+                          <label htmlFor={`add-state-${sub}`} className={labelCls}>
+                            {t("platform.state")}
+                          </label>
+                          <input
+                            id={`add-state-${sub}`}
+                            aria-label={translate("platform.msg.stateToAddForUsername", undefined, {
+                              username: officer.username,
+                            })}
+                            autoComplete="off"
+                            placeholder={t("platform.statePlaceholder")}
+                            className={`mt-1.5 ${inputCls}`}
+                            value={draft.state_code}
+                            maxLength={5}
+                            aria-invalid={Boolean(stErr) || undefined}
+                            onChange={(e) => {
+                              const val = e.target.value.toUpperCase().trim();
+                              setExtra((all) => ({ ...all, [sub]: { ...draft, state_code: val } }));
+                              setExtraError((prev) => ({ ...prev, [sub]: undefined }));
+                            }}
+                          />
+                          {stErr ? (
+                            <p role="alert" className="mt-1 text-xs text-danger">{stErr}</p>
+                          ) : null}
+                        </div>
+
+                        <div>
+                          <label htmlFor={`add-district-${sub}`} className={labelCls}>
+                            {t("platform.districtOptional")}
+                          </label>
+                          <input
+                            id={`add-district-${sub}`}
+                            aria-label={translate("platform.msg.districtToAddForUsername", undefined, {
+                              username: officer.username,
+                            })}
+                            autoComplete="off"
+                            placeholder={t("platform.districtBlank")}
+                            list={listId}
+                            className={`mt-1.5 ${inputCls}`}
+                            value={draft.district}
+                            maxLength={100}
+                            onChange={(e) =>
+                              setExtra((all) => ({
+                                ...all,
+                                [sub]: { ...draft, district: e.target.value },
+                              }))
+                            }
+                          />
+                          {districtList(listId, draft.state_code)}
+                        </div>
+
+                        <div className="sm:pt-[22px]">
+                          <button
+                            type="button"
+                            className={secondaryBtn}
+                            disabled={busy}
+                            onClick={() => void handleAddScope(sub, officer.username)}
+                          >
+                            {t("platform.addArea")}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </li>
-                ))}
-              </ul>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <input aria-label={translate("platform.msg.stateToAddForUsername", undefined, { username: officer.username })} placeholder={t("platform.state")} className="w-24 rounded-md border border-border px-2 py-1 text-xs"
-                  value={draft.state_code}
-                  onChange={(e) => setExtra((all) => ({ ...all, [sub]: { ...draft, state_code: e.target.value.toUpperCase().trim() } }))} />
-                <input aria-label={translate("platform.msg.districtToAddForUsername", undefined, { username: officer.username })} placeholder={t("platform.districtBlank")} list={listId}
-                  className="min-w-48 rounded-md border border-border px-2 py-1 text-xs" value={draft.district}
-                  onChange={(e) => setExtra((all) => ({ ...all, [sub]: { ...draft, district: e.target.value } }))} />
-                {districtList(listId, draft.state_code)}
-                <button type="button" className="rounded-md border border-border px-3 py-1 text-xs font-medium disabled:opacity-50"
-                  disabled={busy || !STATE.test(draft.state_code)}
-                  onClick={() => void run(async () => {
-                    const added = await addMonitorScope(sub, { state_code: draft.state_code, district: draft.district.trim() || null });
-                    setExtra((all) => ({ ...all, [sub]: { state_code: "", district: "" } }));
-                    return translate("platform.msg.usernameCanNowAlsoSeeAdded", undefined, { username: officer.username, added: area(added) });
-                  }, t("platform.errAddArea"))}>{t("platform.addArea")}</button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
+      </section>
+
+      <Modal
+        open={createOpen}
+        onClose={onCloseCreate}
+        title={t("platform.addOfficerModalTitle")}
+        size="md"
+        disableClose={busy}
+        actions={
+          <>
+            <button type="button" className={secondaryBtn} onClick={onCloseCreate} disabled={busy}>
+              {t("common.cancel")}
+            </button>
+            <button type="submit" form="add-officer-form" className={primaryBtn} disabled={busy}>
+              {t("platform.createOfficer")}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="add-officer-form"
+          autoComplete="off"
+          className="space-y-4"
+          onSubmit={(e) => void handleCreateOfficer(e)}
+        >
+          <p className="text-sm text-muted-foreground">{t("platform.addOfficerModalSubtitle")}</p>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="officer-create-username" className={labelCls}>
+                {t("platform.officerUsername")} *
+              </label>
+              <input
+                id="officer-create-username"
+                name="control_officer_username"
+                autoComplete="off"
+                className={`mt-1.5 ${inputCls}`}
+                placeholder={t("platform.officerUsernamePlaceholder")}
+                value={form.username}
+                maxLength={100}
+                aria-invalid={Boolean(fieldErrors.username) || undefined}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, username: e.target.value.trim() }));
+                  setFieldErrors((fe) => ({ ...fe, username: undefined }));
+                }}
+              />
+              {fieldErrors.username ? (
+                <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.username}</p>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor="officer-create-fullname" className={labelCls}>
+                {t("platform.officerFullName")} *
+              </label>
+              <input
+                id="officer-create-fullname"
+                name="control_officer_full_name"
+                autoComplete="off"
+                className={`mt-1.5 ${inputCls}`}
+                placeholder={t("platform.fullName")}
+                value={form.full_name}
+                maxLength={200}
+                aria-invalid={Boolean(fieldErrors.full_name) || undefined}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, full_name: e.target.value }));
+                  setFieldErrors((fe) => ({ ...fe, full_name: undefined }));
+                }}
+              />
+              {fieldErrors.full_name ? (
+                <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.full_name}</p>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor="officer-create-email" className={labelCls}>
+                {t("platform.emailOptional")}
+              </label>
+              <input
+                id="officer-create-email"
+                name="control_officer_email"
+                type="email"
+                autoComplete="off"
+                className={`mt-1.5 ${inputCls}`}
+                placeholder={t("platform.emailOptional")}
+                value={form.email}
+                aria-invalid={Boolean(fieldErrors.email) || undefined}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, email: e.target.value.trim() }));
+                  setFieldErrors((fe) => ({ ...fe, email: undefined }));
+                }}
+              />
+              {fieldErrors.email ? (
+                <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.email}</p>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor="officer-create-password" className={labelCls}>
+                {t("platform.tempPassword")} *
+              </label>
+              <input
+                id="officer-create-password"
+                name="control_officer_temp_password"
+                type="password"
+                autoComplete="new-password"
+                className={`mt-1.5 ${inputCls}`}
+                placeholder={t("platform.tempPassword8")}
+                value={form.temporary_password}
+                aria-invalid={Boolean(fieldErrors.temporary_password) || undefined}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, temporary_password: e.target.value }));
+                  setFieldErrors((fe) => ({ ...fe, temporary_password: undefined }));
+                }}
+              />
+              {fieldErrors.temporary_password ? (
+                <p role="alert" className="mt-1 text-xs text-danger">
+                  {fieldErrors.temporary_password}
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {t("platform.passwordPolicyHint")}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="officer-create-state" className={labelCls}>
+                {t("platform.stateCode")} *
+              </label>
+              <input
+                id="officer-create-state"
+                name="control_officer_state"
+                autoComplete="off"
+                className={`mt-1.5 ${inputCls}`}
+                placeholder={t("platform.statePlaceholder")}
+                value={form.state_code}
+                maxLength={5}
+                aria-invalid={Boolean(fieldErrors.state_code) || undefined}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, state_code: e.target.value.toUpperCase().trim() }));
+                  setFieldErrors((fe) => ({ ...fe, state_code: undefined }));
+                }}
+              />
+              {fieldErrors.state_code ? (
+                <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.state_code}</p>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor="officer-create-district" className={labelCls}>
+                {t("platform.districtOptional")}
+              </label>
+              <input
+                id="officer-create-district"
+                name="control_officer_district"
+                autoComplete="off"
+                placeholder={t("platform.districtBlank")}
+                list="new-officer-districts"
+                className={`mt-1.5 ${inputCls}`}
+                value={form.district}
+                maxLength={100}
+                onChange={(e) => setForm((f) => ({ ...f, district: e.target.value }))}
+              />
+              {districtList("new-officer-districts", form.state_code)}
+              <p className="mt-1 text-[11px] text-muted-foreground">{t("platform.districtHelper")}</p>
+            </div>
+          </div>
+
+          {modalError ? (
+            <p role="alert" className="rounded-lg bg-danger-muted p-3 text-sm text-danger">
+              {modalError}
+            </p>
+          ) : null}
+        </form>
+      </Modal>
+    </>
   );
 }
