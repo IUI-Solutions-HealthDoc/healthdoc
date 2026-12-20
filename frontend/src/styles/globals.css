@@ -421,3 +421,53 @@ textarea[aria-invalid="true"]:not(.MuiInputBase-input) {
   border-color: var(--danger) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 25%, transparent);
 }
+
+/* Global form polish:
+   1. Ensure stacked field labels always keep breathing room above their controls.
+      Tailwind v4 space-y-* sets margin-block-end on children, which browsers
+      ignore on inline <span> label captions before block inputs/selects.
+   2. Give native <select> dropdown chevrons generous inset from the right border
+      and enough right padding so text never collides with the arrow. */
+@layer base {
+  label[for]:not(.flex):not(.inline-flex):has(+ input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(.MuiInputBase-input)),
+  label[for]:not(.flex):not(.inline-flex):has(+ select:not(.MuiNativeSelect-select)),
+  label[for]:not(.flex):not(.inline-flex):has(+ textarea:not(.MuiInputBase-input)) {
+    display: block;
+    margin-bottom: 0.375rem;
+  }
+}
+
+label:not(.flex):not(.inline-flex) > span:has(+ input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(.MuiInputBase-input)),
+label:not(.flex):not(.inline-flex) > span:has(+ select:not(.MuiNativeSelect-select)),
+label:not(.flex):not(.inline-flex) > span:has(+ textarea:not(.MuiInputBase-input)) {
+  display: block;
+  margin-bottom: 0.375rem;
+}
+
+label:not(.flex):not(.inline-flex) > input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(.MuiInputBase-input),
+label:not(.flex):not(.inline-flex) > select:not(.MuiNativeSelect-select),
+label:not(.flex):not(.inline-flex) > textarea:not(.MuiInputBase-input) {
+  margin-top: 0.375rem;
+}
+
+select:not([multiple]):not([size]):not(.MuiNativeSelect-select):not(.appearance-none) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234a6282' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem 1rem;
+  padding-inline-end: 2.5rem;
+}
+
+.dark select:not([multiple]):not([size]):not(.MuiNativeSelect-select):not(.appearance-none) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.MuiSelect-icon {
+  right: 12px;
+}
+
+.MuiSelect-select.MuiInputBase-input {
+  padding-right: 38px !important;
+}

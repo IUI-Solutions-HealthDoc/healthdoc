@@ -126,3 +126,97 @@ async def test_the_copy_author_is_the_facilitys_first_account(db):
     await db.execute(sa.text("UPDATE users SET created_at = created_at + interval '1 minute' WHERE id = :id"),
                      {"id": later.id})
     assert (await onboarding.earliest_staff(db, target.id)).id == admin.id
+
+
+async def test_facility_metadata_ownership_name_hi_type_and_status_round_trip(db):
+    from app.platform import router as platform_router
+
+    created = await platform_router.create_platform_facility(
+        platform_router.PlatformFacilityCreate(
+            code=_code(),
+            name="  City General Hospital  ",
+            name_hi="  सिटी जनरल अस्पताल  ",
+            state_code="pb",
+            district="  Ludhiana  ",
+            facility_type="  hospital  ",
+            ownership="government",
+            hfr_facility_id="IN0910098765",
+        ),
+        db=db,
+    )
+    assert created.name == "City General Hospital"
+    assert created.name_hi == "सिटी जनरल अस्पताल"
+    assert created.state_code == "PB"
+    assert created.district == "Ludhiana"
+    assert created.facility_type == "hospital"
+    assert created.ownership == "government"
+    assert created.is_active is True
+
+    updated = await platform_router.update_platform_facility(
+        created.id,
+        platform_router.PlatformFacilityUpdate(
+            name="City General Medical Centre",
+            name_hi="सिटी मेडिकल सेंटर",
+            district="Amritsar",
+            facility_type="district_hospital",
+            ownership="private",
+            is_active=False,
+        ),
+        db=db,
+    )
+    assert updated.name == "City General Medical Centre"
+    assert updated.name_hi == "सिटी मेडिकल सेंटर"
+    assert updated.district == "Amritsar"
+    assert updated.facility_type == "district_hospital"
+    assert updated.ownership == "private"
+    assert updated.is_active is False
+
+    reactivated = await platform_router.update_platform_facility(
+        created.id,
+        platform_router.PlatformFacilityUpdate(is_active=True, name_hi="", district="  "),
+        db=db,
+    )
+    assert reactivated.is_active is True
+    assert reactivated.name_hi is None
+    assert reactivated.district is None
+
+
+async def test_keycloak_password_policy_400_returns_422_not_502(monkeypatch):
+    import httpx
+    from fastapi import HTTPException
+    from app.users.service import KeycloakAdmin
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict):
+            self.status_code = status_code
+            self._body = body
+            self.text = str(body)
+            self.headers = {}
+
+        def json(self):
+            return self._body
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            if url.endswith("/token"):
+                return _FakeResp(200, {"access_token": "tok"})
+            return _FakeResp(400, {"errorMessage": "Password policy not met"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: _FakeClient())
+
+    with pytest.raises(HTTPException) as exc:
+        await KeycloakAdmin().create_user(
+            username="cmo.test",
+            full_name="Some Admin",
+            email="test@example.com",
+            temporary_password="weakpassword",
+            roles=["monitor"],
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.detail["code"] == "password_policy_violation"

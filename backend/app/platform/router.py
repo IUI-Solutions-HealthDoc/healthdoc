@@ -49,6 +49,7 @@ class PlatformFacilityOut(BaseModel):
     district: str | None
     facility_type: str | None
     hfr_facility_id: str | None
+    ownership: Literal["government", "private"] | None = None
     timezone: str
     is_active: bool
     publish_availability: bool = False
@@ -113,9 +114,11 @@ async def list_platform_facilities(
 class PlatformFacilityCreate(BaseModel):
     code: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=200)
+    name_hi: str | None = Field(default=None, max_length=200)
     state_code: str = Field(min_length=2, max_length=5)
     timezone: str = "Asia/Kolkata"
     district: str | None = Field(default=None, max_length=100)
+    facility_type: str | None = Field(default=None, max_length=50)
     ownership: Literal["government", "private"] | None = None
     hfr_facility_id: str | None = None
 
@@ -124,7 +127,9 @@ class PlatformFacilityUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    name_hi: str | None = Field(default=None, max_length=200)
     district: str | None = Field(default=None, max_length=100)
+    facility_type: str | None = Field(default=None, max_length=50)
     ownership: Literal["government", "private"] | None = None
     hfr_facility_id: str | None = None
     is_active: bool | None = None
@@ -169,13 +174,26 @@ async def create_platform_facility(
 
 @router.patch("/facilities/{facility_id}", response_model=PlatformFacilityOut)
 async def update_platform_facility(
-    facility_id: uuid.UUID, payload: PlatformFacilityUpdate, db: AsyncSession = Depends(get_db)
+    facility_id: uuid.UUID,
+    payload: PlatformFacilityUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles("superadmin")),
 ) -> PlatformFacilityOut:
     facility = await _facility(db, facility_id)
+    changes = payload.model_dump(exclude_unset=True)
     try:
-        await onboarding.update_facility(db, facility, payload.model_dump(exclude_unset=True))
+        await onboarding.update_facility(db, facility, changes)
     except onboarding.OnboardingError as exc:
         raise _refused(exc) from exc
+    if "is_active" in changes:
+        log.info(
+            "facility status updated",
+            extra={
+                "facility_id": str(facility.id),
+                "is_active": facility.is_active,
+                "updated_by": getattr(user, "sub", None),
+            },
+        )
     return PlatformFacilityOut.model_validate(facility)
 
 

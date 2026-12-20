@@ -9,6 +9,7 @@ export type PlatformFacility = {
   district: string | null;
   facility_type: string | null;
   hfr_facility_id: string | null;
+  ownership: "government" | "private" | null;
   timezone: string;
   is_active: boolean;
   /** Listed on the public /availability page. */
@@ -30,8 +31,15 @@ export function listPlatformFacilities(search = ""): Promise<PlatformFacilityLis
 }
 
 export type PlatformFacilityCreate = {
-  code: string; name: string; state_code: string; timezone?: string; district?: string | null;
-  ownership?: "government" | "private" | null; hfr_facility_id?: string | null;
+  code: string;
+  name: string;
+  name_hi?: string | null;
+  state_code: string;
+  timezone?: string;
+  district?: string | null;
+  facility_type?: string | null;
+  ownership?: "government" | "private" | null;
+  hfr_facility_id?: string | null;
 };
 
 export function createPlatformFacility(body: PlatformFacilityCreate): Promise<PlatformFacility> {
@@ -39,8 +47,21 @@ export function createPlatformFacility(body: PlatformFacilityCreate): Promise<Pl
   return api<PlatformFacility>("/platform/facilities", { method: "POST", body: JSON.stringify(body), idempotencyKey: null });
 }
 
+export type PlatformFacilityUpdate = {
+  name?: string;
+  name_hi?: string | null;
+  district?: string | null;
+  facility_type?: string | null;
+  ownership?: "government" | "private" | null;
+  hfr_facility_id?: string | null;
+  is_active?: boolean;
+  publish_availability?: boolean;
+  publish_pharmacy_stock?: boolean;
+};
+
 export function updatePlatformFacility(
-  id: string, body: { hfr_facility_id?: string | null; name?: string; is_active?: boolean; publish_availability?: boolean; publish_pharmacy_stock?: boolean },
+  id: string,
+  body: PlatformFacilityUpdate,
 ): Promise<PlatformFacility> {
   return api<PlatformFacility>(`/platform/facilities/${id}`, { method: "PATCH", body: JSON.stringify(body) });
 }
