@@ -31,6 +31,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.billing.models import ChargeMaster
+from app.platform import geo
 from app.users.models import Facility, User
 
 #: HFR facility ids as NHA issues them: IN0910034387, IN2710005985.
@@ -92,6 +93,10 @@ async def create_facility(
     cleaned_name = name.strip()
     if not cleaned_name:
         raise OnboardingError("invalid_name", "Facility name is required", 422)
+    try:
+        normalized_state = geo.normalize_state_code(state_code)
+    except ValueError as exc:
+        raise OnboardingError("invalid_state_code", str(exc), 422) from exc
     cleaned_hfr = _clean_optional_text(hfr_facility_id)
     if (await db.execute(select(Facility.id).where(Facility.code == code))).first() is not None:
         raise OnboardingError("code_in_use", "Another facility already has this code")
@@ -101,7 +106,7 @@ async def create_facility(
         code=code,
         name=cleaned_name,
         name_hi=_clean_optional_text(name_hi),
-        state_code=state_code.strip().upper(),
+        state_code=normalized_state,
         timezone=check_timezone(timezone),
         ownership=ownership,
         hfr_facility_id=cleaned_hfr,

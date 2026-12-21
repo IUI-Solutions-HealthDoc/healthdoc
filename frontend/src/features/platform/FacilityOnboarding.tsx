@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Building2, Copy, ExternalLink, Globe, ShieldAlert, UserPlus } from "lucide-react";
 
-import { Modal } from "@/components/ui/Modal";
+import { Drawer } from "@/components/ui/Drawer";
 import { ApiError, getUserFacingError } from "@/lib/api";
 import { translate, useLocale, type MessageKey } from "@/lib/i18n";
 
@@ -15,21 +15,27 @@ import {
   updatePlatformFacility,
   type PlatformFacility,
   type PlatformFacilityAdmin,
+  type PlatformLocations,
 } from "./api";
+import {
+  DistrictSelect,
+  isValidIndianStateCode,
+  selectInputCls,
+  StateSelect,
+} from "./LocationSelects";
 
 const inputCls =
-  "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
-const labelCls = "block text-xs font-medium text-foreground";
+  "w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+const labelCls = "block font-sans text-xs font-medium text-foreground";
 const primaryBtn =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50";
 const secondaryBtn =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50";
 const dangerBtn =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-danger px-4 py-2 text-sm font-medium text-white hover:opacity-95 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md bg-danger px-3.5 py-2 text-sm font-medium text-white hover:opacity-95 disabled:opacity-50";
 
 const HFR_ID = /^IN\d{10}$/;
 const CODE = /^[A-Za-z0-9_]{1,20}$/;
-const STATE_CODE = /^[A-Z]{2,5}$/;
 const USERNAME = /^[A-Za-z0-9._-]{3,100}$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
@@ -100,7 +106,7 @@ function FacilityTypeSelect({
   return (
     <select
       id={id}
-      className={inputCls}
+      className={selectInputCls}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
@@ -126,10 +132,14 @@ type CreateFieldErrors = Partial<
 
 export function AddFacilityModal({
   open,
+  locations,
+  facilities,
   onClose,
   onCreated,
 }: {
   open: boolean;
+  locations?: PlatformLocations | null;
+  facilities?: PlatformFacility[];
   onClose: () => void;
   onCreated: (created: PlatformFacility, notice: string) => void;
 }) {
@@ -158,7 +168,7 @@ export function AddFacilityModal({
     const errs: CreateFieldErrors = {};
     if (!CODE.test(form.code.trim())) errs.code = t("platform.errFieldCode");
     if (!form.name.trim()) errs.name = t("platform.errFieldName");
-    if (!STATE_CODE.test(form.state_code.trim())) errs.state_code = t("platform.errFieldState");
+    if (!isValidIndianStateCode(form.state_code)) errs.state_code = t("platform.errFieldState");
     if (form.hfr_facility_id.trim() && !HFR_ID.test(form.hfr_facility_id.trim())) {
       errs.hfr_facility_id = t("platform.errFieldHfr");
     }
@@ -205,6 +215,8 @@ export function AddFacilityModal({
       const code = errorCodeOf(reason);
       if (code === "code_in_use" || code === "invalid_code") {
         setFieldErrors({ code: getUserFacingError(reason, t("platform.errFieldCode")) });
+      } else if (code === "invalid_state_code") {
+        setFieldErrors({ state_code: getUserFacingError(reason, t("platform.errFieldState")) });
       } else if (code === "hfr_id_in_use" || code === "invalid_hfr_id") {
         setFieldErrors({ hfr_facility_id: getUserFacingError(reason, t("platform.errFieldHfr")) });
       } else {
@@ -216,11 +228,11 @@ export function AddFacilityModal({
   }
 
   return (
-    <Modal
+    <Drawer
       open={open}
       onClose={onClose}
       title={t("platform.addFacilityTitle")}
-      size="md"
+      subtitle={t("platform.addFacilitySubtitle")}
       disableClose={busy}
       actions={
         <>
@@ -234,8 +246,6 @@ export function AddFacilityModal({
       }
     >
       <form id="add-facility-form" autoComplete="off" className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
-        <p className="text-sm text-muted-foreground">{t("platform.addFacilitySubtitle")}</p>
-
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="create-facility-code" className={labelCls}>
@@ -264,20 +274,25 @@ export function AddFacilityModal({
             <label htmlFor="create-facility-state" className={labelCls}>
               {t("platform.stateCode")} *
             </label>
-            <input
-              id="create-facility-state"
-              name="facility_state"
-              autoComplete="off"
-              className={`mt-1.5 ${inputCls}`}
-              placeholder={t("platform.statePlaceholder")}
-              value={form.state_code}
-              maxLength={5}
-              aria-invalid={Boolean(fieldErrors.state_code) || undefined}
-              onChange={(e) => {
-                setForm((f) => ({ ...f, state_code: e.target.value.toUpperCase() }));
-                setFieldErrors((fe) => ({ ...fe, state_code: undefined }));
-              }}
-            />
+            <div className="mt-1.5">
+              <StateSelect
+                id="create-facility-state"
+                name="facility_state"
+                value={form.state_code}
+                locations={locations}
+                facilities={facilities}
+                disabled={busy}
+                invalid={Boolean(fieldErrors.state_code)}
+                onChange={(nextCode) => {
+                  setForm((f) => ({
+                    ...f,
+                    state_code: nextCode,
+                    district: nextCode !== f.state_code ? "" : f.district,
+                  }));
+                  setFieldErrors((fe) => ({ ...fe, state_code: undefined }));
+                }}
+              />
+            </div>
             {fieldErrors.state_code ? (
               <p role="alert" className="mt-1 text-xs text-danger">{fieldErrors.state_code}</p>
             ) : null}
@@ -326,16 +341,19 @@ export function AddFacilityModal({
             <label htmlFor="create-facility-district" className={labelCls}>
               {t("platform.districtOptional")}
             </label>
-            <input
-              id="create-facility-district"
-              name="facility_district"
-              autoComplete="off"
-              className={`mt-1.5 ${inputCls}`}
-              placeholder={t("platform.districtPlaceholder")}
-              value={form.district}
-              maxLength={100}
-              onChange={(e) => setForm((f) => ({ ...f, district: e.target.value }))}
-            />
+            <div className="mt-1.5">
+              <DistrictSelect
+                id="create-facility-district"
+                name="facility_district"
+                stateCode={form.state_code}
+                value={form.district}
+                locations={locations}
+                facilities={facilities}
+                mode="facility"
+                disabled={busy}
+                onChange={(nextDistrict) => setForm((f) => ({ ...f, district: nextDistrict }))}
+              />
+            </div>
           </div>
 
           <div>
@@ -358,7 +376,7 @@ export function AddFacilityModal({
             </label>
             <select
               id="create-facility-ownership"
-              className={`mt-1.5 ${inputCls}`}
+              className={`mt-1.5 ${selectInputCls}`}
               value={form.ownership}
               onChange={(e) => setForm((f) => ({ ...f, ownership: e.target.value }))}
             >
@@ -393,14 +411,16 @@ export function AddFacilityModal({
         </div>
 
         {error ? (
-          <p role="alert" className="rounded-lg bg-danger-muted p-3 text-sm text-danger">
+          <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
             {error}
           </p>
         ) : null}
       </form>
-    </Modal>
+    </Drawer>
   );
 }
+
+export const AddFacilityDrawer = AddFacilityModal;
 
 // =============================================================================
 // 2. Manage Facility Modal (4 clear sections)
@@ -414,12 +434,14 @@ type AdminFieldErrors = Partial<
 export function ManageFacilityModal({
   facility,
   facilities,
+  locations,
   initialNotice,
   onClose,
   onChanged,
 }: {
   facility: PlatformFacility | null;
   facilities: PlatformFacility[];
+  locations?: PlatformLocations | null;
   initialNotice?: string | null;
   onClose: () => void;
   onChanged: () => void;
@@ -698,11 +720,12 @@ export function ManageFacilityModal({
   const otherFacilities = facilities.filter((f) => f.id !== current.id);
 
   return (
-    <Modal
+    <Drawer
       open={Boolean(facility)}
       onClose={onClose}
       title={translate("platform.manageFacilityTitle", undefined, { name: current.name })}
-      size="md"
+      subtitle={`${current.code} · ${current.state_code}${current.district ? ` · ${current.district}` : ""}`}
+      width={580}
       disableClose={busy}
       actions={
         <button type="button" className={secondaryBtn} onClick={onClose} disabled={busy}>
@@ -712,12 +735,12 @@ export function ManageFacilityModal({
     >
       <div className="space-y-6">
         {notice ? (
-          <p role="status" className="rounded-lg bg-success-muted p-3 text-sm text-success">
+          <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">
             {notice}
           </p>
         ) : null}
         {error ? (
-          <p role="alert" className="rounded-lg bg-danger-muted p-3 text-sm text-danger">
+          <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
             {error}
           </p>
         ) : null}
@@ -787,15 +810,19 @@ export function ManageFacilityModal({
                 <label htmlFor="edit-facility-district" className={labelCls}>
                   {t("platform.district")}
                 </label>
-                <input
-                  id="edit-facility-district"
-                  className={`mt-1.5 ${inputCls}`}
-                  placeholder={t("platform.districtPlaceholder")}
-                  value={details.district}
-                  maxLength={100}
-                  disabled={busy}
-                  onChange={(e) => setDetails((d) => ({ ...d, district: e.target.value }))}
-                />
+                <div className="mt-1.5">
+                  <DistrictSelect
+                    id="edit-facility-district"
+                    name="facility_district"
+                    stateCode={current.state_code}
+                    value={details.district}
+                    locations={locations}
+                    facilities={facilities}
+                    mode="facility"
+                    disabled={busy}
+                    onChange={(nextDistrict) => setDetails((d) => ({ ...d, district: nextDistrict }))}
+                  />
+                </div>
               </div>
 
               <div>
@@ -818,7 +845,7 @@ export function ManageFacilityModal({
                 </label>
                 <select
                   id="edit-facility-ownership"
-                  className={`mt-1.5 ${inputCls}`}
+                  className={`mt-1.5 ${selectInputCls}`}
                   value={details.ownership}
                   disabled={busy}
                   onChange={(e) => setDetails((d) => ({ ...d, ownership: e.target.value }))}
@@ -885,7 +912,7 @@ export function ManageFacilityModal({
                       {hasAdmin ? t("platform.stepRecoveryAdmin") : t("platform.stepCreateAdmin")}
                     </h4>
                     {hasAdmin ? (
-                      <span className="rounded-full bg-success-muted px-2.5 py-0.5 text-xs font-medium text-success">
+                      <span className="rounded bg-success-muted px-1.5 py-0.5 text-xs font-medium text-success">
                         {t("platform.firstAdminCompletedBadge")}
                       </span>
                     ) : null}
@@ -942,7 +969,7 @@ export function ManageFacilityModal({
                         ) : null}
                       </div>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
                           item.is_active
                             ? "bg-success-muted text-success"
                             : "bg-muted text-muted-foreground"
@@ -1096,7 +1123,7 @@ export function ManageFacilityModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-sm font-semibold text-foreground">{t("platform.stepCopySetup")}</h4>
                   {hasSetup ? (
-                    <span className="rounded-full bg-success-muted px-2.5 py-0.5 text-xs font-medium text-success">
+                    <span className="rounded bg-success-muted px-1.5 py-0.5 text-xs font-medium text-success">
                       {t("platform.setupCompletedBadge")}
                     </span>
                   ) : null}
@@ -1117,7 +1144,7 @@ export function ManageFacilityModal({
                   </label>
                   <select
                     id="copy-setup-source"
-                    className={`mt-1.5 ${inputCls}`}
+                    className={`mt-1.5 ${selectInputCls}`}
                     value={sourceId}
                     disabled={busy}
                     onChange={(e) => setSourceId(e.target.value)}
@@ -1238,7 +1265,7 @@ export function ManageFacilityModal({
                 <div className="flex items-center gap-2 text-sm">
                   <span className="text-muted-foreground">{t("common.status")}:</span>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    className={`rounded px-1.5 py-0.5 text-xs font-medium ${
                       current.is_active
                         ? "bg-success-muted text-success"
                         : "bg-muted text-muted-foreground"
@@ -1290,6 +1317,8 @@ export function ManageFacilityModal({
           </div>
         </section>
       </div>
-    </Modal>
+    </Drawer>
   );
 }
+
+export const ManageFacilityDrawer = ManageFacilityModal;

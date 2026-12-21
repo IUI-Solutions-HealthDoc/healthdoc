@@ -84,6 +84,7 @@ const ROLE_KEYS: Partial<Record<Role, MessageKey>> = {
 
 const NAV_ITEMS: readonly NavItem[] = [
   { href: "/superadmin", labelKey: "sidebar.facilities", icon: Building2, area: "platform", roles: [ROLES.SUPERADMIN] },
+  { href: "/superadmin/officers", labelKey: "sidebar.controlRoomOfficers", icon: Shield, area: "platform", roles: [ROLES.SUPERADMIN] },
   { href: "/mch", labelKey: "sidebar.mch", icon: Baby, area: "clinical", roles: [ROLES.DOCTOR, ROLES.NURSE] },
   {
     href: "/equipment", labelKey: "sidebar.equipment", icon: Wrench, area: "clinical",

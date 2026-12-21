@@ -378,7 +378,12 @@ const ROLE_DASHBOARDS = [
       {
         path: "/superadmin",
         expectCalls: true,
-        expectedText: "Registered facilities",
+        expectedText: "Facilities",
+      },
+      {
+        path: "/superadmin/officers",
+        expectCalls: true,
+        expectedText: "Control-room officers",
       },
     ],
   },
