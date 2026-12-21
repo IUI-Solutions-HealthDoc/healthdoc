@@ -157,4 +157,12 @@ async def test_the_new_tabs_run_as_the_role_with_patients_masked(db):
     [row] = out["records"]
     assert out["named"] is False
     assert row["patient_name"].startswith("P-") and row["patient_uhid"] is None
+    # Bug 4 regression: raw patient_id / visit_id UUIDs and visit_number never leak in masked mode.
+    assert row["patient_id"] is None
+    assert row["visit_number"] is None
+    assert str(row["visit_id"]).startswith("V-")
+    assert str(patient.id) not in str(row)
+    assert str(visit.id) not in str(row)
+    assert visit.visit_number not in str(row)
+    assert out["summary"]["patients"] == 1
     assert row["doctors"] == ["Dr. Role"]

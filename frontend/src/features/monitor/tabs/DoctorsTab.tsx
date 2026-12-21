@@ -27,6 +27,7 @@ import { useLocale } from "@/lib/i18n";
 import type { MonitorDoctor } from "../api";
 import { C, Loading, Panel, Stat, StatGrid, shortDay, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
+import { formatShiftList } from "../formatters";
 
 type SortKey = "name" | "attendance" | "patients" | "wait";
 
@@ -38,7 +39,7 @@ function percentTone(value: number | null): string {
 }
 
 export function DoctorsTab() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const { operations } = useControlRoom();
   const [sort, setSort] = useState<SortKey>("attendance");
   const ops = operations.data;
@@ -61,7 +62,7 @@ export function DoctorsTab() {
     () =>
       [...(ops?.doctors ?? [])]
         .sort((a, b) => b.patients_seen - a.patients_seen)
-        .map((d) => ({ name: d.name.replace(/^Dr\.?\s*/, "Dr "), seen: d.patients_seen, per_day: d.patients_per_day })),
+        .map((d) => ({ name: d.name, seen: d.patients_seen, per_day: d.patients_per_day })),
     [ops],
   );
 
@@ -73,7 +74,7 @@ export function DoctorsTab() {
       <p className="text-xs text-muted-foreground">
         {t("monitor.an.window", { start: ops.start, end: ops.end })} · {t("monitor.ops.presentMeans")}
       </p>
-      <StatGrid>
+      <StatGrid columns={6}>
         <Stat label={t("monitor.ops.onDutyToday")} value={today.doctors_on_duty} />
         <Stat
           label={t("monitor.ops.presentToday")}
@@ -127,9 +128,11 @@ export function DoctorsTab() {
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">{t("monitor.ops.tableTitle")}</h2>
-          <label className="text-sm">
+          <label htmlFor="monitor-doctors-sort" className="text-sm">
             <span className="mr-2 text-muted-foreground">{t("monitor.ops.sortBy")}</span>
             <select
+              id="monitor-doctors-sort"
+              name="sort"
               value={sort}
               onChange={(event) => setSort(event.target.value as SortKey)}
               className="rounded-md border border-border px-2 py-1.5 text-sm"
@@ -145,8 +148,8 @@ export function DoctorsTab() {
           <table className="min-w-full text-sm">
             <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">{t("monitor.ops.doctor")}</th>
-                <th className="px-3 py-2">{t("monitor.ops.department")}</th>
+                <th className="min-w-[11rem] px-3 py-2">{t("monitor.ops.doctor")}</th>
+                <th className="min-w-[8rem] px-3 py-2">{t("monitor.ops.department")}</th>
                 <th className="px-3 py-2">{t("monitor.ops.today")}</th>
                 <th className="px-3 py-2 text-right">{t("monitor.ops.rostered")}</th>
                 <th className="px-3 py-2 text-right">{t("monitor.ops.present")}</th>
@@ -169,7 +172,7 @@ export function DoctorsTab() {
               ) : (
                 doctors.map((d) => (
                   <tr key={d.user_id} className="border-t border-border align-top">
-                    <td className="px-3 py-2">
+                    <td className="min-w-[11rem] px-3 py-2">
                       <p className="font-medium">{d.name}</p>
                       <p className="text-xs text-muted-foreground">{[d.designation, d.facility].filter(Boolean).join(" · ")}</p>
                     </td>
@@ -180,7 +183,7 @@ export function DoctorsTab() {
                           className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${d.present_today ? "border-emerald-300 bg-emerald-100 text-emerald-800" : "border-amber-300 bg-amber-100 text-amber-900"}`}
                         >
                           {d.present_today ? t("monitor.ops.badgePresent") : t("monitor.ops.badgeNotSeen")}
-                          {d.shift_today ? ` · ${d.shift_today}` : ""}
+                          {d.shift_today ? ` · ${formatShiftList(d.shift_today, t)}` : ""}
                         </span>
                       ) : (
                         <span className="text-xs text-muted-foreground">
@@ -201,7 +204,7 @@ export function DoctorsTab() {
                       {d.median_wait_minutes === null ? "—" : `${Math.round(d.median_wait_minutes)} ${t("monitor.ops.min")}`}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">
-                      {d.last_active ? formatDateTime(d.last_active) : "—"}
+                      {d.last_active ? formatDateTime(d.last_active, "Asia/Kolkata", locale) : "—"}
                     </td>
                   </tr>
                 ))

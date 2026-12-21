@@ -224,6 +224,11 @@ export default function Page() {
                             {typeLabel}
                           </span>
                         ) : null}
+                        {facility.has_admin === false ? (
+                          <span className="rounded-full bg-warning-muted px-2.5 py-0.5 text-xs font-medium text-warning">
+                            {t("superadmin.needsAdminTag")}
+                          </span>
+                        ) : null}
                       </div>
 
                       <p className="text-xs text-muted-foreground">

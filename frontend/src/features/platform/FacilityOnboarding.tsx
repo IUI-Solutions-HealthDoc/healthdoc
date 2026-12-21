@@ -453,6 +453,11 @@ export function ManageFacilityModal({
   // Section 4: Status confirmation
   const [confirmStatusToggle, setConfirmStatusToggle] = useState(false);
 
+  // Live onboarding completion state (synced from facility prop + optimistic flip on success)
+  const [localHasAdmin, setLocalHasAdmin] = useState(false);
+  const [localHasSetup, setLocalHasSetup] = useState(false);
+  const [showRecoveryAdminForm, setShowRecoveryAdminForm] = useState(false);
+
   const facilityId = facility?.id ?? null;
 
   useEffect(() => {
@@ -466,6 +471,8 @@ export function ManageFacilityModal({
       hfr_facility_id: facility.hfr_facility_id ?? "",
     });
     setDetailErrors({});
+    setLocalHasAdmin(Boolean(facility.has_admin));
+    setLocalHasSetup(Boolean(facility.has_setup));
   }, [facility]);
 
   useEffect(() => {
@@ -473,6 +480,7 @@ export function ManageFacilityModal({
     setAdminErrors({});
     setSourceId("");
     setConfirmStatusToggle(false);
+    setShowRecoveryAdminForm(false);
     setError(null);
     setNotice(initialNotice ?? null);
   }, [facilityId, initialNotice]);
@@ -480,6 +488,8 @@ export function ManageFacilityModal({
   if (!facility) return null;
   const current = facility;
   const busy = busySection !== null;
+  const hasAdmin = localHasAdmin || Boolean(current.has_admin);
+  const hasSetup = localHasSetup || Boolean(current.has_setup);
 
   async function saveDetails(event: React.FormEvent) {
     event.preventDefault();
@@ -548,6 +558,8 @@ export function ManageFacilityModal({
         temporary_password: admin.temporary_password,
       });
       setAdmin({ username: "", full_name: "", email: "", temporary_password: "" });
+      setLocalHasAdmin(true);
+      setShowRecoveryAdminForm(false);
       setNotice(
         translate("platform.msg.adminUsernameCreatedAtNameThey", undefined, {
           username: created.username,
@@ -588,6 +600,7 @@ export function ManageFacilityModal({
     setNotice(null);
     try {
       const copied = await copyPlatformFacilitySetup(current.id, sourceId);
+      setLocalHasSetup(true);
       setNotice(
         translate("platform.msg.copiedDepartmentsDepartmentsRoomsRoomsWards", undefined, {
           departments: copied.departments,
@@ -819,22 +832,57 @@ export function ManageFacilityModal({
 
         <hr className="border-border" />
 
-        {/* Section 2: Initial Onboarding (Two Clearly Separated Cards) */}
+        {/* Section 2: Initial Onboarding / Facility Administration & Setup */}
         <section className="space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">{t("platform.sectionOnboarding")}</h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.sectionOnboardingDesc")}</p>
+            <h3 className="text-sm font-semibold text-foreground">
+              {hasAdmin ? t("platform.sectionAdminSetup") : t("platform.sectionOnboarding")}
+            </h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {hasAdmin ? t("platform.sectionAdminSetupDesc") : t("platform.sectionOnboardingDesc")}
+            </p>
           </div>
 
-          {/* Step 2A: Create First Admin */}
+          {/* Step 2A: Create First Admin (or Add Additional / Recovery Admin when already onboarded) */}
           <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
-            <div className="flex items-start gap-2">
-              <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-              <div>
-                <h4 className="text-sm font-semibold text-foreground">{t("platform.stepCreateAdmin")}</h4>
-                <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.stepCreateAdminDesc")}</p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-semibold text-foreground">
+                      {hasAdmin ? t("platform.stepRecoveryAdmin") : t("platform.stepCreateAdmin")}
+                    </h4>
+                    {hasAdmin ? (
+                      <span className="rounded-full bg-success-muted px-2.5 py-0.5 text-xs font-medium text-success">
+                        {t("platform.firstAdminCompletedBadge")}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {hasAdmin ? t("platform.stepRecoveryAdminDesc") : t("platform.stepCreateAdminDesc")}
+                  </p>
+                </div>
               </div>
+              {hasAdmin ? (
+                <button
+                  type="button"
+                  className={secondaryBtn}
+                  disabled={busy || !current.is_active}
+                  onClick={() => setShowRecoveryAdminForm((prev) => !prev)}
+                >
+                  {showRecoveryAdminForm
+                    ? t("platform.hideRecoveryAdminBtn")
+                    : t("platform.addRecoveryAdminBtn")}
+                </button>
+              ) : null}
             </div>
+
+            {hasAdmin && !showRecoveryAdminForm ? (
+              <p className="rounded-md bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+                {t("platform.firstAdminCompletedNote")}
+              </p>
+            ) : null}
 
             {!current.is_active ? (
               <p className="rounded-md bg-warning-muted px-3 py-2 text-xs text-warning">
@@ -842,122 +890,124 @@ export function ManageFacilityModal({
               </p>
             ) : null}
 
-            <form autoComplete="off" className="space-y-3" onSubmit={(e) => void submitFirstAdmin(e)}>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="facility-admin-username" className={labelCls}>
-                    {t("platform.adminUsername")} *
-                  </label>
-                  <input
-                    id="facility-admin-username"
-                    name="facility_admin_username"
-                    autoComplete="off"
-                    className={`mt-1.5 ${inputCls}`}
-                    placeholder={t("platform.adminUsername")}
-                    value={admin.username}
-                    disabled={busy || !current.is_active}
-                    aria-invalid={
-                      Boolean(
-                        adminErrors.username ||
-                          (admin.username !== "" && !USERNAME.test(admin.username)),
-                      ) || undefined
-                    }
-                    onChange={(e) => {
-                      setAdmin((a) => ({ ...a, username: e.target.value.trim() }));
-                      setAdminErrors((fe) => ({ ...fe, username: undefined }));
-                    }}
-                  />
-                  {adminErrors.username ? (
-                    <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.username}</p>
-                  ) : admin.username !== "" && !USERNAME.test(admin.username) ? (
-                    <p role="alert" className="mt-1 text-xs text-danger">{t("platform.usernameRule")}</p>
-                  ) : null}
+            {!hasAdmin || showRecoveryAdminForm ? (
+              <form autoComplete="off" className="space-y-3" onSubmit={(e) => void submitFirstAdmin(e)}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="facility-admin-username" className={labelCls}>
+                      {t("platform.adminUsername")} *
+                    </label>
+                    <input
+                      id="facility-admin-username"
+                      name="facility_admin_username"
+                      autoComplete="off"
+                      className={`mt-1.5 ${inputCls}`}
+                      placeholder={t("platform.adminUsername")}
+                      value={admin.username}
+                      disabled={busy || !current.is_active}
+                      aria-invalid={
+                        Boolean(
+                          adminErrors.username ||
+                            (admin.username !== "" && !USERNAME.test(admin.username)),
+                        ) || undefined
+                      }
+                      onChange={(e) => {
+                        setAdmin((a) => ({ ...a, username: e.target.value.trim() }));
+                        setAdminErrors((fe) => ({ ...fe, username: undefined }));
+                      }}
+                    />
+                    {adminErrors.username ? (
+                      <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.username}</p>
+                    ) : admin.username !== "" && !USERNAME.test(admin.username) ? (
+                      <p role="alert" className="mt-1 text-xs text-danger">{t("platform.usernameRule")}</p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label htmlFor="facility-admin-fullname" className={labelCls}>
+                      {t("platform.adminFullName")} *
+                    </label>
+                    <input
+                      id="facility-admin-fullname"
+                      name="facility_admin_fullname"
+                      autoComplete="off"
+                      className={`mt-1.5 ${inputCls}`}
+                      placeholder={t("platform.fullName")}
+                      value={admin.full_name}
+                      disabled={busy || !current.is_active}
+                      aria-invalid={Boolean(adminErrors.full_name) || undefined}
+                      onChange={(e) => {
+                        setAdmin((a) => ({ ...a, full_name: e.target.value }));
+                        setAdminErrors((fe) => ({ ...fe, full_name: undefined }));
+                      }}
+                    />
+                    {adminErrors.full_name ? (
+                      <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.full_name}</p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label htmlFor="facility-admin-email" className={labelCls}>
+                      {t("platform.emailOptional")}
+                    </label>
+                    <input
+                      id="facility-admin-email"
+                      name="facility_admin_email"
+                      type="email"
+                      autoComplete="off"
+                      className={`mt-1.5 ${inputCls}`}
+                      placeholder={t("platform.emailOptional")}
+                      value={admin.email}
+                      disabled={busy || !current.is_active}
+                      aria-invalid={Boolean(adminErrors.email) || undefined}
+                      onChange={(e) => {
+                        setAdmin((a) => ({ ...a, email: e.target.value.trim() }));
+                        setAdminErrors((fe) => ({ ...fe, email: undefined }));
+                      }}
+                    />
+                    {adminErrors.email ? (
+                      <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.email}</p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label htmlFor="facility-admin-password" className={labelCls}>
+                      {t("platform.tempPassword")} *
+                    </label>
+                    <input
+                      id="facility-admin-password"
+                      name="facility_admin_temp_password"
+                      type="password"
+                      autoComplete="new-password"
+                      className={`mt-1.5 ${inputCls}`}
+                      placeholder={t("platform.tempPassword8")}
+                      value={admin.temporary_password}
+                      disabled={busy || !current.is_active}
+                      aria-invalid={Boolean(adminErrors.temporary_password) || undefined}
+                      onChange={(e) => {
+                        setAdmin((a) => ({ ...a, temporary_password: e.target.value }));
+                        setAdminErrors((fe) => ({ ...fe, temporary_password: undefined }));
+                      }}
+                    />
+                    {adminErrors.temporary_password ? (
+                      <p role="alert" className="mt-1 text-xs text-danger">
+                        {adminErrors.temporary_password}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {t("platform.passwordPolicyHint")}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                <div>
-                  <label htmlFor="facility-admin-fullname" className={labelCls}>
-                    {t("platform.adminFullName")} *
-                  </label>
-                  <input
-                    id="facility-admin-fullname"
-                    name="facility_admin_fullname"
-                    autoComplete="off"
-                    className={`mt-1.5 ${inputCls}`}
-                    placeholder={t("platform.fullName")}
-                    value={admin.full_name}
-                    disabled={busy || !current.is_active}
-                    aria-invalid={Boolean(adminErrors.full_name) || undefined}
-                    onChange={(e) => {
-                      setAdmin((a) => ({ ...a, full_name: e.target.value }));
-                      setAdminErrors((fe) => ({ ...fe, full_name: undefined }));
-                    }}
-                  />
-                  {adminErrors.full_name ? (
-                    <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.full_name}</p>
-                  ) : null}
+                <div className="flex justify-end">
+                  <button type="submit" className={primaryBtn} disabled={busy || !current.is_active}>
+                    {hasAdmin ? t("platform.createRecoveryAdmin") : t("platform.createFirstAdmin")}
+                  </button>
                 </div>
-
-                <div>
-                  <label htmlFor="facility-admin-email" className={labelCls}>
-                    {t("platform.emailOptional")}
-                  </label>
-                  <input
-                    id="facility-admin-email"
-                    name="facility_admin_email"
-                    type="email"
-                    autoComplete="off"
-                    className={`mt-1.5 ${inputCls}`}
-                    placeholder={t("platform.emailOptional")}
-                    value={admin.email}
-                    disabled={busy || !current.is_active}
-                    aria-invalid={Boolean(adminErrors.email) || undefined}
-                    onChange={(e) => {
-                      setAdmin((a) => ({ ...a, email: e.target.value.trim() }));
-                      setAdminErrors((fe) => ({ ...fe, email: undefined }));
-                    }}
-                  />
-                  {adminErrors.email ? (
-                    <p role="alert" className="mt-1 text-xs text-danger">{adminErrors.email}</p>
-                  ) : null}
-                </div>
-
-                <div>
-                  <label htmlFor="facility-admin-password" className={labelCls}>
-                    {t("platform.tempPassword")} *
-                  </label>
-                  <input
-                    id="facility-admin-password"
-                    name="facility_admin_temp_password"
-                    type="password"
-                    autoComplete="new-password"
-                    className={`mt-1.5 ${inputCls}`}
-                    placeholder={t("platform.tempPassword8")}
-                    value={admin.temporary_password}
-                    disabled={busy || !current.is_active}
-                    aria-invalid={Boolean(adminErrors.temporary_password) || undefined}
-                    onChange={(e) => {
-                      setAdmin((a) => ({ ...a, temporary_password: e.target.value }));
-                      setAdminErrors((fe) => ({ ...fe, temporary_password: undefined }));
-                    }}
-                  />
-                  {adminErrors.temporary_password ? (
-                    <p role="alert" className="mt-1 text-xs text-danger">
-                      {adminErrors.temporary_password}
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {t("platform.passwordPolicyHint")}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button type="submit" className={primaryBtn} disabled={busy || !current.is_active}>
-                  {t("platform.createFirstAdmin")}
-                </button>
-              </div>
-            </form>
+              </form>
+            ) : null}
           </div>
 
           {/* Step 2B: Copy Setup */}
@@ -965,40 +1015,53 @@ export function ManageFacilityModal({
             <div className="flex items-start gap-2">
               <Copy className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
               <div>
-                <h4 className="text-sm font-semibold text-foreground">{t("platform.stepCopySetup")}</h4>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-semibold text-foreground">{t("platform.stepCopySetup")}</h4>
+                  {hasSetup ? (
+                    <span className="rounded-full bg-success-muted px-2.5 py-0.5 text-xs font-medium text-success">
+                      {t("platform.setupCompletedBadge")}
+                    </span>
+                  ) : null}
+                </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">{t("platform.stepCopySetupDesc")}</p>
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="flex-1">
-                <label htmlFor="copy-setup-source" className={labelCls}>
-                  {t("platform.copySetupFrom")}
-                </label>
-                <select
-                  id="copy-setup-source"
-                  className={`mt-1.5 ${inputCls}`}
-                  value={sourceId}
-                  disabled={busy}
-                  onChange={(e) => setSourceId(e.target.value)}
+            {hasSetup ? (
+              <p className="rounded-md bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+                {t("platform.setupCompletedNote")}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <label htmlFor="copy-setup-source" className={labelCls}>
+                    {t("platform.copySetupFrom")}
+                  </label>
+                  <select
+                    id="copy-setup-source"
+                    className={`mt-1.5 ${inputCls}`}
+                    value={sourceId}
+                    disabled={busy}
+                    onChange={(e) => setSourceId(e.target.value)}
+                  >
+                    <option value="">{t("platform.choose")}</option>
+                    {otherFacilities.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} ({f.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className={primaryBtn}
+                  disabled={busy || !sourceId}
+                  onClick={() => void runCopySetup()}
                 >
-                  <option value="">{t("platform.choose")}</option>
-                  {otherFacilities.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.code})
-                    </option>
-                  ))}
-                </select>
+                  {t("platform.copySetup")}
+                </button>
               </div>
-              <button
-                type="button"
-                className={primaryBtn}
-                disabled={busy || !sourceId}
-                onClick={() => void runCopySetup()}
-              >
-                {t("platform.copySetup")}
-              </button>
-            </div>
+            )}
           </div>
         </section>
 

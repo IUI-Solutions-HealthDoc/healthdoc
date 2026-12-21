@@ -1,16 +1,19 @@
 """Bring a new facility into an existing deployment: the superadmin's job.
 
-Three steps, each explicit and each refusing to run twice:
+Three explicit steps:
 
-  1. create the facility (code, name, state, timezone, ownership, HFR id)
-  2. create its first admin: Keycloak first, as everywhere, then the users
-     row at that facility. That admin adds the rest of the staff through
-     the ordinary Users screen, which creates accounts at its own facility.
+  1. create the facility (code, name, state, timezone, ownership, HFR id) —
+     refuses duplicate facility codes or HFR ids.
+  2. create its first admin (and, when needed, additional / recovery admins
+     for lockout recovery): Keycloak first, as everywhere, then the users
+     row at that facility. Ongoing staff provisioning belongs to the
+     facility's own admin through the ordinary Users screen.
   3. copy the setup of an existing facility: departments, their rooms,
-     wards, stock locations and the current tariff. Catalogues that are
-     already shared (lab analytes, vaccines, drugs) are not copied. Tariff
-     rows are authored by the new facility's admin, because a superadmin is
-     not a user of any facility, and a price list must name who set it.
+     wards, stock locations and the current tariff. Refuses to run twice
+     once departments exist. Catalogues that are already shared (lab
+     analytes, vaccines, drugs) are not copied. Tariff rows are authored
+     by the new facility's admin, because a superadmin is not a user of
+     any facility, and a price list must name who set it.
 
 Speaking to ABDM as this facility is separate and deliberate: its HFR id
 must also be linked to the bridge at NHA and listed in
@@ -229,3 +232,36 @@ async def copy_setup(
 
 async def staff_count(db: AsyncSession, facility_id: uuid.UUID) -> int:
     return int((await db.execute(select(func.count()).where(User.facility_id == facility_id))).scalar_one())
+
+
+async def facility_onboarding_flags(
+    db: AsyncSession, facility_ids: list[uuid.UUID]
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """Boolean onboarding status for a batch of facilities: (has_admin_ids, has_setup_ids).
+
+    Returns only facility IDs (never staff usernames, counts, or clinical data) so
+    superadmin's facility list preserves #464 tenant isolation.
+    """
+    if not facility_ids:
+        return set(), set()
+    from app.departments.models import Department
+
+    admin_ids = set(
+        (
+            await db.execute(
+                select(User.facility_id)
+                .where(User.facility_id.in_(facility_ids), User.is_active.is_(True))
+                .distinct()
+            )
+        ).scalars()
+    )
+    setup_ids = set(
+        (
+            await db.execute(
+                select(Department.facility_id)
+                .where(Department.facility_id.in_(facility_ids))
+                .distinct()
+            )
+        ).scalars()
+    )
+    return admin_ids, setup_ids

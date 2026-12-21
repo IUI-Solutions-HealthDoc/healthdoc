@@ -5,12 +5,23 @@
  * from admissions), cleaning in progress, kitchen, laundry, equipment and
  * today's duty roster. A position now, so the time window does not apply.
  */
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 
-import { ApiError, formatDateTime } from "@/lib/api";
+import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
 import { Loading, Stat, StatGrid, whole } from "../charts";
+import { useControlRoom } from "../ControlRoomContext";
+import {
+  formatDietType,
+  formatEquipmentCategory,
+  formatEquipmentStatus,
+  formatHousekeepingTask,
+  formatLaundryStatus,
+  formatMonitorError,
+  formatServiceStatus,
+} from "../formatters";
 import { getMonitorServices, type MonitorServices } from "../recordsApi";
 
 const EQUIPMENT_TONE: Record<string, string> = {
@@ -20,21 +31,96 @@ const EQUIPMENT_TONE: Record<string, string> = {
 };
 
 export function ServicesTab() {
-  const { t } = useLocale();
-  const [facilityId, setFacilityId] = useState("");
+  const { locale, t } = useLocale();
+  const { board, district } = useControlRoom();
+  const searchParams = useSearchParams();
+  const queryFacilityId = searchParams?.get("facility_id") ?? "";
+
+  const availableFacilities = useMemo(
+    () => (board.data?.facilities ?? []).map((f) => ({ id: f.facility_id, name: f.name })),
+    [board.data],
+  );
+
+  const [selectedFacilityId, setSelectedFacilityId] = useState("");
   const [data, setData] = useState<MonitorServices | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const effectiveFacilityId = useMemo(() => {
+    if (availableFacilities.length === 0) return "";
+    if (selectedFacilityId && availableFacilities.some((f) => f.id === selectedFacilityId)) {
+      return selectedFacilityId;
+    }
+    if (queryFacilityId && availableFacilities.some((f) => f.id === queryFacilityId)) {
+      return queryFacilityId;
+    }
+    return availableFacilities[0].id;
+  }, [availableFacilities, selectedFacilityId, queryFacilityId]);
+
   useEffect(() => {
+    if (effectiveFacilityId && effectiveFacilityId !== selectedFacilityId) {
+      setSelectedFacilityId(effectiveFacilityId);
+    }
+  }, [effectiveFacilityId, selectedFacilityId]);
+
+  useEffect(() => {
+    if (!effectiveFacilityId) {
+      setData(null);
+      setError(null);
+      return;
+    }
     let current = true;
     setData(null);
-    getMonitorServices(facilityId || undefined)
-      .then((out) => { if (current) { setData(out); setError(null); } })
-      .catch((reason) => current && setError(reason instanceof ApiError ? reason.message : t("monitor.svc.errLoad")));
-    return () => { current = false; };
-  }, [facilityId, t]);
+    setError(null);
+    getMonitorServices(effectiveFacilityId, district)
+      .then((out) => {
+        if (current) {
+          setData(out);
+          setError(null);
+        }
+      })
+      .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.svc.errLoad"), t)));
+    return () => {
+      current = false;
+    };
+  }, [effectiveFacilityId, district, t]);
 
-  if (!data) return <Loading error={error} loading={t("common.loading")} />;
+  const facilityOptions = availableFacilities.length > 0 ? availableFacilities : (data?.facilities ?? []);
+
+  const facilityHeader =
+    facilityOptions.length > 1 ? (
+      <label htmlFor="monitor-services-facility" className="inline-block text-sm">
+        <span className="mr-2 text-muted-foreground">{t("monitor.rec.facility")}</span>
+        <select
+          id="monitor-services-facility"
+          name="facility_id"
+          value={effectiveFacilityId}
+          onChange={(e) => setSelectedFacilityId(e.target.value)}
+          className="rounded-md border border-border px-2 py-1.5"
+        >
+          {facilityOptions.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : facilityOptions.length === 1 ? (
+      <p className="text-sm font-medium">{facilityOptions[0].name}</p>
+    ) : null;
+
+  if (availableFacilities.length === 0) {
+    return <p className="text-sm text-muted-foreground">{t("monitor.noFacilities")}</p>;
+  }
+
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        {facilityHeader}
+        <Loading error={error} loading={t("common.loading")} />
+      </div>
+    );
+  }
+
   const beds = data.wards.reduce(
     (acc, w) => {
       const usable = w.usable ?? Math.max(0, w.total - w.maintenance);
@@ -56,21 +142,16 @@ export function ServicesTab() {
   const distinctStaffOnDuty = new Set(
     data.roster_today.filter((r) => r.on_duty).map((r) => r.staff),
   ).size;
-  const byShift = ["morning", "evening", "night"].map((shift) => ({
-    shift, rows: data.roster_today.filter((r) => r.shift === shift),
+  const hasAfternoon = data.roster_today.some((r) => r.shift === "afternoon");
+  const shiftOrder = hasAfternoon ? (["morning", "afternoon", "evening", "night"] as const) : (["morning", "evening", "night"] as const);
+  const byShift = shiftOrder.map((shift) => ({
+    shift,
+    rows: data.roster_today.filter((r) => r.shift === shift),
   }));
 
   return (
     <div className="space-y-4">
-      {data.facilities.length > 1 ? (
-        <label className="text-sm">
-          <span className="mr-2 text-muted-foreground">{t("monitor.rec.facility")}</span>
-          <select value={facilityId || data.facility_id} onChange={(e) => setFacilityId(e.target.value)}
-            className="rounded-md border border-border px-2 py-1.5">
-            {data.facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </label>
-      ) : <p className="text-sm font-medium">{data.facility_name}</p>}
+      {facilityHeader}
 
       <StatGrid>
         <Stat
@@ -89,31 +170,35 @@ export function ServicesTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <section className="overflow-x-auto rounded-lg border border-border p-3">
           <h3 className="text-sm font-semibold">{t("monitor.svc.wards")}</h3>
-          <table className="mt-2 min-w-full text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 text-left">{t("monitor.ward")}</th>
-                <th className="py-1 text-right">{t("monitor.svc.occupied")}</th>
-                <th className="py-1 text-right">{t("monitor.svc.vacant")}</th>
-                <th className="py-1 text-right">{t("monitor.svc.cleaning")}</th>
-                <th className="py-1 text-right">{t("monitor.svc.outOfService")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.wards.map((w) => {
-                const usable = w.usable ?? Math.max(0, w.total - w.maintenance);
-                return (
-                <tr key={w.ward} className="border-b border-border">
-                  <td className="py-1">{w.ward}</td>
-                  <td className="py-1 text-right tabular-nums">{w.occupied}/{usable}</td>
-                  <td className="py-1 text-right tabular-nums">{w.vacant}</td>
-                  <td className="py-1 text-right tabular-nums">{w.cleaning}</td>
-                  <td className="py-1 text-right tabular-nums">{w.maintenance}</td>
+          {data.wards.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">{t("monitor.svc.noWards")}</p>
+          ) : (
+            <table className="mt-2 min-w-full text-sm">
+              <thead className="text-xs text-muted-foreground">
+                <tr>
+                  <th className="py-1 text-left">{t("monitor.ward")}</th>
+                  <th className="py-1 text-right">{t("monitor.svc.occupied")}</th>
+                  <th className="py-1 text-right">{t("monitor.svc.vacant")}</th>
+                  <th className="py-1 text-right">{t("monitor.svc.cleaning")}</th>
+                  <th className="py-1 text-right">{t("monitor.svc.outOfService")}</th>
                 </tr>
-                );
-              })}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.wards.map((w) => {
+                  const usable = w.usable ?? Math.max(0, w.total - w.maintenance);
+                  return (
+                    <tr key={w.ward} className="border-b border-border">
+                      <td className="py-1">{w.ward}</td>
+                      <td className="py-1 text-right tabular-nums">{w.occupied}/{usable}</td>
+                      <td className="py-1 text-right tabular-nums">{w.vacant}</td>
+                      <td className="py-1 text-right tabular-nums">{w.cleaning}</td>
+                      <td className="py-1 text-right tabular-nums">{w.maintenance}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </section>
 
         <section className="rounded-lg border border-border p-3">
@@ -122,10 +207,10 @@ export function ServicesTab() {
             <ul className="mt-2 space-y-1 text-sm">
               {data.housekeeping.open.map((task, i) => (
                 <li key={i}>
-                  {task.ward}{task.bed ? ` · ${task.bed}` : ""} — {task.task.replaceAll("_", " ")}
+                  {task.ward}{task.bed ? ` · ${task.bed}` : ""} — {formatHousekeepingTask(task.task, t)}
                   <span className="ml-1 text-xs text-muted-foreground">
-                    ({task.status.replaceAll("_", " ")}{task.assigned_to ? `, ${task.assigned_to}` : ""}
-                    {task.waiting_minutes != null ? `, ${Math.round(task.waiting_minutes)} min` : ""})
+                    ({formatServiceStatus(task.status, t)}{task.assigned_to ? `, ${task.assigned_to}` : ""}
+                    {task.waiting_minutes != null ? `, ${t("monitor.unitMin", { n: Math.round(task.waiting_minutes) })}` : ""})
                   </span>
                 </li>
               ))}
@@ -136,17 +221,17 @@ export function ServicesTab() {
         <section className="rounded-lg border border-border p-3">
           <h3 className="text-sm font-semibold">{t("monitor.svc.kitchen")}</h3>
           <p className="mt-2 text-sm">
-            {Object.entries(data.kitchen.active_diets).map(([diet, n]) => `${diet.replaceAll("_", " ")}: ${n}`).join(" · ") || "—"}
+            {Object.entries(data.kitchen.active_diets).map(([diet, n]) => `${formatDietType(diet, t)}: ${n}`).join(" · ") || "—"}
           </p>
           <h3 className="mt-3 text-sm font-semibold">{t("monitor.svc.laundry")}</h3>
           <p className="mt-1 text-sm">
-            {Object.entries(data.laundry_last_7_days).map(([status, n]) => `${status}: ${n}`).join(" · ") || "—"}
+            {Object.entries(data.laundry_last_7_days).map(([status, n]) => `${formatLaundryStatus(status, t)}: ${n}`).join(" · ") || "—"}
           </p>
         </section>
 
         <section className="rounded-lg border border-border p-3">
           <h3 className="text-sm font-semibold">{t("monitor.svc.roster")}</h3>
-          <div className="mt-2 grid gap-2 sm:grid-cols-3 text-sm">
+          <div className={`mt-2 grid gap-2 text-sm ${hasAfternoon ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
             {byShift.map(({ shift, rows }) => (
               <div key={shift}>
                 <p className="text-xs font-semibold uppercase text-muted-foreground">{t(`roster.shift.${shift}` as "roster.shift.morning")}</p>
@@ -164,18 +249,22 @@ export function ServicesTab() {
 
         <section className="overflow-x-auto rounded-lg border border-border p-3 lg:col-span-2">
           <h3 className="text-sm font-semibold">{t("monitor.svc.equipment")}</h3>
-          <table className="mt-2 min-w-full text-sm">
-            <tbody>
-              {data.equipment.map((e) => (
-                <tr key={`${e.asset_tag}${e.name}`} className="border-b border-border">
-                  <td className="py-1">{e.name}{e.is_critical ? " *" : ""}</td>
-                  <td className="py-1 text-xs text-muted-foreground">{e.category.replaceAll("_", " ")} · {e.location ?? "—"}</td>
-                  <td className="py-1"><span className={`rounded px-1.5 py-0.5 text-xs ${EQUIPMENT_TONE[e.status] ?? ""}`}>{e.status}</span></td>
-                  <td className="py-1 text-xs text-muted-foreground">{e.status !== "working" ? `${formatDateTime(e.status_since)} · ${e.reason ?? ""}` : ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {data.equipment.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">{t("monitor.svc.noEquipment")}</p>
+          ) : (
+            <table className="mt-2 min-w-full text-sm">
+              <tbody>
+                {data.equipment.map((e) => (
+                  <tr key={`${e.asset_tag}${e.name}`} className="border-b border-border">
+                    <td className="py-1">{e.name}{e.is_critical ? " *" : ""}</td>
+                    <td className="py-1 text-xs text-muted-foreground">{formatEquipmentCategory(e.category, t)} · {e.location ?? "—"}</td>
+                    <td className="py-1"><span className={`rounded px-1.5 py-0.5 text-xs ${EQUIPMENT_TONE[e.status] ?? ""}`}>{formatEquipmentStatus(e.status, t)}</span></td>
+                    <td className="py-1 text-xs text-muted-foreground">{e.status !== "working" ? `${formatDateTime(e.status_since, "Asia/Kolkata", locale)}${e.reason ? ` · ${e.reason}` : ""}` : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
       </div>
     </div>

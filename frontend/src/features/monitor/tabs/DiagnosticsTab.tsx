@@ -8,11 +8,11 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import { ApiError } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import { C, Loading, Panel, Stat, StatGrid, shortDay, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
+import { formatMonitorError } from "../formatters";
 import { getMonitorDiagnostics, type MonitorDiagnostics } from "../recordsApi";
 
 const MODALITY: Record<string, MessageKey> = {
@@ -20,22 +20,20 @@ const MODALITY: Record<string, MessageKey> = {
   mri: "diagnostics.modality.mri", mammo: "diagnostics.modality.mammo",
 };
 
-function hours(v: number | null | undefined): string {
-  return v == null ? "—" : `${v} h`;
-}
-
 export function DiagnosticsTab() {
   const { t } = useLocale();
   const { district, days } = useControlRoom();
   const [data, setData] = useState<MonitorDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const hours = (v: number | null | undefined): string => (v == null ? "—" : t("monitor.unitHours", { n: v }));
+
   useEffect(() => {
     let current = true;
     setData(null);
     getMonitorDiagnostics(district, days)
       .then((out) => { if (current) { setData(out); setError(null); } })
-      .catch((reason) => current && setError(reason instanceof ApiError ? reason.message : t("monitor.dx.errLoad")));
+      .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.dx.errLoad"), t)));
     return () => { current = false; };
   }, [district, days, t]);
 
@@ -52,7 +50,12 @@ export function DiagnosticsTab() {
         <Stat label={t("diagnostics.radiology")} value={whole.format(tt.imaging)} />
         <Stat label={t("diagnostics.inHouse")} value={whole.format(tt.in_house)} />
         <Stat label={t("diagnostics.outsourced")} value={whole.format(tt.outsourced)} />
-        <Stat label={t("diagnostics.pending")} value={whole.format(tt.pending)} tone={tt.pending ? "text-amber-700" : undefined} />
+        <Stat
+          label={t("diagnostics.pending")}
+          value={whole.format(tt.pending)}
+          hint={t("monitor.dx.pendingHint")}
+          tone={tt.pending ? "text-amber-700" : undefined}
+        />
         <Stat label={t("monitor.dx.labTat")} value={hours(data.turnaround.lab_in_house_median_hours)} hint={`${t("diagnostics.outsourced")}: ${hours(data.turnaround.lab_outsourced_median_hours)}`} />
         <Stat label={t("monitor.dx.imagingTat")} value={hours(data.turnaround.imaging_in_house_median_hours)} hint={`${t("diagnostics.outsourced")}: ${hours(data.turnaround.imaging_outsourced_median_hours)}`} />
       </StatGrid>
@@ -104,7 +107,7 @@ export function DiagnosticsTab() {
                 <tr key={`${row.category}${row.name}`} className="border-b border-border">
                   <td className="py-1">{row.name}</td>
                   <td className="py-1 text-xs text-muted-foreground">{row.category === "pathology" ? t("diagnostics.pathology") : t("diagnostics.radiology")}</td>
-                  <td className="py-1 text-right tabular-nums">{row.count}</td>
+                  <td className="py-1 text-right tabular-nums">{whole.format(row.count)}</td>
                 </tr>
               ))}
             </tbody>
@@ -126,10 +129,10 @@ export function DiagnosticsTab() {
               {data.facilities.map((f) => (
                 <tr key={f.facility_id} className="border-b border-border">
                   <td className="py-1">{f.name}</td>
-                  <td className="py-1 text-right tabular-nums">{f.pathology}</td>
-                  <td className="py-1 text-right tabular-nums">{f.imaging}</td>
-                  <td className="py-1 text-right tabular-nums">{f.outsourced}</td>
-                  <td className="py-1 text-right tabular-nums">{f.pending}</td>
+                  <td className="py-1 text-right tabular-nums">{whole.format(f.pathology)}</td>
+                  <td className="py-1 text-right tabular-nums">{whole.format(f.imaging)}</td>
+                  <td className="py-1 text-right tabular-nums">{whole.format(f.outsourced)}</td>
+                  <td className="py-1 text-right tabular-nums">{whole.format(f.pending)}</td>
                 </tr>
               ))}
             </tbody>

@@ -16,10 +16,10 @@ export interface RecordImaging {
   findings: string | null; impression: string | null;
 }
 export interface PatientRecord {
-  visit_id: string; visit_number: string; visit_type: string; status: string; department: string | null;
+  visit_id: string; visit_number: string | null; visit_type: string; status: string; department: string | null;
   arrived_at: string; seen_at: string | null; consultation_ended_at: string | null;
   wait_minutes: number | null; consultation_minutes: number | null; doctors: string[]; chief_complaint: string | null;
-  patient_id: string; patient_name: string; patient_uhid: string | null; patient_age_years: number | null; patient_sex: string | null;
+  patient_id: string | null; patient_name: string; patient_uhid: string | null; patient_age_years: number | null; patient_sex: string | null;
   diagnoses: string[]; medicines: RecordMedicine[]; lab_tests: RecordLab[]; imaging: RecordImaging[];
   admission: { status: string; admitted_at: string; ward: string; bed: string } | null;
 }
@@ -33,9 +33,17 @@ export interface PatientRecords {
   records: PatientRecord[]; truncated: boolean; named: boolean;
 }
 
-export function getPatientRecords(p: { facilityId?: string; dateFrom: string; dateTo: string; doctorId?: string; q?: string }): Promise<PatientRecords> {
+export function getPatientRecords(p: {
+  facilityId?: string;
+  district?: string | null;
+  dateFrom: string;
+  dateTo: string;
+  doctorId?: string;
+  q?: string;
+}): Promise<PatientRecords> {
   const query = new URLSearchParams({ date_from: p.dateFrom, date_to: p.dateTo });
   if (p.facilityId) query.set("facility_id", p.facilityId);
+  if (p.district) query.set("district", p.district);
   if (p.doctorId) query.set("doctor_user_id", p.doctorId);
   if (p.q) query.set("q", p.q);
   return api<PatientRecords>(`/monitor/records?${query.toString()}`);
@@ -70,8 +78,10 @@ export interface MonitorServices {
   roster_today: { department: string; staff: string; designation: string | null; shift: string; on_duty: boolean }[];
 }
 
-export function getMonitorServices(facilityId?: string): Promise<MonitorServices> {
+export function getMonitorServices(facilityId?: string, district?: string | null): Promise<MonitorServices> {
   const query = new URLSearchParams();
   if (facilityId) query.set("facility_id", facilityId);
-  return api<MonitorServices>(`/monitor/services?${query.toString()}`);
+  if (district) query.set("district", district);
+  const qs = query.toString();
+  return api<MonitorServices>(qs ? `/monitor/services?${qs}` : "/monitor/services");
 }

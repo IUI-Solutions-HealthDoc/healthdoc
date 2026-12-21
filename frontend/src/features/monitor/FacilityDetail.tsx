@@ -6,18 +6,30 @@
  * as the board, so the numbers here always add up to the row the officer
  * clicked. Quantities are decimal strings and are shown as sent.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ApiError, formatDateTime } from "@/lib/api";
+import { formatDateTime } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 import { ActivityTrail } from "./ActivityTrail";
 import { getMonitorFacility, type MonitorFacilityDetail } from "./api";
+import {
+  formatEquipmentStatus,
+  formatMonitorError,
+  formatShiftList,
+  formatStockQuantity,
+} from "./formatters";
 
 export function FacilityDetail({ facilityId, onClose }: { facilityId: string; onClose: () => void }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [detail, setDetail] = useState<MonitorFacilityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [facilityId]);
 
   useEffect(() => {
     let current = true;
@@ -25,21 +37,23 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
     setError(null);
     getMonitorFacility(facilityId)
       .then((loaded) => current && setDetail(loaded))
-      .catch((reason) => current && setError(reason instanceof ApiError ? reason.message : t("monitor.errLoadFacility")));
+      .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.errLoadFacility"), t)));
     return () => {
       current = false;
     };
   }, [facilityId, t]);
 
   return (
-    <section className="space-y-4 rounded border border-border p-4" aria-live="polite">
+    <section ref={sectionRef} className="space-y-4 rounded border border-border bg-card p-4 shadow-xs" aria-live="polite">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">{detail?.facility.name ?? t("common.loading")}</h2>
           {detail ? (
             <p className="text-sm text-muted-foreground">
               {[detail.facility.district, detail.facility.code].filter(Boolean).join(" · ")}
-              {detail.facility.captured_at ? ` · ${t("monitor.updated")} ${formatDateTime(detail.facility.captured_at)}` : ""}
+              {detail.facility.captured_at
+                ? ` · ${t("monitor.updated")} ${formatDateTime(detail.facility.captured_at, "Asia/Kolkata", locale)}`
+                : ""}
             </p>
           ) : null}
         </div>
@@ -58,7 +72,9 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
         <div>
           <h3 className="mb-2 text-sm font-medium">{t("monitor.machinesNotWorking")}</h3>
           {detail.equipment.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("monitor.allMachinesWorking")}</p>
+            <p className="text-sm text-muted-foreground">
+              {detail.equipment_total === 0 ? t("monitor.noMachinesRegistered") : t("monitor.allMachinesWorking")}
+            </p>
           ) : (
             <ul className="space-y-1 text-sm">
               {detail.equipment.map((machine, index) => (
@@ -69,7 +85,7 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                     {machine.reason ? <span className="block text-xs text-muted-foreground">{machine.reason}</span> : null}
                   </span>
                   <span className="text-xs">
-                    {machine.status} · {t("monitor.since")} {formatDateTime(machine.since)}
+                    {formatEquipmentStatus(machine.status, t)} · {t("monitor.since")} {formatDateTime(machine.since, "Asia/Kolkata", locale)}
                   </span>
                 </li>
               ))}
@@ -99,7 +115,7 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                       {person.designation ? <span className="block text-xs text-muted-foreground">{person.designation}</span> : null}
                     </td>
                     <td className="py-1">{person.department ?? "—"}</td>
-                    <td className="py-1">{person.shift ?? "—"}</td>
+                    <td className="py-1">{formatShiftList(person.shift, t)}</td>
                     <td className={`py-1 ${!person.active_today && person.waiting > 0 ? "font-medium text-amber-800" : ""}`}>
                       {person.active_today ? t("monitor.activeToday") : t("monitor.noActivityYet")}
                     </td>
@@ -156,7 +172,7 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                       {item.strength ? ` ${item.strength}` : ""}
                     </span>
                     <span className="tabular-nums text-red-700">
-                      {item.available} / {item.reorder_level}
+                      {formatStockQuantity(item.available)} / {formatStockQuantity(item.reorder_level)}
                     </span>
                   </li>
                 ))}
@@ -175,7 +191,7 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                       {batch.item} <span className="text-xs text-muted-foreground">{batch.batch}</span>
                     </span>
                     <span className="tabular-nums">
-                      {batch.expiry} · {batch.quantity}
+                      {formatDate(batch.expiry, locale)} · {formatStockQuantity(batch.quantity)}
                     </span>
                   </li>
                 ))}

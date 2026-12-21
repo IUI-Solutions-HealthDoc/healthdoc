@@ -54,6 +54,18 @@ class PlatformFacilityOut(BaseModel):
     is_active: bool
     publish_availability: bool = False
     publish_pharmacy_stock: bool = False
+    #: True once the facility has at least one active admin/staff account.
+    has_admin: bool = False
+    #: True once the facility has at least one department (initial setup completed).
+    has_setup: bool = False
+
+
+def _facility_out(
+    facility: Facility, *, has_admin: bool = False, has_setup: bool = False
+) -> PlatformFacilityOut:
+    return PlatformFacilityOut.model_validate(facility).model_copy(
+        update={"has_admin": has_admin, "has_setup": has_setup}
+    )
 
 
 class PlatformFacilityListOut(BaseModel):
@@ -73,15 +85,16 @@ async def list_platform_facilities(
 ) -> PlatformFacilityListOut:
     filters = []
     if search and search.strip():
-        term = f"%{search.strip()}%"
+        escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        term = f"%{escaped}%"
         filters.append(
             or_(
-                Facility.name.ilike(term),
-                Facility.code.ilike(term),
-                Facility.hfr_facility_id.ilike(term),
+                Facility.name.ilike(term, escape="\\"),
+                Facility.code.ilike(term, escape="\\"),
+                Facility.hfr_facility_id.ilike(term, escape="\\"),
                 # "Nothing is getting searched" for a state or district (QA 17 Oct 2026).
-                Facility.state_code.ilike(term),
-                Facility.district.ilike(term),
+                Facility.state_code.ilike(term, escape="\\"),
+                Facility.district.ilike(term, escape="\\"),
             )
         )
 
@@ -99,8 +112,12 @@ async def list_platform_facilities(
         )
     ).scalars().all()
     total = int((await db.execute(count_query)).scalar_one())
+    admin_ids, setup_ids = await onboarding.facility_onboarding_flags(db, [row.id for row in rows])
     return PlatformFacilityListOut(
-        items=[PlatformFacilityOut.model_validate(row) for row in rows],
+        items=[
+            _facility_out(row, has_admin=row.id in admin_ids, has_setup=row.id in setup_ids)
+            for row in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,
@@ -169,7 +186,7 @@ async def create_platform_facility(
         facility = await onboarding.create_facility(db, **payload.model_dump())
     except onboarding.OnboardingError as exc:
         raise _refused(exc) from exc
-    return PlatformFacilityOut.model_validate(facility)
+    return _facility_out(facility, has_admin=False, has_setup=False)
 
 
 @router.patch("/facilities/{facility_id}", response_model=PlatformFacilityOut)
@@ -194,15 +211,22 @@ async def update_platform_facility(
                 "updated_by": getattr(user, "sub", None),
             },
         )
-    return PlatformFacilityOut.model_validate(facility)
+    admin_ids, setup_ids = await onboarding.facility_onboarding_flags(db, [facility.id])
+    return _facility_out(
+        facility, has_admin=facility.id in admin_ids, has_setup=facility.id in setup_ids
+    )
 
 
 @router.post("/facilities/{facility_id}/admins", status_code=201)
 async def create_platform_facility_admin(
     facility_id: uuid.UUID, payload: PlatformAdminCreate, db: AsyncSession = Depends(get_db)
 ) -> dict:
-    """The facility's first admin. Keycloak first (the identity source of
-    truth, as in users/router.create_user), then the users row there."""
+    """Create the facility's first administrator or an additional recovery administrator.
+
+    Keycloak first (the identity source of truth, as in users/router.create_user),
+    then the users row at that facility. Regular staff accounts are still created by
+    the facility's own admin via /admin/users.
+    """
     facility = await _facility(db, facility_id)
     if not facility.is_active:
         raise HTTPException(409, {"code": "facility_inactive", "message": "This facility is inactive"})

@@ -197,8 +197,12 @@ export function formatMoney(amount: string, currency = "INR"): string {
 }
 
 /** Timestamps are ISO-8601 UTC; display in the facility's timezone (IST default). */
-export function formatDateTime(iso: string, timeZone = "Asia/Kolkata"): string {
-  return new Intl.DateTimeFormat("en-IN", {
+export function formatDateTime(
+  iso: string,
+  timeZone = "Asia/Kolkata",
+  locale: "en" | "hi" = "en",
+): string {
+  return new Intl.DateTimeFormat(locale === "hi" ? "hi-IN" : "en-IN", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone,

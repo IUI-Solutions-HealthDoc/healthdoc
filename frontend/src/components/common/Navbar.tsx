@@ -34,8 +34,6 @@ interface NavbarProps {
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-const OFFLINE_LABEL = "Offline: cannot reach the server";
-
 export default function Navbar({ open, setOpen }: NavbarProps) {
   const { user, logout } = useAuth();
   const { locale, setLocale, t } = useLocale();
@@ -72,6 +70,13 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
   const roleLabel = user?.role && ROLE_KEYS[user.role]
     ? t(ROLE_KEYS[user.role]!)
     : t("common.unassigned");
+  const onlineLabel =
+    user?.role === "monitor"
+      ? t("common.monitorOnline")
+      : user?.role === "superadmin"
+        ? t("common.platformOnline")
+        : t("common.online");
+  const statusLabel = reachable ? onlineLabel : t("common.offline");
 
   return (
     <header
@@ -107,7 +112,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
             className="text-[#001F54] shrink-0"
           />
 
-          <div className="flex items-center gap-1.5 lg:hidden" title={reachable ? t("common.online") : OFFLINE_LABEL}>
+          <div className="flex items-center gap-1.5 lg:hidden" title={statusLabel}>
             <div className={`flex h-2 w-2 rounded-full ${reachable ? "bg-emerald-500 animate-pulse" : "bg-red-600"}`} />
           </div>
         </div>
@@ -118,7 +123,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
             role="status"
             className={`text-xs font-semibold uppercase tracking-wider whitespace-nowrap ${reachable ? "text-foreground/75" : "text-red-700"}`}
           >
-            {reachable ? t("common.online") : OFFLINE_LABEL}
+            {statusLabel}
           </span>
         </div>
       </div>
@@ -220,8 +225,8 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
             type="button"
             onClick={() => void changePasswordWithKeycloak()}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border/80 text-muted-foreground transition-all hover:bg-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
-            aria-label="Change password"
-            title="Change password"
+            aria-label={t("nav.changePassword")}
+            title={t("nav.changePassword")}
           >
             <KeyRound size={16} />
           </button>
