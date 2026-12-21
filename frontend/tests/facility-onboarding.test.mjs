@@ -350,3 +350,23 @@ test("ControlRoomOfficers modal prevents autofill, shows per-field errors, and m
   assert.equal(byId(tree, "officer-create-password").props["aria-invalid"], true);
   assert.match(content(tree), /password policy/i);
 });
+
+test("ManageFacilityModal replaces 'Create first admin' with completed status and gated recovery-admin form when has_admin=true", async () => {
+  const onboarded = { ...SECOND, has_admin: true, has_setup: true };
+  const d = manageModalHarness(onboarded);
+  let tree = await settle(d.render);
+
+  const initialText = content(tree);
+  assert.match(initialText, /Facility Administration & Setup/);
+  assert.match(initialText, /Initial admin created/);
+  assert.match(initialText, /Setup copied/);
+  assert.doesNotMatch(initialText, /Create first admin/);
+  assert.equal(byId(tree, "facility-admin-username"), undefined);
+  assert.equal(byId(tree, "copy-setup-source"), undefined);
+
+  // Expanding recovery admin form reveals inputs with explicit recovery CTA
+  await button(tree, "Add additional / recovery admin").props.onClick();
+  tree = await settle(d.render);
+  assert.ok(byId(tree, "facility-admin-username"));
+  assert.match(content(tree), /Create recovery admin/);
+});

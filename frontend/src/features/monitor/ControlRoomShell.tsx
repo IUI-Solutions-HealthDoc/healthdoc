@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { formatDateTime } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
@@ -40,7 +40,7 @@ export function ControlRoomLayout({ children }: { children: ReactNode }) {
 }
 
 function Shell({ children }: { children: ReactNode }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const pathname = usePathname() ?? "/monitor";
   const { board, district, setDistrict, days, setDays } = useControlRoom();
   const active = MONITOR_TABS.find((tab) => tab.href === pathname) ?? MONITOR_TABS[0];
@@ -70,7 +70,7 @@ function Shell({ children }: { children: ReactNode }) {
           <p className="text-sm text-muted-foreground">
             {/* The time of the data, not of the page load: "updated 3:37 pm"
                 over a 3:33 pm capture overstated how fresh it was (QA 16 Oct 2026). */}
-            {area} · {t("monitor.dataFrom")} {captured ? formatDateTime(captured) : t("monitor.never")}
+            {area} · {t("monitor.dataFrom")} {captured ? formatDateTime(captured, "Asia/Kolkata", locale) : t("monitor.never")}
           </p>
           {board.error ? (
             <p className="text-sm text-danger" role="alert">
@@ -79,9 +79,11 @@ function Shell({ children }: { children: ReactNode }) {
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className="text-sm">
+          <label htmlFor="monitor-district-select" className="text-sm">
             <span className="mr-2 text-muted-foreground">{t("monitor.district")}</span>
             <select
+              id="monitor-district-select"
+              name="district"
               value={district ?? ""}
               onChange={(event) => setDistrict(event.target.value || null)}
               className="rounded-md border border-border px-2 py-1.5 text-sm"
@@ -112,16 +114,17 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      <nav aria-label={t("monitor.tabsLabel")} className="-mx-1 overflow-x-auto">
-        <ul className="flex min-w-max gap-1 border-b border-border px-1">
+      <nav aria-label={t("monitor.tabsLabel")}>
+        <ul className="flex flex-wrap gap-x-1 gap-y-0.5 border-b border-border">
           {MONITOR_TABS.map((tab) => {
             const current = tab.href === active.href;
             return (
               <li key={tab.href}>
                 <Link
                   href={tab.href}
+                  prefetch={false}
                   aria-current={current ? "page" : undefined}
-                  className={`inline-block border-b-2 px-3 py-2 text-sm ${current ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                  className={`inline-block whitespace-nowrap border-b-2 px-2.5 py-2 text-xs sm:text-sm ${current ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
                 >
                   {t(tab.labelKey)}
                 </Link>
@@ -131,7 +134,7 @@ function Shell({ children }: { children: ReactNode }) {
         </ul>
       </nav>
 
-      {children}
+      <Suspense fallback={null}>{children}</Suspense>
     </div>
   );
 }

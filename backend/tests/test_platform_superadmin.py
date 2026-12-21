@@ -68,6 +68,11 @@ async def test_platform_lists_only_facility_metadata(db) -> None:
         # 0105: whether the facility publishes its pharmacy stock on the
         # public QR page. Also a facility setting, not patient or clinical data.
         "publish_pharmacy_stock",
+        # Boolean onboarding status flags so superadmin knows whether initial
+        # admin creation and department setup are complete — no staff usernames,
+        # counts, or clinical data cross tenant boundaries (#464).
+        "has_admin",
+        "has_setup",
     }
 
 

@@ -9,6 +9,14 @@ import { api } from "@/lib/api";
 
 export type MonitorStatus = "red" | "amber" | "green" | "grey";
 
+export interface MonitorReasonItem {
+  code: string;
+  count?: number;
+  percent?: number;
+  waiting?: number;
+  staff?: number;
+}
+
 export interface MonitorFacilityRow {
   facility_id: string;
   code: string;
@@ -17,6 +25,7 @@ export interface MonitorFacilityRow {
   facility_type: string | null;
   status: MonitorStatus;
   reasons: string[];
+  reason_items?: MonitorReasonItem[];
   captured_at: string | null;
   opd_today: number | null;
   queue_waiting: number | null;
@@ -72,12 +81,14 @@ export interface MonitorBoard {
 export function getMonitorBoard(district: string | null): Promise<MonitorBoard> {
   const query = new URLSearchParams();
   if (district) query.set("district", district);
-  return api<MonitorBoard>(`/monitor/board?${query.toString()}`);
+  const qs = query.toString();
+  return api<MonitorBoard>(qs ? `/monitor/board?${qs}` : "/monitor/board");
 }
 
 export interface MonitorFacilityDetail {
   facility: MonitorFacilityRow;
   equipment: { name: string; category: string; location: string | null; critical: boolean; status: string; since: string; reason: string | null }[];
+  equipment_total?: number | null;
   staff: { name: string; designation: string | null; department: string | null; shift: string | null; active_today: boolean; waiting: number }[];
   wards: { ward: string; department: string | null; beds: number; occupied: number; free: number; maintenance: number }[];
   stock_short: { item: string; strength: string | null; available: string; reorder_level: string }[];
@@ -110,7 +121,8 @@ export interface MonitorTrends {
 export function getMonitorTrends(district: string | null): Promise<MonitorTrends> {
   const query = new URLSearchParams();
   if (district) query.set("district", district);
-  return api<MonitorTrends>(`/monitor/trends?${query.toString()}`);
+  const qs = query.toString();
+  return api<MonitorTrends>(qs ? `/monitor/trends?${qs}` : "/monitor/trends");
 }
 
 export interface MonitorActivity {
@@ -132,7 +144,10 @@ export interface MonitorActivity {
 export function getMonitorActivity(facilityId: string, day: string | null): Promise<MonitorActivity> {
   const query = new URLSearchParams();
   if (day) query.set("day", day);
-  return api<MonitorActivity>(`/monitor/facilities/${facilityId}/activity?${query.toString()}`);
+  const qs = query.toString();
+  return api<MonitorActivity>(
+    qs ? `/monitor/facilities/${facilityId}/activity?${qs}` : `/monitor/facilities/${facilityId}/activity`,
+  );
 }
 
 export interface MonitorAnalytics {

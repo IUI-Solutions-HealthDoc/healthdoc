@@ -25,6 +25,7 @@ import { useLocale } from "@/lib/i18n";
 
 import { C, Loading, Panel, Stat, StatGrid, rolling, shortDay, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
+import { formatStayBucket, formatWaitBucket } from "../formatters";
 import { MaternalCare } from "../MaternalCare";
 
 function minutes(value: number | null, unit: string): string {
@@ -56,6 +57,18 @@ export function PatientsTab() {
   const timing = ops?.timings;
   const min = t("monitor.ops.min");
   const withheld = an.age_sex.some((r) => r.male === null || r.female === null || r.other === null);
+  const waitDistribution = (timing?.wait_distribution ?? []).map((row) => ({
+    ...row,
+    label: formatWaitBucket(row.bucket, t),
+  }));
+  const stayDistribution = (timing?.stay_distribution ?? []).map((row) => ({
+    ...row,
+    label: formatStayBucket(row.bucket, t),
+  }));
+  const departments = an.departments.map((row) => ({
+    ...row,
+    department: row.department.toLowerCase() === "unassigned" ? t("common.unassigned") : row.department,
+  }));
 
   return (
     <div className="space-y-4">
@@ -150,9 +163,9 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.ops.waitDistTitle")} note={t("monitor.ops.waitDistNote")}>
           <ResponsiveContainer>
-            <BarChart data={timing?.wait_distribution ?? []} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart data={waitDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="bucket" tick={{ fontSize: 10 }} interval={0} />
+              <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
               <Tooltip />
               <Bar dataKey="visits" name={t("monitor.ops.visits")} fill={C.orange} />
@@ -177,9 +190,9 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.ops.stayTitle")} note={timing?.median_stay_days != null ? t("monitor.ops.stayNote", { n: timing.median_stay_days }) : undefined}>
           <ResponsiveContainer>
-            <BarChart data={timing?.stay_distribution ?? []} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart data={stayDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="bucket" tick={{ fontSize: 11 }} interval={0} />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={0} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
               <Tooltip />
               <Bar dataKey="discharges" name={t("monitor.an.discharges")} fill={C.purple} />
@@ -231,7 +244,7 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.an.deptTitle")}>
           <ResponsiveContainer>
-            <BarChart data={an.departments} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart data={departments} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="department" tick={{ fontSize: 10 }} interval={0} angle={-20} textAnchor="end" height={56} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -263,7 +276,9 @@ export function PatientsTab() {
                   <td className="px-3 py-2 font-medium">{f.name}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{whole.format(f.admissions)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{whole.format(f.discharges)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{f.average_stay_days ?? "—"}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {f.average_stay_days === null ? "—" : t("monitor.an.daysValue", { n: f.average_stay_days })}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums">{whole.format(f.opd_visits)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
                     {f.occupancy_percent === null ? "—" : `${f.occupancy_percent}% (${f.admitted_now}/${f.beds_total})`}

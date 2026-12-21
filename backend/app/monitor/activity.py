@@ -53,6 +53,12 @@ def patient_ref(facility_id: uuid.UUID, day: date, patient_id: uuid.UUID) -> str
     return "P-" + digest.hexdigest()[:6].upper()
 
 
+def visit_ref(facility_id: uuid.UUID, day: date, visit_id: uuid.UUID) -> str:
+    """Day-scoped masked visit identifier so masked views never expose raw UUIDs."""
+    digest = hmac.new(_key(), f"visit:{facility_id}:{day.isoformat()}:{visit_id}".encode(), hashlib.sha256)
+    return "V-" + digest.hexdigest()[:8].upper()
+
+
 @dataclass(frozen=True)
 class Event:
     at: datetime

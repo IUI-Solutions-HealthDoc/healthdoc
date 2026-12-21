@@ -13,6 +13,7 @@ import { useLocale } from "@/lib/i18n";
 import { C, Loading, Panel, Stat, StatGrid, compactRupees, rupees, whole } from "../charts";
 import { stockUrl } from "../ControlRoom";
 import { useControlRoom } from "../ControlRoomContext";
+import { formatDosageForm, formatExpiryBucket } from "../formatters";
 
 export function PharmacyTab() {
   const { t } = useLocale();
@@ -25,13 +26,16 @@ export function PharmacyTab() {
     .reduce((sum, b) => sum + b.batches, 0);
   const expired = ph.expiry.find((b) => b.bucket === "expired")?.batches ?? 0;
   const published = (board.data?.facilities ?? []).filter((f) => f.publish_pharmacy_stock);
+  const currencyUnits = { lakh: t("monitor.unitLakh"), crore: t("monitor.unitCrore") };
+  const byFormLocalized = ph.by_form.map((row) => ({ ...row, formLabel: formatDosageForm(row.form, t) }));
+  const expiryLocalized = ph.expiry.map((row) => ({ ...row, bucketLabel: formatExpiryBucket(row.bucket, t) }));
 
   return (
     <div className="space-y-4">
-      <StatGrid>
+      <StatGrid columns={6}>
         <Stat
           label={t("monitor.an.stockValue")}
-          value={compactRupees(ph.stock_value)}
+          value={compactRupees(ph.stock_value, currencyUnits)}
           title={rupees.format(ph.stock_value)}
           hint={rupees.format(ph.stock_value)}
         />
@@ -50,10 +54,10 @@ export function PharmacyTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.an.stockFormTitle")}>
           <ResponsiveContainer>
-            <BarChart data={ph.by_form} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
+            <BarChart data={byFormLocalized} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="form" interval={0} angle={-25} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => compactRupees(v)} width={72} />
+              <XAxis dataKey="formLabel" interval={0} angle={-25} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => compactRupees(v, currencyUnits)} width={72} />
               <Tooltip formatter={(v: number) => rupees.format(v)} />
               <Bar dataKey="value" name={t("monitor.an.stockValue")} fill={C.orange} />
             </BarChart>
@@ -62,9 +66,9 @@ export function PharmacyTab() {
 
         <Panel title={t("monitor.an.expiryTitle")} note={t("monitor.an.expiryNote")}>
           <ResponsiveContainer>
-            <BarChart data={ph.expiry} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
+            <BarChart data={expiryLocalized} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="bucket" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
+              <XAxis dataKey="bucketLabel" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
               <Tooltip />
               <Bar dataKey="batches" name={t("monitor.an.batches")} fill={C.red} />
@@ -97,7 +101,7 @@ export function PharmacyTab() {
                 (ph.short_items ?? []).map((item) => (
                   <tr key={`${item.name}-${item.form}`} className="border-t border-border">
                     <td className="px-3 py-2 font-medium">{item.name}</td>
-                    <td className="px-3 py-2">{item.form}</td>
+                    <td className="px-3 py-2">{formatDosageForm(item.form, t)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{whole.format(item.available)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{item.reorder_level === null ? "—" : whole.format(item.reorder_level)}</td>
                     <td className="px-3 py-2">

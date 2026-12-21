@@ -116,15 +116,15 @@ async def capture_facility(db: AsyncSession, facility: Facility, *, now: datetim
         .group_by(InventoryBatch.item_id)
         .subquery()
     )
+    stock_short_filter = or_(
+        on_hand.c.available <= 0,
+        and_(InventoryItem.reorder_level > 0, on_hand.c.available < InventoryItem.reorder_level),
+    )
     stock_below_reorder = await count(
         select(func.count())
         .select_from(on_hand)
         .join(InventoryItem, InventoryItem.id == on_hand.c.item_id)
-        .where(
-            InventoryItem.is_active.is_(True),
-            InventoryItem.reorder_level > 0,
-            on_hand.c.available < InventoryItem.reorder_level,
-        )
+        .where(InventoryItem.is_active.is_(True), stock_short_filter)
     )
     batches_expiring_30d = await count(
         select(func.count(InventoryBatch.id))
@@ -145,12 +145,18 @@ async def capture_facility(db: AsyncSession, facility: Facility, *, now: datetim
             Roster.is_available.is_(True),
         )
     )
+    equipment_total = await count(
+        select(func.count(Equipment.id)).where(
+            Equipment.facility_id == facility.id, Equipment.status != "retired"
+        )
+    )
     detail = {
         "wards": await _wards(db, facility.id),
         "stock_short": await _stock_short(db, on_hand),
         "expiring": await _expiring(db, facility.id, local_today),
         "staff": await _staff(db, facility.id, local_today, day_start),
         "equipment": await _equipment_not_working(db, facility.id),
+        "equipment_total": equipment_total,
         "blood": await _blood_available(db, facility.id, local_today),
         "adoption": await _adoption_today(db, facility.id, day_start),
         "mch": await _mch(db, facility.id, local_today, day_start),
@@ -235,7 +241,7 @@ async def _wards(db: AsyncSession, facility_id) -> list[dict]:
                 func.count(Bed.id).filter(Bed.status == "maintenance"),
                 func.coalesce(func.max(occupied.c.n), 0),
             )
-            .join(Bed, Bed.ward_id == Ward.id)
+            .outerjoin(Bed, Bed.ward_id == Ward.id)
             .outerjoin(Department, Department.id == Ward.department_id)
             .outerjoin(occupied, occupied.c.ward_id == Ward.id)
             .where(Ward.facility_id == facility_id, Ward.is_active.is_(True))
@@ -258,17 +264,21 @@ async def _wards(db: AsyncSession, facility_id) -> list[dict]:
 
 
 async def _stock_short(db: AsyncSession, on_hand) -> list[dict]:
+    short_cond = or_(
+        on_hand.c.available <= 0,
+        and_(InventoryItem.reorder_level > 0, on_hand.c.available < InventoryItem.reorder_level),
+    )
+    ratio = case(
+        (InventoryItem.reorder_level > 0, on_hand.c.available / InventoryItem.reorder_level),
+        else_=0,
+    )
     rows = (
         await db.execute(
             select(InventoryItem.name, InventoryItem.strength, on_hand.c.available, InventoryItem.reorder_level)
             .join(on_hand, on_hand.c.item_id == InventoryItem.id)
-            .where(
-                InventoryItem.is_active.is_(True),
-                InventoryItem.reorder_level > 0,
-                on_hand.c.available < InventoryItem.reorder_level,
-            )
-            # Worst first: the share of the reorder level still on the shelf.
-            .order_by((on_hand.c.available / InventoryItem.reorder_level).asc(), InventoryItem.name)
+            .where(InventoryItem.is_active.is_(True), short_cond)
+            # Out of stock first, then worst share of the reorder level still on the shelf.
+            .order_by(case((on_hand.c.available <= 0, 0), else_=1), ratio.asc(), InventoryItem.name)
             .limit(DETAIL_LIMIT)
         )
     ).all()
@@ -354,9 +364,17 @@ async def _staff(db: AsyncSession, facility_id, local_today, day_start) -> list[
             )
         ).all()
     )
+    shift_order = {"morning": 0, "afternoon": 1, "evening": 2, "night": 3}
+
+    def _ordered_shifts(raw: str | None) -> str | None:
+        if not raw:
+            return raw
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        return ", ".join(sorted(set(parts), key=lambda s: (shift_order.get(s.lower(), 99), s.lower())))
+
     return [
         {
-            "name": name, "designation": designation, "department": department, "shift": shifts,
+            "name": name, "designation": designation, "department": department, "shift": _ordered_shifts(shifts),
             "active_today": user_id in active, "waiting": int(waiting.get(user_id, 0)),
         }
         for user_id, name, designation, department, shifts in rostered
@@ -512,41 +530,59 @@ def _count(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def status_of(pulse: FacilityPulse | None, *, now: datetime) -> tuple[str, list[str]]:
-    """Red / amber / green / grey with the reasons, so a colour is never unexplained."""
+def status_details_of(pulse: FacilityPulse | None, *, now: datetime) -> tuple[str, list[str], list[dict]]:
+    """Red / amber / green / grey with English prose reasons AND structured reason items for i18n."""
     if pulse is None or now - pulse.captured_at > STALE_AFTER:
-        return "grey", ["not reporting"]
+        return "grey", ["not reporting"], [{"code": "not_reporting"}]
     rank = {"green": 0, "amber": 1, "red": 2}
     level = "green"
     reasons: list[str] = []
+    reason_items: list[dict] = []
 
-    def flag(colour: str, reason: str) -> None:
+    def flag(colour: str, reason: str, item: dict) -> None:
         nonlocal level
         if rank[colour] > rank[level]:
             level = colour
         reasons.append(reason)
+        reason_items.append(item)
 
     occupancy = occupancy_percent(pulse)
     if occupancy is not None and occupancy >= BED_AMBER:
-        flag("red" if occupancy >= BED_RED else "amber", f"beds {occupancy}% full")
+        flag("red" if occupancy >= BED_RED else "amber", f"beds {occupancy}% full", {"code": "beds_full", "percent": occupancy})
     if pulse.stock_below_reorder:
         flag(
             "red" if pulse.stock_below_reorder >= STOCK_RED else "amber",
             f"{_count(pulse.stock_below_reorder, 'medicine', 'medicines')} below reorder level",
+            {"code": "medicines_short", "count": pulse.stock_below_reorder},
         )
     if pulse.staff_rostered_today == 0 and pulse.opd_today > 0:
-        flag("amber", "patients seen but no staff on today's roster")
+        flag("amber", "patients seen but no staff on today's roster", {"code": "no_staff_rostered"})
     if pulse.critical_equipment_down:
-        flag("red", f"{_count(pulse.critical_equipment_down, 'critical machine', 'critical machines')} not working")
+        flag(
+            "red",
+            f"{_count(pulse.critical_equipment_down, 'critical machine', 'critical machines')} not working",
+            {"code": "critical_machines_down", "count": pulse.critical_equipment_down},
+        )
     elif pulse.equipment_down:
-        flag("amber", f"{_count(pulse.equipment_down, 'machine', 'machines')} not working")
+        flag(
+            "amber",
+            f"{_count(pulse.equipment_down, 'machine', 'machines')} not working",
+            {"code": "machines_down", "count": pulse.equipment_down},
+        )
     uncovered = [s for s in (pulse.detail or {}).get("staff", []) if s["waiting"] and not s["active_today"]]
     if uncovered:
         waiting = sum(s["waiting"] for s in uncovered)
         flag(
             "amber",
             f"{_count(waiting, 'patient', 'patients')} waiting for {_count(len(uncovered), 'rostered staff member', 'rostered staff')} with no activity yet",
+            {"code": "patients_waiting_idle_staff", "waiting": waiting, "staff": len(uncovered)},
         )
+    return level, reasons, reason_items
+
+
+def status_of(pulse: FacilityPulse | None, *, now: datetime) -> tuple[str, list[str]]:
+    """Red / amber / green / grey with the reasons, so a colour is never unexplained."""
+    level, reasons, _items = status_details_of(pulse, now=now)
     return level, reasons
 
 

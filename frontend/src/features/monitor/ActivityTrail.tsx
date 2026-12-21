@@ -8,10 +8,21 @@
  */
 import { useState } from "react";
 
-import { ApiError, formatDateTime } from "@/lib/api";
+import { formatDateTime } from "@/lib/api";
+import { localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 import { getMonitorActivity, type MonitorActivity } from "./api";
+import { formatMonitorError } from "./formatters";
+
+const MAX_DAYS_BACK = 90;
+
+function minActivityDay(todayIso: string): string {
+  const [y, m, d] = todayIso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - MAX_DAYS_BACK);
+  return dt.toISOString().slice(0, 10);
+}
 
 const KIND_LABEL = {
   registered: "monitor.kind.registered",
@@ -28,12 +39,15 @@ function kindLabel(kind: string): (typeof KIND_LABEL)[keyof typeof KIND_LABEL] |
 }
 
 export function ActivityTrail({ facilityId }: { facilityId: string }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [day, setDay] = useState("");
   const [data, setData] = useState<MonitorActivity | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [patient, setPatient] = useState<string | null>(null);
+
+  const maxDay = localToday();
+  const minDay = minActivityDay(maxDay);
 
   async function load() {
     setBusy(true);
@@ -42,7 +56,9 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
       setData(await getMonitorActivity(facilityId, day || null));
       setPatient(null);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("monitor.errLoadActivity"));
+      setData(null);
+      setPatient(null);
+      setError(formatMonitorError(reason, t("monitor.errLoadActivity"), t));
     } finally {
       setBusy(false);
     }
@@ -54,9 +70,18 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
     <div className="space-y-2 border-t border-border pt-3">
       <div className="flex flex-wrap items-end gap-2">
         <h3 className="mr-2 text-sm font-medium">{t("monitor.activityTitle")}</h3>
-        <label className="text-xs text-muted-foreground">
+        <label htmlFor="monitor-activity-day" className="text-xs text-muted-foreground">
           {t("monitor.day")}{" "}
-          <input type="date" value={day} onChange={(event) => setDay(event.target.value)} className="ml-1 rounded-md border border-border px-2 py-1 text-xs" />
+          <input
+            id="monitor-activity-day"
+            name="activity_day"
+            type="date"
+            min={minDay}
+            max={maxDay}
+            value={day}
+            onChange={(event) => setDay(event.target.value)}
+            className="ml-1 rounded-md border border-border px-2 py-1 text-xs"
+          />
         </label>
         <button type="button" disabled={busy} onClick={() => void load()} className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-white disabled:opacity-50">
           {data ? t("monitor.reloadActivity") : t("monitor.showActivity")}
@@ -72,8 +97,8 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
         <>
           <p className="text-sm">
             {t("monitor.activitySummary", { day: data.day, patients: data.patients })}
-            {data.first_patient && data.first_at ? ` · ${t("monitor.firstPatient")} ${data.first_patient} (${formatDateTime(data.first_at)})` : ""}
-            {data.last_patient && data.last_at ? ` · ${t("monitor.lastPatient")} ${data.last_patient} (${formatDateTime(data.last_at)})` : ""}
+            {data.first_patient && data.first_at ? ` · ${t("monitor.firstPatient")} ${data.first_patient} (${formatDateTime(data.first_at, "Asia/Kolkata", locale)})` : ""}
+            {data.last_patient && data.last_at ? ` · ${t("monitor.lastPatient")} ${data.last_patient} (${formatDateTime(data.last_at, "Asia/Kolkata", locale)})` : ""}
           </p>
           <p className="text-xs text-muted-foreground">
             {Object.entries(data.counts)
@@ -100,7 +125,7 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
                 const label = kindLabel(event.kind);
                 return (
                   <li key={`${event.at}-${index}`} className="grid grid-cols-[9rem_7rem_6rem_1fr] gap-2 border-t border-border py-1">
-                    <span className="tabular-nums text-xs text-muted-foreground">{formatDateTime(event.at)}</span>
+                    <span className="tabular-nums text-xs text-muted-foreground">{formatDateTime(event.at, "Asia/Kolkata", locale)}</span>
                     <span className="text-xs font-medium">{label ? t(label) : event.kind}</span>
                     <button type="button" className="text-left font-mono text-xs underline" onClick={() => setPatient(event.patient)}>
                       {event.patient}
@@ -114,7 +139,7 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
               })}
             </ol>
           )}
-          <p className="text-xs text-muted-foreground">{data.privacy_note}</p>
+          <p className="text-xs text-muted-foreground">{t("monitor.activityAudited")}</p>
         </>
       ) : null}
     </div>

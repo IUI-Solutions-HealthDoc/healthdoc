@@ -220,3 +220,75 @@ async def test_keycloak_password_policy_400_returns_422_not_502(monkeypatch):
         )
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "password_policy_violation"
+
+
+async def test_onboarding_flags_and_recovery_admin_creation(db, monkeypatch):
+    from unittest.mock import AsyncMock
+    from sqlalchemy import text
+    from app.auth.deps import AuthUser
+    from app.platform import router as platform_router
+    from app.users.service import KeycloakAdmin
+
+    created = await platform_router.create_platform_facility(
+        platform_router.PlatformFacilityCreate(
+            code=f"OB{uuid.uuid4().hex[:5].upper()}",
+            name="Onboarding Flag Hospital",
+            state_code="DL",
+            district="New Delhi",
+        ),
+        db=db,
+    )
+    assert created.has_admin is False
+    assert created.has_setup is False
+
+    # Create first admin, then a recovery/additional admin intentionally
+    subs = iter([f"kc-sub-1-{uuid.uuid4().hex[:6]}", f"kc-sub-2-{uuid.uuid4().hex[:6]}"])
+    monkeypatch.setattr(KeycloakAdmin, "create_user", AsyncMock(side_effect=lambda **kw: next(subs)))
+
+    first = await platform_router.create_platform_facility_admin(
+        created.id,
+        platform_router.PlatformAdminCreate(
+            username=f"adm1_{uuid.uuid4().hex[:5]}",
+            full_name="First Admin",
+            temporary_password="StrongPassword!123",
+        ),
+        db=db,
+    )
+    assert first["roles"] == ["admin"]
+
+    listed = await platform_router.list_platform_facilities(
+        _user=AuthUser(sub="sa", roles=["superadmin"]),
+        db=db,
+        search="Onboarding Flag Hospital",
+        page=1,
+        page_size=20,
+    )
+    assert listed.total == 1
+    assert listed.items[0].has_admin is True
+    assert listed.items[0].has_setup is False
+
+    recovery = await platform_router.create_platform_facility_admin(
+        created.id,
+        platform_router.PlatformAdminCreate(
+            username=f"adm2_{uuid.uuid4().hex[:5]}",
+            full_name="Recovery Admin",
+            temporary_password="StrongPassword!456",
+        ),
+        db=db,
+    )
+    assert recovery["roles"] == ["admin"]
+
+    await db.execute(
+        text("INSERT INTO departments (id, name, code, facility_id, is_active) VALUES (:id, 'OPD', 'OPD', :f, true)"),
+        {"id": uuid.uuid4(), "f": created.id},
+    )
+    await db.flush()
+    listed_after = await platform_router.list_platform_facilities(
+        _user=AuthUser(sub="sa", roles=["superadmin"]),
+        db=db,
+        search="Onboarding Flag Hospital",
+        page=1,
+        page_size=20,
+    )
+    assert listed_after.items[0].has_admin is True
+    assert listed_after.items[0].has_setup is True
