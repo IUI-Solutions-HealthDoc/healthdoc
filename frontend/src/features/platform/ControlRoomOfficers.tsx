@@ -17,8 +17,10 @@ import { translate, useLocale } from "@/lib/i18n";
 import {
   addMonitorScope,
   createMonitor,
-  listMonitorScopes,
+  listMonitorOfficers,
   removeMonitorScope,
+  setMonitorOfficerEnabled,
+  type MonitorOfficer,
   type MonitorScope,
   type PlatformFacility,
 } from "./api";
@@ -31,7 +33,8 @@ const primaryBtn =
 const secondaryBtn =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50";
 
-// Same rules the server applies (platform/router.OfficerUsername, EmailStr).
+const dangerBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-danger px-3 py-1.5 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50";
 const USERNAME = /^(?=.{3,100}$)[A-Za-z][A-Za-z0-9._-]*[A-Za-z0-9]$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const STATE = /^[A-Z]{2,5}$/;
@@ -89,11 +92,12 @@ export function ControlRoomOfficers({
   onCloseCreate: () => void;
 }) {
   const { t } = useLocale();
-  const [scopes, setScopes] = useState<MonitorScope[] | null>(null);
+  const [officers, setOfficers] = useState<MonitorOfficer[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmDisableSub, setConfirmDisableSub] = useState<string | null>(null);
 
   // Modal create form state
   const [form, setForm] = useState({
@@ -113,7 +117,7 @@ export function ControlRoomOfficers({
 
   const load = useCallback(async () => {
     try {
-      setScopes(await listMonitorScopes());
+      setOfficers(await listMonitorOfficers());
       setLoadError(null);
     } catch (reason) {
       setLoadError(getUserFacingError(reason, translate("platform.errOfficersLoad")));
@@ -142,15 +146,9 @@ export function ControlRoomOfficers({
     return byState;
   }, [facilities]);
 
-  const officers = useMemo(() => {
-    const grouped = new Map<string, { username: string; scopes: MonitorScope[] }>();
-    for (const scope of scopes ?? []) {
-      const entry = grouped.get(scope.keycloak_sub) ?? { username: scope.username, scopes: [] };
-      entry.scopes.push(scope);
-      grouped.set(scope.keycloak_sub, entry);
-    }
-    return [...grouped.entries()].sort((a, b) => a[1].username.localeCompare(b[1].username));
-  }, [scopes]);
+  const sortedOfficers = useMemo(() => {
+    return [...(officers ?? [])].sort((a, b) => a.username.localeCompare(b.username));
+  }, [officers]);
 
   function districtList(id: string, state: string) {
     return (
@@ -250,7 +248,7 @@ export function ControlRoomOfficers({
     }
   }
 
-  async function handleRemoveScope(scope: MonitorScope, officer: { username: string; scopes: MonitorScope[] }) {
+  async function handleRemoveScope(scope: MonitorScope, officer: MonitorOfficer) {
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -269,6 +267,26 @@ export function ControlRoomOfficers({
       await load();
     } catch (reason) {
       setError(said(reason, t("platform.errRemoveArea")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleEnabled(officer: MonitorOfficer, nextEnabled: boolean) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await setMonitorOfficerEnabled(officer.keycloak_sub, nextEnabled);
+      setConfirmDisableSub(null);
+      setNotice(
+        nextEnabled
+          ? translate("platform.officerEnabledNotice", undefined, { username: officer.username })
+          : translate("platform.officerDisabledNotice", undefined, { username: officer.username }),
+      );
+      await load();
+    } catch (reason) {
+      setError(said(reason, t("platform.errOfficerStatus")));
     } finally {
       setBusy(false);
     }
@@ -338,52 +356,124 @@ export function ControlRoomOfficers({
               {loadError}
             </p>
           ) : null}
-          {scopes === null && !loadError ? (
+          {officers === null && !loadError ? (
             <p className="text-sm text-muted-foreground">{t("platform.loadingOfficers")}</p>
           ) : null}
-          {scopes !== null && officers.length === 0 ? (
+          {officers !== null && sortedOfficers.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("platform.noOfficers")}</p>
           ) : null}
 
-          {officers.length > 0 ? (
+          {sortedOfficers.length > 0 ? (
             <ul className="space-y-4">
-              {officers.map(([sub, officer]) => {
+              {sortedOfficers.map((officer) => {
+                const sub = officer.keycloak_sub;
                 const draft = extra[sub] ?? { state_code: "", district: "" };
                 const listId = `districts-${sub}`;
                 const stErr = extraError[sub];
+                const confirmingDisable = confirmDisableSub === sub;
                 return (
                   <li key={sub} className="rounded-xl border border-border bg-muted/15 p-4 text-sm space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold text-foreground">{officer.username}</p>
-                      <span className="text-xs text-muted-foreground">
-                        {t("platform.assignedAreas")}: {officer.scopes.length}
-                      </span>
-                    </div>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-foreground">{officer.username}</p>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                              officer.enabled
+                                ? "bg-success-muted text-success"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {officer.enabled ? t("superadmin.active") : t("platform.officerDisabledBadge")}
+                          </span>
+                          {officer.scopes.length === 0 ? (
+                            <span className="rounded-full bg-warning-muted px-2 py-0.5 text-xs font-medium text-warning">
+                              {t("platform.officerNoAreasBadge")}
+                            </span>
+                          ) : null}
+                        </div>
+                        {officer.full_name || officer.email ? (
+                          <p className="text-xs text-muted-foreground">
+                            {[officer.full_name, officer.email].filter(Boolean).join(" · ")}
+                          </p>
+                        ) : null}
+                      </div>
 
-                    <ul className="flex flex-wrap gap-2">
-                      {officer.scopes.map((scope) => (
-                        <li
-                          key={scope.id}
-                          className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground"
-                        >
-                          <MapPin className="h-3.5 w-3.5 text-primary" />
-                          <span>{areaLabel(scope)}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          {t("platform.assignedAreas")}: {officer.scopes.length}
+                        </span>
+                        {confirmingDisable ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                              disabled={busy}
+                              onClick={() => setConfirmDisableSub(null)}
+                            >
+                              {t("common.cancel")}
+                            </button>
+                            <button
+                              type="button"
+                              className={dangerBtn}
+                              disabled={busy}
+                              onClick={() => void handleToggleEnabled(officer, false)}
+                            >
+                              {t("platform.confirmDisableOfficer")}
+                            </button>
+                          </div>
+                        ) : officer.enabled ? (
                           <button
                             type="button"
-                            className="inline-flex items-center gap-1 text-danger hover:underline disabled:opacity-50"
+                            className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-muted/40 disabled:opacity-50"
                             disabled={busy}
-                            aria-label={translate("platform.msg.removeScopeFromUsername", undefined, {
-                              scope: areaLabel(scope),
-                              username: officer.username,
-                            })}
-                            onClick={() => void handleRemoveScope(scope, officer)}
+                            onClick={() => setConfirmDisableSub(sub)}
                           >
-                            <Trash2 className="h-3 w-3" />
-                            {t("platform.remove")}
+                            {t("platform.disableOfficer")}
                           </button>
-                        </li>
-                      ))}
-                    </ul>
+                        ) : (
+                          <button
+                            type="button"
+                            className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted disabled:opacity-50"
+                            disabled={busy}
+                            onClick={() => void handleToggleEnabled(officer, true)}
+                          >
+                            {t("platform.enableOfficer")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {officer.scopes.length === 0 ? (
+                      <p className="rounded-md bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+                        {t("platform.officerNoAreasHint")}
+                      </p>
+                    ) : (
+                      <ul className="flex flex-wrap gap-2">
+                        {officer.scopes.map((scope) => (
+                          <li
+                            key={scope.id}
+                            className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground"
+                          >
+                            <MapPin className="h-3.5 w-3.5 text-primary" />
+                            <span>{areaLabel(scope)}</span>
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1 text-danger hover:underline disabled:opacity-50"
+                              disabled={busy}
+                              aria-label={translate("platform.msg.removeScopeFromUsername", undefined, {
+                                scope: areaLabel(scope),
+                                username: officer.username,
+                              })}
+                              onClick={() => void handleRemoveScope(scope, officer)}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              {t("platform.remove")}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
 
                     <div className="border-t border-border/70 pt-3">
                       <p className="mb-2 text-xs font-medium text-muted-foreground">
@@ -407,7 +497,10 @@ export function ControlRoomOfficers({
                             aria-invalid={Boolean(stErr) || undefined}
                             onChange={(e) => {
                               const val = e.target.value.toUpperCase().trim();
-                              setExtra((all) => ({ ...all, [sub]: { ...draft, state_code: val } }));
+                              setExtra((all) => {
+                                const prev = all[sub] ?? { state_code: "", district: "" };
+                                return { ...all, [sub]: { ...prev, state_code: val } };
+                              });
                               setExtraError((prev) => ({ ...prev, [sub]: undefined }));
                             }}
                           />
@@ -432,10 +525,10 @@ export function ControlRoomOfficers({
                             value={draft.district}
                             maxLength={100}
                             onChange={(e) =>
-                              setExtra((all) => ({
-                                ...all,
-                                [sub]: { ...draft, district: e.target.value },
-                              }))
+                              setExtra((all) => {
+                                const prev = all[sub] ?? { state_code: "", district: "" };
+                                return { ...all, [sub]: { ...prev, district: e.target.value } };
+                              })
                             }
                           />
                           {districtList(listId, draft.state_code)}

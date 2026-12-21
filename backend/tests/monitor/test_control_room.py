@@ -274,7 +274,15 @@ async def test_the_same_area_cannot_be_granted_twice(db):
     assert added.district == "Gaya"
 
 
-async def test_an_area_for_an_unknown_officer_is_refused(db):
+async def test_an_area_for_an_unknown_officer_is_refused(db, monkeypatch):
+    class _Keycloak:
+        def __init__(self, realm=None):
+            pass
+
+        async def get_user_with_role(self, keycloak_sub, role, *, forbid_roles=()):
+            return None
+
+    monkeypatch.setattr(platform_router, "KeycloakAdmin", _Keycloak)
     with pytest.raises(HTTPException) as refused:
         await platform_router.add_monitor_scope(
             "nobody", platform_router.MonitorAreaIn(state_code="BR"), user=PLATFORM, db=db
@@ -291,6 +299,94 @@ async def test_removing_the_last_area_closes_the_board(db):
     with pytest.raises(HTTPException) as refused:
         await _board(db, "kc-officer-3")
     assert refused.value.status_code == 403
+
+
+async def test_list_monitor_officers_includes_zero_scope_disabled_and_regrant(db, monkeypatch):
+    await _grant(db, "kc-scoped", "BR", "Patna")
+    await _grant(db, "kc-stale-db-only", "MH")
+
+    kc_users = {
+        "kc-scoped": {
+            "id": "kc-scoped",
+            "username": "patna.cmo",
+            "full_name": "Patna CMO",
+            "email": "patna@health.gov",
+            "enabled": True,
+        },
+        "kc-zero-scope": {
+            "id": "kc-zero-scope",
+            "username": "gaya.cmo",
+            "full_name": "Gaya CMO",
+            "email": None,
+            "enabled": True,
+        },
+        "kc-disabled": {
+            "id": "kc-disabled",
+            "username": "old.cmo",
+            "full_name": "Former Officer",
+            "email": "old@health.gov",
+            "enabled": False,
+        },
+    }
+    toggled: list[tuple[str, bool]] = []
+
+    class _Keycloak:
+        def __init__(self, realm=None):
+            self.realm = realm
+
+        async def list_users_with_role(self, role):
+            assert role == "monitor"
+            return list(kc_users.values())
+
+        async def get_user_with_role(self, keycloak_sub, role, *, forbid_roles=()):
+            assert role == "monitor"
+            assert "superadmin" in forbid_roles
+            return kc_users.get(keycloak_sub)
+
+        async def set_enabled(self, keycloak_sub, enabled):
+            toggled.append((keycloak_sub, enabled))
+            kc_users[keycloak_sub]["enabled"] = enabled
+
+    monkeypatch.setattr(platform_router, "KeycloakAdmin", _Keycloak)
+
+    listed = await platform_router.list_monitor_officers(db=db)
+    by_sub = {o.keycloak_sub: o for o in listed}
+    assert set(by_sub) >= {"kc-scoped", "kc-zero-scope", "kc-disabled", "kc-stale-db-only"}
+    assert len(by_sub["kc-scoped"].scopes) == 1
+    assert by_sub["kc-zero-scope"].scopes == []
+    assert by_sub["kc-zero-scope"].enabled is True
+    assert by_sub["kc-disabled"].enabled is False
+    assert by_sub["kc-stale-db-only"].enabled is False
+
+    # Re-granting an area to a 0-scope Keycloak monitor succeeds without 404.
+    regranted = await platform_router.add_monitor_scope(
+        "kc-zero-scope",
+        platform_router.MonitorAreaIn(state_code="BR", district="Gaya"),
+        user=PLATFORM,
+        db=db,
+    )
+    assert (regranted.keycloak_sub, regranted.username, regranted.district) == ("kc-zero-scope", "gaya.cmo", "Gaya")
+
+    # Enabling/disabling updates Keycloak and returns updated status + scopes.
+    disabled = await platform_router.update_monitor_officer_status(
+        "kc-zero-scope",
+        platform_router.MonitorOfficerStatusUpdate(enabled=False),
+        user=PLATFORM,
+        db=db,
+    )
+    assert disabled.enabled is False
+    assert len(disabled.scopes) == 1
+    assert toggled == [("kc-zero-scope", False)]
+
+    # Non-monitor / unknown accounts cannot be toggled.
+    with pytest.raises(HTTPException) as refused:
+        await platform_router.update_monitor_officer_status(
+            "not-a-monitor",
+            platform_router.MonitorOfficerStatusUpdate(enabled=False),
+            user=PLATFORM,
+            db=db,
+        )
+    assert refused.value.status_code == 404
 
 
 # ---------------------------------------------------------------- drill-down

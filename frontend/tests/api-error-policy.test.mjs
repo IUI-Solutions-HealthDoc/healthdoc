@@ -80,6 +80,14 @@ test("staff provisioning failures explain the remedy without hiding role denials
     assert.doesNotMatch(message, /PRIVATE/);
   }
   assert.match(userFacingApiError(403, { code: "user_deactivated" }), /deactivated.*administrator/);
+  for (const payload of [
+    { code: "monitor_scope_missing", message: "No state or district has been granted to this account." },
+    { detail: { code: "monitor_scope_missing", message: "PRIVATE-DETAIL" } },
+  ]) {
+    const scopeMsg = userFacingApiError(403, payload);
+    assert.match(scopeMsg, /No state or district has been assigned.*superadmin/i);
+    assert.doesNotMatch(scopeMsg, /PRIVATE|permission to perform this action/);
+  }
   assert.equal(userFacingApiError(403, { detail: "Requires doctor role" }), "You do not have permission to perform this action.");
 });
 

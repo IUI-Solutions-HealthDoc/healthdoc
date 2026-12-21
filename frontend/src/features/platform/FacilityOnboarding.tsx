@@ -11,8 +11,10 @@ import {
   copyPlatformFacilitySetup,
   createPlatformFacility,
   createPlatformFacilityAdmin,
+  listPlatformFacilityAdmins,
   updatePlatformFacility,
   type PlatformFacility,
+  type PlatformFacilityAdmin,
 } from "./api";
 
 const inputCls =
@@ -457,6 +459,9 @@ export function ManageFacilityModal({
   const [localHasAdmin, setLocalHasAdmin] = useState(false);
   const [localHasSetup, setLocalHasSetup] = useState(false);
   const [showRecoveryAdminForm, setShowRecoveryAdminForm] = useState(false);
+  const [appointedAdmins, setAppointedAdmins] = useState<PlatformFacilityAdmin[] | null>(null);
+  const [adminsError, setAdminsError] = useState<string | null>(null);
+  const [adminsReloadTick, setAdminsReloadTick] = useState(0);
 
   const facilityId = facility?.id ?? null;
 
@@ -485,10 +490,35 @@ export function ManageFacilityModal({
     setNotice(initialNotice ?? null);
   }, [facilityId, initialNotice]);
 
+  useEffect(() => {
+    if (!facilityId) {
+      setAppointedAdmins(null);
+      setAdminsError(null);
+      return;
+    }
+    let active = true;
+    setAppointedAdmins(null);
+    setAdminsError(null);
+    listPlatformFacilityAdmins(facilityId)
+      .then((rows) => {
+        if (!active) return;
+        setAppointedAdmins(rows);
+        if (rows.length > 0) setLocalHasAdmin(true);
+      })
+      .catch((reason) => {
+        if (!active) return;
+        setAdminsError(getUserFacingError(reason, translate("platform.errLoadAdmins")));
+      });
+    return () => {
+      active = false;
+    };
+  }, [facilityId, adminsReloadTick]);
+
   if (!facility) return null;
   const current = facility;
   const busy = busySection !== null;
-  const hasAdmin = localHasAdmin || Boolean(current.has_admin);
+  const hasAdmin =
+    localHasAdmin || Boolean(current.has_admin) || (appointedAdmins !== null && appointedAdmins.length > 0);
   const hasSetup = localHasSetup || Boolean(current.has_setup);
 
   async function saveDetails(event: React.FormEvent) {
@@ -560,6 +590,7 @@ export function ManageFacilityModal({
       setAdmin({ username: "", full_name: "", email: "", temporary_password: "" });
       setLocalHasAdmin(true);
       setShowRecoveryAdminForm(false);
+      setAdminsReloadTick((n) => n + 1);
       setNotice(
         translate("platform.msg.adminUsernameCreatedAtNameThey", undefined, {
           username: created.username,
@@ -876,6 +907,53 @@ export function ManageFacilityModal({
                     : t("platform.addRecoveryAdminBtn")}
                 </button>
               ) : null}
+            </div>
+
+            {/* Read-only Appointed Admins list (strictly admin-role accounts) */}
+            <div className="rounded-lg border border-border/80 bg-background/80 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-foreground">{t("platform.appointedAdminsTitle")}</p>
+                {appointedAdmins !== null ? (
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("platform.appointedAdminsCount", { count: appointedAdmins.length })}
+                  </span>
+                ) : null}
+              </div>
+              {adminsError ? (
+                <p role="alert" className="text-xs text-danger">{adminsError}</p>
+              ) : appointedAdmins === null ? (
+                <p className="text-xs text-muted-foreground">{t("platform.loadingAdmins")}</p>
+              ) : appointedAdmins.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t("platform.noAppointedAdmins")}</p>
+              ) : (
+                <ul className="divide-y divide-border/70">
+                  {appointedAdmins.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">
+                          {item.full_name}{" "}
+                          <span className="font-mono text-muted-foreground">{`@${item.username}`}</span>
+                        </p>
+                        {item.email ? (
+                          <p className="text-[11px] text-muted-foreground">{item.email}</p>
+                        ) : null}
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          item.is_active
+                            ? "bg-success-muted text-success"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {item.is_active ? t("superadmin.active") : t("superadmin.inactive")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {hasAdmin && !showRecoveryAdminForm ? (

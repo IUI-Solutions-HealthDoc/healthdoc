@@ -1,9 +1,36 @@
 """Keycloak Admin API sync — users exist in BOTH Keycloak (credentials/roles)
 and Postgres (profile). Create/disable flows go through here."""
+from typing import TypedDict
+from urllib.parse import quote
+
 import httpx
 from fastapi import HTTPException
 
 from app.common.config import get_settings
+
+
+class KeycloakUser(TypedDict):
+    id: str
+    username: str
+    full_name: str | None
+    email: str | None
+    enabled: bool
+
+
+def _parse_keycloak_user(raw: dict) -> KeycloakUser:
+    first = str(raw.get("firstName") or "").strip()
+    last = str(raw.get("lastName") or "").strip()
+    # create_user stores "-" when a user has a single-word name.
+    parts = [part for part in (first, "" if last == "-" else last) if part]
+    email_raw = raw.get("email")
+    email = str(email_raw).strip() if isinstance(email_raw, str) and email_raw.strip() else None
+    return KeycloakUser(
+        id=str(raw["id"]),
+        username=str(raw.get("username") or ""),
+        full_name=" ".join(parts) or None,
+        email=email,
+        enabled=bool(raw.get("enabled", True)),
+    )
 
 
 class KeycloakAdmin:
@@ -121,13 +148,97 @@ class KeycloakAdmin:
                     raise HTTPException(502, "Keycloak role assignment failed")
             return sub
 
-    async def set_enabled(self, keycloak_sub: str, enabled: bool) -> None:
+    async def list_users_with_role(self, role: str) -> list[KeycloakUser]:
+        """Return every Keycloak user holding the given realm role (paginated)."""
+        page_size = 200
+        users: list[KeycloakUser] = []
+        encoded_role = quote(role, safe="")
         async with httpx.AsyncClient(timeout=10) as client:
-            token = await self._token(client)
-            resp = await client.put(
-                f"{self.base}/admin/realms/{self.realm}/users/{keycloak_sub}",
-                headers={"Authorization": f"Bearer {token}"},
-                json={"enabled": enabled},
-            )
+            try:
+                token = await self._token(client)
+                headers = {"Authorization": f"Bearer {token}"}
+                base = f"{self.base}/admin/realms/{self.realm}"
+                offset = 0
+                for _ in range(50):
+                    resp = await client.get(
+                        f"{base}/roles/{encoded_role}/users",
+                        headers=headers,
+                        params={"first": offset, "max": page_size},
+                    )
+                    if resp.status_code == 404:
+                        return []
+                    if resp.status_code != 200:
+                        raise HTTPException(502, "Keycloak role user lookup failed")
+                    batch = resp.json()
+                    if not isinstance(batch, list) or not batch:
+                        break
+                    for item in batch:
+                        if isinstance(item, dict) and item.get("id"):
+                            users.append(_parse_keycloak_user(item))
+                    if len(batch) < page_size:
+                        break
+                    offset += page_size
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    503, "Identity service is temporarily unreachable. Try again shortly."
+                ) from exc
+        return users
+
+    async def get_user_with_role(
+        self,
+        keycloak_sub: str,
+        role: str,
+        *,
+        forbid_roles: tuple[str, ...] = (),
+    ) -> KeycloakUser | None:
+        """Fetch a user by subject only if they hold `role` and none of `forbid_roles`."""
+        encoded_sub = quote(keycloak_sub, safe="")
+        async with httpx.AsyncClient(timeout=10) as client:
+            try:
+                token = await self._token(client)
+                headers = {"Authorization": f"Bearer {token}"}
+                base = f"{self.base}/admin/realms/{self.realm}"
+                user_resp = await client.get(f"{base}/users/{encoded_sub}", headers=headers)
+                if user_resp.status_code == 404:
+                    return None
+                if user_resp.status_code != 200:
+                    raise HTTPException(502, "Keycloak user lookup failed")
+                roles_resp = await client.get(
+                    f"{base}/users/{encoded_sub}/role-mappings/realm",
+                    headers=headers,
+                )
+                if roles_resp.status_code == 404:
+                    return None
+                if roles_resp.status_code != 200:
+                    raise HTTPException(502, "Keycloak role lookup failed")
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    503, "Identity service is temporarily unreachable. Try again shortly."
+                ) from exc
+            role_names = {
+                str(r.get("name"))
+                for r in (roles_resp.json() or [])
+                if isinstance(r, dict) and r.get("name")
+            }
+            if role not in role_names or any(r in role_names for r in forbid_roles):
+                return None
+            return _parse_keycloak_user(user_resp.json())
+
+    async def set_enabled(self, keycloak_sub: str, enabled: bool) -> None:
+        encoded_sub = quote(keycloak_sub, safe="")
+        async with httpx.AsyncClient(timeout=10) as client:
+            try:
+                token = await self._token(client)
+                resp = await client.put(
+                    f"{self.base}/admin/realms/{self.realm}/users/{encoded_sub}",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"enabled": enabled},
+                )
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    503, "Identity service is temporarily unreachable. Try again shortly."
+                ) from exc
+            if resp.status_code == 404:
+                raise HTTPException(404, {"code": "user_not_found", "message": "Account not found"})
             if resp.status_code not in (200, 204):
                 raise HTTPException(502, "Keycloak enable/disable failed")

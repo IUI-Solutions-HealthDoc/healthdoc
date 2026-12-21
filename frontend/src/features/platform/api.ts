@@ -70,6 +70,19 @@ export function updatePlatformFacility(
   return api<PlatformFacility>(`/platform/facilities/${id}`, { method: "PATCH", body: JSON.stringify(body) });
 }
 
+export type PlatformFacilityAdmin = {
+  id: string;
+  username: string;
+  full_name: string;
+  email: string | null;
+  is_active: boolean;
+  created_at: string;
+};
+
+export function listPlatformFacilityAdmins(id: string): Promise<PlatformFacilityAdmin[]> {
+  return api<PlatformFacilityAdmin[]>(`/platform/facilities/${id}/admins`);
+}
+
 export function createPlatformFacilityAdmin(
   id: string, body: { username: string; full_name: string; email?: string | null; temporary_password: string },
 ): Promise<{ id: string; username: string }> {
@@ -96,8 +109,18 @@ export type MonitorScope = {
   district: string | null;
 };
 
-export function listMonitorScopes(): Promise<MonitorScope[]> {
-  return api<MonitorScope[]>("/platform/monitors");
+/** Control-room officer account (Keycloak `monitor` role) joined with granted areas. */
+export type MonitorOfficer = {
+  keycloak_sub: string;
+  username: string;
+  full_name: string | null;
+  email: string | null;
+  enabled: boolean;
+  scopes: MonitorScope[];
+};
+
+export function listMonitorOfficers(): Promise<MonitorOfficer[]> {
+  return api<MonitorOfficer[]>("/platform/monitors");
 }
 
 /** Creates the Keycloak account with only the monitor role, and its first area. */
@@ -106,6 +129,12 @@ export function createMonitor(body: {
   state_code: string; district: string | null;
 }): Promise<MonitorScope> {
   return api<MonitorScope>("/platform/monitors", { method: "POST", body: JSON.stringify(body), idempotencyKey: null });
+}
+
+export function setMonitorOfficerEnabled(keycloakSub: string, enabled: boolean): Promise<MonitorOfficer> {
+  return api<MonitorOfficer>(`/platform/monitors/${encodeURIComponent(keycloakSub)}`, {
+    method: "PATCH", body: JSON.stringify({ enabled }),
+  });
 }
 
 export function addMonitorScope(keycloakSub: string, body: { state_code: string; district: string | null }): Promise<MonitorScope> {
