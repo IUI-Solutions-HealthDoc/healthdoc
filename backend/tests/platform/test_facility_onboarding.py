@@ -184,6 +184,7 @@ async def test_facility_metadata_ownership_name_hi_type_and_status_round_trip(db
 async def test_keycloak_password_policy_400_returns_422_not_502(monkeypatch):
     import httpx
     from fastapi import HTTPException
+
     from app.users.service import KeycloakAdmin
 
     class _FakeResp:
@@ -224,7 +225,9 @@ async def test_keycloak_password_policy_400_returns_422_not_502(monkeypatch):
 
 async def test_onboarding_flags_and_recovery_admin_creation(db, monkeypatch):
     from unittest.mock import AsyncMock
+
     from sqlalchemy import text
+
     from app.auth.deps import AuthUser
     from app.platform import router as platform_router
     from app.users.service import KeycloakAdmin
@@ -292,3 +295,134 @@ async def test_onboarding_flags_and_recovery_admin_creation(db, monkeypatch):
     )
     assert listed_after.items[0].has_admin is True
     assert listed_after.items[0].has_setup is True
+
+
+async def test_list_platform_facility_admins_returns_only_admin_role_users(db, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.platform import router as platform_router
+
+    facility_a = await _facility(db, name="Alpha Hospital")
+    facility_b = await _facility(db, name="Beta Hospital")
+
+    active_admin = User(
+        id=uuid.uuid4(),
+        keycloak_sub=f"kc-adm-active-{uuid.uuid4().hex[:6]}",
+        username=f"adm_active_{uuid.uuid4().hex[:5]}",
+        full_name="Active Admin",
+        email="active.admin@alpha.test",
+        mobile="9876543210",
+        employee_id="EMP001",
+        facility_id=facility_a.id,
+        is_active=True,
+    )
+    disabled_kc_admin = User(
+        id=uuid.uuid4(),
+        keycloak_sub=f"kc-adm-disabled-{uuid.uuid4().hex[:6]}",
+        username=f"adm_disabled_{uuid.uuid4().hex[:5]}",
+        full_name="Disabled Admin",
+        email=None,
+        facility_id=facility_a.id,
+        is_active=True,
+    )
+    regular_doctor = User(
+        id=uuid.uuid4(),
+        keycloak_sub=f"kc-doc-{uuid.uuid4().hex[:6]}",
+        username=f"dr_general_{uuid.uuid4().hex[:5]}",
+        full_name="General Doctor",
+        facility_id=facility_a.id,
+        is_active=True,
+    )
+    other_facility_admin = User(
+        id=uuid.uuid4(),
+        keycloak_sub=f"kc-adm-beta-{uuid.uuid4().hex[:6]}",
+        username=f"adm_beta_{uuid.uuid4().hex[:5]}",
+        full_name="Beta Admin",
+        facility_id=facility_b.id,
+        is_active=True,
+    )
+    db.add_all([active_admin, disabled_kc_admin, regular_doctor, other_facility_admin])
+    await db.flush()
+
+    class _Keycloak:
+        def __init__(self, realm=None):
+            assert realm is None  # hospital staff realm
+
+        async def list_users_with_role(self, role):
+            assert role == "admin"
+            return [
+                {"id": active_admin.keycloak_sub, "username": active_admin.username, "full_name": "Active Admin", "email": active_admin.email, "enabled": True},
+                {"id": disabled_kc_admin.keycloak_sub, "username": disabled_kc_admin.username, "full_name": "Disabled Admin", "email": None, "enabled": False},
+                {"id": other_facility_admin.keycloak_sub, "username": other_facility_admin.username, "full_name": "Beta Admin", "email": None, "enabled": True},
+            ]
+
+    monkeypatch.setattr(platform_router, "KeycloakAdmin", _Keycloak)
+
+    admins = await platform_router.list_platform_facility_admins(facility_a.id, db=db)
+    by_username = {a.username: a for a in admins}
+    assert set(by_username) == {active_admin.username, disabled_kc_admin.username}
+    assert by_username[active_admin.username].is_active is True
+    assert by_username[disabled_kc_admin.username].is_active is False
+    # Exact minimal field set: never expose mobile, employee_id, designation, department_id, etc.
+    assert set(by_username[active_admin.username].model_dump()) == {
+        "id", "username", "full_name", "email", "is_active", "created_at",
+    }
+
+    with pytest.raises(HTTPException) as missing:
+        await platform_router.list_platform_facility_admins(uuid.uuid4(), db=db)
+    assert missing.value.status_code == 404
+
+
+async def test_keycloak_admin_role_helpers_parse_and_filter_roles(monkeypatch):
+    import httpx
+
+    from app.users.service import KeycloakAdmin
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body):
+            self.status_code = status_code
+            self._body = body
+            self.text = str(body)
+
+        def json(self):
+            return self._body
+
+    class _FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            return _FakeResp(200, {"access_token": "tok"})
+
+        async def get(self, url, **kwargs):
+            if url.endswith("/roles/monitor/users"):
+                return _FakeResp(
+                    200,
+                    [
+                        {"id": "u-1", "username": "cmo.one", "firstName": "Patna", "lastName": "-", "email": " ", "enabled": True},
+                        {"id": "u-2", "username": "cmo.two", "firstName": "Riya", "lastName": "Sen", "email": "riya@gov.in", "enabled": False},
+                    ],
+                )
+            if url.endswith("/users/u-super"):
+                return _FakeResp(200, {"id": "u-super", "username": "dev.superadmin", "firstName": "Super", "lastName": "Admin", "enabled": True})
+            if url.endswith("/users/u-super/role-mappings/realm"):
+                return _FakeResp(200, [{"name": "monitor"}, {"name": "superadmin"}])
+            if url.endswith("/users/u-mon"):
+                return _FakeResp(200, {"id": "u-mon", "username": "cmo.mon", "firstName": "Mon", "lastName": "One", "enabled": True})
+            if url.endswith("/users/u-mon/role-mappings/realm"):
+                return _FakeResp(200, [{"name": "monitor"}])
+            return _FakeResp(404, {})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: _FakeClient())
+
+    listed = await KeycloakAdmin().list_users_with_role("monitor")
+    assert listed == [
+        {"id": "u-1", "username": "cmo.one", "full_name": "Patna", "email": None, "enabled": True},
+        {"id": "u-2", "username": "cmo.two", "full_name": "Riya Sen", "email": "riya@gov.in", "enabled": False},
+    ]
+    assert await KeycloakAdmin().get_user_with_role("u-super", "monitor", forbid_roles=("superadmin",)) is None
+    mon = await KeycloakAdmin().get_user_with_role("u-mon", "monitor", forbid_roles=("superadmin",))
+    assert mon is not None and mon["username"] == "cmo.mon"

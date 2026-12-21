@@ -8,10 +8,10 @@
  */
 import { useEffect, useState } from "react";
 
-import { ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
 import { getMonitorTrends, type MonitorTrends } from "./api";
+import { formatMonitorError } from "./formatters";
 
 export function DiseaseTrends({ district }: { district: string | null }) {
   const { t } = useLocale();
@@ -26,7 +26,7 @@ export function DiseaseTrends({ district }: { district: string | null }) {
         setData(loaded);
         setError(null);
       })
-      .catch((reason) => current && setError(reason instanceof ApiError ? reason.message : t("monitor.errLoadTrends")));
+      .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.errLoadTrends"), t)));
     return () => {
       current = false;
     };

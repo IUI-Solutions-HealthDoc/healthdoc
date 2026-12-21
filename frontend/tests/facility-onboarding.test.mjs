@@ -77,6 +77,7 @@ function addModalHarness() {
       return { ...SECOND, ...body, id: "f-3" };
     },
     updatePlatformFacility: async () => SECOND,
+    listPlatformFacilityAdmins: async () => [],
     createPlatformFacilityAdmin: async () => ({ id: "u-1", username: "a" }),
     copyPlatformFacilitySetup: async () => ({
       departments: 0, rooms: 0, wards: 0, stock_locations: 0, tariff_rows: 0,
@@ -103,10 +104,11 @@ function addModalHarness() {
   return { calls, createdEvents, render };
 }
 
-function manageModalHarness(facility = SECOND, facilities = [FIRST, SECOND]) {
+function manageModalHarness(facility = SECOND, facilities = [FIRST, SECOND], initialAdmins = []) {
   const calls = [];
   let changed = 0;
   let current = { ...facility };
+  const admins = [...initialAdmins];
   const api = {
     createPlatformFacility: async () => current,
     updatePlatformFacility: async (id, body) => {
@@ -114,9 +116,21 @@ function manageModalHarness(facility = SECOND, facilities = [FIRST, SECOND]) {
       current = { ...current, ...body };
       return current;
     },
+    listPlatformFacilityAdmins: async (id) => {
+      calls.push(["listAdmins", id]);
+      return [...admins];
+    },
     createPlatformFacilityAdmin: async (id, body) => {
       calls.push(["admin", id, body]);
-      return { id: "u-1", username: body.username };
+      admins.push({
+        id: `u-${admins.length + 1}`,
+        username: body.username,
+        full_name: body.full_name,
+        email: body.email ?? null,
+        is_active: true,
+        created_at: "2026-10-10T00:00:00Z",
+      });
+      return { id: `u-${admins.length}`, username: body.username };
     },
     copyPlatformFacilitySetup: async (id, from) => {
       calls.push(["copy", id, from]);
@@ -147,21 +161,31 @@ function manageModalHarness(facility = SECOND, facilities = [FIRST, SECOND]) {
   return { calls, render, changed: () => changed };
 }
 
-function officersHarness({ onCreateMonitor } = {}) {
+function officersHarness({ onCreateMonitor, initialOfficers = [] } = {}) {
   const calls = [];
+  let officers = initialOfficers.map((o) => ({ ...o, scopes: [...o.scopes] }));
   const api = {
-    listMonitorScopes: async () => [],
+    listMonitorOfficers: async () => officers.map((o) => ({ ...o, scopes: [...o.scopes] })),
     createMonitor: async (body) => {
       calls.push(["createMonitor", body]);
       if (onCreateMonitor) return onCreateMonitor(body);
       return { id: "s-1", keycloak_sub: "kc-1", username: body.username, state_code: body.state_code, district: body.district };
     },
+    setMonitorOfficerEnabled: async (sub, enabled) => {
+      calls.push(["setEnabled", sub, enabled]);
+      officers = officers.map((o) => (o.keycloak_sub === sub ? { ...o, enabled } : o));
+      return officers.find((o) => o.keycloak_sub === sub);
+    },
     addMonitorScope: async (sub, body) => {
       calls.push(["addScope", sub, body]);
-      return { id: "s-2", keycloak_sub: sub, username: "cmo.pb", ...body };
+      const officer = officers.find((o) => o.keycloak_sub === sub);
+      const scope = { id: `s-${calls.length}`, keycloak_sub: sub, username: officer?.username ?? "cmo.pb", ...body };
+      if (officer) officer.scopes.push(scope);
+      return scope;
     },
     removeMonitorScope: async (id) => {
       calls.push(["removeScope", id]);
+      officers = officers.map((o) => ({ ...o, scopes: o.scopes.filter((s) => s.id !== id) }));
     },
   };
   const h = componentHarness((runtime) =>
@@ -255,7 +279,7 @@ test("ManageFacilityModal saves full metadata, creates admin, copies setup, and 
   const forms = nodes(tree).filter((n) => n.type === "form");
   forms[0].props.onSubmit({ preventDefault() {} });
   tree = await settle(d.render);
-  assert.deepEqual(d.calls[0], [
+  assert.deepEqual(d.calls.find((c) => c[0] === "update"), [
     "update",
     "f-2",
     {
@@ -351,15 +375,37 @@ test("ControlRoomOfficers modal prevents autofill, shows per-field errors, and m
   assert.match(content(tree), /password policy/i);
 });
 
-test("ManageFacilityModal replaces 'Create first admin' with completed status and gated recovery-admin form when has_admin=true", async () => {
+test("ManageFacilityModal replaces 'Create first admin' with completed status, lists appointed admins, and gates recovery-admin form", async () => {
   const onboarded = { ...SECOND, has_admin: true, has_setup: true };
-  const d = manageModalHarness(onboarded);
+  const d = manageModalHarness(onboarded, [FIRST, SECOND], [
+    {
+      id: "u-1",
+      username: "first.admin",
+      full_name: "Dr. Meera Nair",
+      email: "meera@hospital.test",
+      is_active: true,
+      created_at: "2026-10-01T00:00:00Z",
+    },
+    {
+      id: "u-2",
+      username: "old.admin",
+      full_name: "Former Admin",
+      email: null,
+      is_active: false,
+      created_at: "2026-09-01T00:00:00Z",
+    },
+  ]);
   let tree = await settle(d.render);
 
   const initialText = content(tree);
   assert.match(initialText, /Facility Administration & Setup/);
   assert.match(initialText, /Initial admin created/);
   assert.match(initialText, /Setup copied/);
+  assert.match(initialText, /Appointed facility admins/);
+  assert.match(initialText, /Dr\. Meera Nair/);
+  assert.match(initialText, /@first\.admin/);
+  assert.match(initialText, /Former Admin/);
+  assert.match(initialText, /@old\.admin/);
   assert.doesNotMatch(initialText, /Create first admin/);
   assert.equal(byId(tree, "facility-admin-username"), undefined);
   assert.equal(byId(tree, "copy-setup-source"), undefined);
@@ -369,4 +415,63 @@ test("ManageFacilityModal replaces 'Create first admin' with completed status an
   tree = await settle(d.render);
   assert.ok(byId(tree, "facility-admin-username"));
   assert.match(content(tree), /Create recovery admin/);
+});
+
+test("ControlRoomOfficers shows 0-scope and disabled officers, allows re-granting areas, and toggles enabled state", async () => {
+  const d = officersHarness({
+    initialOfficers: [
+      {
+        keycloak_sub: "kc-zero",
+        username: "gaya.cmo",
+        full_name: "Gaya CMO",
+        email: "gaya@health.gov",
+        enabled: true,
+        scopes: [],
+      },
+      {
+        keycloak_sub: "kc-off",
+        username: "old.cmo",
+        full_name: "Old Officer",
+        email: null,
+        enabled: false,
+        scopes: [],
+      },
+    ],
+  });
+  let tree = await settle(d.render);
+  const text = content(tree);
+  assert.match(text, /gaya\.cmo/);
+  assert.match(text, /old\.cmo/);
+  assert.match(text, /No areas assigned/);
+  assert.match(text, /Disabled/);
+
+  // Re-grant an area to the 0-scope officer
+  setVal(tree, "add-state-kc-zero", "br");
+  setVal(tree, "add-district-kc-zero", "Gaya");
+  tree = await settle(d.render);
+  await button(tree, "Add area").props.onClick();
+  tree = await settle(d.render);
+  assert.deepEqual(
+    d.calls.find((c) => c[0] === "addScope"),
+    ["addScope", "kc-zero", { state_code: "BR", district: "Gaya" }],
+  );
+
+  // Disable requires confirmation step
+  await button(tree, "Disable").props.onClick();
+  tree = await settle(d.render);
+  assert.equal(d.calls.filter((c) => c[0] === "setEnabled").length, 0);
+  await button(tree, "Confirm disable").props.onClick();
+  tree = await settle(d.render);
+  assert.deepEqual(
+    d.calls.find((c) => c[0] === "setEnabled"),
+    ["setEnabled", "kc-zero", false],
+  );
+
+  // Re-enable disabled officer directly
+  await button(tree, "Enable").props.onClick();
+  tree = await settle(d.render);
+  assert.deepEqual(
+    d.calls.filter((c) => c[0] === "setEnabled")[1],
+    ["setEnabled", "kc-zero", true],
+  );
 });

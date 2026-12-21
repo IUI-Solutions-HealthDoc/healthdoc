@@ -65,9 +65,17 @@ test("formatShiftList, formatDosageForm, and bucket formatters localize cleanly 
 });
 
 test("formatMonitorError maps 422/403 domain codes into localized copy", () => {
+  const tEn = makeT(en);
   const tHi = makeT(hi);
   const err = new FakeApiError(422, { code: "facility_required", message: "Choose a facility" });
   assert.equal(formatters.formatMonitorError(err, "fallback", tHi), hi["monitor.err.facilityRequired"]);
+
+  const scopeErr = new FakeApiError(403, {
+    code: "monitor_scope_missing",
+    message: "You do not have permission to perform this action.",
+  });
+  assert.match(formatters.formatMonitorError(scopeErr, "fallback", tEn), /superadmin/i);
+  assert.match(formatters.formatMonitorError(scopeErr, "fallback", tHi), /सुपरएडमिन/);
 });
 
 test("formatDate localizes ISO expiry dates for English and Hindi", () => {
