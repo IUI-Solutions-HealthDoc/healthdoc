@@ -50,6 +50,9 @@ function itemFromMedicine(m: Medicine): DraftPrescriptionItem {
     strength: m.strength,
     form: m.form,
     is_controlled_drug: m.is_controlled_drug,
+    available_quantity: m.available_quantity,
+    reorder_level: m.reorder_level,
+    nearest_expiry: m.nearest_expiry,
     dosage: "",
     frequency: "OD",
     duration_days: 5,
@@ -141,6 +144,55 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     [],
   );
 
+  const replaceMedicine = useCallback(
+    (tempId: string, next: Medicine): boolean => {
+      const current = items.find((i) => i.tempId === tempId);
+      if (!current) return false;
+      const existsElsewhere = items.some(
+        (i) =>
+          i.tempId !== tempId &&
+          (i.medicine_item_id === next.id ||
+            i.medicine_name.trim().toLowerCase() === next.name.trim().toLowerCase()),
+      );
+      if (existsElsewhere) {
+        toast.warning(t("doctor.stock.alreadyOnPrescription", { name: next.name }));
+        return false;
+      }
+      // Clear dosage if strength or dosage form changed so a stale dose
+      // (e.g., 10 mL syrup vs 500 mg tablet) cannot carry over silently.
+      const strengthChanged = (current.strength ?? "") !== (next.strength ?? "");
+      const formChanged = (current.form ?? "") !== (next.form ?? "");
+      const shouldClearDosage = Boolean(current.dosage.trim()) && (strengthChanged || formChanged);
+      setItems((prev) =>
+        prev.map((i) => {
+          if (i.tempId !== tempId) return i;
+          return {
+            ...i,
+            medicine_item_id: next.id,
+            medicine_name: next.name,
+            ingredient_code: next.ingredient_code,
+            generic_name: next.generic_name,
+            strength: next.strength,
+            form: next.form,
+            is_controlled_drug: next.is_controlled_drug,
+            available_quantity: next.available_quantity,
+            reorder_level: next.reorder_level,
+            nearest_expiry: next.nearest_expiry,
+            route: inferDefaultRoute(next),
+            dosage: shouldClearDosage ? "" : i.dosage,
+          };
+        }),
+      );
+      toast.success(
+        shouldClearDosage
+          ? t("doctor.stock.switchedVerifyDose", { name: next.name })
+          : t("doctor.stock.switchedToAlternative", { name: next.name }),
+      );
+      return true;
+    },
+    [items, t],
+  );
+
   /** Anaphylaxis: cannot be prescribed at all, no override at any length. */
   const hasBlocking = alerts.some((a) => a.kind === "block");
   /** A non-anaphylaxis allergy: prescribable, but only with a written reason. */
@@ -228,6 +280,7 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     savedPrescriptions,
     interactionWarnings,
     addMedicine,
+    replaceMedicine,
     updateItem,
     removeItem,
     save,

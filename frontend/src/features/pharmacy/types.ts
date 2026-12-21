@@ -46,6 +46,7 @@ export interface MedicineSearchResult {
   strength: string | null;
   form: string | null;
   is_controlled_drug: boolean;
+  reorder_level?: string;
   total_available_quantity: string;
   /**
    * FEFO order — earliest expiry first — decided by the server, and the reason

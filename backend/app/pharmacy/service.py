@@ -51,6 +51,8 @@ from app.pharmacy.schemas import (
     IndentListItem,
     IndentListOut,
     IndentOut,
+    MedicineAlternativeResult,
+    MedicineAlternativesResponse,
     MedicineSearchResult,
     PendingSubstitutionOut,
     PendingSubstitutionResponse,
@@ -158,36 +160,18 @@ async def get_prescription_queue(
 
 
 # ---------------------------------------------------------------------------
-# Medicine search - FEFO batch ordering
+# Medicine search & in-stock alternatives - FEFO batch ordering
 # ---------------------------------------------------------------------------
 
-async def search_medicines(
-    db: AsyncSession, *, q: str, facility_id: UUID, limit: int = 20
-) -> list[MedicineSearchResult]:
-    """Trigram/prefix search over medicine names, each with its FEFO-ordered
-    (earliest expiry first) in-stock batches at this facility's locations.
-    """
-    items_sql = text("""
-        -- ingredient_code is the key app/allergies/service.check_prescription_item
-        -- matches on. Without it in this response the prescribing screen has
-        -- nothing to pass to the allergy pre-check, so every item comes back
-        -- 'uncheckable' — a missing column reading as a missing allergy check.
-        SELECT id, name, generic_name, ingredient_code, strength, form, is_controlled_drug
-        FROM inventory_items
-        WHERE item_type = 'medicine'
-          AND is_active
-          AND (name ILIKE :pattern OR generic_name ILIKE :pattern)
-        ORDER BY name
-        LIMIT :limit
-    """)
-    item_rows = (
-        await db.execute(items_sql, {"pattern": f"%{q}%", "limit": limit})
-    ).mappings().all()
-    if not item_rows:
-        return []
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
-    item_ids = [row["id"] for row in item_rows]
 
+async def _fetch_fefo_batches(
+    db: AsyncSession, *, item_ids: list[UUID], facility_id: UUID
+) -> dict[UUID, list[BatchAvailability]]:
+    if not item_ids:
+        return {}
     batches_sql = text("""
         SELECT ib.item_id, ib.id AS batch_id, ib.batch_number, ib.expiry_date,
                (ib.quantity - ib.reserved_quantity) AS quantity,
@@ -205,7 +189,7 @@ async def search_medicines(
         await db.execute(batches_sql, {"item_ids": item_ids, "facility_id": str(facility_id)})
     ).mappings().all()
 
-    batches_by_item: dict = {}
+    batches_by_item: dict[UUID, list[BatchAvailability]] = {}
     for b in batch_rows:
         batches_by_item.setdefault(b["item_id"], []).append(
             BatchAvailability(
@@ -217,6 +201,62 @@ async def search_medicines(
                 issue_rate_mrp=b["issue_rate_mrp"],
             )
         )
+    return batches_by_item
+
+
+async def search_medicines(
+    db: AsyncSession,
+    *,
+    q: str,
+    facility_id: UUID,
+    limit: int = 20,
+    in_stock_only: bool = False,
+) -> list[MedicineSearchResult]:
+    """Trigram/prefix search over medicine names, each with its FEFO-ordered
+    (earliest expiry first) in-stock batches at this facility's locations.
+    """
+    stock_filter = (
+        """
+          AND EXISTS (
+              SELECT 1
+              FROM inventory_batches ib
+              JOIN stock_locations sl ON sl.id = ib.stock_location_id
+              JOIN facilities fac ON fac.id = sl.facility_id
+              WHERE ib.item_id = ii.id
+                AND sl.facility_id = :facility_id
+                AND ib.quantity > ib.reserved_quantity
+                AND ib.expiry_date >= (now() AT TIME ZONE fac.timezone)::date
+          )
+        """
+        if in_stock_only
+        else ""
+    )
+    items_sql = text(f"""
+        -- ingredient_code is the key app/allergies/service.check_prescription_item
+        -- matches on. Without it in this response the prescribing screen has
+        -- nothing to pass to the allergy pre-check, so every item comes back
+        -- 'uncheckable' — a missing column reading as a missing allergy check.
+        SELECT ii.id, ii.name, ii.generic_name, ii.ingredient_code, ii.strength,
+               ii.form, ii.is_controlled_drug, ii.reorder_level
+        FROM inventory_items ii
+        WHERE ii.item_type = 'medicine'
+          AND ii.is_active
+          AND (ii.name ILIKE :pattern ESCAPE '\\' OR ii.generic_name ILIKE :pattern ESCAPE '\\')
+          {stock_filter}
+        ORDER BY ii.name
+        LIMIT :limit
+    """)
+    escaped = _escape_like(q.strip())
+    params: dict[str, object] = {"pattern": f"%{escaped}%", "limit": limit}
+    if in_stock_only:
+        params["facility_id"] = str(facility_id)
+    item_rows = (await db.execute(items_sql, params)).mappings().all()
+    if not item_rows:
+        return []
+
+    batches_by_item = await _fetch_fefo_batches(
+        db, item_ids=[row["id"] for row in item_rows], facility_id=facility_id
+    )
 
     results = []
     for row in item_rows:
@@ -230,6 +270,7 @@ async def search_medicines(
                 strength=row["strength"],
                 form=row["form"],
                 is_controlled_drug=row["is_controlled_drug"],
+                reorder_level=row["reorder_level"] or Decimal("0"),
                 total_available_quantity=sum(
                     (b.quantity for b in item_batches), Decimal("0")
                 ),
@@ -237,6 +278,130 @@ async def search_medicines(
             )
         )
     return results
+
+
+async def list_medicine_alternatives(
+    db: AsyncSession,
+    *,
+    item_id: UUID,
+    facility_id: UUID,
+    limit: int = 10,
+) -> MedicineAlternativesResponse:
+    """Return in-stock alternative medicines at this facility for a given medicine.
+
+    Tier 1 (`same_ingredient`): exact same active ingredient_code or generic_name.
+    Tier 2 (`same_therapeutic_class`): same WHO ATC chemical subgroup (5-char prefix,
+    falling back to 4-char pharmacological subgroup if no closer matches exist).
+    Only items with non-expired stock on hand (> 0) at `facility_id` are returned.
+    """
+    src = (
+        await db.execute(
+            text("""
+                SELECT id, name, generic_name, ingredient_code, strength, form
+                FROM inventory_items
+                WHERE id = :item_id
+                  AND item_type = 'medicine'
+                  AND is_active
+            """),
+            {"item_id": str(item_id)},
+        )
+    ).mappings().first()
+    if src is None:
+        raise HTTPException(404, {"code": "medicine_not_found", "message": "Medicine not found"})
+
+    src_ing = (src["ingredient_code"] or "").strip().upper() or None
+    src_gen = (src["generic_name"] or "").strip().lower() or None
+    atc5 = src_ing[:5] if src_ing and len(src_ing) >= 5 else None
+    atc4 = src_ing[:4] if src_ing and len(src_ing) >= 4 else None
+
+    if not src_ing and not src_gen:
+        return MedicineAlternativesResponse(source_item_id=item_id, items=[])
+
+    async def _query_candidates(atc_prefix: str | None):
+        clauses = []
+        params: dict[str, object] = {
+            "item_id": str(item_id),
+            "facility_id": str(facility_id),
+        }
+        if src_ing:
+            clauses.append("UPPER(TRIM(ii.ingredient_code)) = :src_ing")
+            params["src_ing"] = src_ing
+        if src_gen:
+            clauses.append("LOWER(TRIM(ii.generic_name)) = :src_gen")
+            params["src_gen"] = src_gen
+        if atc_prefix:
+            clauses.append("UPPER(TRIM(ii.ingredient_code)) LIKE :atc_like ESCAPE '\\'")
+            params["atc_like"] = f"{_escape_like(atc_prefix)}%"
+        where_match = " OR ".join(clauses)
+        sql = text(f"""
+            SELECT ii.id, ii.name, ii.generic_name, ii.ingredient_code, ii.strength,
+                   ii.form, ii.is_controlled_drug, ii.reorder_level
+            FROM inventory_items ii
+            WHERE ii.item_type = 'medicine'
+              AND ii.is_active
+              AND ii.id <> :item_id
+              AND ({where_match})
+              AND EXISTS (
+                  SELECT 1
+                  FROM inventory_batches ib
+                  JOIN stock_locations sl ON sl.id = ib.stock_location_id
+                  JOIN facilities fac ON fac.id = sl.facility_id
+                  WHERE ib.item_id = ii.id
+                    AND sl.facility_id = :facility_id
+                    AND ib.quantity > ib.reserved_quantity
+                    AND ib.expiry_date >= (now() AT TIME ZONE fac.timezone)::date
+              )
+        """)
+        return (await db.execute(sql, params)).mappings().all()
+
+    candidate_rows = await _query_candidates(atc5)
+    if not candidate_rows and atc4 and atc4 != atc5:
+        candidate_rows = await _query_candidates(atc4)
+
+    if not candidate_rows:
+        return MedicineAlternativesResponse(source_item_id=item_id, items=[])
+
+    batches_by_item = await _fetch_fefo_batches(
+        db, item_ids=[row["id"] for row in candidate_rows], facility_id=facility_id
+    )
+
+    alternatives: list[MedicineAlternativeResult] = []
+    for row in candidate_rows:
+        item_batches = batches_by_item.get(row["id"], [])
+        total_qty = sum((b.quantity for b in item_batches), Decimal("0"))
+        if total_qty <= Decimal("0"):
+            continue
+        row_ing = (row["ingredient_code"] or "").strip().upper() or None
+        row_gen = (row["generic_name"] or "").strip().lower() or None
+        is_same_ingredient = bool(
+            (src_ing and row_ing and row_ing == src_ing)
+            or (src_gen and row_gen and row_gen == src_gen)
+        )
+        alternatives.append(
+            MedicineAlternativeResult(
+                item_id=row["id"],
+                name=row["name"],
+                generic_name=row["generic_name"],
+                ingredient_code=row["ingredient_code"],
+                strength=row["strength"],
+                form=row["form"],
+                is_controlled_drug=row["is_controlled_drug"],
+                reorder_level=row["reorder_level"] or Decimal("0"),
+                total_available_quantity=total_qty,
+                batches=item_batches,
+                match_reason="same_ingredient" if is_same_ingredient else "same_therapeutic_class",
+            )
+        )
+
+    alternatives.sort(
+        key=lambda item: (
+            0 if item.match_reason == "same_ingredient" else 1,
+            0 if src["form"] and item.form == src["form"] else 1,
+            -item.total_available_quantity,
+            item.name.lower(),
+        )
+    )
+    return MedicineAlternativesResponse(source_item_id=item_id, items=alternatives[:limit])
 
 
 # Dispense creation 
