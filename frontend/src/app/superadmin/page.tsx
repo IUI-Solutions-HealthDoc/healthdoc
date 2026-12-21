@@ -1,335 +1,460 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Building2, Plus, Search, Settings2, Shield, X } from "lucide-react";
+import { Plus, Search, Settings2, X } from "lucide-react";
 
 import { getUserFacingError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import {
+  getPlatformLocations,
   listPlatformFacilities,
   type PlatformFacility,
+  type PlatformFacilityCounts,
+  type PlatformFacilityStatusFilter,
+  type PlatformLocations,
 } from "@/features/platform/api";
-import { ControlRoomOfficers } from "@/features/platform/ControlRoomOfficers";
 import {
-  AddFacilityModal,
+  AddFacilityDrawer,
   formatFacilityType,
-  ManageFacilityModal,
+  ManageFacilityDrawer,
 } from "@/features/platform/FacilityOnboarding";
+import { StateSelect } from "@/features/platform/LocationSelects";
 
-export default function Page() {
+const PAGE_SIZE = 10;
+
+export default function SuperadminFacilitiesPage() {
   const { localizeField, t } = useLocale();
   const [facilities, setFacilities] = useState<PlatformFacility[]>([]);
   const [allFacilities, setAllFacilities] = useState<PlatformFacility[]>([]);
+  const [locations, setLocations] = useState<PlatformLocations | null>(null);
   const [total, setTotal] = useState(0);
-  const [query, setQuery] = useState("");
+  const [counts, setCounts] = useState<PlatformFacilityCounts>({
+    all: 0,
+    active: 0,
+    needs_setup: 0,
+    inactive: 0,
+  });
+
+  // Filter & pagination state
+  const [typedQuery, setTypedQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [stateFilter, setStateFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<PlatformFacilityStatusFilter>("all");
   const [page, setPage] = useState(1);
 
-  // Modal state
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Slide-over drawers
   const [addFacilityOpen, setAddFacilityOpen] = useState(false);
-  const [addOfficerOpen, setAddOfficerOpen] = useState(false);
   const [managedFacilityId, setManagedFacilityId] = useState<string | null>(null);
   const [managedInitialNotice, setManagedInitialNotice] = useState<string | null>(null);
 
-  const PAGE_SIZE = 8;
+  const loadLocationsAndSources = useCallback(async () => {
+    try {
+      const [locs, sources] = await Promise.all([
+        getPlatformLocations(),
+        listPlatformFacilities({ page: 1, pageSize: 100 }),
+      ]);
+      setLocations(locs);
+      setAllFacilities(sources.items);
+    } catch {
+      // Fallback gracefully; main table surfaces any backend error.
+    }
+  }, []);
 
-  const load = useCallback(async (search = "") => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await listPlatformFacilities(search);
+      const response = await listPlatformFacilities({
+        search: appliedQuery,
+        stateCode: stateFilter,
+        status: statusFilter,
+        page,
+        pageSize: PAGE_SIZE,
+      });
       setFacilities(response.items);
       setTotal(response.total);
-      setAppliedQuery(search.trim());
-      setPage(1);
-      if (!search.trim()) {
-        setAllFacilities(response.items);
+      if (response.counts) {
+        setCounts(response.counts);
       } else {
-        void listPlatformFacilities("")
-          .then((all) => setAllFacilities(all.items))
-          .catch(() => undefined);
+        setCounts({
+          all: response.total,
+          active: response.items.filter((f) => f.is_active).length,
+          needs_setup: response.items.filter(
+            (f) => f.is_active && (!f.has_admin || !f.has_setup),
+          ).length,
+          inactive: response.items.filter((f) => !f.is_active).length,
+        });
       }
     } catch (reason) {
       setError(getUserFacingError(reason, t("superadmin.errLoadFacilities")));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [appliedQuery, stateFilter, statusFilter, page, t]);
+
+  useEffect(() => {
+    void loadLocationsAndSources();
+  }, [loadLocationsAndSources]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = typedQuery.trim();
+      if (next !== appliedQuery) {
+        setAppliedQuery(next);
+        setPage(1);
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [typedQuery, appliedQuery]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const managedFacility =
-    allFacilities.find((f) => f.id === managedFacilityId) ??
     facilities.find((f) => f.id === managedFacilityId) ??
+    allFacilities.find((f) => f.id === managedFacilityId) ??
     null;
 
-  const totalPages = Math.max(1, Math.ceil(facilities.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const paginatedFacilities = facilities.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE,
-  );
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const showingFrom = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const showingTo = Math.min(total, page * PAGE_SIZE);
+
+  const statusChips: ReadonlyArray<{
+    key: PlatformFacilityStatusFilter;
+    label: string;
+    count: number;
+  }> = [
+    { key: "all", label: t("superadmin.filterAll"), count: counts.all },
+    { key: "active", label: t("superadmin.active"), count: counts.active },
+    { key: "needs_setup", label: t("superadmin.filterNeedsSetup"), count: counts.needs_setup },
+    { key: "inactive", label: t("superadmin.inactive"), count: counts.inactive },
+  ];
+
+  function refreshAll() {
+    void load();
+    void loadLocationsAndSources();
+  }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6">
-      {/* Page Header with Primary Console Actions */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+    <div className="-mt-2 min-w-0 space-y-4 pb-4">
+      {/* Page Header with Single Primary CTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
             {t("superadmin.eyebrow")}
           </p>
-          <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-foreground">
-            {t("superadmin.title")}
+          <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-foreground">
+            {t("superadmin.facilitiesHeading")}
           </h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-            {t("superadmin.intro")}
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {t("superadmin.facilitiesIntro")}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setAddOfficerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted"
-          >
-            <Shield className="h-4 w-4 text-primary" />
-            {t("superadmin.addOfficer")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAddFacilityOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-xs hover:opacity-95"
-          >
-            <Plus className="h-4 w-4" />
-            {t("superadmin.addFacility")}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setAddFacilityOpen(true)}
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-xs hover:opacity-95"
+        >
+          <Plus className="h-4 w-4" />
+          {t("superadmin.addFacility")}
+        </button>
       </div>
 
-      {/* Search + Registered Facilities Directory (Results Directly Under Search!) */}
+      {/* Compact Data Table Card */}
       <section className="surface-card overflow-hidden">
+        {/* Toolbar: Search + State dropdown + Status chips */}
         <form
-          className="border-b border-border bg-muted/20 p-4 sm:p-5"
+          className="space-y-3 border-b border-border bg-muted/20 p-4"
           onSubmit={(event) => {
             event.preventDefault();
-            void load(query);
+            setAppliedQuery(typedQuery.trim());
+            setPage(1);
           }}
         >
-          <label htmlFor="superadmin-facility-search" className="block text-xs font-medium text-muted-foreground">
-            {t("superadmin.searchPlaceholder")}
-          </label>
-          <div className="mt-1.5 flex flex-col gap-2.5 sm:flex-row">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 id="superadmin-facility-search"
-                className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                type="search"
+                aria-label={t("superadmin.searchPlaceholder")}
                 placeholder={t("superadmin.searchPlaceholder")}
-                value={query}
+                value={typedQuery}
                 maxLength={100}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => setTypedQuery(event.target.value)}
+                className="h-9 w-full rounded-md border border-border bg-background pl-9 pr-8 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
-            </div>
-            <div className="flex items-center gap-2">
-              {appliedQuery ? (
+              {typedQuery ? (
                 <button
                   type="button"
-                  disabled={loading}
+                  aria-label={t("superadmin.clearSearch")}
                   onClick={() => {
-                    setQuery("");
-                    void load("");
+                    setTypedQuery("");
+                    setAppliedQuery("");
+                    setPage(1);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-3.5 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
-                  <X className="h-4 w-4" />
-                  {t("superadmin.clearSearch")}
+                  <X className="h-3.5 w-3.5" />
                 </button>
               ) : null}
-              <button
-                type="submit"
-                disabled={loading}
-                className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50"
-              >
-                {t("common.search")}
-              </button>
             </div>
+
+            <div className="w-full sm:w-56">
+              <StateSelect
+                id="superadmin-facility-state-filter"
+                ariaLabel={t("platform.state")}
+                value={stateFilter}
+                locations={locations}
+                facilities={allFacilities}
+                includeAllOption
+                onChange={(nextCode) => {
+                  setStateFilter(nextCode);
+                  setPage(1);
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("common.status")}>
+            {statusChips.map((chip) => {
+              const active = statusFilter === chip.key;
+              return (
+                <button
+                  key={chip.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setStatusFilter(chip.key);
+                    setPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  <span className={active ? "opacity-90" : "text-muted-foreground"}>
+                    ({chip.count})
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </form>
 
         {error ? (
-          <p role="alert" className="m-4 rounded-lg bg-danger-muted p-3 text-sm text-danger">
+          <p role="alert" className="m-4 rounded-md bg-danger-muted p-3 text-sm text-danger">
             {error}
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-primary" />
-            <h2 className="text-base font-semibold text-foreground">
-              {t("superadmin.registered")}
-            </h2>
-          </div>
-          <p className="text-xs font-medium text-muted-foreground">
-            {t("superadmin.total", { count: total })}
-          </p>
-        </div>
-
         {loading ? (
           <p className="p-5 text-sm text-muted-foreground">{t("superadmin.loadingFacilities")}</p>
-        ) : paginatedFacilities.length === 0 ? (
+        ) : facilities.length === 0 ? (
           <p className="p-5 text-sm text-muted-foreground">{t("superadmin.noSearchMatch")}</p>
         ) : (
           <>
-            <ul className="divide-y divide-border">
-              {paginatedFacilities.map((facility) => {
-                const typeLabel = formatFacilityType(facility.facility_type, t);
-                return (
-                  <li
-                    key={facility.id}
-                    className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-muted/15 transition-colors"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-foreground">
-                          {localizeField(facility.name, facility.name_hi)}
-                        </p>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                            facility.is_active
-                              ? "bg-success-muted text-success"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {facility.is_active ? t("superadmin.active") : t("superadmin.inactive")}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                            facility.ownership
-                              ? "bg-accent text-accent-foreground"
-                              : "bg-warning-muted text-warning"
-                          }`}
-                        >
-                          {facility.ownership === "government"
-                            ? t("platform.government")
-                            : facility.ownership === "private"
-                              ? t("platform.private")
-                              : t("superadmin.ownershipNotSet")}
-                        </span>
-                        {typeLabel ? (
-                          <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground">
-                            {typeLabel}
-                          </span>
-                        ) : null}
-                        {facility.has_admin === false ? (
-                          <span className="rounded-full bg-warning-muted px-2.5 py-0.5 text-xs font-medium text-warning">
-                            {t("superadmin.needsAdminTag")}
-                          </span>
-                        ) : null}
-                      </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[54rem] text-sm">
+                <thead className="border-b border-border bg-muted/30 text-left font-sans text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-2.5 font-sans font-medium">{t("superadmin.colFacility")}</th>
+                    <th className="px-3 py-2.5 font-sans font-medium">{t("platform.code")}</th>
+                    <th className="px-3 py-2.5 font-sans font-medium">{t("superadmin.colLocation")}</th>
+                    <th className="px-3 py-2.5 font-sans font-medium">{t("superadmin.colTypeOwnership")}</th>
+                    <th className="px-3 py-2.5 font-sans font-medium">{t("superadmin.colOnboarding")}</th>
+                    <th className="px-3 py-2.5 font-sans font-medium">{t("superadmin.colPublic")}</th>
+                    <th className="px-3 py-2.5 font-sans font-medium">{t("common.status")}</th>
+                    <th className="px-4 py-2.5 text-right font-sans font-medium">{t("superadmin.colAction")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {facilities.map((facility) => {
+                    const typeLabel = formatFacilityType(facility.facility_type, t);
+                    const ownershipLabel =
+                      facility.ownership === "government"
+                        ? t("platform.government")
+                        : facility.ownership === "private"
+                          ? t("platform.private")
+                          : null;
+                    const locationText = facility.district
+                      ? `${facility.district}, ${facility.state_code}`
+                      : facility.state_code;
 
-                      <p className="text-xs text-muted-foreground">
-                        <span className="font-mono">{facility.code}</span> · {facility.state_code}
-                        {facility.district ? ` · ${facility.district}` : ""}
-                        {facility.hfr_facility_id ? ` · HFR ${facility.hfr_facility_id}` : ""}
-                      </p>
+                    const onboardingBadge =
+                      facility.has_admin && facility.has_setup
+                        ? {
+                            label: t("superadmin.onboardingReady"),
+                            cls: "bg-success-muted text-success",
+                          }
+                        : !facility.has_admin
+                          ? {
+                              label: t("superadmin.onboardingNeedsAdmin"),
+                              cls: "bg-warning-muted text-warning",
+                            }
+                          : {
+                              label: t("superadmin.onboardingNeedsSetup"),
+                              cls: "bg-warning-muted text-warning",
+                            };
 
-                      {facility.publish_availability || facility.publish_pharmacy_stock ? (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {facility.publish_availability ? (
-                            <span className="rounded bg-info-muted px-2 py-0.5 text-[11px] font-medium text-info">
-                              {t("superadmin.publicAvailabilityTag")}
-                            </span>
+                    return (
+                      <tr key={facility.id} className="hover:bg-muted/15 transition-colors">
+                        <td className="px-4 py-3 align-middle">
+                          <p className="font-semibold text-foreground">
+                            {localizeField(facility.name, facility.name_hi)}
+                          </p>
+                          {facility.hfr_facility_id ? (
+                            <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                              HFR {facility.hfr_facility_id}
+                            </p>
                           ) : null}
-                          {facility.publish_pharmacy_stock ? (
-                            <span className="rounded bg-info-muted px-2 py-0.5 text-[11px] font-medium text-info">
-                              {t("superadmin.publicPharmacyTag")}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
+                        </td>
+                        <td className="px-3 py-3 align-middle font-mono text-xs text-foreground">
+                          {facility.code}
+                        </td>
+                        <td className="px-3 py-3 align-middle text-xs text-foreground">
+                          {locationText}
+                        </td>
+                        <td className="px-3 py-3 align-middle text-xs">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {typeLabel ? (
+                              <span className="rounded border border-border bg-card px-1.5 py-0.5 text-xs text-foreground">
+                                {typeLabel}
+                              </span>
+                            ) : null}
+                            {ownershipLabel ? (
+                              <span className="rounded bg-accent px-1.5 py-0.5 text-xs font-medium text-accent-foreground">
+                                {ownershipLabel}
+                              </span>
+                            ) : (
+                              <span className="rounded bg-warning-muted px-1.5 py-0.5 text-xs font-medium text-warning">
+                                {t("superadmin.ownershipNotSet")}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 align-middle">
+                          <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ${onboardingBadge.cls}`}>
+                            {onboardingBadge.label}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 align-middle">
+                          {facility.publish_availability || facility.publish_pharmacy_stock ? (
+                            <div className="flex flex-wrap gap-1">
+                              {facility.publish_availability ? (
+                                <span className="rounded bg-info-muted px-1.5 py-0.5 text-[11px] font-medium text-info">
+                                  {t("superadmin.publicAvailabilityTag")}
+                                </span>
+                              ) : null}
+                              {facility.publish_pharmacy_stock ? (
+                                <span className="rounded bg-info-muted px-1.5 py-0.5 text-[11px] font-medium text-info">
+                                  {t("superadmin.publicPharmacyTag")}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 align-middle">
+                          <span
+                            className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ${
+                              facility.is_active
+                                ? "bg-success-muted text-success"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {facility.is_active ? t("superadmin.active") : t("superadmin.inactive")}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right align-middle">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManagedInitialNotice(null);
+                              setManagedFacilityId(facility.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                            {t("superadmin.manageFacility")}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-                    <div className="flex shrink-0 items-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setManagedInitialNotice(null);
-                          setManagedFacilityId(facility.id);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted"
-                      >
-                        <Settings2 className="h-3.5 w-3.5" />
-                        {t("superadmin.manageFacility")}
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-
-            {facilities.length > PAGE_SIZE ? (
-              <div className="flex items-center justify-between border-t border-border bg-muted/20 px-5 py-3 text-xs">
-                <span className="text-muted-foreground">
-                  {t("common.pageOf", { page: currentPage, pages: totalPages })}
-                </span>
-                <div className="flex gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5 text-xs">
+              <span className="text-muted-foreground">
+                {t("superadmin.showingRangeFacilities", {
+                  from: showingFrom,
+                  to: showingTo,
+                  total,
+                })}
+              </span>
+              {totalPages > 1 ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground">
+                    {t("common.pageOf", { page, pages: totalPages })}
+                  </span>
                   <button
                     type="button"
-                    disabled={currentPage <= 1}
+                    disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="rounded-md border border-border bg-card px-3 py-1 font-medium disabled:opacity-50"
+                    className="rounded border border-border bg-card px-2.5 py-1 font-medium disabled:opacity-50"
                   >
                     {t("common.previous")}
                   </button>
                   <button
                     type="button"
-                    disabled={currentPage >= totalPages}
+                    disabled={page >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="rounded-md border border-border bg-card px-3 py-1 font-medium disabled:opacity-50"
+                    className="rounded border border-border bg-card px-2.5 py-1 font-medium disabled:opacity-50"
                   >
                     {t("common.next")}
                   </button>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </>
         )}
       </section>
 
-      {/* Control-Room Officers Directory */}
-      <ControlRoomOfficers
-        facilities={allFacilities}
-        createOpen={addOfficerOpen}
-        onOpenCreate={() => setAddOfficerOpen(true)}
-        onCloseCreate={() => setAddOfficerOpen(false)}
-      />
-
-      {/* Modals */}
-      <AddFacilityModal
+      {/* Slide-Over Drawers */}
+      <AddFacilityDrawer
         open={addFacilityOpen}
+        locations={locations}
+        facilities={allFacilities}
         onClose={() => setAddFacilityOpen(false)}
         onCreated={(created, createdNotice) => {
           setAddFacilityOpen(false);
           setAllFacilities((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
           setManagedInitialNotice(createdNotice);
           setManagedFacilityId(created.id);
-          void load(appliedQuery);
+          refreshAll();
         }}
       />
 
-      <ManageFacilityModal
+      <ManageFacilityDrawer
         facility={managedFacility}
         facilities={allFacilities}
+        locations={locations}
         initialNotice={managedInitialNotice}
         onClose={() => {
           setManagedFacilityId(null);
           setManagedInitialNotice(null);
         }}
-        onChanged={() => void load(appliedQuery)}
+        onChanged={refreshAll}
       />
     </div>
   );

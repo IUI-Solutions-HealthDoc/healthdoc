@@ -42,6 +42,8 @@ interface Loaded<T> {
 interface ControlRoomState {
   district: string | null;
   setDistrict: (value: string | null) => void;
+  facilityId: string | null;
+  setFacilityId: (value: string | null) => void;
   days: number;
   setDays: (value: number) => void;
   board: Loaded<MonitorBoard>;
@@ -60,11 +62,17 @@ export function useControlRoom(): ControlRoomState {
 export function ControlRoomProvider({ children }: { children: ReactNode }) {
   const { t } = useLocale();
   const pathname = usePathname() ?? "/monitor";
-  const [district, setDistrict] = useState<string | null>(null);
+  const [district, setDistrictState] = useState<string | null>(null);
+  const [facilityId, setFacilityId] = useState<string | null>(null);
   const [days, setDays] = useState<number>(DEFAULT_DAYS);
   const [board, setBoard] = useState<Loaded<MonitorBoard>>({ data: null, error: null });
   const [analytics, setAnalytics] = useState<Loaded<MonitorAnalytics>>({ data: null, error: null });
   const [operations, setOperations] = useState<Loaded<MonitorOperations>>({ data: null, error: null });
+
+  const setDistrict = useCallback((value: string | null) => {
+    setDistrictState(value);
+    setFacilityId(null);
+  }, []);
 
   const analyticsKeyRef = useRef<string | null>(null);
   const operationsKeyRef = useRef<string | null>(null);
@@ -85,23 +93,38 @@ export function ControlRoomProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [loadBoard]);
 
-  // Drop cached analytics/operations when filter or window changes so stale figures never show.
-  const filterKey = `${district ?? ""}|${days}`;
+  // Keep facilityId valid against the active district's facility list.
+  useEffect(() => {
+    if (!facilityId || !board.data) return;
+    if (!board.data.facilities.some((f) => f.facility_id === facilityId)) {
+      setFacilityId(null);
+    }
+  }, [board.data, facilityId]);
+
+  // Overview stays multi-facility; detail tabs narrow by the selected facility.
+  const effectiveAnalyticsFacilityId = pathname === "/monitor" ? null : facilityId;
+  const analyticsKey = `${district ?? ""}|${effectiveAnalyticsFacilityId ?? ""}|${days}`;
+  const operationsKey = `${district ?? ""}|${facilityId ?? ""}|${days}`;
+
+  // Drop cached analytics/operations when their filter or window changes so stale figures never show.
   useEffect(() => {
     analyticsKeyRef.current = null;
-    operationsKeyRef.current = null;
     setAnalytics({ data: null, error: null });
+  }, [analyticsKey]);
+
+  useEffect(() => {
+    operationsKeyRef.current = null;
     setOperations({ data: null, error: null });
-  }, [filterKey]);
+  }, [operationsKey]);
 
   const needsAnalytics = ANALYTICS_PATHS.has(pathname);
   const needsOperations = OPERATIONS_PATHS.has(pathname);
 
   useEffect(() => {
-    if (!needsAnalytics || analyticsKeyRef.current === filterKey) return;
+    if (!needsAnalytics || analyticsKeyRef.current === analyticsKey) return;
     let current = true;
-    analyticsKeyRef.current = filterKey;
-    getMonitorAnalytics(district, days)
+    analyticsKeyRef.current = analyticsKey;
+    getMonitorAnalytics(district, days, effectiveAnalyticsFacilityId)
       .then((data) => {
         if (current) setAnalytics({ data, error: null });
       })
@@ -114,13 +137,13 @@ export function ControlRoomProvider({ children }: { children: ReactNode }) {
     return () => {
       current = false;
     };
-  }, [needsAnalytics, filterKey, district, days, t]);
+  }, [needsAnalytics, analyticsKey, district, days, effectiveAnalyticsFacilityId, t]);
 
   useEffect(() => {
-    if (!needsOperations || operationsKeyRef.current === filterKey) return;
+    if (!needsOperations || operationsKeyRef.current === operationsKey) return;
     let current = true;
-    operationsKeyRef.current = filterKey;
-    getMonitorOperations(district, days)
+    operationsKeyRef.current = operationsKey;
+    getMonitorOperations(district, days, facilityId)
       .then((data) => {
         if (current) setOperations({ data, error: null });
       })
@@ -133,9 +156,11 @@ export function ControlRoomProvider({ children }: { children: ReactNode }) {
     return () => {
       current = false;
     };
-  }, [needsOperations, filterKey, district, days, t]);
+  }, [needsOperations, operationsKey, district, days, facilityId, t]);
 
   return (
-    <Ctx.Provider value={{ district, setDistrict, days, setDays, board, analytics, operations }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ district, setDistrict, facilityId, setFacilityId, days, setDays, board, analytics, operations }}>
+      {children}
+    </Ctx.Provider>
   );
 }

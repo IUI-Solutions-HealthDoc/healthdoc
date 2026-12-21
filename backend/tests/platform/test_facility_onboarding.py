@@ -69,6 +69,8 @@ async def test_a_facility_is_created_with_its_hfr_id(db):
 
 @pytest.mark.parametrize("change,code", [
     ({"code": "has space"}, "invalid_code"),
+    ({"state_code": "XX"}, "invalid_state_code"),
+    ({"state_code": "PUNJAB"}, "invalid_state_code"),
     ({"hfr_facility_id": "2710009999"}, "invalid_hfr_id"),
     ({"timezone": "Mars/Olympus"}, "invalid_timezone"),
 ])
@@ -426,3 +428,62 @@ async def test_keycloak_admin_role_helpers_parse_and_filter_roles(monkeypatch):
     assert await KeycloakAdmin().get_user_with_role("u-super", "monitor", forbid_roles=("superadmin",)) is None
     mon = await KeycloakAdmin().get_user_with_role("u-mon", "monitor", forbid_roles=("superadmin",))
     assert mon is not None and mon["username"] == "cmo.mon"
+
+
+async def test_platform_locations_and_state_code_validation_and_facility_filters(db):
+    from pydantic import ValidationError
+    from sqlalchemy import text
+
+    from app.auth.deps import AuthUser
+    from app.platform import router as platform_router
+
+    # Invalid codes rejected on both facility create and monitor area schemas; lowercase valid codes normalized.
+    with pytest.raises(ValidationError):
+        platform_router.PlatformFacilityCreate(code="BAD1", name="Bad", state_code="ZZ")
+    with pytest.raises(ValidationError):
+        platform_router.MonitorAreaIn(state_code="PUNJAB", district=None)
+    area = platform_router.MonitorAreaIn(state_code="br", district="Patna")
+    assert area.state_code == "BR"
+
+    # Seed facilities in two states with distinct active/onboarding states and a custom legacy district.
+    ready = await _facility(db, name="Ready Bihar Hospital", state_code="BR", district="Custom Legacy Block")
+    await _staff(db, ready)
+    await db.execute(
+        text("INSERT INTO departments (id, name, code, facility_id, is_active) VALUES (:id, 'OPD', 'OPD', :f, true)"),
+        {"id": uuid.uuid4(), "f": ready.id},
+    )
+    needs_setup = await _facility(db, name="Pending Bihar Clinic", state_code="BR", district="Patna")
+    inactive = await _facility(db, name="Closed Punjab Clinic", state_code="PB", district="Amritsar")
+    inactive.is_active = False
+    await db.flush()
+
+    sa_user = AuthUser(sub="sa", roles=["superadmin"])
+    locs = await platform_router.get_platform_locations(_user=sa_user, db=db)
+    assert len(locs.states) == 36
+    assert "BR" in locs.active_states and "PB" in locs.active_states
+    br_entry = next(s for s in locs.states if s.code == "BR")
+    assert br_entry.active is True
+    assert "Patna" in br_entry.districts
+    assert "Custom Legacy Block" in br_entry.districts
+
+    br_all = await platform_router.list_platform_facilities(
+        _user=sa_user, db=db, search=None, state_code="br", status=None, page=1, page_size=50,
+    )
+    assert {f.id for f in br_all.items} >= {ready.id, needs_setup.id}
+    assert all(f.state_code == "BR" for f in br_all.items)
+    assert br_all.counts is not None
+    assert br_all.counts.needs_setup >= 1
+
+    br_needs = await platform_router.list_platform_facilities(
+        _user=sa_user, db=db, search="Bihar", state_code="BR", status="needs_setup", page=1, page_size=50,
+    )
+    assert [f.id for f in br_needs.items] == [needs_setup.id]
+    assert br_needs.counts.all == 2
+    assert br_needs.counts.active == 2
+    assert br_needs.counts.needs_setup == 1
+    assert br_needs.counts.inactive == 0
+
+    pb_inactive = await platform_router.list_platform_facilities(
+        _user=sa_user, db=db, search="Closed Punjab Clinic", state_code="PB", status="inactive", page=1, page_size=50,
+    )
+    assert [f.id for f in pb_inactive.items] == [inactive.id]

@@ -194,3 +194,5 @@ async def test_diagnostics_category_consistency_and_router_scope_checks(db, seed
     svc_out = await monitor_router.get_services(user=mon, db=db, district="Mathura")
     assert rec_out.facility_id == fac2.id
     assert svc_out.facility_id == fac2.id
+    assert all(f.facility_id == f.id for f in rec_out.facilities)
+    assert all(f.facility_id == f.id for f in svc_out.facilities)

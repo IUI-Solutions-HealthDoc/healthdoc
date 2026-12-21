@@ -169,7 +169,7 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
 
 export function RecordsTab() {
   const { t } = useLocale();
-  const { board, district } = useControlRoom();
+  const { board, district, facilityId: sharedFacilityId, setFacilityId: setSharedFacilityId } = useControlRoom();
   const searchParams = useSearchParams();
   const queryFacilityId = searchParams?.get("facility_id") ?? "";
 
@@ -189,7 +189,7 @@ export function RecordsTab() {
   const [data, setData] = useState<PatientRecords | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Sync facility selection with URL ?facility_id=, District filter, and available facilities in scope.
+  // Sync facility selection with URL ?facility_id=, shared header facilityId, District filter, and available facilities in scope.
   const effectiveFacilityId = useMemo(() => {
     if (availableFacilities.length === 0) return "";
     if (selectedFacilityId && availableFacilities.some((f) => f.id === selectedFacilityId)) {
@@ -198,8 +198,11 @@ export function RecordsTab() {
     if (queryFacilityId && availableFacilities.some((f) => f.id === queryFacilityId)) {
       return queryFacilityId;
     }
+    if (sharedFacilityId && availableFacilities.some((f) => f.id === sharedFacilityId)) {
+      return sharedFacilityId;
+    }
     return availableFacilities[0].id;
-  }, [availableFacilities, selectedFacilityId, queryFacilityId]);
+  }, [availableFacilities, selectedFacilityId, queryFacilityId, sharedFacilityId]);
 
   useEffect(() => {
     if (effectiveFacilityId && effectiveFacilityId !== selectedFacilityId) {
@@ -286,7 +289,7 @@ export function RecordsTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3 text-sm">
         {facilityOptions.length > 0 ? (
-          <label htmlFor="monitor-records-facility">
+          <label htmlFor="monitor-records-facility" className="font-sans">
             <span className="block text-muted-foreground">{t("monitor.rec.facility")}</span>
             <select
               id="monitor-records-facility"
@@ -294,9 +297,10 @@ export function RecordsTab() {
               value={effectiveFacilityId}
               onChange={(e) => {
                 setSelectedFacilityId(e.target.value);
+                setSharedFacilityId(e.target.value || null);
                 setDoctorId("");
               }}
-              className="mt-1 rounded-md border border-border px-2 py-1.5"
+              className="mt-1 h-9 rounded-md border border-border bg-card pl-2.5 pr-9"
             >
               {facilityOptions.map((f) => (
                 <option key={f.id} value={f.id}>

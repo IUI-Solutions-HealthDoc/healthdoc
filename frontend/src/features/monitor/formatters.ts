@@ -110,6 +110,7 @@ const DOSAGE_KEYS: Record<string, MessageKey> = {
   powder: "monitor.form.powder",
   inhaler: "monitor.form.inhaler",
   consumable: "monitor.form.consumable",
+  fluid: "monitor.form.fluid",
   "iv fluid": "monitor.form.iv_fluid",
   iv_fluid: "monitor.form.iv_fluid",
   solution: "monitor.form.solution",
@@ -118,6 +119,11 @@ const DOSAGE_KEYS: Record<string, MessageKey> = {
   patch: "monitor.form.patch",
   spray: "monitor.form.spray",
   sachet: "monitor.form.sachet",
+  reagent: "monitor.form.reagent",
+  film: "monitor.form.film",
+  implant: "monitor.form.implant",
+  blood_component: "monitor.form.blood_component",
+  "blood component": "monitor.form.blood_component",
   other: "monitor.form.other",
 };
 
@@ -213,8 +219,11 @@ const TASK_KEYS: Record<string, MessageKey> = {
   bed_turnover: "monitor.svc.task.bed_turnover",
   routine_clean: "monitor.svc.task.routine_clean",
   deep_clean: "monitor.svc.task.deep_clean",
+  terminal_clean: "monitor.svc.task.terminal_clean",
+  linen_change: "monitor.svc.task.linen_change",
   spill: "monitor.svc.task.spill",
   waste: "monitor.svc.task.waste",
+  other: "monitor.svc.task.other",
 };
 
 export function formatHousekeepingTask(task: string, t: Translate): string {
@@ -250,18 +259,40 @@ const DIET_KEYS: Record<string, MessageKey> = {
   normal: "monitor.svc.diet.normal",
   soft: "monitor.svc.diet.soft",
   liquid: "monitor.svc.diet.liquid",
+  clear_liquid: "monitor.svc.diet.clear_liquid",
+  semi_solid: "monitor.svc.diet.semi_solid",
   diabetic: "monitor.svc.diet.diabetic",
   low_salt: "monitor.svc.diet.low_salt",
+  low_fat: "monitor.svc.diet.low_fat",
   renal: "monitor.svc.diet.renal",
   npo: "monitor.svc.diet.npo",
   high_protein: "monitor.svc.diet.high_protein",
   pediatric: "monitor.svc.diet.pediatric",
   maternity: "monitor.svc.diet.maternity",
+  tube_feed: "monitor.svc.diet.tube_feed",
+  other: "monitor.svc.diet.other",
 };
 
 export function formatDietType(diet: string, t: Translate): string {
   const key = DIET_KEYS[diet.trim().toLowerCase()];
   return key ? t(key) : diet.replaceAll("_", " ");
+}
+
+/** Format wait durations cleanly: "42 min", "3h 20m", or "20d 15h" instead of "29747 min". */
+export function formatWaitDuration(minutes: number | null | undefined, t: Translate): string {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) return "—";
+  const rounded = Math.max(0, Math.round(minutes));
+  if (rounded < 60) {
+    return t("monitor.unitMin", { n: rounded });
+  }
+  if (rounded < 1440) {
+    const h = Math.floor(rounded / 60);
+    const m = rounded % 60;
+    return m > 0 ? t("monitor.unitHoursMin", { h, m }) : t("monitor.unitHours", { n: h });
+  }
+  const d = Math.floor(rounded / 1440);
+  const h = Math.floor((rounded % 1440) / 60);
+  return h > 0 ? t("monitor.unitDaysHours", { d, h }) : t("monitor.unitDays", { d });
 }
 
 /** Extract machine-readable domain error code from ApiError payload. */

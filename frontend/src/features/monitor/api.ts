@@ -197,13 +197,26 @@ export interface MonitorAnalytics {
     short_total?: number;
     by_form: { form: string; items: number; value: number }[];
     expiry: { bucket: string; batches: number }[];
-    short_items?: { name: string; form: string; available: number; reorder_level: number | null; status: "low" | "out" }[];
+    short_items?: {
+      facility_id?: string;
+      facility_name?: string;
+      name: string;
+      form: string;
+      available: number;
+      reorder_level: number | null;
+      status: "low" | "out";
+    }[];
   };
 }
 
-export function getMonitorAnalytics(district: string | null, days: number): Promise<MonitorAnalytics> {
+export function getMonitorAnalytics(
+  district: string | null,
+  days: number,
+  facilityId?: string | null,
+): Promise<MonitorAnalytics> {
   const query = new URLSearchParams({ days: String(days) });
   if (district) query.set("district", district);
+  if (facilityId) query.set("facility_id", facilityId);
   return api<MonitorAnalytics>(`/monitor/analytics?${query.toString()}`);
 }
 
@@ -265,8 +278,13 @@ export interface MonitorOperations {
   };
 }
 
-export function getMonitorOperations(district: string | null, days: number): Promise<MonitorOperations> {
+export function getMonitorOperations(
+  district: string | null,
+  days: number,
+  facilityId?: string | null,
+): Promise<MonitorOperations> {
   const query = new URLSearchParams({ days: String(days) });
   if (district) query.set("district", district);
+  if (facilityId) query.set("facility_id", facilityId);
   return api<MonitorOperations>(`/monitor/operations?${query.toString()}`);
 }

@@ -15,7 +15,7 @@ import { DiseaseTrends } from "../DiseaseTrends";
 
 export function DiseasesTab() {
   const { t } = useLocale();
-  const { analytics, district } = useControlRoom();
+  const { analytics, district, facilityId } = useControlRoom();
   const an = analytics.data;
 
   return (
@@ -45,7 +45,7 @@ export function DiseasesTab() {
           ) : null}
         </>
       )}
-      <DiseaseTrends district={district} />
+      <DiseaseTrends district={district} facilitySelected={Boolean(facilityId)} />
     </div>
   );
 }

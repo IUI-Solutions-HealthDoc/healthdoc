@@ -17,7 +17,7 @@ import { formatDosageForm, formatExpiryBucket } from "../formatters";
 
 export function PharmacyTab() {
   const { t } = useLocale();
-  const { analytics, board } = useControlRoom();
+  const { analytics, board, facilityId } = useControlRoom();
   const an = analytics.data;
   if (!an) return <Loading error={analytics.error} loading={t("common.loading")} />;
   const ph = an.pharmacy;
@@ -25,7 +25,11 @@ export function PharmacyTab() {
     .filter((b) => b.bucket === "0-30 days" || b.bucket === "31-90 days")
     .reduce((sum, b) => sum + b.batches, 0);
   const expired = ph.expiry.find((b) => b.bucket === "expired")?.batches ?? 0;
-  const published = (board.data?.facilities ?? []).filter((f) => f.publish_pharmacy_stock);
+  const published = (board.data?.facilities ?? []).filter(
+    (f) => f.publish_pharmacy_stock && (!facilityId || f.facility_id === facilityId),
+  );
+  const shortItems = ph.short_items ?? [];
+  const showFacilityCol = !facilityId && shortItems.some((item) => Boolean(item.facility_name));
   const currencyUnits = { lakh: t("monitor.unitLakh"), crore: t("monitor.unitCrore") };
   const byFormLocalized = ph.by_form.map((row) => ({ ...row, formLabel: formatDosageForm(row.form, t) }));
   const expiryLocalized = ph.expiry.map((row) => ({ ...row, bucketLabel: formatExpiryBucket(row.bucket, t) }));
@@ -84,6 +88,7 @@ export function PharmacyTab() {
             <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-3 py-2">{t("monitor.ph.medicine")}</th>
+                {showFacilityCol ? <th className="px-3 py-2">{t("monitor.colFacility")}</th> : null}
                 <th className="px-3 py-2">{t("monitor.ph.form")}</th>
                 <th className="px-3 py-2 text-right">{t("monitor.ph.available")}</th>
                 <th className="px-3 py-2 text-right">{t("monitor.ph.reorderAt")}</th>
@@ -91,16 +96,17 @@ export function PharmacyTab() {
               </tr>
             </thead>
             <tbody>
-              {(ph.short_items ?? []).length === 0 ? (
+              {shortItems.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">
+                  <td colSpan={showFacilityCol ? 6 : 5} className="px-3 py-6 text-center text-muted-foreground">
                     {t("monitor.ph.noneShort")}
                   </td>
                 </tr>
               ) : (
-                (ph.short_items ?? []).map((item) => (
-                  <tr key={`${item.name}-${item.form}`} className="border-t border-border">
+                shortItems.map((item) => (
+                  <tr key={`${item.facility_id ?? ""}-${item.name}-${item.form}`} className="border-t border-border">
                     <td className="px-3 py-2 font-medium">{item.name}</td>
+                    {showFacilityCol ? <td className="px-3 py-2 text-muted-foreground">{item.facility_name || "—"}</td> : null}
                     <td className="px-3 py-2">{formatDosageForm(item.form, t)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{whole.format(item.available)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{item.reorder_level === null ? "—" : whole.format(item.reorder_level)}</td>

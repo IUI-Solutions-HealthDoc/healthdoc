@@ -231,3 +231,28 @@ async def test_unpublished_or_unknown_stock_is_404(db):
         with pytest.raises(HTTPException) as refused:
             await availability.public_pharmacy_stock(facility_id=facility_id, db=db)
         assert refused.value.status_code == 404
+
+
+async def test_analytics_short_items_include_facility_and_support_facility_filter(db):
+    fac_a, user_a = await _facility(db, district="Mathura")
+    fac_b, user_b = await _facility(db, district="Mathura")
+    fac_a.name = "PHC Mathura North"
+    fac_b.name = "CHC Mathura South"
+    await db.flush()
+    await _stock(db, fac_a, user_a, name="Amoxicillin 500", qty=2, expiry=TODAY + timedelta(days=120), reorder=10)
+    await _stock(db, fac_b, user_b, name="Amoxicillin 500", qty=3, expiry=TODAY + timedelta(days=120), reorder=10)
+    sub = uuid.uuid4().hex
+    await _grant(db, sub, district="Mathura")
+
+    all_out = await _analytics(db, sub, district="Mathura")
+    short = all_out.pharmacy["short_items"]
+    assert len(short) == 2
+    assert {(row["facility_id"], row["facility_name"]) for row in short} == {
+        (str(fac_a.id), "PHC Mathura North"),
+        (str(fac_b.id), "CHC Mathura South"),
+    }
+
+    one_out = await _analytics(db, sub, district="Mathura", facility_id=fac_a.id)
+    assert len(one_out.pharmacy["short_items"]) == 1
+    assert one_out.pharmacy["short_items"][0]["facility_id"] == str(fac_a.id)
+    assert one_out.pharmacy["short_items"][0]["facility_name"] == "PHC Mathura North"

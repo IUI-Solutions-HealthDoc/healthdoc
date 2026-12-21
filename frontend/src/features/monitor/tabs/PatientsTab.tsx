@@ -23,6 +23,7 @@ import {
 
 import { useLocale } from "@/lib/i18n";
 
+import type { MchKey, MonitorBoard } from "../api";
 import { C, Loading, Panel, Stat, StatGrid, rolling, shortDay, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
 import { formatStayBucket, formatWaitBucket } from "../formatters";
@@ -34,9 +35,28 @@ function minutes(value: number | null, unit: string): string {
 
 export function PatientsTab() {
   const { t } = useLocale();
-  const { analytics, operations, board } = useControlRoom();
+  const { analytics, operations, board, facilityId } = useControlRoom();
   const an = analytics.data;
   const ops = operations.data;
+
+  const maternalBoard: MonitorBoard | null = useMemo(() => {
+    if (!board.data) return null;
+    if (!facilityId) return board.data;
+    const rows = board.data.facilities.filter((f) => f.facility_id === facilityId);
+    const keys: MchKey[] = ["active_pregnancies", "high_risk", "anc_visits_today", "deliveries_today"];
+    const mchTotals: Partial<Record<MchKey, number>> = {};
+    for (const k of keys) {
+      mchTotals[k] = rows.reduce((sum, r) => sum + (r.mch?.[k] ?? 0), 0);
+    }
+    return {
+      ...board.data,
+      facilities: rows,
+      totals: {
+        ...board.data.totals,
+        mch: mchTotals,
+      },
+    };
+  }, [board.data, facilityId]);
 
   const daily = useMemo(() => {
     if (!an) return [];
@@ -290,7 +310,7 @@ export function PatientsTab() {
         </div>
       ) : null}
 
-      {board.data ? <MaternalCare board={board.data} /> : null}
+      {maternalBoard ? <MaternalCare board={maternalBoard} /> : null}
 
       {withheld ? <p className="text-xs text-muted-foreground">{t("monitor.smallCell", { n: an.small_cell_below })}</p> : null}
     </div>
