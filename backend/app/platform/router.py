@@ -156,6 +156,17 @@ class PlatformFacilityUpdate(BaseModel):
     publish_pharmacy_stock: bool | None = None
 
 
+class PlatformFacilityAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    username: str
+    full_name: str
+    email: str | None = None
+    is_active: bool
+    created_at: datetime
+
+
 class PlatformAdminCreate(BaseModel):
     username: StaffUsername
     full_name: str = Field(min_length=1, max_length=200)
@@ -215,6 +226,43 @@ async def update_platform_facility(
     return _facility_out(
         facility, has_admin=facility.id in admin_ids, has_setup=facility.id in setup_ids
     )
+
+
+@router.get("/facilities/{facility_id}/admins", response_model=list[PlatformFacilityAdminOut])
+async def list_platform_facility_admins(
+    facility_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> list[PlatformFacilityAdminOut]:
+    """Read-only list of appointed administrators for a facility.
+
+    Role assignments live in Keycloak rather than the Postgres users table, so
+    we query Keycloak users holding the `admin` realm role and intersect with
+    `users.facility_id == facility_id`. General hospital staff (doctors, nurses,
+    receptionists, etc.) and clinical data are never returned.
+    """
+    await _facility(db, facility_id)
+    kc_admins = await KeycloakAdmin().list_users_with_role("admin")
+    kc_by_sub = {u["id"]: u for u in kc_admins}
+    if not kc_by_sub:
+        return []
+    rows = (
+        await db.execute(
+            select(User)
+            .where(User.facility_id == facility_id, User.keycloak_sub.in_(kc_by_sub.keys()))
+            .order_by(User.created_at.asc(), User.id.asc())
+        )
+    ).scalars().all()
+    return [
+        PlatformFacilityAdminOut(
+            id=row.id,
+            username=row.username,
+            full_name=row.full_name,
+            email=row.email,
+            is_active=bool(row.is_active and kc_by_sub[row.keycloak_sub]["enabled"]),
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
 
 
 @router.post("/facilities/{facility_id}/admins", status_code=201)
@@ -304,6 +352,21 @@ class MonitorScopeOut(BaseModel):
     district: str | None
 
 
+class MonitorOfficerOut(BaseModel):
+    keycloak_sub: str
+    username: str
+    full_name: str | None = None
+    email: str | None = None
+    enabled: bool = True
+    scopes: list[MonitorScopeOut] = Field(default_factory=list)
+
+
+class MonitorOfficerStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
 async def _grant(
     db: AsyncSession, *, sub: str, username: str, area: MonitorAreaIn, granted_by: str
 ) -> MonitorScope:
@@ -326,12 +389,60 @@ async def _grant(
     return scope
 
 
-@router.get("/monitors", response_model=list[MonitorScopeOut])
-async def list_monitor_scopes(db: AsyncSession = Depends(get_db)) -> list[MonitorScopeOut]:
-    rows = (
-        await db.execute(select(MonitorScope).order_by(MonitorScope.username, MonitorScope.state_code))
+@router.get("/monitors", response_model=list[MonitorOfficerOut])
+async def list_monitor_officers(db: AsyncSession = Depends(get_db)) -> list[MonitorOfficerOut]:
+    """List every control-room officer (Keycloak `monitor` role) joined with their granted scopes.
+
+    Includes 0-scope and disabled officers so removing an officer's last area or
+    creating a `monitor` account directly in Keycloak never orphans them.
+    """
+    kc_officers = await KeycloakAdmin(realm=get_settings().keycloak_monitor_realm).list_users_with_role("monitor")
+    scope_rows = (
+        await db.execute(
+            select(MonitorScope).order_by(
+                MonitorScope.username,
+                MonitorScope.state_code,
+                MonitorScope.district.nulls_first(),
+            )
+        )
     ).scalars().all()
-    return [MonitorScopeOut.model_validate(row) for row in rows]
+    scopes_by_sub: dict[str, list[MonitorScopeOut]] = {}
+    for row in scope_rows:
+        scopes_by_sub.setdefault(row.keycloak_sub, []).append(MonitorScopeOut.model_validate(row))
+
+    officers: list[MonitorOfficerOut] = []
+    seen_subs: set[str] = set()
+    for kc_user in kc_officers:
+        sub = kc_user["id"]
+        seen_subs.add(sub)
+        officers.append(
+            MonitorOfficerOut(
+                keycloak_sub=sub,
+                username=kc_user["username"],
+                full_name=kc_user["full_name"],
+                email=kc_user["email"],
+                enabled=kc_user["enabled"],
+                scopes=scopes_by_sub.get(sub, []),
+            )
+        )
+
+    # Preserve visibility of any stale DB grants whose Keycloak account was deleted or de-roled.
+    for sub, scopes in scopes_by_sub.items():
+        if sub in seen_subs or not scopes:
+            continue
+        officers.append(
+            MonitorOfficerOut(
+                keycloak_sub=sub,
+                username=scopes[0].username,
+                full_name=None,
+                email=None,
+                enabled=False,
+                scopes=scopes,
+            )
+        )
+
+    officers.sort(key=lambda item: (item.username.lower(), item.keycloak_sub))
+    return officers
 
 
 @router.post("/monitors", status_code=201, response_model=MonitorScopeOut)
@@ -362,10 +473,51 @@ async def add_monitor_scope(
     existing = (
         await db.execute(select(MonitorScope).where(MonitorScope.keycloak_sub == keycloak_sub).limit(1))
     ).scalar_one_or_none()
-    if existing is None:
-        raise HTTPException(404, {"code": "monitor_not_found", "message": "No such control-room account"})
-    scope = await _grant(db, sub=keycloak_sub, username=existing.username, area=payload, granted_by=user.sub)
+    if existing is not None:
+        username = existing.username
+    else:
+        kc_user = await KeycloakAdmin(
+            realm=get_settings().keycloak_monitor_realm
+        ).get_user_with_role(keycloak_sub, "monitor", forbid_roles=("superadmin",))
+        if kc_user is None:
+            raise HTTPException(404, {"code": "monitor_not_found", "message": "No such control-room account"})
+        username = kc_user["username"]
+    scope = await _grant(db, sub=keycloak_sub, username=username, area=payload, granted_by=user.sub)
     return MonitorScopeOut.model_validate(scope)
+
+
+@router.patch("/monitors/{keycloak_sub}", response_model=MonitorOfficerOut)
+async def update_monitor_officer_status(
+    keycloak_sub: str,
+    payload: MonitorOfficerStatusUpdate,
+    user: AuthUser = Depends(require_roles("superadmin")),
+    db: AsyncSession = Depends(get_db),
+) -> MonitorOfficerOut:
+    """Enable or disable a control-room officer account in Keycloak."""
+    kc = KeycloakAdmin(realm=get_settings().keycloak_monitor_realm)
+    kc_user = await kc.get_user_with_role(keycloak_sub, "monitor", forbid_roles=("superadmin",))
+    if kc_user is None:
+        raise HTTPException(404, {"code": "monitor_not_found", "message": "No such control-room account"})
+    await kc.set_enabled(keycloak_sub, payload.enabled)
+    log.info(
+        "monitor officer status updated",
+        extra={"monitor_sub": keycloak_sub, "enabled": payload.enabled, "updated_by": user.sub},
+    )
+    scope_rows = (
+        await db.execute(
+            select(MonitorScope)
+            .where(MonitorScope.keycloak_sub == keycloak_sub)
+            .order_by(MonitorScope.state_code, MonitorScope.district.nulls_first())
+        )
+    ).scalars().all()
+    return MonitorOfficerOut(
+        keycloak_sub=kc_user["id"],
+        username=kc_user["username"],
+        full_name=kc_user["full_name"],
+        email=kc_user["email"],
+        enabled=payload.enabled,
+        scopes=[MonitorScopeOut.model_validate(row) for row in scope_rows],
+    )
 
 
 @router.delete("/monitors/scopes/{scope_id}", status_code=204)
