@@ -128,22 +128,22 @@ export function ControlRoom() {
 
         <div className="overflow-x-auto rounded border border-border">
           <table className="w-full text-xs">
-            <thead className="bg-muted/40 text-left text-[11px] leading-tight text-muted-foreground">
+            <thead className="bg-muted/40 text-left font-sans text-[11px] leading-tight text-muted-foreground">
               <tr>
-                <th className="min-w-[10.5rem] px-2 py-2">{t("monitor.colStatus")}</th>
-                <th className="min-w-[9rem] px-2 py-2">{t("monitor.colFacility")}</th>
-                <th className="px-2 py-2">{t("monitor.colStockQr")}</th>
-                <th className="px-2 py-2">{t("monitor.district")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.opdToday")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.colWaiting")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.emergencyNow")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.colBeds")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.colLab")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.stockShort")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.colExpiring")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.colStaff")}</th>
-                <th className="px-1.5 py-2 text-right">{t("monitor.machinesDown")}</th>
-                <th className="min-w-[6.5rem] px-2 py-2">{t("monitor.colLastReport")}</th>
+                <th className="min-w-[8.5rem] px-1.5 py-2 font-sans font-medium">{t("monitor.colStatus")}</th>
+                <th className="min-w-[8.5rem] px-1.5 py-2 font-sans font-medium">{t("monitor.colFacility")}</th>
+                <th className="px-1.5 py-2 font-sans font-medium">{t("monitor.colStockQr")}</th>
+                <th className="px-1.5 py-2 font-sans font-medium">{t("monitor.district")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.opdToday")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.colWaiting")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.emergencyNow")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.colBeds")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.colLab")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.stockShort")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.colExpiring")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.colStaff")}</th>
+                <th className="px-1 py-2 text-right font-sans font-medium">{t("monitor.machinesDown")}</th>
+                <th className="min-w-[5.5rem] px-1.5 py-2 font-sans font-medium">{t("monitor.colLastReport")}</th>
               </tr>
             </thead>
             <tbody>
@@ -250,7 +250,7 @@ function StockQr({ row }: { row: MonitorFacilityRow }) {
       title={t("monitor.qrOpen", { name: row.name })}
       aria-label={t("monitor.qrOpen", { name: row.name })}
     >
-      <QRCode value={url} size={44} />
+      <QRCode value={url} size={36} />
       <span className="leading-tight">{t("monitor.qrScan")}</span>
     </a>
   );
@@ -266,34 +266,34 @@ function FacilityRow({ row, onOpen }: { row: MonitorFacilityRow; onOpen: () => v
   const typeLabel = formatFacilityType(row.facility_type, t);
   return (
     <tr className="border-t border-border align-top">
-      <td className="px-2 py-2">
+      <td className="px-1.5 py-2">
         <span className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-medium ${STATUS_STYLE[row.status]}`}>
           {t(STATUS_LABEL[row.status])}
         </span>
         {reasonText ? <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{reasonText}</p> : null}
       </td>
-      <td className="px-2 py-2">
+      <td className="px-1.5 py-2">
         <button type="button" onClick={onOpen} className="text-left text-xs font-medium underline-offset-2 hover:underline">
           {row.name}
         </button>
         <p className="text-[11px] text-muted-foreground">{[row.code, typeLabel].filter(Boolean).join(" · ")}</p>
       </td>
-      <td className="px-2 py-2">
+      <td className="px-1.5 py-2">
         <StockQr row={row} />
       </td>
-      <td className="px-2 py-2">{row.district ?? "—"}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.opd_today)}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.queue_waiting)}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.emergency_open)}</td>
-      <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{beds}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.lab_pending)}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.stock_below_reorder)}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.batches_expiring_30d)}</td>
-      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.staff_rostered_today)}</td>
-      <td className={`px-1.5 py-2 text-right tabular-nums ${row.critical_equipment_down ? "font-semibold text-red-700" : ""}`}>
+      <td className="px-1.5 py-2">{row.district ?? "—"}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.opd_today)}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.queue_waiting)}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.emergency_open)}</td>
+      <td className="whitespace-nowrap px-1 py-2 text-right tabular-nums">{beds}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.lab_pending)}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.stock_below_reorder)}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.batches_expiring_30d)}</td>
+      <td className="px-1 py-2 text-right tabular-nums">{n(row.staff_rostered_today)}</td>
+      <td className={`px-1 py-2 text-right tabular-nums ${row.critical_equipment_down ? "font-semibold text-red-700" : ""}`}>
         {n(row.equipment_down)}
       </td>
-      <td className="px-2 py-2 text-[11px] leading-snug text-muted-foreground">
+      <td className="px-1.5 py-2 text-[11px] leading-snug text-muted-foreground">
         {row.captured_at ? formatDateTime(row.captured_at, "Asia/Kolkata", locale) : t("monitor.never")}
       </td>
     </tr>

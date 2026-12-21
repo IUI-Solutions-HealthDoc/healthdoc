@@ -55,13 +55,26 @@ test("formatMonitorReasons localizes structured status reasons in English and Hi
 
 test("formatShiftList, formatDosageForm, and bucket formatters localize cleanly in Hindi", () => {
   const tHi = makeT(hi);
+  const tEn = makeT(en);
   assert.equal(formatters.formatShiftList("morning, evening", tHi), "सुबह, शाम");
   assert.equal(formatters.formatDosageForm("injection", tHi), "इंजेक्शन");
   assert.equal(formatters.formatDosageForm("consumable", tHi), "उपभोग्य सामग्री");
+  assert.equal(formatters.formatDosageForm("fluid", tHi), "फ़्लूइड");
+  assert.equal(formatters.formatDosageForm("reagent", tHi), "रीएजेंट");
+  assert.equal(formatters.formatDosageForm("blood_component", tHi), "रक्त घटक");
+  assert.equal(formatters.formatHousekeepingTask("terminal_clean", tHi), "टर्मिनल सफ़ाई");
+  assert.equal(formatters.formatHousekeepingTask("linen_change", tHi), "लिनन बदलाव");
+  assert.equal(formatters.formatHousekeepingTask("other", tHi), "अन्य");
+  assert.equal(formatters.formatDietType("tube_feed", tHi), "ट्यूब फ़ीड");
+  assert.equal(formatters.formatDietType("clear_liquid", tHi), "साफ़ तरल आहार");
   assert.equal(formatters.formatExpiryBucket("0-30 days", tHi), "0–30 दिन");
   assert.equal(formatters.formatExpiryBucket("over a year", tHi), "1 वर्ष से अधिक");
   assert.equal(formatters.formatWaitBucket("under 15 min", tHi), "15 मिनट से कम");
   assert.equal(formatters.formatStayBucket("1 day", tHi), "1 दिन");
+  assert.equal(formatters.formatWaitDuration(45, tEn), "45 min");
+  assert.equal(formatters.formatWaitDuration(185, tEn), "3h 5m");
+  assert.equal(formatters.formatWaitDuration(29747, tEn), "20d 15h");
+  assert.equal(formatters.formatWaitDuration(29747, tHi), "20 दिन 15 घंटे");
 });
 
 test("formatMonitorError maps 422/403 domain codes into localized copy", () => {
@@ -88,6 +101,10 @@ test("Hindi dictionary standardizes monitor terminology and fixes Superadmin cop
   assert.equal(hi["monitor.colStockQr"], "फार्मेसी QR");
   assert.equal(hi["diagnostics.pending"], "लंबित");
   assert.equal(hi["monitor.rec.facility"], "सुविधा");
+  assert.equal(hi["monitor.svc.machinesDown"], "खराब मशीनें");
+  assert.equal(hi["monitor.svc.task.routine_clean"], "नियमित सफ़ाई");
+  assert.doesNotMatch(hi["monitor.thresholds"], /रोगियों/);
+  assert.ok(hi["stock.disclaimerNote"]);
   assert.doesNotMatch(en["platform.officersIntro"], /never names/i);
   assert.doesNotMatch(hi["platform.officersIntro"], /नाम नहीं/);
 });

@@ -1,7 +1,7 @@
 /** Control-room patient records, diagnostics and ward services (GET /monitor/records|diagnostics|services). */
 import { api } from "@/lib/api";
 
-export interface FacilityChoice { id: string; name: string }
+export interface FacilityChoice { id: string; facility_id?: string; name: string }
 
 export interface RecordMedicine {
   medicine: string; dosage: string | null; frequency: string | null; duration_days: number | null; route: string | null;
@@ -59,9 +59,14 @@ export interface MonitorDiagnostics {
   turnaround: Record<string, number | null>;
 }
 
-export function getMonitorDiagnostics(district: string | null, days: number): Promise<MonitorDiagnostics> {
+export function getMonitorDiagnostics(
+  district: string | null,
+  days: number,
+  facilityId?: string | null,
+): Promise<MonitorDiagnostics> {
   const query = new URLSearchParams({ days: String(days) });
   if (district) query.set("district", district);
+  if (facilityId) query.set("facility_id", facilityId);
   return api<MonitorDiagnostics>(`/monitor/diagnostics?${query.toString()}`);
 }
 

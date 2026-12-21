@@ -274,7 +274,8 @@ async def analytics(
     )
 
     # --- pharmacy -------------------------------------------------------------------
-    out.pharmacy = await _pharmacy(db, ids, today)
+    facility_names = {f.id: f.name for f in facilities}
+    out.pharmacy = await _pharmacy(db, ids, today, facility_names)
 
     out.totals = {
         "admissions": sum(d["admissions"] for d in out.daily),
@@ -295,7 +296,9 @@ def _weighted_alos(facilities: list[dict]) -> float | None:
     return round(sum(a * n for a, n in pairs) / weight, 1) if weight else None
 
 
-async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date) -> dict:
+async def _pharmacy(
+    db: AsyncSession, facility_ids: list[uuid.UUID], today: date, facility_names: dict[uuid.UUID, str] | None = None
+) -> dict:
     usable = case((InventoryBatch.expiry_date >= today,
                    InventoryBatch.quantity - InventoryBatch.reserved_quantity), else_=0)
     batches = (
@@ -322,6 +325,7 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
     for _fid, item_id, name, form, reorder, qty, val in per_fac_item:
         qty, val = float(qty or 0), float(val or 0)
         label = (form or "other").replace("_", " ")
+        fac_name = (facility_names or {}).get(_fid, "")
         slot = by_form.setdefault(label, {"form": label, "items": 0, "value": 0.0})
         if item_id not in seen_items:
             seen_items.add(item_id)
@@ -331,16 +335,16 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
         has_reorder = reorder is not None and float(reorder) > 0
         if qty <= 0 and has_reorder:
             out_of_stock += 1
-            short.append({"name": name, "form": label, "available": round(qty, 2),
-                          "reorder_level": float(reorder), "status": "out"})
+            short.append({"facility_id": str(_fid), "facility_name": fac_name, "name": name, "form": label,
+                          "available": round(qty, 2), "reorder_level": float(reorder), "status": "out"})
         elif has_reorder and qty < float(reorder):
             below += 1
-            short.append({"name": name, "form": label, "available": round(qty, 2),
-                          "reorder_level": float(reorder), "status": "low"})
+            short.append({"facility_id": str(_fid), "facility_name": fac_name, "name": name, "form": label,
+                          "available": round(qty, 2), "reorder_level": float(reorder), "status": "low"})
         elif qty <= 0 and not has_reorder:
             out_of_stock += 1
-            short.append({"name": name, "form": label, "available": round(qty, 2),
-                          "reorder_level": None, "status": "out"})
+            short.append({"facility_id": str(_fid), "facility_name": fac_name, "name": name, "form": label,
+                          "available": round(qty, 2), "reorder_level": None, "status": "out"})
     expiry = []
     for label, lo, hi in EXPIRY_BUCKETS:
         cond = [batches.c.quantity > 0]
@@ -362,5 +366,5 @@ async def _pharmacy(db: AsyncSession, facility_ids: list[uuid.UUID], today: date
         "expiry": expiry,
         # Out of stock first, then the lowest against its reorder level.
         "short_items": sorted(short, key=lambda r: (r["status"] != "out", r["available"] / (r["reorder_level"] or 1),
-                                                   r["name"]))[:SHORT_ITEMS],
+                                                   r["name"], r["facility_name"]))[:SHORT_ITEMS],
     }

@@ -21,6 +21,7 @@ import {
   formatLaundryStatus,
   formatMonitorError,
   formatServiceStatus,
+  formatWaitDuration,
 } from "../formatters";
 import { getMonitorServices, type MonitorServices } from "../recordsApi";
 
@@ -32,7 +33,7 @@ const EQUIPMENT_TONE: Record<string, string> = {
 
 export function ServicesTab() {
   const { locale, t } = useLocale();
-  const { board, district } = useControlRoom();
+  const { board, district, facilityId: sharedFacilityId, setFacilityId: setSharedFacilityId } = useControlRoom();
   const searchParams = useSearchParams();
   const queryFacilityId = searchParams?.get("facility_id") ?? "";
 
@@ -53,8 +54,11 @@ export function ServicesTab() {
     if (queryFacilityId && availableFacilities.some((f) => f.id === queryFacilityId)) {
       return queryFacilityId;
     }
+    if (sharedFacilityId && availableFacilities.some((f) => f.id === sharedFacilityId)) {
+      return sharedFacilityId;
+    }
     return availableFacilities[0].id;
-  }, [availableFacilities, selectedFacilityId, queryFacilityId]);
+  }, [availableFacilities, selectedFacilityId, queryFacilityId, sharedFacilityId]);
 
   useEffect(() => {
     if (effectiveFacilityId && effectiveFacilityId !== selectedFacilityId) {
@@ -87,15 +91,18 @@ export function ServicesTab() {
   const facilityOptions = availableFacilities.length > 0 ? availableFacilities : (data?.facilities ?? []);
 
   const facilityHeader =
-    facilityOptions.length > 1 ? (
-      <label htmlFor="monitor-services-facility" className="inline-block text-sm">
-        <span className="mr-2 text-muted-foreground">{t("monitor.rec.facility")}</span>
+    facilityOptions.length > 0 ? (
+      <label htmlFor="monitor-services-facility" className="inline-flex items-center gap-2 font-sans text-sm">
+        <span className="text-muted-foreground">{t("monitor.rec.facility")}</span>
         <select
           id="monitor-services-facility"
           name="facility_id"
           value={effectiveFacilityId}
-          onChange={(e) => setSelectedFacilityId(e.target.value)}
-          className="rounded-md border border-border px-2 py-1.5"
+          onChange={(e) => {
+            setSelectedFacilityId(e.target.value);
+            setSharedFacilityId(e.target.value || null);
+          }}
+          className="h-9 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm"
         >
           {facilityOptions.map((f) => (
             <option key={f.id} value={f.id}>
@@ -104,8 +111,6 @@ export function ServicesTab() {
           ))}
         </select>
       </label>
-    ) : facilityOptions.length === 1 ? (
-      <p className="text-sm font-medium">{facilityOptions[0].name}</p>
     ) : null;
 
   if (availableFacilities.length === 0) {
@@ -210,7 +215,7 @@ export function ServicesTab() {
                   {task.ward}{task.bed ? ` · ${task.bed}` : ""} — {formatHousekeepingTask(task.task, t)}
                   <span className="ml-1 text-xs text-muted-foreground">
                     ({formatServiceStatus(task.status, t)}{task.assigned_to ? `, ${task.assigned_to}` : ""}
-                    {task.waiting_minutes != null ? `, ${t("monitor.unitMin", { n: Math.round(task.waiting_minutes) })}` : ""})
+                    {task.waiting_minutes != null ? `, ${formatWaitDuration(task.waiting_minutes, t)}` : ""})
                   </span>
                 </li>
               ))}
