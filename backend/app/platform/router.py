@@ -16,15 +16,16 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import AuthUser, require_roles
 from app.common.config import get_settings
 from app.common.db import get_db
+from app.departments.models import Department
 from app.monitor.models import MonitorScope
-from app.platform import onboarding
+from app.platform import geo, onboarding
 from app.users.models import Facility, User
 from app.users.schemas import StaffUsername
 from app.users.service import KeycloakAdmin
@@ -68,26 +69,57 @@ def _facility_out(
     )
 
 
+class PlatformFacilityCountsOut(BaseModel):
+    all: int
+    active: int
+    needs_setup: int
+    inactive: int
+
+
 class PlatformFacilityListOut(BaseModel):
     items: list[PlatformFacilityOut]
     total: int
     page: int
     page_size: int
+    counts: PlatformFacilityCountsOut | None = None
+
+
+class PlatformStateOut(BaseModel):
+    code: str
+    name: str
+    active: bool
+    districts: list[str]
+
+
+class PlatformLocationsOut(BaseModel):
+    active_states: list[str]
+    states: list[PlatformStateOut]
+
+
+@router.get("/locations", response_model=PlatformLocationsOut)
+async def get_platform_locations(
+    _user: AuthUser = Depends(require_roles("superadmin")),
+    db: AsyncSession = Depends(get_db),
+) -> PlatformLocationsOut:
+    """Canonical Indian States/UTs (ISO 3166-2:IN) and merged LGD/facility districts."""
+    return PlatformLocationsOut(**(await geo.list_platform_locations(db)))
 
 
 @router.get("/facilities", response_model=PlatformFacilityListOut)
 async def list_platform_facilities(
     _user: AuthUser = Depends(require_roles("superadmin")),
     db: AsyncSession = Depends(get_db),
-    search: str | None = Query(None, max_length=100),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    search: Annotated[str | None, Query(max_length=100)] = None,
+    state_code: Annotated[str | None, Query(max_length=5)] = None,
+    status: Annotated[Literal["all", "active", "inactive", "needs_setup"] | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> PlatformFacilityListOut:
-    filters = []
+    base_filters = []
     if search and search.strip():
         escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         term = f"%{escaped}%"
-        filters.append(
+        base_filters.append(
             or_(
                 Facility.name.ilike(term, escape="\\"),
                 Facility.code.ilike(term, escape="\\"),
@@ -97,6 +129,38 @@ async def list_platform_facilities(
                 Facility.district.ilike(term, escape="\\"),
             )
         )
+    if state_code and state_code.strip():
+        base_filters.append(func.upper(Facility.state_code) == state_code.strip().upper())
+
+    has_admin_expr = exists(
+        select(1).where(User.facility_id == Facility.id, User.is_active.is_(True))
+    )
+    has_setup_expr = exists(select(1).where(Department.facility_id == Facility.id))
+    needs_setup_expr = and_(Facility.is_active.is_(True), or_(~has_admin_expr, ~has_setup_expr))
+
+    counts_stmt = select(
+        func.count().label("all"),
+        func.coalesce(func.sum(case((Facility.is_active.is_(True), 1), else_=0)), 0).label("active"),
+        func.coalesce(func.sum(case((needs_setup_expr, 1), else_=0)), 0).label("needs_setup"),
+        func.coalesce(func.sum(case((Facility.is_active.is_(False), 1), else_=0)), 0).label("inactive"),
+    ).select_from(Facility)
+    if base_filters:
+        counts_stmt = counts_stmt.where(*base_filters)
+    c_row = (await db.execute(counts_stmt)).one()
+    counts = PlatformFacilityCountsOut(
+        all=int(c_row.all or 0),
+        active=int(c_row.active or 0),
+        needs_setup=int(c_row.needs_setup or 0),
+        inactive=int(c_row.inactive or 0),
+    )
+
+    filters = list(base_filters)
+    if status == "active":
+        filters.append(Facility.is_active.is_(True))
+    elif status == "inactive":
+        filters.append(Facility.is_active.is_(False))
+    elif status == "needs_setup":
+        filters.append(needs_setup_expr)
 
     query = select(Facility)
     count_query = select(func.count()).select_from(Facility)
@@ -121,6 +185,7 @@ async def list_platform_facilities(
         total=total,
         page=page,
         page_size=page_size,
+        counts=counts,
     )
 
 
@@ -138,6 +203,11 @@ class PlatformFacilityCreate(BaseModel):
     facility_type: str | None = Field(default=None, max_length=50)
     ownership: Literal["government", "private"] | None = None
     hfr_facility_id: str | None = None
+
+    @field_validator("state_code")
+    @classmethod
+    def _validate_state_code(cls, value: str) -> str:
+        return geo.normalize_state_code(value)
 
 
 class PlatformFacilityUpdate(BaseModel):
@@ -321,6 +391,11 @@ class MonitorAreaIn(BaseModel):
     #: Omit for the whole state.
     district: str | None = Field(default=None, min_length=1, max_length=100)
 
+    @field_validator("state_code")
+    @classmethod
+    def _validate_state_code(cls, value: str) -> str:
+        return geo.normalize_state_code(value)
+
 
 #: A control-room login names a person or an office ("patna.cmo"), never a
 #: bare number: "86496" was accepted and read as nobody in the officer list.
@@ -370,18 +445,19 @@ class MonitorOfficerStatusUpdate(BaseModel):
 async def _grant(
     db: AsyncSession, *, sub: str, username: str, area: MonitorAreaIn, granted_by: str
 ) -> MonitorScope:
+    state_code = geo.normalize_state_code(area.state_code)
     district = area.district.strip() if area.district else None
     clash = await db.execute(
         select(MonitorScope.id).where(
             MonitorScope.keycloak_sub == sub,
-            MonitorScope.state_code == area.state_code,
+            MonitorScope.state_code == state_code,
             MonitorScope.district.is_(None) if district is None else MonitorScope.district == district,
         )
     )
     if clash.first() is not None:
         raise HTTPException(409, {"code": "monitor_scope_exists", "message": "This area is already granted"})
     scope = MonitorScope(
-        id=uuid.uuid4(), keycloak_sub=sub, username=username, state_code=area.state_code,
+        id=uuid.uuid4(), keycloak_sub=sub, username=username, state_code=state_code,
         district=district, granted_by_sub=granted_by,
     )
     db.add(scope)

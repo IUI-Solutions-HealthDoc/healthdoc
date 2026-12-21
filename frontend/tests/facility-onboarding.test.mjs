@@ -7,6 +7,18 @@ import { hi } from "../src/lib/i18n/messages/hi.ts";
 /** Superadmin facility onboarding, metadata management, status toggle, and control-room officers. */
 const onboardingSource = new URL("../src/features/platform/FacilityOnboarding.tsx", import.meta.url);
 const officersSource = new URL("../src/features/platform/ControlRoomOfficers.tsx", import.meta.url);
+const locationSelectsSource = new URL("../src/features/platform/LocationSelects.tsx", import.meta.url);
+const patientValidationSource = new URL("../src/features/receptionist/patientValidation.ts", import.meta.url);
+
+const TEST_LOCATIONS = {
+  active_states: ["BR", "MH", "PB"],
+  states: [
+    { code: "BR", name: "Bihar", active: true, districts: ["Gaya", "Patna"] },
+    { code: "MH", name: "Maharashtra", active: true, districts: ["Mumbai", "Pune"] },
+    { code: "PB", name: "Punjab", active: true, districts: ["Amritsar", "Ludhiana"] },
+    { code: "DL", name: "Delhi", active: false, districts: ["New Delhi"] },
+  ],
+};
 
 const FIRST = {
   id: "f-1",
@@ -38,10 +50,28 @@ const SECOND = {
 
 const iconStub = () => null;
 const lucideStub = new Proxy({}, { get: () => iconStub });
-const modalStub = {
-  Modal: ({ open, title, children, actions }) =>
-    open ? { type: "div", props: { role: "dialog", "aria-label": title, children: [children, actions] } } : null,
+const drawerStub = {
+  Drawer: ({ open, title, subtitle, children, actions }) =>
+    open
+      ? {
+          type: "div",
+          props: {
+            role: "dialog",
+            "aria-label": title,
+            children: [title, subtitle ?? null, children, actions],
+          },
+        }
+      : null,
 };
+
+function compileLocationSelects(runtime) {
+  const patientValidation = compile(patientValidationSource, {});
+  return compile(locationSelectsSource, {
+    ...runtime,
+    react: { ...runtime.react, useMemo: (fn) => fn() },
+    "@/features/receptionist/patientValidation": patientValidation,
+  });
+}
 
 class FakeApiError extends Error {
   constructor(code, payload) {
@@ -87,7 +117,8 @@ function addModalHarness() {
     compile(onboardingSource, {
       ...runtime,
       "lucide-react": lucideStub,
-      "@/components/ui/Modal": modalStub,
+      "@/components/ui/Drawer": drawerStub,
+      "./LocationSelects": compileLocationSelects(runtime),
       "@/lib/api": { ApiError: FakeApiError, getUserFacingError: (r, fb) => (r instanceof Error ? r.message : fb) },
       "./api": api,
     }).AddFacilityModal,
@@ -95,6 +126,8 @@ function addModalHarness() {
   const render = () => {
     const tree = h.render({
       open: true,
+      locations: TEST_LOCATIONS,
+      facilities: [FIRST, SECOND],
       onClose: () => {},
       onCreated: (created, notice) => createdEvents.push({ created, notice }),
     });
@@ -141,7 +174,8 @@ function manageModalHarness(facility = SECOND, facilities = [FIRST, SECOND], ini
     compile(onboardingSource, {
       ...runtime,
       "lucide-react": lucideStub,
-      "@/components/ui/Modal": modalStub,
+      "@/components/ui/Drawer": drawerStub,
+      "./LocationSelects": compileLocationSelects(runtime),
       "@/lib/api": { ApiError: FakeApiError, getUserFacingError: (r, fb) => (r instanceof Error ? r.message : fb) },
       "./api": api,
     }).ManageFacilityModal,
@@ -150,6 +184,7 @@ function manageModalHarness(facility = SECOND, facilities = [FIRST, SECOND], ini
     const tree = h.render({
       facility: current,
       facilities,
+      locations: TEST_LOCATIONS,
       onClose: () => {},
       onChanged: () => {
         changed += 1;
@@ -193,7 +228,8 @@ function officersHarness({ onCreateMonitor, initialOfficers = [] } = {}) {
       ...runtime,
       react: { ...runtime.react, useMemo: (fn) => fn() },
       "lucide-react": lucideStub,
-      "@/components/ui/Modal": modalStub,
+      "@/components/ui/Drawer": drawerStub,
+      "./LocationSelects": compileLocationSelects(runtime),
       "@/lib/api": { ApiError: FakeApiError, getUserFacingError: (r, fb) => (r instanceof Error ? r.message : fb) },
       "./api": api,
     }).ControlRoomOfficers,
@@ -201,6 +237,7 @@ function officersHarness({ onCreateMonitor, initialOfficers = [] } = {}) {
   const render = () => {
     const tree = h.render({
       facilities: [FIRST, SECOND],
+      locations: TEST_LOCATIONS,
       createOpen: true,
       onOpenCreate: () => {},
       onCloseCreate: () => {},
@@ -445,8 +482,15 @@ test("ControlRoomOfficers shows 0-scope and disabled officers, allows re-grantin
   assert.match(text, /No areas assigned/);
   assert.match(text, /Disabled/);
 
-  // Re-grant an area to the 0-scope officer
+  // Open Manage drawer for gaya.cmo (first Manage button in sorted table)
+  const manageBtns = nodes(tree).filter((n) => n.type === "button" && content(n).trim() === "Manage");
+  assert.equal(manageBtns.length, 2);
+  manageBtns[0].props.onClick();
+  tree = await settle(d.render);
+
+  // Re-grant an area to the 0-scope officer inside Manage drawer
   setVal(tree, "add-state-kc-zero", "br");
+  tree = await settle(d.render);
   setVal(tree, "add-district-kc-zero", "Gaya");
   tree = await settle(d.render);
   await button(tree, "Add area").props.onClick();

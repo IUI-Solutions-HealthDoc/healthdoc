@@ -21,16 +21,59 @@ export type PlatformFacility = {
   has_setup?: boolean;
 };
 
+export type PlatformFacilityCounts = {
+  all: number;
+  active: number;
+  needs_setup: number;
+  inactive: number;
+};
+
 export type PlatformFacilityList = {
   items: PlatformFacility[];
   total: number;
   page: number;
   page_size: number;
+  counts?: PlatformFacilityCounts | null;
 };
 
-export function listPlatformFacilities(search = ""): Promise<PlatformFacilityList> {
-  const params = new URLSearchParams({ page: "1", page_size: "100" });
-  if (search.trim()) params.set("search", search.trim());
+export type PlatformStateOption = {
+  code: string;
+  name: string;
+  active: boolean;
+  districts: string[];
+};
+
+export type PlatformLocations = {
+  active_states: string[];
+  states: PlatformStateOption[];
+};
+
+export function getPlatformLocations(): Promise<PlatformLocations> {
+  return api<PlatformLocations>("/platform/locations");
+}
+
+export type PlatformFacilityStatusFilter = "all" | "active" | "inactive" | "needs_setup";
+
+export type ListPlatformFacilitiesParams = {
+  search?: string;
+  stateCode?: string;
+  status?: PlatformFacilityStatusFilter;
+  page?: number;
+  pageSize?: number;
+};
+
+export function listPlatformFacilities(
+  searchOrParams: string | ListPlatformFacilitiesParams = "",
+): Promise<PlatformFacilityList> {
+  const opts: ListPlatformFacilitiesParams =
+    typeof searchOrParams === "string" ? { search: searchOrParams } : searchOrParams;
+  const params = new URLSearchParams({
+    page: String(opts.page ?? 1),
+    page_size: String(opts.pageSize ?? 100),
+  });
+  if (opts.search?.trim()) params.set("search", opts.search.trim());
+  if (opts.stateCode?.trim()) params.set("state_code", opts.stateCode.trim().toUpperCase());
+  if (opts.status && opts.status !== "all") params.set("status", opts.status);
   return api<PlatformFacilityList>(`/platform/facilities?${params.toString()}`);
 }
 
