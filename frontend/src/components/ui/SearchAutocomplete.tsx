@@ -13,6 +13,10 @@ export interface SearchAutocompleteProps<T> {
   getOptionLabel: (option: T) => string;
   /** Secondary line under the label, e.g. an ICD code or drug strength */
   getOptionSubtext?: (option: T) => string | undefined;
+  /** Optional right-aligned badge/status element on each dropdown option */
+  renderOptionBadge?: (option: T) => React.ReactNode;
+  /** Optional stable React key extractor (defaults to getOptionLabel) */
+  getOptionKey?: (option: T) => string;
   isOptionEqualToValue: (a: T, b: T) => boolean;
   /**
    * Called on every keystroke. Wire this to a real search API later —
@@ -40,6 +44,8 @@ export function SearchAutocomplete<T>({
   onChange,
   getOptionLabel,
   getOptionSubtext,
+  renderOptionBadge,
+  getOptionKey,
   isOptionEqualToValue,
   onInputChange,
   loading = false,
@@ -59,13 +65,25 @@ export function SearchAutocomplete<T>({
       disabled={disabled}
       renderOption={(props, option) => {
         const subtext = getOptionSubtext?.(option);
+        const badge = renderOptionBadge?.(option);
         return (
-          <Box component="li" {...props} key={getOptionLabel(option)}>
-            <Box>
-              <Typography sx={{ fontSize: "0.875rem" }}>{getOptionLabel(option)}</Typography>
-              {subtext && (
-                <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{subtext}</Typography>
-              )}
+          <Box component="li" {...props} key={getOptionKey?.(option) ?? getOptionLabel(option)}>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1.5,
+                width: "100%",
+              }}
+            >
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: "0.875rem" }}>{getOptionLabel(option)}</Typography>
+                {subtext && (
+                  <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{subtext}</Typography>
+                )}
+              </Box>
+              {badge ? <Box sx={{ flexShrink: 0 }}>{badge}</Box> : null}
             </Box>
           </Box>
         );

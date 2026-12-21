@@ -14,6 +14,7 @@ from app.pharmacy.service import (
     create_dispense,
     get_pending_substitutions,
     get_prescription_queue,
+    list_medicine_alternatives,
     search_medicines,
 )
 
@@ -254,3 +255,159 @@ async def test_pending_substitutions_are_limited_to_ordering_doctor(
     assert own.items[0].dispense_id == pending.id
     assert own.items[0].substitute_medicine_name == "Test Acetaminophen"
     assert other.total == 0
+
+
+@pytest.mark.asyncio
+async def test_search_medicines_exposes_reorder_level_and_in_stock_only_filter(
+    db_session, inventory_seed
+):
+    import uuid
+    from datetime import date, timedelta
+
+    out_id = uuid.uuid4()
+    expired_id = uuid.uuid4()
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_items
+                (id, name, generic_name, ingredient_code, strength, form, item_type, reorder_level)
+            VALUES
+                (:out_id, 'AmoxOut 500mg', 'Amoxicillin', 'J01CA04', '500mg', 'capsule', 'medicine', 50),
+                (:exp_id, 'AmoxExpired 500mg', 'Amoxicillin', 'J01CA04', '500mg', 'capsule', 'medicine', 25)
+        """),
+        {"out_id": out_id, "exp_id": expired_id},
+    )
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_batches
+                (id, item_id, batch_number, expiry_date, quantity, stock_location_id)
+            VALUES
+                (:b_id, :exp_id, 'EXP-OLD', :exp_date, 30, :loc_id)
+        """),
+        {
+            "b_id": uuid.uuid4(),
+            "exp_id": expired_id,
+            "exp_date": date.today() - timedelta(days=2),
+            "loc_id": inventory_seed["location_id"],
+        },
+    )
+    await db_session.flush()
+
+    all_amox = await search_medicines(
+        db_session, q="Amox", facility_id=inventory_seed["facility_id"], in_stock_only=False
+    )
+    assert {r.item_id for r in all_amox} >= {out_id, expired_id}
+    by_id = {r.item_id: r for r in all_amox}
+    assert by_id[out_id].reorder_level == Decimal("50")
+    assert by_id[out_id].total_available_quantity == Decimal("0")
+    assert by_id[expired_id].total_available_quantity == Decimal("0")
+
+    in_stock_amox = await search_medicines(
+        db_session, q="Amox", facility_id=inventory_seed["facility_id"], in_stock_only=True
+    )
+    assert all(r.total_available_quantity > 0 for r in in_stock_amox)
+    assert out_id not in {r.item_id for r in in_stock_amox}
+    assert expired_id not in {r.item_id for r in in_stock_amox}
+
+    # LIKE wildcard escaping: '%' should not match arbitrary medicines
+    wildcard = await search_medicines(
+        db_session, q="%", facility_id=inventory_seed["facility_id"]
+    )
+    assert wildcard == []
+
+
+@pytest.mark.asyncio
+async def test_list_medicine_alternatives_ranks_same_ingredient_then_same_class_in_stock_only(
+    db_session, inventory_seed
+):
+    import uuid
+    from datetime import date, timedelta
+
+    src_id = uuid.uuid4()
+    same_ing_same_form_id = uuid.uuid4()
+    same_ing_other_form_id = uuid.uuid4()
+    same_class_id = uuid.uuid4()
+    same_ing_out_id = uuid.uuid4()
+    unrelated_id = uuid.uuid4()
+    other_facility_id = uuid.uuid4()
+    other_loc_id = uuid.uuid4()
+    other_fac_item_id = uuid.uuid4()
+
+    await db_session.execute(
+        text("""
+            INSERT INTO facilities (id, code, name, state_code, timezone)
+            VALUES (:id, :code, 'Other Facility', 'MH', 'Asia/Kolkata')
+        """),
+        {"id": other_facility_id, "code": f"OTH{uuid.uuid4().hex[:6]}"},
+    )
+    await db_session.execute(
+        text("""
+            INSERT INTO stock_locations (id, name, location_type, facility_id)
+            VALUES (:id, 'Other Pharmacy', 'pharmacy', :fid)
+        """),
+        {"id": other_loc_id, "fid": other_facility_id},
+    )
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_items
+                (id, name, generic_name, ingredient_code, strength, form, item_type, reorder_level)
+            VALUES
+                (:src, 'Amoxicillin 500mg Cap', 'Amoxicillin', 'J01CA04', '500mg', 'capsule', 'medicine', 50),
+                (:same_form, 'Amoxicillin 250mg Cap', 'Amoxicillin', 'J01CA04', '250mg', 'capsule', 'medicine', 30),
+                (:other_form, 'Amoxicillin 125mg Syrup', 'Amoxicillin', 'J01CA04', '125mg/5ml', 'syrup', 'medicine', 20),
+                (:same_cls, 'Ampicillin 500mg Cap', 'Ampicillin', 'J01CA01', '500mg', 'capsule', 'medicine', 20),
+                (:out_same, 'Amoxicillin Zero Stock', 'Amoxicillin', 'J01CA04', '500mg', 'capsule', 'medicine', 10),
+                (:other_fac, 'Amoxicillin Other Hospital', 'Amoxicillin', 'J01CA04', '500mg', 'capsule', 'medicine', 10),
+                (:unrel, 'Metformin 500mg Tab', 'Metformin', 'A10BA02', '500mg', 'tablet', 'medicine', 20)
+        """),
+        {
+            "src": src_id,
+            "same_form": same_ing_same_form_id,
+            "other_form": same_ing_other_form_id,
+            "same_cls": same_class_id,
+            "out_same": same_ing_out_id,
+            "other_fac": other_fac_item_id,
+            "unrel": unrelated_id,
+        },
+    )
+    future = date.today() + timedelta(days=180)
+    for item_id, qty, loc in (
+        (same_ing_same_form_id, 60, inventory_seed["location_id"]),
+        (same_ing_other_form_id, 150, inventory_seed["location_id"]),
+        (same_class_id, 90, inventory_seed["location_id"]),
+        (unrelated_id, 200, inventory_seed["location_id"]),
+        (other_fac_item_id, 500, other_loc_id),
+    ):
+        await db_session.execute(
+            text("""
+                INSERT INTO inventory_batches
+                    (id, item_id, batch_number, expiry_date, quantity, stock_location_id)
+                VALUES (:bid, :iid, :bno, :exp, :qty, :loc)
+            """),
+            {
+                "bid": uuid.uuid4(),
+                "iid": item_id,
+                "bno": f"B-{uuid.uuid4().hex[:6]}",
+                "exp": future,
+                "qty": qty,
+                "loc": loc,
+            },
+        )
+    await db_session.flush()
+
+    resp = await list_medicine_alternatives(
+        db_session, item_id=src_id, facility_id=inventory_seed["facility_id"]
+    )
+    assert resp.source_item_id == src_id
+    # Ordered: same_ingredient + same form -> same_ingredient + other form -> same_therapeutic_class
+    assert [(a.item_id, a.match_reason) for a in resp.items] == [
+        (same_ing_same_form_id, "same_ingredient"),
+        (same_ing_other_form_id, "same_ingredient"),
+        (same_class_id, "same_therapeutic_class"),
+    ]
+    assert all(a.total_available_quantity > 0 for a in resp.items)
+
+    with pytest.raises(HTTPException) as missing:
+        await list_medicine_alternatives(
+            db_session, item_id=uuid.uuid4(), facility_id=inventory_seed["facility_id"]
+        )
+    assert missing.value.status_code == 404

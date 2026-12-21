@@ -52,6 +52,7 @@ class MedicineSearchResult(BaseModel):
     strength: str | None = None
     form: str | None = None
     is_controlled_drug: bool
+    reorder_level: Decimal = Decimal("0")
     total_available_quantity: Decimal
     batches: list[BatchAvailability] = Field(
         default_factory=list,
@@ -61,6 +62,15 @@ class MedicineSearchResult(BaseModel):
 
 class MedicineSearchResponse(BaseModel):
     items: list[MedicineSearchResult]
+
+
+class MedicineAlternativeResult(MedicineSearchResult):
+    match_reason: Literal["same_ingredient", "same_therapeutic_class"]
+
+
+class MedicineAlternativesResponse(BaseModel):
+    source_item_id: UUID
+    items: list[MedicineAlternativeResult]
 
 
 # ---------------------------------------------------------------------------

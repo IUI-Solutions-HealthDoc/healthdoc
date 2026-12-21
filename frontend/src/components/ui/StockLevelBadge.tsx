@@ -16,17 +16,17 @@ export default function StockLevelBadge({
   minimumQuantity,
   showQuantity = false,
 }: StockLevelBadgeProps) {
-  let label = "In Stock";
+  let label = translate("stock.inStock");
   let bg: string = "#dcfce7";
   let fg: string = meridian.success;
   let border: string = "rgb(22 101 52 / 0.18)";
 
-  if (quantity === 0) {
+  if (quantity <= 0) {
     label = translate("common.msg.outOfStock");
     bg = "#fee2e2";
     fg = meridian.danger;
     border = "rgb(185 28 28 / 0.18)";
-  } else if (quantity <= minimumQuantity) {
+  } else if (minimumQuantity > 0 && quantity <= minimumQuantity) {
     label = translate("common.msg.lowStock");
     bg = "#fef3c7";
     fg = meridian.warning;
@@ -34,7 +34,10 @@ export default function StockLevelBadge({
   }
 
   if (showQuantity) {
-    label = `${label} · ${quantity}`;
+    const qtyText = Number.isInteger(quantity)
+      ? String(quantity)
+      : quantity.toFixed(2).replace(/\.?0+$/, "");
+    label = `${label} · ${qtyText}`;
   }
 
   return (

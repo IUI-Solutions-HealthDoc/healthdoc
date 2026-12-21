@@ -30,6 +30,7 @@ from app.pharmacy.schemas import (
     DispenseItemOut,
     DispenseOut,
     ExpiryTrackerResponse,
+    MedicineAlternativesResponse,
     MedicineSearchResponse,
     PharmacyMisReport,
     PendingSubstitutionResponse,
@@ -66,6 +67,7 @@ from app.pharmacy.service import (
     get_expiry_tracker,
     get_prescription_queue,
     get_pending_substitutions,
+    list_medicine_alternatives,
     search_medicines,
     list_dispenses_for_prescription,
     create_grn,
@@ -167,9 +169,36 @@ async def medicine_search(
     # Empty lists the catalogue (first page), so a desk can pick without
     # knowing the spelling (QA 17 Oct 2026).
     q: str = Query(default="", max_length=80),
+    in_stock_only: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=50),
 ) -> MedicineSearchResponse:
-    results = await search_medicines(db, q=q, facility_id=current_user.facility_id)
+    results = await search_medicines(
+        db,
+        q=q,
+        facility_id=current_user.facility_id,
+        limit=limit,
+        in_stock_only=in_stock_only,
+    )
     return MedicineSearchResponse(items=results)
+
+
+@router.get(
+    "/medicines/{item_id}/alternatives",
+    response_model=MedicineAlternativesResponse,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin", "doctor", "hod")),
+    ],
+)
+async def medicine_alternatives(
+    item_id: UUID,
+    current_user: CurrentDbUser,
+    db: DbSession,
+    limit: int = Query(default=10, ge=1, le=25),
+) -> MedicineAlternativesResponse:
+    return await list_medicine_alternatives(
+        db, item_id=item_id, facility_id=current_user.facility_id, limit=limit
+    )
 
 
 @router.get(
