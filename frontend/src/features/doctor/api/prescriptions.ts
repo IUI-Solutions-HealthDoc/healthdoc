@@ -20,8 +20,10 @@
 import { api, newIdempotencyKey } from "@/lib/api";
 import type {
   AllergyAlert,
+  AlternativeMatchReason,
   CreatePrescriptionInput,
   Medicine,
+  MedicineAlternative,
   MedicineForm,
 } from "../types";
 
@@ -50,35 +52,41 @@ export interface SavedPrescription {
   interaction_warnings?: string[];
 }
 
-interface MedicineSearchResponse {
-  items: Array<{
-    item_id: string;
-    name: string;
-    generic_name: string | null;
-    ingredient_code: string | null;
-    strength: string | null;
-    form: string | null;
-    is_controlled_drug: boolean;
+interface MedicineSearchWireItem {
+  item_id: string;
+  name: string;
+  generic_name: string | null;
+  ingredient_code: string | null;
+  strength: string | null;
+  form: string | null;
+  is_controlled_drug: boolean;
+  reorder_level?: string | number | null;
+  total_available_quantity?: string | number | null;
+  batches?: Array<{
+    batch_id: string;
+    batch_number: string;
+    expiry_date: string;
+    quantity: string;
   }>;
 }
 
-/**
- * GET /pharmacy/medicines/search — prescribable stock at this facility.
- *
- * Returns only items with non-expired stock on hand, FEFO-ordered server-side.
- * `ingredient_code` is carried through deliberately: it is the key the allergy
- * check matches on, and an item without one can only ever come back
- * "uncheckable".
- */
-export async function searchMedicines(query: string): Promise<Medicine[]> {
-  const q = query.trim();
-  if (!q) return [];
+interface MedicineSearchResponse {
+  items: MedicineSearchWireItem[];
+}
 
-  const response = await api<MedicineSearchResponse>(
-    `/pharmacy/medicines/search?q=${encodeURIComponent(q)}`,
-  );
+interface MedicineAlternativesResponse {
+  source_item_id: string;
+  items: Array<MedicineSearchWireItem & { match_reason: AlternativeMatchReason }>;
+}
 
-  return response.items.map((item) => ({
+function parseStockDecimal(value: string | number | null | undefined): number {
+  if (value === null || value === undefined || value === "") return 0;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function mapWireMedicine(item: MedicineSearchWireItem): Medicine {
+  return {
     id: item.item_id,
     name: item.name,
     generic_name: item.generic_name ?? undefined,
@@ -86,6 +94,48 @@ export async function searchMedicines(query: string): Promise<Medicine[]> {
     strength: item.strength ?? undefined,
     form: (item.form ?? "other") as MedicineForm,
     is_controlled_drug: item.is_controlled_drug,
+    available_quantity: parseStockDecimal(item.total_available_quantity),
+    reorder_level: parseStockDecimal(item.reorder_level),
+    nearest_expiry: item.batches?.[0]?.expiry_date,
+  };
+}
+
+/**
+ * GET /pharmacy/medicines/search — prescribable medicines with live facility stock.
+ *
+ * Returns non-expired stock on hand (FEFO-ordered server-side) alongside each
+ * catalogue entry so the prescribing screen shows live availability immediately.
+ * An empty query lists the first page of the facility catalogue.
+ */
+export async function searchMedicines(
+  query: string,
+  options?: { inStockOnly?: boolean; limit?: number },
+): Promise<Medicine[]> {
+  const params = new URLSearchParams({ q: query.trim() });
+  if (options?.inStockOnly) params.set("in_stock_only", "true");
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+
+  const response = await api<MedicineSearchResponse>(
+    `/pharmacy/medicines/search?${params.toString()}`,
+  );
+
+  return response.items.map(mapWireMedicine);
+}
+
+/**
+ * GET /pharmacy/medicines/{item_id}/alternatives — in-stock alternatives at this
+ * facility sharing the same active ingredient or ATC therapeutic class.
+ */
+export async function getMedicineAlternatives(
+  itemId: string,
+  limit = 10,
+): Promise<MedicineAlternative[]> {
+  const response = await api<MedicineAlternativesResponse>(
+    `/pharmacy/medicines/${encodeURIComponent(itemId)}/alternatives?limit=${limit}`,
+  );
+  return response.items.map((item) => ({
+    ...mapWireMedicine(item),
+    match_reason: item.match_reason,
   }));
 }
 

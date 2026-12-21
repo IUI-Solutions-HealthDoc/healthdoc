@@ -395,7 +395,7 @@ export type MedicineForm =
   | "implant"
   | "blood_component";
 
-/** Subset of inventory_items relevant to prescribing. */
+/** Subset of inventory_items relevant to prescribing, enriched with live facility stock. */
 export interface Medicine {
   id: string;
   name: string;
@@ -405,6 +405,17 @@ export interface Medicine {
   strength?: string;
   form: MedicineForm;
   is_controlled_drug: boolean;
+  /** Non-expired stock on hand across this facility's stock locations. */
+  available_quantity?: number;
+  reorder_level?: number;
+  /** Earliest FEFO expiry date (ISO YYYY-MM-DD) when in stock. */
+  nearest_expiry?: string;
+}
+
+export type AlternativeMatchReason = "same_ingredient" | "same_therapeutic_class";
+
+export interface MedicineAlternative extends Medicine {
+  match_reason: AlternativeMatchReason;
 }
 
 /** prescription_items.frequency — SOS = as-needed (PRN); STAT = immediately once. */
@@ -432,6 +443,10 @@ export interface DraftPrescriptionItem {
   strength?: string;
   form?: MedicineForm;
   is_controlled_drug: boolean;
+  /** Live facility pharmacy stock metadata (UI only, not sent in POST body). */
+  available_quantity?: number;
+  reorder_level?: number;
+  nearest_expiry?: string;
   dosage: string;
   /** varchar — a code from FREQUENCY_OPTIONS, or free text. */
   frequency: string;

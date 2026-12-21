@@ -9,13 +9,16 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { meridian } from "@/styles/theme";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { usePrescription } from "../hooks/usePrescription";
 import { formatAgeSex, formatDateTime, frequencyLabel, routeLabel } from "../lib/formatters";
 import { doctorPanelSx, doctorButtonSx } from "../panelSx";
-import type { ActiveEncounter, EncounterContext } from "../types";
+import type { ActiveEncounter, DraftPrescriptionItem, EncounterContext, Medicine } from "../types";
+import { AlternativeMedicinePanel } from "./AlternativeMedicinePanel";
 import { MedicineSearchModal } from "./MedicineSearchModal";
+import { PharmacyStockPanel } from "./PharmacyStockPanel";
 import { PrescriptionItemRow } from "./PrescriptionItemRow";
 import { PrescriptionPrintView } from "./PrescriptionPrintView";
 import { SafetyBanner } from "./SafetyBanner";
@@ -48,16 +51,24 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
     savedPrescriptions,
     interactionWarnings,
     addMedicine,
+    replaceMedicine,
     updateItem,
     removeItem,
     save,
   } = usePrescription(encounter, context);
 
   const [pickOpen, setPickOpen] = React.useState(false);
+  const [stockOpen, setStockOpen] = React.useState(false);
+  const [replacingItem, setReplacingItem] = React.useState<DraftPrescriptionItem | null>(null);
+  const [stockAltSource, setStockAltSource] = React.useState<Medicine | null>(null);
   const { t, localizeField } = useLocale();
   const facilityName = localizeField(
     currentUser?.facility.name ?? "",
     currentUser?.facility.name_hi,
+  );
+  const prescribedIds = React.useMemo(
+    () => items.map((i) => i.medicine_item_id).filter((id): id is string => Boolean(id)),
+    [items],
   );
 
   return (
@@ -68,10 +79,28 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
             <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{t("doctor.prescription")}</Typography>
             <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.25 }}>{t("doctor.ui.patientNameSexUhidUhidToken", { patient_name: context.patient_name, sex: formatAgeSex(context.age_years, context.sex), uhid: context.uhid, token_display: context.token_display })}</Typography>
           </Box>
-          <Button variant="outlined" size="small" sx={doctorButtonSx} onClick={() => setPickOpen(true)}>
-            {t("doctor.addMedicine")}
-          </Button>
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+            <Button
+              variant={stockOpen ? "contained" : "outlined"}
+              size="small"
+              sx={doctorButtonSx}
+              onClick={() => setStockOpen((prev) => !prev)}
+            >
+              {stockOpen ? t("doctor.stock.hidePharmacyStock") : t("doctor.stock.checkPharmacyStock")}
+            </Button>
+            <Button variant="outlined" size="small" sx={doctorButtonSx} onClick={() => setPickOpen(true)}>
+              {t("doctor.addMedicine")}
+            </Button>
+          </Stack>
         </Stack>
+
+        {stockOpen ? (
+          <PharmacyStockPanel
+            prescribedIds={prescribedIds}
+            onPrescribe={addMedicine}
+            onFindAlternatives={(med) => setStockAltSource(med)}
+          />
+        ) : null}
 
         <PaediatricDoseNotice ageYears={context.age_years} />
         <SafetyBanner alerts={alerts} checking={checking} />
@@ -121,6 +150,9 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
                 key={it.tempId}
                 item={it}
                 onChange={(patch) => updateItem(it.tempId, patch)}
+                onSwitchAlternative={
+                  it.medicine_item_id ? () => setReplacingItem(it) : undefined
+                }
                 onRemove={() => removeItem(it.tempId)}
               />
             ))}
@@ -234,7 +266,77 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
         </Box>
       )}
 
-      <MedicineSearchModal open={pickOpen} onClose={() => setPickOpen(false)} onPick={addMedicine} />
+      <MedicineSearchModal
+        open={pickOpen}
+        onClose={() => setPickOpen(false)}
+        onPick={addMedicine}
+        excludeIds={prescribedIds}
+      />
+
+      <Modal
+        open={Boolean(replacingItem?.medicine_item_id)}
+        onClose={() => setReplacingItem(null)}
+        title={
+          replacingItem
+            ? t("doctor.stock.switchModalTitle", { name: replacingItem.medicine_name })
+            : t("doctor.stock.alternativesTitle")
+        }
+        size="md"
+        actions={
+          <Button sx={doctorButtonSx} onClick={() => setReplacingItem(null)}>
+            {t("common.close")}
+          </Button>
+        }
+      >
+        {replacingItem?.medicine_item_id ? (
+          <AlternativeMedicinePanel
+            source={{
+              id: replacingItem.medicine_item_id,
+              name: replacingItem.medicine_name,
+              generic_name: replacingItem.generic_name,
+              strength: replacingItem.strength,
+              form: replacingItem.form ?? "tablet",
+              available_quantity: replacingItem.available_quantity,
+              reorder_level: replacingItem.reorder_level,
+            }}
+            excludeIds={prescribedIds.filter((id) => id !== replacingItem.medicine_item_id)}
+            actionLabel={t("doctor.stock.replaceMedicine")}
+            onSelect={(alt) => {
+              if (replaceMedicine(replacingItem.tempId, alt)) {
+                setReplacingItem(null);
+              }
+            }}
+          />
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(stockAltSource)}
+        onClose={() => setStockAltSource(null)}
+        title={
+          stockAltSource
+            ? t("doctor.stock.alternativesForTitle", { name: stockAltSource.name })
+            : t("doctor.stock.alternativesTitle")
+        }
+        size="md"
+        actions={
+          <Button sx={doctorButtonSx} onClick={() => setStockAltSource(null)}>
+            {t("common.close")}
+          </Button>
+        }
+      >
+        {stockAltSource ? (
+          <AlternativeMedicinePanel
+            source={stockAltSource}
+            excludeIds={prescribedIds}
+            actionLabel={t("doctor.stock.prescribeBtn")}
+            onSelect={(alt) => {
+              addMedicine(alt);
+              setStockAltSource(null);
+            }}
+          />
+        ) : null}
+      </Modal>
       <PrescriptionPrintView
         facilityName={facilityName}
         context={context}

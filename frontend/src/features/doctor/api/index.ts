@@ -26,7 +26,12 @@ export {
   createRadiologyOrderItem,
   placeOrder,
 } from "./orders";
-export { searchMedicines, checkAllergies, createPrescription } from "./prescriptions";
+export {
+  searchMedicines,
+  getMedicineAlternatives,
+  checkAllergies,
+  createPrescription,
+} from "./prescriptions";
 export {
   listResultsWorklist,
   getLabResults,
