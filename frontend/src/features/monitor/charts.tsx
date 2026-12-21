@@ -26,10 +26,13 @@ export const C = {
 export const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 export const whole = new Intl.NumberFormat("en-IN");
 
-/** ₹55.2 L, ₹1.3 Cr: short enough for a tile; the exact amount goes in its title. */
-export function compactRupees(value: number): string {
-  if (value >= 1e7) return `₹${(value / 1e7).toFixed(value >= 1e8 ? 0 : 2)} Cr`;
-  if (value >= 1e5) return `₹${(value / 1e5).toFixed(value >= 1e6 ? 1 : 2)} L`;
+/** ₹55.2 L, ₹1.3 Cr (localized in Hindi): short enough for a tile; exact amount goes in its title. */
+export function compactRupees(
+  value: number,
+  units: { lakh: string; crore: string } = { lakh: "L", crore: "Cr" },
+): string {
+  if (value >= 1e7) return `₹${(value / 1e7).toFixed(value >= 1e8 ? 0 : 2)} ${units.crore}`;
+  if (value >= 1e5) return `₹${(value / 1e5).toFixed(value >= 1e6 ? 1 : 2)} ${units.lakh}`;
   return rupees.format(value);
 }
 
@@ -48,9 +51,14 @@ export function rolling(values: (number | null)[], size = 7): (number | null)[] 
   });
 }
 
-/** An auto-fitting grid: as many tiles per row as fit at a readable width. */
-export function StatGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">{children}</div>;
+/** An auto-fitting grid: as many tiles per row as fit at a readable width.
+ * Pass columns={6} on 6-card strips so tablet (~1002px) lays out 3x2 instead of 5+1 orphan. */
+export function StatGrid({ children, columns }: { children: ReactNode; columns?: 6 }) {
+  const cls =
+    columns === 6
+      ? "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
+      : "grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3";
+  return <div className={cls}>{children}</div>;
 }
 
 export function Stat({

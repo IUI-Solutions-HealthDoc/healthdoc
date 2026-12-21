@@ -15,6 +15,10 @@ export type PlatformFacility = {
   /** Listed on the public /availability page. */
   publish_availability?: boolean;
   publish_pharmacy_stock?: boolean;
+  /** True once at least one active admin/staff account exists for the facility. */
+  has_admin?: boolean;
+  /** True once initial departments/setup have been created or copied. */
+  has_setup?: boolean;
 };
 
 export type PlatformFacilityList = {

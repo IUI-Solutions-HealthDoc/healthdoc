@@ -21,6 +21,7 @@ import statistics
 import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, null, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,10 +49,10 @@ MAX_DIAGNOSTIC_DAYS = 180
 _DONE = {"completed", "released", "verified", "reported", "cancelled"}
 
 
-def _window(day_from: date, day_to: date) -> tuple[datetime, datetime]:
+def _window(day_from: date, day_to: date, tz: ZoneInfo = IST) -> tuple[datetime, datetime]:
     return (
-        datetime.combine(day_from, time.min, tzinfo=IST).astimezone(UTC),
-        datetime.combine(day_to + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC),
+        datetime.combine(day_from, time.min, tzinfo=tz).astimezone(UTC),
+        datetime.combine(day_to + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC),
     )
 
 
@@ -67,6 +68,19 @@ def _minutes(a: datetime | None, b: datetime | None) -> float | None:
         return None
     m = (b - a).total_seconds() / 60
     return round(m, 1) if 0 <= m <= 24 * 60 else None
+
+
+def _elapsed_minutes(a: datetime | None, b: datetime | None) -> float | None:
+    """Elapsed minutes for open operational tasks, including those open >24h."""
+    a, b = _aware(a), _aware(b)
+    if a is None or b is None:
+        return None
+    m = (b - a).total_seconds() / 60
+    return round(m, 1) if 0 <= m <= 365 * 24 * 60 else None
+
+
+def _escape_like(raw: str) -> str:
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _median(values: list[float]) -> float | None:
@@ -99,15 +113,16 @@ async def can_read_patient_names(db: AsyncSession) -> bool:
 
 async def patient_records(
     db: AsyncSession, facility_id: uuid.UUID, *, day_from: date, day_to: date,
-    doctor_user_id: uuid.UUID | None = None, query: str | None = None,
+    doctor_user_id: uuid.UUID | None = None, query: str | None = None, tz: ZoneInfo = IST,
 ) -> dict:
-    start, end = _window(day_from, day_to)
+    start, end = _window(day_from, day_to, tz=tz)
     named = await can_read_patient_names(db)
     if named:
         stmt = (
             select(Visit, Patient.id, Patient.full_name, Patient.uhid, Patient.thid, Patient.age_years, Patient.sex,
                    Department.name)
             .join(Patient, Patient.id == Visit.patient_id)
+            .where(Patient.deleted_at.is_(None))
         )
     else:
         # The separate control-room server's role cannot read patients
@@ -121,8 +136,11 @@ async def patient_records(
         stmt = stmt.where(Visit.id.in_(
             select(Encounter.visit_id).where(Encounter.provider_user_id == doctor_user_id)))
     if query and query.strip() and named:
-        q = f"%{query.strip().lower()}%"
-        stmt = stmt.where(func.lower(Patient.full_name).like(q) | func.lower(func.coalesce(Patient.uhid, "")).like(q))
+        q = f"%{_escape_like(query.strip().lower())}%"
+        stmt = stmt.where(
+            func.lower(Patient.full_name).like(q, escape="\\")
+            | func.lower(func.coalesce(Patient.uhid, "")).like(q, escape="\\")
+        )
     rows = (await db.execute(stmt.order_by(Visit.visit_date.desc()).limit(MAX_RECORDS + 1))).all()
     truncated = len(rows) > MAX_RECORDS
     rows = rows[:MAX_RECORDS]
@@ -230,25 +248,29 @@ async def patient_records(
 
     records = []
     waits = []
+    unique_patients: set[uuid.UUID] = set()
     for visit, patient_id, full_name, uhid, thid, age_years, sex, dept in rows:
+        unique_patients.add(patient_id)
         encs = encounters.get(visit.id, [])
         first = encs[0] if encs else None
         wait = _minutes(visit.visit_date, first.started_at) if first and visit.visit_type == "opd" else None
         if wait is not None:
             waits.append(wait)
+        visit_day = _aware(visit.visit_date).astimezone(tz).date()
         records.append({
-            "visit_id": visit.id, "visit_number": visit.visit_number, "visit_type": visit.visit_type,
+            "visit_id": visit.id if named else activity.visit_ref(facility_id, visit_day, visit.id),
+            "visit_number": visit.visit_number if named else None,
+            "visit_type": visit.visit_type,
             "status": visit.status, "department": dept, "arrived_at": visit.visit_date,
             "seen_at": first.started_at if first else None, "consultation_ended_at": first.ended_at if first else None,
             "wait_minutes": wait,
             "consultation_minutes": _minutes(first.started_at, first.ended_at) if first else None,
             "doctors": sorted({names.get(e.provider_user_id, "?") for e in encs}),
             "chief_complaint": first.chief_complaint if first else None,
-            "patient_id": patient_id,
-            "patient_name": full_name if named else activity.patient_ref(
-                facility_id, _aware(visit.visit_date).astimezone(IST).date(), patient_id),
-            "patient_uhid": uhid or thid,
-            "patient_age_years": age_years, "patient_sex": sex,
+            "patient_id": patient_id if named else None,
+            "patient_name": full_name if named else activity.patient_ref(facility_id, visit_day, patient_id),
+            "patient_uhid": (uhid or thid) if named else None,
+            "patient_age_years": age_years if named else None, "patient_sex": sex if named else None,
             "diagnoses": diagnoses.get(visit.id, []), "medicines": medicines.get(visit.id, []),
             "lab_tests": labs.get(visit.id, []), "imaging": imaging.get(visit.id, []),
             "admission": admissions.get(visit.id),
@@ -259,7 +281,7 @@ async def patient_records(
     all_imaging = [t for r in records for t in r["imaging"]]
     summary = {
         "visits": len(records),
-        "patients": len({r["patient_id"] for r in records}),
+        "patients": len(unique_patients),
         "opd": sum(r["visit_type"] == "opd" for r in records),
         "ipd": sum(r["visit_type"] == "ipd" for r in records),
         "day_care": sum(r["visit_type"] == "day_care" for r in records),
@@ -362,7 +384,7 @@ async def diagnostics(db: AsyncSession, facility_ids: dict[uuid.UUID, str], *, d
             counter["outsourced" if processing == "outsourced" else "in_house"] += 1
             counter["done" if status in _DONE else "pending"] += 1
         by_modality[modality] += 1
-        top[("radiology", name)] += 1
+        top[("imaging", name)] += 1
         if processing == "outsourced":
             by_partner[partner or "?"] += 1
         tat = _hours(scanned, reported)
@@ -395,8 +417,10 @@ async def diagnostics(db: AsyncSession, facility_ids: dict[uuid.UUID, str], *, d
 # ------------------------------------------------------------------ ward services
 
 
-async def services(db: AsyncSession, facility_id: uuid.UUID, *, today: date, now: datetime) -> dict:
-    day_start, day_end = _window(today, today)
+async def services(
+    db: AsyncSession, facility_id: uuid.UUID, *, today: date, now: datetime, tz: ZoneInfo = IST
+) -> dict:
+    day_start, day_end = _window(today, today, tz=tz)
     wards = []
     occupied_beds = set((await db.execute(
         select(Admission.bed_id).join(Ward, Ward.id == Admission.ward_id)
@@ -405,14 +429,15 @@ async def services(db: AsyncSession, facility_id: uuid.UUID, *, today: date, now
     by_ward: dict[uuid.UUID, Counter] = defaultdict(Counter)
     ward_names = {}
     for ward_id, ward_name, bed_id, status in (await db.execute(
-        select(Ward.id, Ward.name, Bed.id, Bed.status).join(Bed, Bed.ward_id == Ward.id)
+        select(Ward.id, Ward.name, Bed.id, Bed.status).outerjoin(Bed, Bed.ward_id == Ward.id)
         .where(Ward.facility_id == facility_id, Ward.is_active.is_(True)).order_by(Ward.name)
     )).all():
         ward_names[ward_id] = ward_name
         c = by_ward[ward_id]
-        c["total"] += 1
-        # Occupancy from the admission, not the bed mirror (CLAUDE.md: mirrors drift).
-        c["occupied" if bed_id in occupied_beds else status] += 1
+        if bed_id is not None:
+            c["total"] += 1
+            # Occupancy from the admission, not the bed mirror (CLAUDE.md: mirrors drift).
+            c["occupied" if bed_id in occupied_beds else status] += 1
     for ward_id, c in by_ward.items():
         usable = max(0, c["total"] - c["maintenance"])
         wards.append({"ward": ward_names[ward_id], "total": c["total"], "usable": usable, "occupied": c["occupied"],
@@ -475,7 +500,7 @@ async def services(db: AsyncSession, facility_id: uuid.UUID, *, today: date, now
         "housekeeping": {
             "open": [
                 {"task": t, "status": s, "priority": p, "requested_at": r, "assigned_to": a, "ward": w, "bed": b,
-                 "waiting_minutes": _minutes(r, now) if _minutes(r, now) is not None else None}
+                 "waiting_minutes": _elapsed_minutes(r, now)}
                 for t, s, p, r, a, w, b in open_tasks
             ],
             "done_today": done_today,

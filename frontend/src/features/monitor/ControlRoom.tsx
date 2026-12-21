@@ -12,12 +12,14 @@ import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, T
 
 import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
+import { formatFacilityType } from "@/features/platform/FacilityOnboarding";
 
-import type { MonitorFacilityRow, MonitorStatus } from "./api";
+import type { AdoptionKey, MonitorBoard, MonitorFacilityRow, MonitorStatus } from "./api";
 import { C, Loading, Panel, Stat, StatGrid, compactRupees, rolling, rupees, shortDay, whole } from "./charts";
 import { useControlRoom } from "./ControlRoomContext";
 import { DigitalAdoption } from "./DigitalAdoption";
 import { FacilityDetail } from "./FacilityDetail";
+import { formatMonitorReasons } from "./formatters";
 
 const STATUS_STYLE: Record<MonitorStatus, string> = {
   red: "bg-red-100 text-red-800 border-red-300",
@@ -59,6 +61,25 @@ export function ControlRoom() {
     );
   }, [board.data, onlyProblems]);
 
+  const adoptionBoard: MonitorBoard | null = useMemo(() => {
+    if (!board.data) return null;
+    if (!onlyProblems) return board.data;
+    const keys: AdoptionKey[] = ["registrations", "abha_linked", "scan_share", "prescriptions", "abdm_records"];
+    const reportingRows = rows.filter((r) => r.status !== "grey" && r.adoption);
+    const filteredTotals: Partial<Record<AdoptionKey, number>> = {};
+    for (const k of keys) {
+      filteredTotals[k] = reportingRows.reduce((sum, r) => sum + (r.adoption?.[k] ?? 0), 0);
+    }
+    return {
+      ...board.data,
+      facilities: rows,
+      totals: {
+        ...board.data.totals,
+        adoption: filteredTotals,
+      },
+    };
+  }, [board.data, onlyProblems, rows]);
+
   const daily = useMemo(() => {
     const data = analytics.data;
     if (!data) return [];
@@ -78,8 +99,14 @@ export function ControlRoom() {
           <h2 id="monitor-now" className="text-lg font-semibold">
             {t("monitor.nowTitle")}
           </h2>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={onlyProblems} onChange={(event) => setOnlyProblems(event.target.checked)} />
+          <label htmlFor="monitor-only-problems" className="flex items-center gap-2 text-sm">
+            <input
+              id="monitor-only-problems"
+              name="only_problems"
+              type="checkbox"
+              checked={onlyProblems}
+              onChange={(event) => setOnlyProblems(event.target.checked)}
+            />
             {t("monitor.onlyProblems")}
           </label>
         </div>
@@ -100,23 +127,23 @@ export function ControlRoom() {
         </StatGrid>
 
         <div className="overflow-x-auto rounded border border-border">
-          <table className="min-w-full text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+          <table className="w-full text-xs">
+            <thead className="bg-muted/40 text-left text-[11px] leading-tight text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">{t("monitor.colStatus")}</th>
-                <th className="px-3 py-2">{t("monitor.colFacility")}</th>
-                <th className="px-3 py-2">{t("monitor.colStockQr")}</th>
-                <th className="px-3 py-2">{t("monitor.district")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.opdToday")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.colWaiting")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.emergencyNow")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.colBeds")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.colLab")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.stockShort")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.colExpiring")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.colStaff")}</th>
-                <th className="px-3 py-2 text-right">{t("monitor.machinesDown")}</th>
-                <th className="px-3 py-2">{t("monitor.colLastReport")}</th>
+                <th className="min-w-[10.5rem] px-2 py-2">{t("monitor.colStatus")}</th>
+                <th className="min-w-[9rem] px-2 py-2">{t("monitor.colFacility")}</th>
+                <th className="px-2 py-2">{t("monitor.colStockQr")}</th>
+                <th className="px-2 py-2">{t("monitor.district")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.opdToday")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.colWaiting")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.emergencyNow")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.colBeds")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.colLab")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.stockShort")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.colExpiring")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.colStaff")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.machinesDown")}</th>
+                <th className="min-w-[6.5rem] px-2 py-2">{t("monitor.colLastReport")}</th>
               </tr>
             </thead>
             <tbody>
@@ -164,14 +191,14 @@ export function ControlRoom() {
               />
               <Stat
                 label={t("monitor.an.stockValue")}
-                value={compactRupees(an.pharmacy.stock_value)}
+                value={compactRupees(an.pharmacy.stock_value, { lakh: t("monitor.unitLakh"), crore: t("monitor.unitCrore") })}
                 title={rupees.format(an.pharmacy.stock_value)}
                 hint={t("monitor.an.items", { n: an.pharmacy.items })}
               />
               <Stat
-                label={t("monitor.an.stockShort")}
-                value={whole.format(an.pharmacy.below_reorder)}
-                hint={t("monitor.an.outOfStock", { n: an.pharmacy.out_of_stock })}
+                label={t("monitor.an.stockShortTotal")}
+                value={whole.format(an.pharmacy.short_total ?? an.pharmacy.below_reorder + an.pharmacy.out_of_stock)}
+                hint={t("monitor.an.stockShortBreakdown", { low: an.pharmacy.below_reorder, out: an.pharmacy.out_of_stock })}
               />
             </StatGrid>
             <Panel title={t("monitor.an.flowTitle")} note={t("monitor.an.flowNote")} tall>
@@ -194,7 +221,7 @@ export function ControlRoom() {
         )}
       </section>
 
-      <DigitalAdoption board={data} />
+      {adoptionBoard ? <DigitalAdoption board={adoptionBoard} /> : null}
 
       <p className="text-xs text-muted-foreground">
         {t("monitor.thresholds", {
@@ -223,49 +250,51 @@ function StockQr({ row }: { row: MonitorFacilityRow }) {
       title={t("monitor.qrOpen", { name: row.name })}
       aria-label={t("monitor.qrOpen", { name: row.name })}
     >
-      <QRCode value={url} size={64} />
-      <span>{t("monitor.qrScan")}</span>
+      <QRCode value={url} size={44} />
+      <span className="leading-tight">{t("monitor.qrScan")}</span>
     </a>
   );
 }
 
 function FacilityRow({ row, onOpen }: { row: MonitorFacilityRow; onOpen: () => void }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const beds =
     row.beds_total === null
       ? "—"
       : `${row.admitted_now}/${row.beds_total}${row.bed_occupancy_percent === null ? "" : ` (${row.bed_occupancy_percent}%)`}`;
+  const reasonText = formatMonitorReasons(row.reason_items, row.reasons, t);
+  const typeLabel = formatFacilityType(row.facility_type, t);
   return (
     <tr className="border-t border-border align-top">
-      <td className="px-3 py-2">
-        <span className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[row.status]}`}>
+      <td className="px-2 py-2">
+        <span className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-medium ${STATUS_STYLE[row.status]}`}>
           {t(STATUS_LABEL[row.status])}
         </span>
-        {row.reasons.length ? <p className="mt-1 max-w-48 text-xs text-muted-foreground">{row.reasons.join("; ")}</p> : null}
+        {reasonText ? <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{reasonText}</p> : null}
       </td>
-      <td className="px-3 py-2">
-        <button type="button" onClick={onOpen} className="text-left font-medium underline-offset-2 hover:underline">
+      <td className="px-2 py-2">
+        <button type="button" onClick={onOpen} className="text-left text-xs font-medium underline-offset-2 hover:underline">
           {row.name}
         </button>
-        <p className="text-xs text-muted-foreground">{[row.code, row.facility_type].filter(Boolean).join(" · ")}</p>
+        <p className="text-[11px] text-muted-foreground">{[row.code, typeLabel].filter(Boolean).join(" · ")}</p>
       </td>
-      <td className="px-3 py-2">
+      <td className="px-2 py-2">
         <StockQr row={row} />
       </td>
-      <td className="px-3 py-2">{row.district ?? "—"}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.opd_today)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.queue_waiting)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.emergency_open)}</td>
-      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{beds}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.lab_pending)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.stock_below_reorder)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.batches_expiring_30d)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{n(row.staff_rostered_today)}</td>
-      <td className={`px-3 py-2 text-right tabular-nums ${row.critical_equipment_down ? "font-semibold text-red-700" : ""}`}>
+      <td className="px-2 py-2">{row.district ?? "—"}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.opd_today)}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.queue_waiting)}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.emergency_open)}</td>
+      <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums">{beds}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.lab_pending)}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.stock_below_reorder)}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.batches_expiring_30d)}</td>
+      <td className="px-1.5 py-2 text-right tabular-nums">{n(row.staff_rostered_today)}</td>
+      <td className={`px-1.5 py-2 text-right tabular-nums ${row.critical_equipment_down ? "font-semibold text-red-700" : ""}`}>
         {n(row.equipment_down)}
       </td>
-      <td className="px-3 py-2 text-xs text-muted-foreground">
-        {row.captured_at ? formatDateTime(row.captured_at) : t("monitor.never")}
+      <td className="px-2 py-2 text-[11px] leading-snug text-muted-foreground">
+        {row.captured_at ? formatDateTime(row.captured_at, "Asia/Kolkata", locale) : t("monitor.never")}
       </td>
     </tr>
   );

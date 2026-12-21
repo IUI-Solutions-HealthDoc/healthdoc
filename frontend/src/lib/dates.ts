@@ -35,11 +35,17 @@ export function localDateTimeNow(now: Date = new Date()): string {
  * dd-mm-yyyy (QA 16-17 Oct 2026). A date has no time zone, so it is not
  * converted; a full timestamp should use formatDateTime.
  */
-export function formatDate(value: string | null | undefined): string {
+export function formatDate(
+  value: string | null | undefined,
+  locale: "en" | "hi" = "en",
+): string {
   if (!value) return "—";
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (!match) return value;
   const [, y, m, d] = match;
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const months =
+    locale === "hi"
+      ? ["जन", "फ़र", "मार्च", "अप्रै", "मई", "जून", "जुला", "अग", "सित", "अक्तू", "नवं", "दिस"]
+      : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${Number(d)} ${months[Number(m) - 1] ?? m} ${y}`;
 }
