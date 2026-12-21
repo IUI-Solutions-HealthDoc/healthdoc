@@ -22,7 +22,7 @@ const MODALITY: Record<string, MessageKey> = {
 
 export function DiagnosticsTab() {
   const { t } = useLocale();
-  const { district, days } = useControlRoom();
+  const { district, facilityId, days } = useControlRoom();
   const [data, setData] = useState<MonitorDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,11 +31,11 @@ export function DiagnosticsTab() {
   useEffect(() => {
     let current = true;
     setData(null);
-    getMonitorDiagnostics(district, days)
+    getMonitorDiagnostics(district, days, facilityId)
       .then((out) => { if (current) { setData(out); setError(null); } })
       .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.dx.errLoad"), t)));
     return () => { current = false; };
-  }, [district, days, t]);
+  }, [district, facilityId, days, t]);
 
   if (!data) return <Loading error={error} loading={t("common.loading")} />;
   const tt = data.totals;

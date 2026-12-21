@@ -11,7 +11,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { API_BASE_URL, formatDateTime } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
-import { useLocale, type MessageKey } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
+import { formatDosageForm } from "@/features/monitor/formatters";
 
 type StockStatus = "in_stock" | "low" | "out";
 
@@ -45,36 +46,6 @@ const STATUS_STYLE: Record<StockStatus, string> = {
 const STATUS_KEY = { in_stock: "stock.inStock", low: "stock.low", out: "stock.out" } as const;
 
 const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
-
-const DOSAGE_FORM_KEY: Record<string, MessageKey> = {
-  tablet: "monitor.form.tablet",
-  capsule: "monitor.form.capsule",
-  injection: "monitor.form.injection",
-  syrup: "monitor.form.syrup",
-  suspension: "monitor.form.suspension",
-  drops: "monitor.form.drops",
-  ointment: "monitor.form.ointment",
-  cream: "monitor.form.cream",
-  gel: "monitor.form.gel",
-  powder: "monitor.form.powder",
-  inhaler: "monitor.form.inhaler",
-  consumable: "monitor.form.consumable",
-  "iv fluid": "monitor.form.iv_fluid",
-  iv_fluid: "monitor.form.iv_fluid",
-  solution: "monitor.form.solution",
-  lotion: "monitor.form.lotion",
-  suppository: "monitor.form.suppository",
-  patch: "monitor.form.patch",
-  spray: "monitor.form.spray",
-  sachet: "monitor.form.sachet",
-  other: "monitor.form.other",
-};
-
-function formatDosageForm(form: string | null, t: ReturnType<typeof useLocale>["t"]): string | null {
-  if (!form) return null;
-  const key = DOSAGE_FORM_KEY[form.trim().toLowerCase().replaceAll("_", " ")] ?? DOSAGE_FORM_KEY[form.trim().toLowerCase()];
-  return key ? t(key) : form;
-}
 
 export function PublicPharmacyStock({ facilityId }: { facilityId: string }) {
   const { locale, setLocale, t } = useLocale();
@@ -231,7 +202,7 @@ export function PublicPharmacyStock({ facilityId }: { facilityId: string }) {
           </table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{data.note}</p>
+      <p className="text-xs text-muted-foreground">{t("stock.disclaimerNote")}</p>
     </main>
   );
 }

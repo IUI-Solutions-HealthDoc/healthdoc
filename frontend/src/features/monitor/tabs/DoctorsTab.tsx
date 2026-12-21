@@ -128,14 +128,14 @@ export function DoctorsTab() {
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">{t("monitor.ops.tableTitle")}</h2>
-          <label htmlFor="monitor-doctors-sort" className="text-sm">
-            <span className="mr-2 text-muted-foreground">{t("monitor.ops.sortBy")}</span>
+          <label htmlFor="monitor-doctors-sort" className="inline-flex items-center gap-2 font-sans text-sm">
+            <span className="text-muted-foreground">{t("monitor.ops.sortBy")}</span>
             <select
               id="monitor-doctors-sort"
               name="sort"
               value={sort}
               onChange={(event) => setSort(event.target.value as SortKey)}
-              className="rounded-md border border-border px-2 py-1.5 text-sm"
+              className="h-9 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm"
             >
               <option value="attendance">{t("monitor.ops.sortAttendance")}</option>
               <option value="patients">{t("monitor.ops.sortPatients")}</option>

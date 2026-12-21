@@ -68,10 +68,10 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
 
   return (
     <div className="space-y-2 border-t border-border pt-3">
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <h3 className="mr-2 text-sm font-medium">{t("monitor.activityTitle")}</h3>
-        <label htmlFor="monitor-activity-day" className="text-xs text-muted-foreground">
-          {t("monitor.day")}{" "}
+        <label htmlFor="monitor-activity-day" className="inline-flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
+          <span>{t("monitor.day")}</span>
           <input
             id="monitor-activity-day"
             name="activity_day"
@@ -80,7 +80,7 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
             max={maxDay}
             value={day}
             onChange={(event) => setDay(event.target.value)}
-            className="ml-1 rounded-md border border-border px-2 py-1 text-xs"
+            className="rounded-md border border-border px-2 py-1 text-xs"
           />
         </label>
         <button type="button" disabled={busy} onClick={() => void load()} className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-white disabled:opacity-50">
@@ -139,7 +139,6 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
               })}
             </ol>
           )}
-          <p className="text-xs text-muted-foreground">{t("monitor.activityAudited")}</p>
         </>
       ) : null}
     </div>

@@ -13,7 +13,7 @@ import { useLocale } from "@/lib/i18n";
 import { getMonitorTrends, type MonitorTrends } from "./api";
 import { formatMonitorError } from "./formatters";
 
-export function DiseaseTrends({ district }: { district: string | null }) {
+export function DiseaseTrends({ district, facilitySelected = false }: { district: string | null; facilitySelected?: boolean }) {
   const { t } = useLocale();
   const [data, setData] = useState<MonitorTrends | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +35,9 @@ export function DiseaseTrends({ district }: { district: string | null }) {
   return (
     <section className="space-y-2">
       <h2 className="text-lg font-semibold">{t("monitor.trendsTitle")}</h2>
+      {facilitySelected ? (
+        <p className="text-xs text-muted-foreground">{t("monitor.trendsDistrictNote")}</p>
+      ) : null}
       {error ? (
         <p className="text-sm text-danger" role="alert">
           {error}

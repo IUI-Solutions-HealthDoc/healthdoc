@@ -98,6 +98,12 @@ async def day_trail(db: AsyncSession, facility_id: uuid.UUID, day: date) -> tupl
         .where(Encounter.facility_id == facility_id, Encounter.started_at >= start, Encounter.started_at < end),
         lambda at, pid, dept, who: Event(at, "consultation", ref(pid), dept or "", who),
     )
+    def fmt_qty(qty) -> str:
+        s = format(qty, "f")
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        return s or "0"
+
     await collect(
         select(PharmacyDispense.created_at, Visit.patient_id, PrescriptionItem.medicine_name,
                PharmacyDispenseItem.quantity_dispensed, staff.full_name)
@@ -108,7 +114,7 @@ async def day_trail(db: AsyncSession, facility_id: uuid.UUID, day: date) -> tupl
         .where(Visit.facility_id == facility_id, PharmacyDispense.is_current.is_(True),
                PharmacyDispense.created_at >= start, PharmacyDispense.created_at < end),
         lambda at, pid, medicine, qty, who: Event(
-            at, "medicine", ref(pid), f"{medicine} × {format(qty, 'f')}" if qty is not None else medicine, who
+            at, "medicine", ref(pid), f"{medicine} × {fmt_qty(qty)}" if qty is not None else medicine, who
         ),
     )
     await collect(

@@ -508,6 +508,7 @@ async def _one_facility(
 
 class FacilityChoiceOut(BaseModel):
     id: uuid.UUID
+    facility_id: uuid.UUID
     name: str
 
 
@@ -563,7 +564,7 @@ async def get_patient_records(
     )
     return PatientRecordsOut(
         facility_id=facility.id, facility_name=facility.name, date_from=date_from, date_to=date_to,
-        facilities=[FacilityChoiceOut(id=i, name=n) for i, n in in_area.items()], **result,
+        facilities=[FacilityChoiceOut(id=i, facility_id=i, name=n) for i, n in in_area.items()], **result,
     )
 
 
@@ -638,5 +639,5 @@ async def get_services(
     )
     return ServicesOut(
         facility_id=facility.id, facility_name=facility.name,
-        facilities=[FacilityChoiceOut(id=i, name=n) for i, n in in_area.items()], **result,
+        facilities=[FacilityChoiceOut(id=i, facility_id=i, name=n) for i, n in in_area.items()], **result,
     )
