@@ -32,7 +32,19 @@ const MODALITY_KEYS: Record<RadiologyModality, MessageKey> = {
   mammo: "diagnostics.modality.mammo",
 };
 
-const SAMPLE_TYPES = ["blood", "serum", "plasma", "urine", "stool", "sputum", "swab", "csf", "fluid", "tissue"];
+const SAMPLE_TYPES = ["blood", "serum", "plasma", "urine", "stool", "sputum", "swab", "csf", "fluid", "tissue"] as const;
+const SAMPLE_TYPE_KEYS: Record<string, MessageKey> = {
+  blood: "diagnostics.sampleType.blood",
+  serum: "diagnostics.sampleType.serum",
+  plasma: "diagnostics.sampleType.plasma",
+  urine: "diagnostics.sampleType.urine",
+  stool: "diagnostics.sampleType.stool",
+  sputum: "diagnostics.sampleType.sputum",
+  swab: "diagnostics.sampleType.swab",
+  csf: "diagnostics.sampleType.csf",
+  fluid: "diagnostics.sampleType.fluid",
+  tissue: "diagnostics.sampleType.tissue",
+};
 
 function istToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
@@ -50,7 +62,8 @@ const EMPTY_DRAFT = {
 };
 
 export default function Page() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const sampleLabel = (v: string) => (v in SAMPLE_TYPE_KEYS ? t(SAMPLE_TYPE_KEYS[v]) : v);
   const [tests, setTests] = useState<DiagnosticTest[] | null>(null);
   const [testsError, setTestsError] = useState<string | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -148,28 +161,28 @@ export default function Page() {
       <section className="surface-card space-y-4 p-5">
         <h2 className="text-lg font-semibold">{t("diagnostics.registerTitle")}</h2>
         <div className="flex flex-wrap items-end gap-3 text-sm">
-          <label>
+          <label htmlFor="diag-reg-from">
             <span className="block text-muted-foreground">{t("diagnostics.from")}</span>
-            <input type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
+            <input id="diag-reg-from" name="register_date_from" type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
               className="mt-1 rounded-md border border-border px-2 py-2" />
           </label>
-          <label>
+          <label htmlFor="diag-reg-to">
             <span className="block text-muted-foreground">{t("diagnostics.to")}</span>
-            <input type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
+            <input id="diag-reg-to" name="register_date_to" type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
               className="mt-1 rounded-md border border-border px-2 py-2" />
           </label>
-          <label>
+          <label htmlFor="diag-reg-category">
             <span className="block text-muted-foreground">{t("diagnostics.category")}</span>
-            <select value={category} onChange={(e) => setCategory(e.target.value as DiagnosticCategory | "")}
+            <select id="diag-reg-category" name="register_category" value={category} onChange={(e) => setCategory(e.target.value as DiagnosticCategory | "")}
               className="mt-1 rounded-md border border-border px-2 py-2">
               <option value="">{t("diagnostics.all")}</option>
               <option value="pathology">{t("diagnostics.pathology")}</option>
               <option value="radiology">{t("diagnostics.radiology")}</option>
             </select>
           </label>
-          <label>
+          <label htmlFor="diag-reg-processing">
             <span className="block text-muted-foreground">{t("diagnostics.where")}</span>
-            <select value={processing} onChange={(e) => setProcessing(e.target.value as ProcessingSite | "")}
+            <select id="diag-reg-processing" name="register_processing" value={processing} onChange={(e) => setProcessing(e.target.value as ProcessingSite | "")}
               className="mt-1 rounded-md border border-border px-2 py-2">
               <option value="">{t("diagnostics.all")}</option>
               <option value="in_house">{t("diagnostics.inHouse")}</option>
@@ -235,7 +248,7 @@ export default function Page() {
                     {register?.items.map((row) => (
                       <tr key={row.item_id} className="border-b border-border">
                         <td className="px-3 py-2 whitespace-nowrap">
-                          {new Date(row.ordered_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}
+                          {new Date(row.ordered_at).toLocaleString(locale === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}
                         </td>
                         <td className="px-3 py-2">
                           {row.patient_name ?? "—"}
@@ -266,64 +279,64 @@ export default function Page() {
         <h2 className="text-lg font-semibold">{t("diagnostics.listTitle")}</h2>
         <p className="text-sm text-muted-foreground">{t("diagnostics.listIntro")}</p>
         <div className="flex flex-wrap items-end gap-3 text-sm">
-          <label>
+          <label htmlFor="diag-draft-code">
             <span className="block text-muted-foreground">{t("diagnostics.code")}</span>
-            <input value={draft.code} maxLength={30} onChange={(e) => setDraft({ ...draft, code: e.target.value })}
+            <input id="diag-draft-code" name="test_code" value={draft.code} maxLength={30} onChange={(e) => setDraft({ ...draft, code: e.target.value })}
               placeholder="CBC" className="mt-1 w-24 rounded-md border border-border px-2 py-2" />
           </label>
-          <label>
+          <label htmlFor="diag-draft-name">
             <span className="block text-muted-foreground">{t("diagnostics.name")}</span>
-            <input value={draft.name} maxLength={160} onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            <input id="diag-draft-name" name="test_name" value={draft.name} maxLength={160} onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               className="mt-1 w-56 rounded-md border border-border px-2 py-2" />
           </label>
-          <label>
+          <label htmlFor="diag-draft-category">
             <span className="block text-muted-foreground">{t("diagnostics.category")}</span>
-            <select value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value as DiagnosticCategory })}
+            <select id="diag-draft-category" name="test_category" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value as DiagnosticCategory })}
               className="mt-1 rounded-md border border-border px-2 py-2">
               <option value="pathology">{t("diagnostics.pathology")}</option>
               <option value="radiology">{t("diagnostics.radiology")}</option>
             </select>
           </label>
           {draft.category === "radiology" ? (
-            <label>
+            <label htmlFor="diag-draft-modality">
               <span className="block text-muted-foreground">{t("diagnostics.modality")}</span>
-              <select value={draft.modality} onChange={(e) => setDraft({ ...draft, modality: e.target.value as RadiologyModality })}
+              <select id="diag-draft-modality" name="test_modality" value={draft.modality} onChange={(e) => setDraft({ ...draft, modality: e.target.value as RadiologyModality })}
                 className="mt-1 rounded-md border border-border px-2 py-2">
                 {RADIOLOGY_MODALITIES.map((m) => <option key={m} value={m}>{t(MODALITY_KEYS[m])}</option>)}
               </select>
             </label>
           ) : (
-            <label>
+            <label htmlFor="diag-draft-sample">
               <span className="block text-muted-foreground">{t("diagnostics.sample")}</span>
-              <select value={draft.sample_type} onChange={(e) => setDraft({ ...draft, sample_type: e.target.value })}
+              <select id="diag-draft-sample" name="test_sample_type" value={draft.sample_type} onChange={(e) => setDraft({ ...draft, sample_type: e.target.value })}
                 className="mt-1 rounded-md border border-border px-2 py-2">
-                {SAMPLE_TYPES.map((v) => <option key={v} value={v}>{v}</option>)}
+                {SAMPLE_TYPES.map((v) => <option key={v} value={v}>{sampleLabel(v)}</option>)}
               </select>
             </label>
           )}
-          <label>
+          <label htmlFor="diag-draft-processing">
             <span className="block text-muted-foreground">{t("diagnostics.where")}</span>
-            <select value={draft.processing} onChange={(e) => setDraft({ ...draft, processing: e.target.value as ProcessingSite })}
+            <select id="diag-draft-processing" name="test_processing" value={draft.processing} onChange={(e) => setDraft({ ...draft, processing: e.target.value as ProcessingSite })}
               className="mt-1 rounded-md border border-border px-2 py-2">
               <option value="in_house">{t("diagnostics.inHouse")}</option>
               <option value="outsourced">{t("diagnostics.outsourced")}</option>
             </select>
           </label>
           {draft.processing === "outsourced" ? (
-            <label>
+            <label htmlFor="diag-draft-partner">
               <span className="block text-muted-foreground">{t("diagnostics.partnerLab")}</span>
-              <input value={draft.partner_lab} maxLength={160} onChange={(e) => setDraft({ ...draft, partner_lab: e.target.value })}
+              <input id="diag-draft-partner" name="test_partner_lab" value={draft.partner_lab} maxLength={160} onChange={(e) => setDraft({ ...draft, partner_lab: e.target.value })}
                 className="mt-1 w-48 rounded-md border border-border px-2 py-2" />
             </label>
           ) : null}
-          <label>
+          <label htmlFor="diag-draft-tat">
             <span className="block text-muted-foreground">{t("diagnostics.tatHours")}</span>
-            <input value={draft.turnaround_hours} inputMode="numeric" onChange={(e) => setDraft({ ...draft, turnaround_hours: e.target.value.replace(/\D/g, "") })}
+            <input id="diag-draft-tat" name="test_turnaround_hours" value={draft.turnaround_hours} inputMode="numeric" onChange={(e) => setDraft({ ...draft, turnaround_hours: e.target.value.replace(/\D/g, "") })}
               className="mt-1 w-20 rounded-md border border-border px-2 py-2" />
           </label>
-          <label>
+          <label htmlFor="diag-draft-price">
             <span className="block text-muted-foreground">{t("diagnostics.price")}</span>
-            <input value={draft.price} inputMode="decimal" onChange={(e) => setDraft({ ...draft, price: e.target.value.replace(/[^\d.]/g, "") })}
+            <input id="diag-draft-price" name="test_price" value={draft.price} inputMode="decimal" onChange={(e) => setDraft({ ...draft, price: e.target.value.replace(/[^\d.]/g, "") })}
               className="mt-1 w-24 rounded-md border border-border px-2 py-2" />
           </label>
           <button type="button" disabled={busy || !canAdd} onClick={() => void add()}
@@ -356,10 +369,10 @@ export default function Page() {
                     <td className="px-3 py-2">{test.name}</td>
                     <td className="px-3 py-2">
                       {test.category === "pathology" ? t("diagnostics.pathology") : t("diagnostics.radiology")}
-                      {test.modality ? ` · ${t(MODALITY_KEYS[test.modality])}` : test.sample_type ? ` · ${test.sample_type}` : ""}
+                      {test.modality ? ` · ${t(MODALITY_KEYS[test.modality])}` : test.sample_type ? ` · ${sampleLabel(test.sample_type)}` : ""}
                     </td>
                     <td className="px-3 py-2">
-                      <select value={test.processing} disabled={busy}
+                      <select id={`diag-row-proc-${test.id}`} name={`processing_${test.id}`} value={test.processing} disabled={busy}
                         onChange={(e) => void setSite(test, e.target.value as ProcessingSite)}
                         aria-label={t("diagnostics.where")}
                         className="rounded-md border border-border px-2 py-1">
@@ -370,7 +383,7 @@ export default function Page() {
                       </select>
                     </td>
                     <td className="px-3 py-2">
-                      <input value={partners[test.id] ?? test.partner_lab ?? ""} maxLength={160}
+                      <input id={`diag-row-partner-${test.id}`} name={`partner_${test.id}`} value={partners[test.id] ?? test.partner_lab ?? ""} maxLength={160}
                         onChange={(e) => setPartners((p) => ({ ...p, [test.id]: e.target.value }))}
                         onBlur={() => {
                           const typed = (partners[test.id] ?? "").trim();

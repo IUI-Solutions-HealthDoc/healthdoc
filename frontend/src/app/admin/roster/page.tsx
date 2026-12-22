@@ -50,7 +50,7 @@ export default function Page() {
   const { t } = useLocale();
   const [day, setDay] = useState(istToday);
   const [rows, setRows] = useState<RosterRow[] | null>(null);
-  const [departments, setDepartments] = useState<Department[]>([]);
+  const [departments, setDepartments] = useState<Department[] | null>(null);
   const [departmentId, setDepartmentId] = useState("");
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [staffId, setStaffId] = useState("");
@@ -80,9 +80,17 @@ export default function Page() {
       .then((out) => {
         const active = out.items.filter((d) => d.is_active);
         setDepartments(active);
-        if (active.length) setDepartmentId((current) => current || active[0].id);
+        if (active.length) {
+          setDepartmentId((current) => current || active[0].id);
+        } else {
+          setCandidates([]);
+        }
       })
-      .catch((reason) => setError(reason instanceof ApiError ? reason.message : t("roster.errLoad")));
+      .catch((reason) => {
+        setDepartments([]);
+        setCandidates([]);
+        setError(reason instanceof ApiError ? reason.message : t("roster.errLoad"));
+      });
   }, [t]);
 
   const loadRooms = useCallback((deptId: string) => {
@@ -174,21 +182,29 @@ export default function Page() {
 
       <section className="surface-card space-y-4 p-5">
         <div className="flex flex-wrap items-end gap-3 text-sm">
-          <label>
+          <label htmlFor="roster-day">
             <span className="block text-muted-foreground">{t("roster.day")}</span>
-            <input type="date" value={day} onChange={(e) => setDay(e.target.value)}
+            <input id="roster-day" name="roster_date" type="date" value={day} onChange={(e) => setDay(e.target.value)}
               className="mt-1 rounded-md border border-border px-2 py-2" />
           </label>
-          <label>
+          <label htmlFor="roster-department">
             <span className="block text-muted-foreground">{t("roster.department")}</span>
-            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}
-              className="mt-1 rounded-md border border-border px-2 py-2">
-              {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            <select id="roster-department" name="department_id" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}
+              disabled={!departments?.length}
+              className="mt-1 min-w-[11rem] rounded-md border border-border px-2 py-2">
+              <option value="">
+                {departments === null
+                  ? t("common.loading")
+                  : departments.length
+                    ? t("roster.pickDepartment")
+                    : t("roster.noDepartments")}
+              </option>
+              {(departments ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </label>
-          <label>
+          <label htmlFor="roster-staff">
             <span className="block text-muted-foreground">{t("roster.staff")}</span>
-            <select value={staffId} onChange={(e) => setStaffId(e.target.value)} disabled={!candidates?.length}
+            <select id="roster-staff" name="staff_user_id" value={staffId} onChange={(e) => setStaffId(e.target.value)} disabled={!candidates?.length}
               className="mt-1 min-w-48 rounded-md border border-border px-2 py-2">
               <option value="">{candidates === null ? t("common.loading") : candidates.length ? t("roster.pickStaff") : t("roster.noStaff")}</option>
               {(candidates ?? []).map((c) => (
@@ -196,7 +212,7 @@ export default function Page() {
               ))}
             </select>
           </label>
-          <label>
+          <label htmlFor="roster-room">
             <span className="block text-muted-foreground">{t("roster.room")}</span>
             <select id="roster-room" name="room_id" value={roomId} onChange={(e) => setRoomId(e.target.value)}
               className="mt-1 min-w-32 rounded-md border border-border px-2 py-2">
@@ -206,9 +222,9 @@ export default function Page() {
               ))}
             </select>
           </label>
-          <label>
+          <label htmlFor="roster-shift">
             <span className="block text-muted-foreground">{t("roster.shift")}</span>
-            <select value={shift} onChange={(e) => setShift(e.target.value as Shift)}
+            <select id="roster-shift" name="shift" value={shift} onChange={(e) => setShift(e.target.value as Shift)}
               className="mt-1 rounded-md border border-border px-2 py-2">
               {SHIFTS.map((s) => <option key={s} value={s}>{t(SHIFT_KEYS[s])}</option>)}
             </select>
@@ -251,6 +267,7 @@ export default function Page() {
                   <td className="px-3 py-2">{t(SHIFT_KEYS[row.shift] ?? "roster.shift")}</td>
                   <td className="px-3 py-2">
                     <select
+                      id={`roster-row-room-${row.id}`}
                       aria-label={t("roster.roomFor", { name: row.staff_name })}
                       name={`room_${row.id}`}
                       value={row.room_id ?? ""}

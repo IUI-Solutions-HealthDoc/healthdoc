@@ -49,6 +49,7 @@ export function MaintenanceLogPanel() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  const [debouncedFilter, setDebouncedFilter] = useState("");
 
   const [machineId, setMachineId] = useState("");
   const [departmentId, setDepartmentId] = useState(isHodDeptLocked ? hodDeptId : "");
@@ -95,20 +96,29 @@ export function MaintenanceLogPanel() {
     reloadMachines();
   }, [reloadMachines]);
 
+  useEffect(() => {
+    const trimmed = filter.trim();
+    if (trimmed === debouncedFilter) return;
+    const timer = window.setTimeout(() => setDebouncedFilter(trimmed), 300);
+    return () => window.clearTimeout(timer);
+  }, [filter, debouncedFilter]);
+
+  useEffect(() => {
+    listDepartments()
+      .then((res) => setDepartments(res.items))
+      .catch(() => setDepartments([]));
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const [logResult, deptResult] = await Promise.all([
-        listMaintenanceLogs(filter.trim() || undefined, page, PAGE_SIZE),
-        listDepartments(),
-      ]);
+      const logResult = await listMaintenanceLogs(debouncedFilter || undefined, page, PAGE_SIZE);
       setLogs(logResult.items);
       setTotal(logResult.total);
-      setDepartments(deptResult.items);
       setError(null);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("maintenance.loadFailed"));
     }
-  }, [filter, page, t]);
+  }, [debouncedFilter, page, t]);
 
   useEffect(() => {
     void load();
@@ -191,12 +201,14 @@ export function MaintenanceLogPanel() {
         <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">{saved}</p>
       ) : null}
       <div className="rounded border border-border p-4">
-        <h3 className="text-base font-semibold">{t("maintenance.recordServiceTitle")}</h3>
+        <h2 className="text-base font-semibold">{t("maintenance.recordServiceTitle")}</h2>
         <p className="mt-1 text-xs text-muted-foreground">{t("maintenance.registerHint")}</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <label className="text-sm">
+          <label htmlFor="maintenance-machine-id" className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.machine")}</span>
             <input
+              id="maintenance-machine-id"
+              name="machine_id"
               className="mt-1 w-full rounded border border-gray-300 p-2"
               placeholder={machines.length ? t("maintenance.chooseMachine") : "XR-01"}
               list="maintenance-machines"
@@ -221,9 +233,11 @@ export function MaintenanceLogPanel() {
               ))}
             </datalist>
           </label>
-          <label className="text-sm">
+          <label htmlFor="maintenance-department" className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.department")}</span>
             <select
+              id="maintenance-department"
+              name="department_id"
               className="mt-1 w-full rounded border border-gray-300 p-2 disabled:bg-gray-100"
               aria-invalid={badFields.has("department_id") ? true : undefined}
               value={departmentId}
@@ -238,9 +252,11 @@ export function MaintenanceLogPanel() {
               ))}
             </select>
           </label>
-          <label className="text-sm">
+          <label htmlFor="maintenance-type" className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.type")}</span>
             <select
+              id="maintenance-type"
+              name="maintenance_type"
               className="mt-1 w-full rounded border border-gray-300 p-2"
               value={type}
               onChange={(e) => setType(e.target.value as MaintenanceType)}
@@ -252,9 +268,11 @@ export function MaintenanceLogPanel() {
               ))}
             </select>
           </label>
-          <label className="text-sm">
+          <label htmlFor="maintenance-performed-at" className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.performedAt")}</span>
             <input
+              id="maintenance-performed-at"
+              name="performed_at"
               type="datetime-local"
               className="mt-1 w-full rounded border border-gray-300 p-2"
               aria-invalid={badFields.has("performed_at") ? true : undefined}
@@ -262,9 +280,11 @@ export function MaintenanceLogPanel() {
               onChange={(e) => setPerformedAt(e.target.value)}
             />
           </label>
-          <label className="text-sm">
+          <label htmlFor="maintenance-vendor" className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.vendor")}</span>
             <input
+              id="maintenance-vendor"
+              name="performed_by_vendor"
               className="mt-1 w-full rounded border border-gray-300 p-2"
               aria-invalid={badFields.has("performed_by_vendor") ? true : undefined}
               placeholder={t("maintenance.vendorPlaceholder")}
@@ -272,9 +292,11 @@ export function MaintenanceLogPanel() {
               onChange={(e) => setVendor(e.target.value)}
             />
           </label>
-          <label className="text-sm">
+          <label htmlFor="maintenance-downtime" className="text-sm">
             <span className="block text-muted-foreground">{t("maintenance.downtimeMinutes")}</span>
             <input
+              id="maintenance-downtime"
+              name="downtime_minutes"
               type="number"
               min="0"
               className="mt-1 w-full rounded border border-gray-300 p-2"
@@ -285,9 +307,11 @@ export function MaintenanceLogPanel() {
             />
           </label>
         </div>
-        <label className="mt-3 block text-sm">
+        <label htmlFor="maintenance-notes" className="mt-3 block text-sm">
           <span className="block text-muted-foreground">{t("maintenance.notes")}</span>
           <textarea
+            id="maintenance-notes"
+            name="notes"
             rows={2}
             className="mt-1 w-full rounded border border-gray-300 p-2"
             value={notes}
@@ -296,8 +320,10 @@ export function MaintenanceLogPanel() {
         </label>
         {matchedMachine &&
         (matchedMachine.status === "down" || matchedMachine.status === "maintenance") ? (
-          <label className="mt-3 flex items-center gap-2 text-sm">
+          <label htmlFor="maintenance-mark-working" className="mt-3 flex items-center gap-2 text-sm">
             <input
+              id="maintenance-mark-working"
+              name="mark_equipment_working"
               type="checkbox"
               checked={markWorking}
               onChange={(e) => setMarkWorking(e.target.checked)}
@@ -317,8 +343,11 @@ export function MaintenanceLogPanel() {
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h3 className="text-base font-semibold">{t("maintenance.serviceHistory")}</h3>
+          <h2 className="text-base font-semibold">{t("maintenance.serviceHistory")}</h2>
           <input
+            id="maintenance-history-filter"
+            name="history_machine_filter"
+            aria-label={t("maintenance.filterByMachine")}
             className="rounded border border-gray-300 p-1 text-sm"
             placeholder={t("maintenance.filterByMachine")}
             value={filter}

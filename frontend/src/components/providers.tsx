@@ -1,5 +1,6 @@
 "use client";
 
+import { z } from "zod";
 import { AppRouterCacheProvider } from "@mui/material-nextjs/v15-appRouter";
 import { ThemeProvider } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
@@ -9,6 +10,10 @@ import { Toaster } from "@/components/ui/Toaster";
 import { AuthProvider } from "@/providers/auth-provider";
 import { CriticalAlertListener } from "@/features/lab/CriticalAlertListener";
 import { NumberWheelGuard } from "@/components/common/NumberWheelGuard";
+
+// Avoid Zod v4's `new Function()` JIT compilation so strict CSP without
+// 'unsafe-eval' never triggers console errors or blocks schema validation.
+z.config({ jitless: true });
 
 const LAYER_ORDER = "@layer theme, base, mui, components, utilities;";
 

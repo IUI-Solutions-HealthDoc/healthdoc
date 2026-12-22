@@ -99,6 +99,11 @@ const LINKS: { href: string; titleKey: MessageKey; subtitleKey: MessageKey }[] =
     titleKey: "admin.hub.auditTitle",
     subtitleKey: "admin.hub.auditSubtitle",
   },
+  {
+    href: "/admin/integration",
+    titleKey: "admin.hub.integrationTitle",
+    subtitleKey: "admin.hub.integrationSubtitle",
+  },
 ];
 
 export function AdminHub() {

@@ -17,6 +17,7 @@ const devOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? "")
 
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   // The development "N" badge on every screen was reported as a defect
   // (QA 17 Oct 2026). It exists only in `next dev`; production never shows it.
   devIndicators: false,

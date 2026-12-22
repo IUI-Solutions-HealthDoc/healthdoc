@@ -24,10 +24,35 @@ import {
   type OutboxMetrics,
 } from "../api/outbox";
 import { formatDateTime } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
+
+const EVENT_STATUS_KEYS: Record<OutboxEvent["status"], MessageKey> = {
+  pending: "integration.status.pending",
+  in_flight: "integration.status.inFlight",
+  sent: "integration.status.sent",
+  dead_letter: "integration.status.deadLetter",
+};
+
+function formatLag(seconds: number, locale: "en" | "hi"): string {
+  const s = Math.max(0, Math.round(seconds));
+  const u = locale === "hi"
+    ? { d: "दि", h: "घं", m: "मि", s: "से" }
+    : { d: "d", h: "h", m: "m", s: "s" };
+  if (s === 0) return `0${u.s}`;
+  if (s < 60) return `${s}${u.s}`;
+  const mins = Math.floor(s / 60);
+  const remS = s % 60;
+  if (mins < 60) return remS > 0 ? `${mins}${u.m} ${remS}${u.s}` : `${mins}${u.m}`;
+  const hrs = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (hrs < 24) return remM > 0 ? `${hrs}${u.h} ${remM}${u.m}` : `${hrs}${u.h}`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return remH > 0 ? `${days}${u.d} ${remH}${u.h}` : `${days}${u.d}`;
+}
 
 export function IntegrationConsole() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [metrics, setMetrics] = useState<OutboxMetrics | null>(null);
   const [events, setEvents] = useState<OutboxEvent[]>([]);
   const [deadLetters, setDeadLetters] = useState<OutboxDeadLetter[]>([]);
@@ -102,7 +127,7 @@ export function IntegrationConsole() {
       </div>
 
       {/* Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-muted-foreground uppercase">{t("integration.metric.pendingQueue")}</span>
@@ -139,13 +164,13 @@ export function IntegrationConsole() {
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.dlqHint")}</p>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm col-span-2 sm:col-span-1">
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm col-span-2 md:col-span-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-muted-foreground uppercase">{t("integration.metric.publishLag")}</span>
             <Radio className="h-4 w-4 text-primary" />
           </div>
-          <div className="mt-2 text-2xl font-black text-foreground">
-            {metrics ? `${metrics.delivery_lag_seconds.toFixed(1)}s` : "0.0s"}
+          <div className="mt-2 text-2xl font-black text-foreground whitespace-nowrap">
+            {formatLag(metrics?.delivery_lag_seconds ?? 0, locale)}
           </div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.publishLagHint")}</p>
         </div>
@@ -295,7 +320,7 @@ export function IntegrationConsole() {
                               : "bg-destructive/10 text-destructive"
                           }`}
                         >
-                          {e.status}
+                          {t(EVENT_STATUS_KEYS[e.status] ?? "integration.status.pending")}
                         </span>
                       </td>
                       <td className="p-3 font-mono">{e.attempts}</td>

@@ -29,9 +29,26 @@ import {
   listGrievances,
   transitionGrievance,
 } from "./api";
-import type { ConsentManager, Dpo, Grievance, GrievanceStatus } from "./types";
+import type { ConsentManager, Dpo, Grievance, GrievanceStatus, GrievanceType } from "./types";
 
 type TransitionOption = { value: GrievanceStatus; labelKey: MessageKey };
+
+const GRIEVANCE_TYPE_KEYS: Record<GrievanceType, MessageKey> = {
+  access: "dpdp.grievance.type.access",
+  correction: "dpdp.grievance.type.correction",
+  erasure: "dpdp.grievance.type.erasure",
+  consent: "dpdp.grievance.type.consent",
+  breach: "dpdp.grievance.type.breach",
+  other: "dpdp.grievance.type.other",
+};
+
+const GRIEVANCE_STATUS_KEYS: Record<GrievanceStatus, MessageKey> = {
+  pending: "dpdp.grievance.status.pending",
+  under_review: "dpdp.grievance.status.under_review",
+  resolved: "dpdp.grievance.status.resolved",
+  escalated_dpb: "dpdp.grievance.status.escalated_dpb",
+  closed: "dpdp.grievance.status.closed",
+};
 
 function statusTone(status: string): string {
   if (status === "resolved" || status === "closed") return "bg-green-100 text-green-800";
@@ -55,7 +72,8 @@ function isReachableContact(contact: string): boolean {
 }
 
 export function DpdpGovernance() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const dateLocale = locale === "hi" ? "hi-IN" : "en-IN";
   const { user, loading: sessionLoading } = useCurrentUser();
   const isAdmin = (user?.roles ?? []).includes("admin");
 
@@ -219,7 +237,7 @@ export function DpdpGovernance() {
           <div className="rounded border border-border p-4 text-sm">
             <p className="font-medium">{nameOf(dpo.user_id)}</p>
             <p className="mt-1 text-muted-foreground">
-              {t("dpdp.dpoAppointed", { date: new Date(dpo.appointed_at).toLocaleDateString() })}
+              {t("dpdp.dpoAppointed", { date: new Date(dpo.appointed_at).toLocaleDateString(dateLocale) })}
             </p>
             {dpo.contact_published ? (
               <p className="mt-1">{t("dpdp.dpoPublishedContact", { contact: dpo.published_contact ?? "" })}</p>
@@ -245,9 +263,11 @@ export function DpdpGovernance() {
               {dpo ? t("dpdp.dpoAppointSuccessor") : t("dpdp.dpoAppoint")}
             </h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="text-sm">
+              <label htmlFor="dpdp-dpo-officer" className="text-sm">
                 <span className="block text-muted-foreground">{t("dpdp.dpoOfficer")}</span>
                 <select
+                  id="dpdp-dpo-officer"
+                  name="dpo_user_id"
                   className="mt-1 w-full rounded border border-gray-300 p-2"
                   value={appointee}
                   onChange={(e) => setAppointee(e.target.value)}
@@ -260,9 +280,11 @@ export function DpdpGovernance() {
                   ))}
                 </select>
               </label>
-              <label className="text-sm">
+              <label htmlFor="dpdp-dpo-contact" className="text-sm">
                 <span className="block text-muted-foreground">{t("dpdp.dpoPublishedContactLabel")}</span>
                 <input
+                  id="dpdp-dpo-contact"
+                  name="dpo_published_contact"
                   className="mt-1 w-full rounded border border-gray-300 p-2"
                   placeholder={t("dpdp.dpoContactPlaceholder")}
                   value={contact}
@@ -275,8 +297,10 @@ export function DpdpGovernance() {
                 ) : null}
               </label>
             </div>
-            <label className="mt-3 flex items-center gap-2 text-sm">
+            <label htmlFor="dpdp-dpo-publish" className="mt-3 flex items-center gap-2 text-sm">
               <input
+                id="dpdp-dpo-publish"
+                name="dpo_contact_published"
                 type="checkbox"
                 checked={publishContact}
                 onChange={(e) => {
@@ -309,7 +333,7 @@ export function DpdpGovernance() {
                 <li key={entry.id} className="text-muted-foreground">
                   {t("dpdp.dpoHistoryEntry", {
                     name: nameOf(entry.user_id),
-                    date: new Date(entry.appointed_at).toLocaleDateString(),
+                    date: new Date(entry.appointed_at).toLocaleDateString(dateLocale),
                     current: entry.is_active ? t("dpdp.dpoCurrentSuffix") : "",
                   })}
                 </li>
@@ -338,18 +362,18 @@ export function DpdpGovernance() {
                     <span className="font-medium">{grievance.grievance_number}</span>
                     <span className="text-muted-foreground">
                       {" "}
-                      · {grievance.grievance_type.replace("_", " ")}
+                      · {grievance.grievance_type in GRIEVANCE_TYPE_KEYS ? t(GRIEVANCE_TYPE_KEYS[grievance.grievance_type]) : grievance.grievance_type.replaceAll("_", " ")}
                     </span>
                   </div>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(grievance.status)}`}>
-                    {grievance.status.replace("_", " ")}
+                    {grievance.status in GRIEVANCE_STATUS_KEYS ? t(GRIEVANCE_STATUS_KEYS[grievance.status]) : grievance.status.replaceAll("_", " ")}
                   </span>
                 </div>
 
                 <p className="mt-1">{grievance.description}</p>
 
                 <p className={`mt-1 text-xs ${isOverdue(grievance) ? "text-danger" : "text-muted-foreground"}`}>
-                  {t("dpdp.grievanceDue", { date: new Date(grievance.due_at).toLocaleString() })}
+                  {t("dpdp.grievanceDue", { date: new Date(grievance.due_at).toLocaleString(dateLocale) })}
                   {isOverdue(grievance) ? t("dpdp.grievanceOverdue") : ""}
                 </p>
 
