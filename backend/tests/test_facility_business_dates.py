@@ -59,6 +59,8 @@ def test_recorded_age_wins_over_dob():
 
 def test_report_window_ends_on_the_facility_day():
     today = date(2026, 10, 1)
-    assert _window("weekly", None, None, today) == (date(2026, 9, 24), today)
+    assert _window("daily", None, None, today) == (today, today)
+    assert _window("weekly", None, None, today) == (date(2026, 9, 25), today)
+    assert _window("monthly", None, None, today) == (date(2026, 9, 2), today)
     explicit = (date(2026, 1, 1), date(2026, 1, 31))
     assert _window("weekly", *explicit, today) == explicit

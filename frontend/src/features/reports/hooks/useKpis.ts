@@ -12,6 +12,8 @@ export function useKpis(initialPeriod: KpiPeriod = "7d") {
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [items, setItems] = useState<KpiSnapshot[]>([]);
+  const [periodStart, setPeriodStart] = useState<string | null>(null);
+  const [periodEnd, setPeriodEnd] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,6 +22,8 @@ export function useKpis(initialPeriod: KpiPeriod = "7d") {
     if (period === "custom" && customFrom > customTo) {
       setError(translate("reports.kpi.errCustomRange"));
       setItems([]);
+      setPeriodStart(null);
+      setPeriodEnd(null);
       setLoading(false);
       return;
     }
@@ -28,6 +32,8 @@ export function useKpis(initialPeriod: KpiPeriod = "7d") {
     try {
       const res = await listKpis(period, customFrom || undefined, customTo || undefined);
       setItems(res.items);
+      setPeriodStart(res.period_start);
+      setPeriodEnd(res.period_end);
     } catch (e) {
       setError(e instanceof Error ? e.message : translate("reports.kpi.errLoad"));
     } finally {
@@ -41,6 +47,8 @@ export function useKpis(initialPeriod: KpiPeriod = "7d") {
 
   return {
     items,
+    periodStart,
+    periodEnd,
     loading,
     error,
     period,

@@ -75,10 +75,11 @@ import {
   completeOtCase,
   createOtSchedule,
   listOtSchedules,
+  listOtSurgeons,
   startOtCase,
   updateWhoChecklist,
 } from "../api";
-import type { OtSchedule } from "../types";
+import type { OtSchedule, OtSurgeon } from "../types";
 
 type OtCandidate = AdmittableVisit & { admission_id?: string | null };
 
@@ -132,7 +133,9 @@ export function OtDashboard() {
   const [schedules, setSchedules] = useState<OtSchedule[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [me, setMe] = useState<{ id: string; full_name?: string | null } | null>(null);
+  const [surgeons, setSurgeons] = useState<OtSurgeon[]>([]);
   const [patient, setPatient] = useState<OtCandidate | null>(null);
   const [patientQuery, setPatientQuery] = useState("");
   const [patientResults, setPatientResults] = useState<OtCandidate[] | null>(null);
@@ -165,6 +168,7 @@ export function OtDashboard() {
     try {
       const data = await listOtSchedules();
       setSchedules(data);
+      setNowMs(Date.now());
     } catch (err) {
       // This used to swap in three invented cases (fake patients, fake ids),
       // so a failed load looked like a working theatre list and every action
@@ -182,6 +186,9 @@ export function OtDashboard() {
     getMe()
       .then((user) => setMe({ id: user.id, full_name: user.full_name }))
       .catch(() => setMe(null));
+    listOtSurgeons()
+      .then((rows) => setSurgeons(rows))
+      .catch(() => setSurgeons([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once
   }, []);
 
@@ -209,7 +216,17 @@ export function OtDashboard() {
     setScheduleModalOpen(true);
   }
 
-  const todayKey = istDateKey(new Date());
+  const todayKey = istDateKey(new Date(nowMs));
+  const totalScheduledCount = schedules.filter((s) => s.status === "scheduled").length;
+  const scheduledTodayCount = schedules.filter(
+    (s) => s.status === "scheduled" && istDateKey(s.scheduled_start) === todayKey,
+  ).length;
+  const overdueScheduledCount = schedules.filter(
+    (s) => s.status === "scheduled" && new Date(s.scheduled_end).getTime() < nowMs,
+  ).length;
+  const overrunInProgressCount = schedules.filter(
+    (s) => s.status === "in_progress" && new Date(s.scheduled_end).getTime() < nowMs,
+  ).length;
 
   const filteredSchedules = useMemo(() => {
     return schedules.filter((s) => {
@@ -289,7 +306,11 @@ export function OtDashboard() {
       return;
     }
     if (new Date(completeForm.started_at).getTime() > Date.now() + 5 * 60_000) {
-      setCompleteError("The surgery start time cannot be in the future.");
+      setCompleteError(t("ot.errStartInFuture"));
+      return;
+    }
+    if (completeForm.ended_at && new Date(completeForm.ended_at).getTime() > Date.now() + 5 * 60_000) {
+      setCompleteError(t("ot.errEndInFuture"));
       return;
     }
     setCompleteError(null);
@@ -369,8 +390,13 @@ export function OtDashboard() {
               {t("ot.metric.scheduledToday")}
             </Typography>
             <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#1565c0" }}>
-              {schedules.filter((s) => s.status === "scheduled" && istDateKey(s.scheduled_start) === todayKey).length}
+              {scheduledTodayCount}
             </Typography>
+            {totalScheduledCount !== scheduledTodayCount && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+                {t("ot.metric.totalScheduledHint", { count: totalScheduledCount })}
+              </Typography>
+            )}
           </CardContent>
         </Card>
 
@@ -415,6 +441,15 @@ export function OtDashboard() {
           action={<Button color="inherit" size="small" onClick={() => void loadSchedules()}>{t("common.retry")}</Button>}
         >
           {loadError}
+        </Alert>
+      )}
+
+      {(overdueScheduledCount > 0 || overrunInProgressCount > 0) && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {t("ot.staleBanner", {
+            overdue: overdueScheduledCount,
+            overrun: overrunInProgressCount,
+          })}
         </Alert>
       )}
 
@@ -485,6 +520,15 @@ export function OtDashboard() {
             {filteredSchedules.map((sch) => {
               const slotLabel = formatSlotDateTime(sch.scheduled_start, sch.scheduled_end);
               const isFrozen = sch.status === "cancelled" || sch.status === "completed";
+              const isPastSlot = new Date(sch.scheduled_end).getTime() < nowMs;
+              const isOverdue = sch.status === "scheduled" && isPastSlot;
+              const isOverrun = sch.status === "in_progress" && isPastSlot;
+              const phasesDone =
+                Number(Boolean(sch.pre_op_checklist?.sign_in)) +
+                Number(Boolean(sch.pre_op_checklist?.time_out)) +
+                Number(Boolean(sch.pre_op_checklist?.sign_out));
+              const defaultSurgeonId =
+                me?.id && surgeons.some((doc) => doc.id === me.id) ? me.id : "";
 
               return (
                 <TableRow key={sch.id} hover>
@@ -511,7 +555,7 @@ export function OtDashboard() {
                         variant="outlined"
                         sx={{ fontWeight: 600 }}
                       />
-                    ) : sch.surgical_safety_confirmed ? (
+                    ) : sch.surgical_safety_confirmed || phasesDone === 3 ? (
                       <Chip
                         icon={<CheckIcon fontSize="small" />}
                         label={t("ot.checklist.verified")}
@@ -519,9 +563,25 @@ export function OtDashboard() {
                         color="success"
                         sx={{ fontWeight: 700 }}
                       />
+                    ) : phasesDone === 2 ? (
+                      <Chip
+                        label={t("ot.checklist.twoOfThree")}
+                        size="small"
+                        color="info"
+                        variant="outlined"
+                        sx={{ fontWeight: 700 }}
+                      />
+                    ) : phasesDone === 1 ? (
+                      <Chip
+                        label={t("ot.checklist.oneOfThree")}
+                        size="small"
+                        color="warning"
+                        variant="outlined"
+                        sx={{ fontWeight: 700 }}
+                      />
                     ) : (
                       <Chip
-                        label={t("ot.checklist.pending")}
+                        label={t("ot.checklist.zeroOfThree")}
                         size="small"
                         color="warning"
                         variant="outlined"
@@ -531,10 +591,14 @@ export function OtDashboard() {
                   </TableCell>
 
                   <TableCell>
-                    {sch.status === "in_progress" && <Chip label={t("ot.status.inProgress")} size="small" color="warning" sx={{ fontWeight: 700 }} />}
-                    {sch.status === "scheduled" && <Chip label={t("ot.status.scheduled")} size="small" color="info" sx={{ fontWeight: 700 }} />}
-                    {sch.status === "completed" && <Chip label={t("ot.status.completed")} size="small" color="success" sx={{ fontWeight: 700 }} />}
-                    {sch.status === "cancelled" && <Chip label={t("ot.status.cancelled")} size="small" color="default" sx={{ fontWeight: 700 }} />}
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, alignItems: "center" }}>
+                      {sch.status === "in_progress" && <Chip label={t("ot.status.inProgress")} size="small" color="warning" sx={{ fontWeight: 700 }} />}
+                      {sch.status === "scheduled" && <Chip label={t("ot.status.scheduled")} size="small" color="info" sx={{ fontWeight: 700 }} />}
+                      {sch.status === "completed" && <Chip label={t("ot.status.completed")} size="small" color="success" sx={{ fontWeight: 700 }} />}
+                      {sch.status === "cancelled" && <Chip label={t("ot.status.cancelled")} size="small" color="default" sx={{ fontWeight: 700 }} />}
+                      {isOverdue && <Chip label={t("ot.status.overdue")} size="small" color="error" variant="outlined" sx={{ fontWeight: 700 }} />}
+                      {isOverrun && <Chip label={t("ot.status.overrun")} size="small" color="error" variant="outlined" sx={{ fontWeight: 700 }} />}
+                    </Box>
                   </TableCell>
 
                   <TableCell align="right">
@@ -578,7 +642,7 @@ export function OtDashboard() {
                           startIcon={<StopIcon />}
                           onClick={() => {
                             setActiveSchedule(sch);
-                            setCompleteForm(emptyRecord(me?.id ?? ""));
+                            setCompleteForm(emptyRecord(defaultSurgeonId));
                             setCompleteError(null);
                             setCompleteModalOpen(true);
                           }}
@@ -844,9 +908,29 @@ export function OtDashboard() {
               fullWidth
             />
           </Box>
-          <Typography variant="caption" color="text.secondary">
-            {t("ot.surgeonIsYou", { name: me?.full_name ?? "" })}
-          </Typography>
+          <TextField
+            select
+            required
+            label={t("ot.operatingSurgeon")}
+            value={completeForm.surgeon_user_id}
+            onChange={(e) => setCompleteForm({ ...completeForm, surgeon_user_id: e.target.value })}
+            error={Boolean(completeError && !completeForm.surgeon_user_id)}
+            helperText={
+              surgeons.length === 0
+                ? t("ot.noSurgeonsAvailable")
+                : t("ot.operatingSurgeonHelper")
+            }
+            fullWidth
+          >
+            <MenuItem value="" disabled>
+              <em>{t("ot.selectOperatingSurgeon")}</em>
+            </MenuItem>
+            {surgeons.map((doc) => (
+              <MenuItem key={doc.id} value={doc.id}>
+                {doc.department_name ? `${doc.full_name} — ${doc.department_name}` : doc.full_name}
+              </MenuItem>
+            ))}
+          </TextField>
 
           <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
             <TextField

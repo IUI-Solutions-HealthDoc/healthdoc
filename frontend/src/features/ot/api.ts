@@ -4,8 +4,13 @@ import type {
   CreateOtScheduleInput,
   OtSchedule,
   OtScheduleDetail,
+  OtSurgeon,
   UpdateWhoChecklistInput,
 } from "./types";
+
+export async function listOtSurgeons(): Promise<OtSurgeon[]> {
+  return api<OtSurgeon[]>("/ot/surgeons");
+}
 
 export async function listOtSchedules(filters?: {
   theatre_number?: string;

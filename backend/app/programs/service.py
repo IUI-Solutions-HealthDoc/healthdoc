@@ -136,7 +136,7 @@ async def enrol_patient(
         program_name=program_name,
         enrolment_date=enrolment_date,
         status="active",
-        target_outcomes=body.target_outcomes,
+        target_outcomes=body.target_outcomes or None,
         enrolled_by=actor_user_id,
     )
     db.add(enrolment)

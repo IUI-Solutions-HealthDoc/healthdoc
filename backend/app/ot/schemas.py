@@ -115,3 +115,10 @@ class OtRecordOut(BaseModel):
 
 class OtScheduleDetailOut(OtScheduleOut):
     record: OtRecordOut | None = None
+
+
+class OtSurgeonOut(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None

@@ -30,7 +30,7 @@ import { PageShell } from "@/components/common/PageShell";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { api, getUserFacingError } from "@/lib/api";
-import { localToday } from "@/lib/dates";
+import { formatDate, localToday } from "@/lib/dates";
 import { formatAgeSexShort } from "@/lib/format-age";
 import { useLocale } from "@/lib/i18n";
 
@@ -64,7 +64,7 @@ import {
 import type { CareProgram, ProgramEnrolment, ProgramTimeline } from "../types";
 
 export function ProgramsDashboard() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [programs, setPrograms] = useState<CareProgram[]>([]);
   const [enrolments, setEnrolments] = useState<ProgramEnrolment[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -240,7 +240,7 @@ export function ProgramsDashboard() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(4, 1fr)" },
+          gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(3, 1fr)", lg: "repeat(5, 1fr)" },
           gap: 2,
           mb: 3,
         }}
@@ -288,6 +288,17 @@ export function ProgramsDashboard() {
             </Typography>
           </CardContent>
         </Card>
+
+        <Card variant="outlined" sx={{ borderRadius: 2 }}>
+          <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+              {t("programs.metric.ckd")}
+            </Typography>
+            <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#00695c" }}>
+              {enrolments.filter((e) => e.program_code === "CKD_RENAL").length}
+            </Typography>
+          </CardContent>
+        </Card>
       </Box>
 
       {/* Enrolments Table */}
@@ -323,15 +334,14 @@ export function ProgramsDashboard() {
 
                 <TableCell>
                   <Typography variant="body2" sx={{ fontWeight: 700 }}>{enr.program_name}</Typography>
-                  <Typography variant="caption" color="text.secondary">{enr.program_code}</Typography>
                 </TableCell>
 
                 <TableCell>
-                  <Typography variant="body2">{enr.enrolment_date}</Typography>
+                  <Typography variant="body2">{formatDate(enr.enrolment_date, locale)}</Typography>
                 </TableCell>
 
                 <TableCell>
-                  {enr.target_outcomes ? (
+                  {enr.target_outcomes && Object.keys(enr.target_outcomes).length > 0 ? (
                     <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
                       {Object.entries(enr.target_outcomes).map(([k, v]) => (
                         <Chip
@@ -560,14 +570,14 @@ export function ProgramsDashboard() {
         </DialogTitle>
         <DialogContent sx={{ pt: 1 }}>
           {timelineError && <Alert severity="error" sx={{ mb: 2 }}>{timelineError}</Alert>}
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{t("programs.ui.program")}{" "}{activeEnrolment?.program_name}{" "}{t("programs.ui.enrolled")}{" "}{activeEnrolment?.enrolment_date}
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{t("programs.ui.program")}{" "}{activeEnrolment?.program_name}{" "}{t("programs.ui.enrolled")}{" "}{activeEnrolment?.enrolment_date ? formatDate(activeEnrolment.enrolment_date, locale) : "—"}
           </Typography>
 
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {activeTimeline?.visits.map((v, idx) => (
               <Card key={v.id} variant="outlined" sx={{ borderRadius: 1.5, p: 2, bgcolor: "action.hover" }}>
                 <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{t("programs.ui.visitEncounterValueScheduledDate", { value: idx + 1, scheduled_date: v.completed_date || v.scheduled_date })}</Typography>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{t("programs.ui.visitEncounterValueScheduledDate", { value: idx + 1, scheduled_date: formatDate(v.completed_date || v.scheduled_date, locale) })}</Typography>
                   <Chip label={t("reports.reception.completed")} size="small" color="success" sx={{ fontWeight: 700 }} />
                 </Box>
 

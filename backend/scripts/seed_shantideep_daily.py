@@ -484,8 +484,12 @@ async def move_theatre(db: AsyncSession, ctx: Ctx, day: date) -> None:
         return
     params = {"ids": ids, "now": ctx.now}
     await db.execute(text(
-        "UPDATE ot_schedules SET status='in_progress', updated_at=scheduled_start WHERE id = ANY(:ids)"
-        " AND status='scheduled' AND scheduled_start <= :now AND scheduled_end > :now"), params)
+        "UPDATE ot_schedules SET status='in_progress', updated_at=scheduled_start,"
+        " pre_op_checklist = COALESCE(pre_op_checklist, CAST(:in_progress_checklist AS jsonb))"
+        " WHERE id = ANY(:ids)"
+        " AND status='scheduled' AND scheduled_start <= :now AND scheduled_end > :now"),
+        {**params, "in_progress_checklist": '{"sign_in": true, "time_out": true, "sign_out": false,'
+                                            ' "confirmed_by_role": "circulating_nurse", "notes": null}'})
     done = await db.execute(text(
         "UPDATE ot_schedules SET status='completed', surgical_safety_confirmed=true, updated_at=scheduled_end,"
         " pre_op_checklist = CAST(:checklist AS jsonb) WHERE id = ANY(:ids)"

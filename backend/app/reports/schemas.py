@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,6 +34,10 @@ class KpiProduceRequest(BaseModel):
     kpi_codes: list[str] | None = Field(
         default=None,
         description="Optional subset of KPI codes to compute; computes all when None.",
+    )
+    granularity: Literal["period", "daily"] = Field(
+        default="period",
+        description="Compute one aggregate snapshot for [period_start, period_end] ('period') or one daily snapshot per calendar day ('daily').",
     )
 
 

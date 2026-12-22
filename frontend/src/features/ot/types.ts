@@ -57,6 +57,13 @@ export type OtScheduleDetail = OtSchedule & {
   record?: OtRecord | null;
 };
 
+export type OtSurgeon = {
+  id: string;
+  full_name: string;
+  department_id?: string | null;
+  department_name?: string | null;
+};
+
 export type CreateOtScheduleInput = {
   patient_id: string;
   visit_id: string;
