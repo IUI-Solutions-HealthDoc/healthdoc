@@ -14,16 +14,33 @@ export function useUsers(initial: UserListFilters = {}) {
     page_size: 50,
     ...initial,
   });
+  const [debouncedQuery, setDebouncedQuery] = useState(() => (initial.query ?? "").trim());
   const [users, setUsers] = useState<User[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Debounce and trim search input so typing does not fire a network request
+  // per keystroke and whitespace-only edits never trigger redundant refetches.
+  useEffect(() => {
+    const trimmed = (filters.query ?? "").trim();
+    if (trimmed === debouncedQuery) return;
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 300);
+    return () => window.clearTimeout(timer);
+  }, [filters.query, debouncedQuery]);
+
+  const { is_active, page, page_size } = filters;
+
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await listUsers(filters);
+      const res = await listUsers({
+        query: debouncedQuery || undefined,
+        is_active,
+        page,
+        page_size,
+      });
       setUsers(res.items);
       // BE omits total — fall back to page length when unknown
       setTotal(res.total ?? res.items.length);
@@ -32,7 +49,7 @@ export function useUsers(initial: UserListFilters = {}) {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [debouncedQuery, is_active, page, page_size]);
 
   useEffect(() => {
     void refresh();
@@ -45,8 +62,8 @@ export function useUsers(initial: UserListFilters = {}) {
     error,
     filters,
     setQuery: (query: string) => setFilters((f) => ({ ...f, query, page: 1 })),
-    setActiveFilter: (is_active: boolean | null) =>
-      setFilters((f) => ({ ...f, is_active, page: 1 })),
+    setActiveFilter: (nextActive: boolean | null) =>
+      setFilters((f) => ({ ...f, is_active: nextActive, page: 1 })),
     refresh,
   };
 }

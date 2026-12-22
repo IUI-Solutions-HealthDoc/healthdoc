@@ -239,6 +239,9 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
         <SectionLabel>{t("admin.ui.account")}</SectionLabel>
         <Stack direction="row" useFlexGap spacing={1.5} sx={{ flexWrap: "wrap", mb: 2.5 }}>
           <TextField
+            id="create-user-username"
+            name="new_staff_username"
+            autoComplete="off"
             label={t("admin.ui.username")}
             size="small"
             required
@@ -253,6 +256,9 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             helperText={errors.username ?? t("admin.ui.lettersNumbersDotsHyphensOrUnderscores")}
           />
           <TextField
+            id="create-user-temp-password"
+            name="new_staff_temporary_password"
+            autoComplete="new-password"
             label={t("admin.accountRequests.temporaryPassword")}
             size="small"
             type="password"
@@ -286,6 +292,9 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             helperText={errors.fullName}
           />
           <TextField
+            id="create-user-email"
+            name="new_staff_email"
+            autoComplete="off"
             label={t("admin.ui.email")}
             size="small"
             value={email}
@@ -354,7 +363,11 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             bgcolor: meridian.muted,
           }}
         >
-          <Typography sx={{ m: 0, mb: 1.25, fontSize: "0.75rem", color: meridian.textSecondary }}>{t("admin.ui.multipleRolesAreSupportedPatientAnd2", { value: roles.length > 0 ? ` · ${roles.length} selected` : "" })}</Typography>
+          <Typography sx={{ m: 0, mb: 1.25, fontSize: "0.75rem", color: meridian.textSecondary }}>
+            {t("admin.ui.multipleRolesAreSupportedPatientAnd2", {
+              value: roles.length > 0 ? ` · ${t("admin.ui.rolesSelectedCount", { count: roles.length })}` : "",
+            })}
+          </Typography>
           <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 0.75 }}>
             {FACILITY_STAFF_ROLES.map((role) => {
               const selected = roles.includes(role);
@@ -437,7 +450,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             },
           }}
         >
-          {busy ? "Creating…" : t("admin.ui.createUser")}
+          {busy ? t("common.creating") : t("admin.ui.createUser")}
         </Button>
       </DialogActions>
     </Dialog>

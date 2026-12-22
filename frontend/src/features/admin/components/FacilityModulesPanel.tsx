@@ -9,7 +9,11 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { meridian } from "@/styles/theme";
-import { CORE_ALWAYS_ON_MODULES, MODULE_CODE_LABELS } from "../constants";
+import {
+  CORE_ALWAYS_ON_MODULES,
+  CORE_MODULE_LABEL_KEYS,
+  MODULE_CODE_LABELS,
+} from "../constants";
 import { adminPanelSx } from "../panelSx";
 import type { FacilityModule } from "../types";
 import { ModuleEnabledChip } from "./ModuleEnabledChip";
@@ -196,7 +200,7 @@ export function FacilityModulesPanel({ modules, loading, busyCode, onToggle }: P
                 fontWeight: 600,
               }}
             >
-              {name}
+              {t(CORE_MODULE_LABEL_KEYS[name])}
             </Box>
           ))}
         </Stack>

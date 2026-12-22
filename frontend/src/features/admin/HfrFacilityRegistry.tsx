@@ -35,10 +35,13 @@ const FACILITY_ID = /^IN[0-9A-Z]{10}$/;
 export function HfrFacilityRegistry() {
   const { t } = useLocale();
   const [owners, setOwners] = useState<HfrOption[] | null>(null);
+  const [ownersFailed, setOwnersFailed] = useState(false);
   const [states, setStates] = useState<HfrOption[] | null>(null);
+  const [statesFailed, setStatesFailed] = useState(false);
   const [districts, setDistricts] = useState<HfrOption[] | null>(null);
   const [subdistricts, setSubdistricts] = useState<HfrOption[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [listRetry, setListRetry] = useState(0);
   const [criteria, setCriteria] = useState<Required<Omit<HfrSearch, "page">>>({
     facility_id: "", facility_name: "", ownership_code: "", state_lgd_code: "",
     district_lgd_code: "", subdistrict_lgd_code: "", pincode: "",
@@ -54,12 +57,28 @@ export function HfrFacilityRegistry() {
   useEffect(() => {
     if (!byName) return;
     let disposed = false;
-    hfrMaster("OWNER").then((rows) => { if (!disposed) setOwners(rows); },
-      (reason: unknown) => { if (!disposed) setListError(failure(reason, translate("admin.msg.hfrOwnershipListCouldNotBe"))); });
-    hfrStates().then((rows) => { if (!disposed) setStates(rows); },
-      (reason: unknown) => { if (!disposed) setListError(failure(reason, translate("admin.msg.hfrStateListCouldNotBe"))); });
+    setOwnersFailed(false);
+    setStatesFailed(false);
+    hfrMaster("OWNER").then(
+      (rows) => { if (!disposed) { setOwners(rows); setOwnersFailed(false); } },
+      (reason: unknown) => {
+        if (!disposed) {
+          setOwnersFailed(true);
+          setListError(failure(reason, translate("admin.msg.hfrOwnershipListCouldNotBe")));
+        }
+      },
+    );
+    hfrStates().then(
+      (rows) => { if (!disposed) { setStates(rows); setStatesFailed(false); } },
+      (reason: unknown) => {
+        if (!disposed) {
+          setStatesFailed(true);
+          setListError(failure(reason, translate("admin.msg.hfrStateListCouldNotBe")));
+        }
+      },
+    );
     return () => { disposed = true; };
-  }, [byName]);
+  }, [byName, listRetry]);
 
   useEffect(() => {
     if (!criteria.state_lgd_code) return;
@@ -118,42 +137,68 @@ export function HfrFacilityRegistry() {
       <section className="surface-card space-y-3 p-5">
         <h2 className="text-lg font-semibold">{t("admin.ui.searchTheHealthFacilityRegistry")}</h2>
         <p className="text-sm text-muted-foreground">{t("admin.ui.searchByHfrFacilityIdOr")}</p>
-        <label className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("platform.hfrId")}</span>
-          <input name="facility_id" value={criteria.facility_id} onChange={(e) => change("facility_id", e.target.value.toUpperCase())}
+        <label htmlFor="hfr-facility-id" className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("platform.hfrId")}</span>
+          <input id="hfr-facility-id" name="facility_id" value={criteria.facility_id} onChange={(e) => change("facility_id", e.target.value.toUpperCase())}
             maxLength={12} placeholder={t("admin.ui.in0000000000")} aria-invalid={byId && !idValid} className={input} />
           {byId && !idValid ? <span role="alert" className="text-danger">{t("admin.ui.aFacilityIdIs12Characters")}</span> : null}
         </label>
         {!byName ? (
           <button type="button" onClick={() => setByName(true)} className="mb-2 block text-sm underline">{t("admin.ui.searchByNameOwnershipAndLocation")}</button>
         ) : (
-        <fieldset disabled={byId} className="grid gap-3 md:grid-cols-3">
-          <label className="block space-y-1 text-sm md:col-span-3"><span className="text-muted-foreground">{t("admin.ui.facilityNameFullOrPart")}</span>
-            <input name="facility_name" value={criteria.facility_name} onChange={(e) => change("facility_name", e.target.value)} className={input} /></label>
-          <label className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("platform.ownership")}</span>
-            <select name="ownership_code" value={criteria.ownership_code} onChange={(e) => change("ownership_code", e.target.value)} disabled={!owners} className={input}>
-              <option value="">{owners ? t("admin.ui.selectOwnership") : "Loading…"}</option>
-              {(owners ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
-            </select></label>
-          <label className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("admin.ui.stateUt")}</span>
-            <select name="state_lgd_code" value={criteria.state_lgd_code} onChange={(e) => change("state_lgd_code", e.target.value)} disabled={!states} className={input}>
-              <option value="">{states ? t("admin.ui.selectStateUt") : "Loading…"}</option>
-              {(states ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
-            </select></label>
-          <label className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("field.district")}</span>
-            <select name="district_lgd_code" value={criteria.district_lgd_code} onChange={(e) => change("district_lgd_code", e.target.value)} disabled={!districts} className={input}>
-              <option value="">{t("admin.ui.selectDistrict")}</option>
-              {(districts ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
-            </select></label>
-          <label className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("admin.ui.subDistrict")}</span>
-            <select name="subdistrict_lgd_code" value={criteria.subdistrict_lgd_code} onChange={(e) => change("subdistrict_lgd_code", e.target.value)} disabled={!subdistricts} className={input}>
-              <option value="">{t("admin.ui.selectSubDistrict")}</option>
-              {(subdistricts ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
-            </select></label>
-          <label className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("admin.ui.pinCode")}</span>
-            <input name="pincode" value={criteria.pincode} onChange={(e) => change("pincode", e.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={6} className={input} /></label>
-        </fieldset>
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => {
+              setByName(false);
+              setListError(null);
+            }}
+            className="block text-sm underline"
+          >
+            {t("admin.hfr.backToIdSearch")}
+          </button>
+          <fieldset disabled={byId} className="grid gap-3 md:grid-cols-3">
+            <label htmlFor="hfr-facility-name" className="block space-y-1 text-sm md:col-span-3"><span className="text-muted-foreground">{t("admin.ui.facilityNameFullOrPart")}</span>
+              <input id="hfr-facility-name" name="facility_name" value={criteria.facility_name} onChange={(e) => change("facility_name", e.target.value)} className={input} /></label>
+            <label htmlFor="hfr-ownership" className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("platform.ownership")}</span>
+              <select id="hfr-ownership" name="ownership_code" value={criteria.ownership_code} onChange={(e) => change("ownership_code", e.target.value)} disabled={!owners} className={input}>
+                <option value="">{owners ? t("admin.ui.selectOwnership") : ownersFailed ? t("common.unavailable") : t("common.loading")}</option>
+                {(owners ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
+              </select></label>
+            <label htmlFor="hfr-state" className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("admin.ui.stateUt")}</span>
+              <select id="hfr-state" name="state_lgd_code" value={criteria.state_lgd_code} onChange={(e) => change("state_lgd_code", e.target.value)} disabled={!states} className={input}>
+                <option value="">{states ? t("admin.ui.selectStateUt") : statesFailed ? t("common.unavailable") : t("common.loading")}</option>
+                {(states ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
+              </select></label>
+            <label htmlFor="hfr-district" className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("field.district")}</span>
+              <select id="hfr-district" name="district_lgd_code" value={criteria.district_lgd_code} onChange={(e) => change("district_lgd_code", e.target.value)} disabled={!districts} className={input}>
+                <option value="">{t("admin.ui.selectDistrict")}</option>
+                {(districts ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
+              </select></label>
+            <label htmlFor="hfr-subdistrict" className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("admin.ui.subDistrict")}</span>
+              <select id="hfr-subdistrict" name="subdistrict_lgd_code" value={criteria.subdistrict_lgd_code} onChange={(e) => change("subdistrict_lgd_code", e.target.value)} disabled={!subdistricts} className={input}>
+                <option value="">{t("admin.ui.selectSubDistrict")}</option>
+                {(subdistricts ?? []).map((row) => <option key={row.code} value={row.code}>{label(row)}</option>)}
+              </select></label>
+            <label htmlFor="hfr-pincode" className="block space-y-1 text-sm"><span className="text-muted-foreground">{t("admin.ui.pinCode")}</span>
+              <input id="hfr-pincode" name="pincode" value={criteria.pincode} onChange={(e) => change("pincode", e.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={6} className={input} /></label>
+          </fieldset>
+        </div>
         )}
-        {listError ? <p role="alert" className="text-sm text-danger">{listError}</p> : null}
+        {listError ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-sm text-danger">{listError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setListError(null);
+                setListRetry((n) => n + 1);
+              }}
+              className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted"
+            >
+              {t("common.retry")}
+            </button>
+          </div>
+        ) : null}
         <button type="button" disabled={busy || !canSearch} onClick={() => void search(1)} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
           {busy ? "Searching…" : t("admin.ui.searchHfr")}
         </button>

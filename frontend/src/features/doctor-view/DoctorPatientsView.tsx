@@ -82,24 +82,37 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
 
       <div className="flex flex-wrap items-end gap-3 text-sm">
         {pickDoctor ? (
-          <label>
+          <label htmlFor="doctor-activity-doctor">
             <span className="block text-muted-foreground">{t("diagnostics.doctor")}</span>
-            <select value={doctorId} onChange={(e) => setDoctorId(e.target.value)}
-              className="mt-1 rounded-md border border-border px-2 py-2">
+            <select
+              id="doctor-activity-doctor"
+              name="doctor_id"
+              value={doctorId}
+              disabled={!doctors?.length}
+              onChange={(e) => setDoctorId(e.target.value)}
+              className="mt-1 min-w-[11rem] rounded-md border border-border px-2 py-2"
+            >
+              <option value="">
+                {doctors === null
+                  ? t("common.loading")
+                  : doctors.length
+                    ? t("doctorView.pickDoctor")
+                    : t("doctorView.noDoctors")}
+              </option>
               {(doctors ?? []).map((d) => (
                 <option key={d.id} value={d.id}>{d.name}{d.department ? ` · ${d.department}` : ""}</option>
               ))}
             </select>
           </label>
         ) : null}
-        <label>
+        <label htmlFor="doctor-activity-from">
           <span className="block text-muted-foreground">{t("diagnostics.from")}</span>
-          <input type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
+          <input id="doctor-activity-from" name="date_from" type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
             className="mt-1 rounded-md border border-border px-2 py-2" />
         </label>
-        <label>
+        <label htmlFor="doctor-activity-to">
           <span className="block text-muted-foreground">{t("diagnostics.to")}</span>
-          <input type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
+          <input id="doctor-activity-to" name="date_to" type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
             className="mt-1 rounded-md border border-border px-2 py-2" />
         </label>
         <div className="flex gap-2">
@@ -110,9 +123,9 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
           <button type="button" className="rounded-md border border-border px-3 py-2"
             onClick={() => { const d = istToday(); setDateFrom(shiftDays(d, -29)); setDateTo(d); }}>{t("doctorView.last30")}</button>
         </div>
-        <label>
+        <label htmlFor="doctor-activity-search">
           <span className="block text-muted-foreground">{t("common.search")}</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("doctorView.searchHint")}
+          <input id="doctor-activity-search" name="patient_search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("doctorView.searchHint")}
             className="mt-1 rounded-md border border-border px-2 py-2" />
         </label>
       </div>
@@ -121,7 +134,9 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
         <p className="text-sm text-muted-foreground">{t("doctorView.noDoctors")}</p>
       ) : null}
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-      {!data && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
+      {!data && !error && !(pickDoctor && doctors !== null && doctors.length === 0) ? (
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+      ) : null}
 
       {data ? (
         <>

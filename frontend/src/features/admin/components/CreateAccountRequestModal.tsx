@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import CloseIcon from "@mui/icons-material/Close";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import Dialog from "@mui/material/Dialog";
@@ -8,6 +9,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -124,7 +126,27 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
 
   return (
     <Dialog open={open} onClose={handleClose} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ fontWeight: 700, color: meridian.textPrimary }}>{t("admin.ui.newAccountRequest0028")}</DialogTitle>
+      <DialogTitle
+        sx={{
+          fontWeight: 700,
+          color: meridian.textPrimary,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+        }}
+      >
+        <span>{t("admin.ui.newAccountRequest0028")}</span>
+        <IconButton
+          aria-label={t("common.close")}
+          onClick={handleClose}
+          disabled={busy}
+          size="small"
+          sx={{ color: meridian.textSecondary }}
+        >
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
       <DialogContent>
         <Typography sx={{ mb: 2, fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("admin.ui.makerCheckerADifferentUserMust")}</Typography>
         <Stack spacing={1.5}>
