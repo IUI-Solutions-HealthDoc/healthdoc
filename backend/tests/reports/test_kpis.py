@@ -8,12 +8,13 @@ that renders "never measured" as "0" tells a hospital its infection rate is nil
 when nothing has ever computed it.
 """
 import uuid
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
 
+from app.common.patient_scope import facility_today
 from app.reports import router as reports_router
 
 pytestmark = pytest.mark.asyncio
@@ -59,8 +60,9 @@ async def test_no_snapshots_is_not_the_same_as_zero(db):
     assert empty.items == []
     assert empty.no_snapshots is True
 
-    await _snapshot(db, fid, code="bed_occupancy", start=date.today(),
-                    end=date.today(), value=Decimal("0"))
+    today = await facility_today(db, fid)
+    await _snapshot(db, fid, code="bed_occupancy", start=today,
+                    end=today, value=Decimal("0"))
 
     measured = await reports_router.list_kpis(_Caller(fid), period="monthly", db=db)
     assert len(measured.items) == 1
@@ -75,7 +77,7 @@ async def test_a_snapshot_overlapping_the_window_is_included(db):
     picture; requiring containment drops it from every window that does not
     align to its boundaries."""
     fid = await _facility(db)
-    today = date.today()
+    today = await facility_today(db, fid)
 
     # Starts before the 7-day window and ends inside it.
     await _snapshot(db, fid, code="alos", start=today - timedelta(days=20),
@@ -88,7 +90,7 @@ async def test_a_snapshot_overlapping_the_window_is_included(db):
 
 async def test_a_snapshot_outside_the_window_is_excluded(db):
     fid = await _facility(db)
-    today = date.today()
+    today = await facility_today(db, fid)
     await _snapshot(db, fid, code="alos", start=today - timedelta(days=400),
                     end=today - timedelta(days=380), value=Decimal("9"))
 
@@ -102,7 +104,8 @@ async def test_numerator_and_denominator_survive(db):
     """"94%" is not reviewable; "47 of 50" is. A rate over a denominator of 3
     looks identical to one over 3,000 until you can see it."""
     fid = await _facility(db)
-    await _snapshot(db, fid, code="hand_hygiene", start=date.today(), end=date.today(),
+    today = await facility_today(db, fid)
+    await _snapshot(db, fid, code="hand_hygiene", start=today, end=today,
                     value=Decimal("94.0"), numerator=Decimal("47"), denominator=Decimal("50"))
 
     result = await reports_router.list_kpis(_Caller(fid), period="daily", db=db)
@@ -113,8 +116,9 @@ async def test_numerator_and_denominator_survive(db):
 
 async def test_kpis_are_facility_scoped(db):
     ours, theirs = await _facility(db), await _facility(db)
-    await _snapshot(db, theirs, code="bed_occupancy", start=date.today(),
-                    end=date.today(), value=Decimal("81"))
+    today = await facility_today(db, theirs)
+    await _snapshot(db, theirs, code="bed_occupancy", start=today,
+                    end=today, value=Decimal("81"))
 
     result = await reports_router.list_kpis(_Caller(ours), period="monthly", db=db)
 
@@ -126,7 +130,7 @@ async def test_kpis_are_facility_scoped(db):
 
 async def test_explicit_dates_win_over_the_period_shorthand(db):
     fid = await _facility(db)
-    today = date.today()
+    today = await facility_today(db, fid)
     await _snapshot(db, fid, code="alos", start=today - timedelta(days=200),
                     end=today - timedelta(days=190), value=Decimal("3.1"))
 
@@ -143,10 +147,11 @@ async def test_codes_come_from_the_data_not_a_catalogue(db):
     """A hardcoded list would show a hospital metrics nobody computes for it,
     each rendering as an empty chart indistinguishable from a real zero."""
     fid = await _facility(db)
-    await _snapshot(db, fid, code="bed_occupancy", start=date.today(),
-                    end=date.today(), value=Decimal("77"))
-    await _snapshot(db, fid, code="alos", start=date.today(),
-                    end=date.today(), value=Decimal("4"))
+    today = await facility_today(db, fid)
+    await _snapshot(db, fid, code="bed_occupancy", start=today,
+                    end=today, value=Decimal("77"))
+    await _snapshot(db, fid, code="alos", start=today,
+                    end=today, value=Decimal("4"))
 
     codes = await reports_router.list_kpi_codes(_Caller(fid), db=db)
 
@@ -157,7 +162,7 @@ async def test_daily_granularity_produces_one_snapshot_set_per_day(db):
     from app.reports.schemas import KpiProduceRequest
 
     fid = await _facility(db)
-    end_day = date.today()
+    end_day = await facility_today(db, fid)
     start_day = end_day - timedelta(days=2)
 
     resp = await reports_router.produce_kpis(
