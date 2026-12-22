@@ -18,9 +18,7 @@ from app.common.idempotency import (
 )
 from app.dpdp import service
 from app.dpdp.schemas import (
-    ConsentManagerCreate,
     ConsentManagerOut,
-    ConsentManagerUpdate,
     DpoAppointmentCreate,
     DpoOut,
     GrievanceCreate,
@@ -87,14 +85,14 @@ async def appoint_dpo(
 
 @router.get(
     "/dpo",
-    response_model=DpoOut,
+    response_model=DpoOut | None,
     dependencies=[Depends(require_roles("admin", "auditor"))],
 )
-async def get_active_dpo(user: CurrentDbUser, db: DbSession) -> DpoOut:
+async def get_active_dpo(user: CurrentDbUser, db: DbSession) -> DpoOut | None:
     try:
         row = await service.get_active_dpo(db, facility_id=user.facility_id)
     except service.DpoNotFound:
-        raise HTTPException(status_code=404, detail="dpo_not_found") from None
+        return None
     return DpoOut.model_validate(row)
 
 
@@ -264,46 +262,13 @@ async def transition_grievance(
     return response
 
 
-@router.post(
-    "/consent-managers",
-    response_model=ConsentManagerOut,
-    status_code=201,
-    dependencies=[Depends(require_roles("admin"))],
-)
-async def create_consent_manager(
-    payload: ConsentManagerCreate,
-    user: CurrentDbUser,
-    db: DbSession,
-    idempotency_key: IdempotencyHeader = None,
-) -> ConsentManagerOut:
-    key = _require_key(idempotency_key)
-    endpoint = "POST /dpdp/consent-managers"
-    request_hash = hash_request_body(payload)
-    cached = await check_idempotency(db, key, endpoint, request_hash, user.id)
-    if cached is not None:
-        return ConsentManagerOut.model_validate(cached.response_body)
-    try:
-        row = await service.create_consent_manager(
-            db,
-            payload=payload,
-            audit_facility_id=user.facility_id,
-            actor_id=user.id,
-        )
-    except service.ConsentManagerConflict as exc:
-        raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
-    response = ConsentManagerOut.model_validate(row)
-    await record_idempotent_response(
-        db, key, endpoint, 201, response.model_dump(mode="json"), user.id
-    )
-    return response
-
-
 @router.get(
     "/consent-managers",
     response_model=list[ConsentManagerOut],
-    # Auditors can read the rest of the governance register and the frontend
-    # route is intentionally available to them. Keeping this one list
-    # admin-only made that screen fail with 403 after its other reads passed.
+    # Read-only at the facility level: consent_managers is a platform-wide
+    # registry managed exclusively by superadmin under /platform/consent-managers.
+    # Auditors and facility admins can read the active register here without
+    # modifying entries relied on by other facilities.
     dependencies=[Depends(require_roles("admin", "auditor"))],
 )
 async def list_consent_managers(
@@ -316,38 +281,3 @@ async def list_consent_managers(
     _ = user.facility_id
     rows = await service.list_consent_managers(db, is_active=is_active)
     return [ConsentManagerOut.model_validate(row) for row in rows]
-
-
-@router.patch(
-    "/consent-managers/{manager_id}",
-    response_model=ConsentManagerOut,
-    dependencies=[Depends(require_roles("admin"))],
-)
-async def update_consent_manager(
-    manager_id: uuid.UUID,
-    payload: ConsentManagerUpdate,
-    user: CurrentDbUser,
-    db: DbSession,
-    idempotency_key: IdempotencyHeader = None,
-) -> ConsentManagerOut:
-    key = _require_key(idempotency_key)
-    endpoint = f"PATCH /dpdp/consent-managers/{manager_id}"
-    request_hash = hash_request_body(payload)
-    cached = await check_idempotency(db, key, endpoint, request_hash, user.id)
-    if cached is not None:
-        return ConsentManagerOut.model_validate(cached.response_body)
-    try:
-        row = await service.update_consent_manager(
-            db,
-            manager_id=manager_id,
-            payload=payload,
-            audit_facility_id=user.facility_id,
-            actor_id=user.id,
-        )
-    except service.ConsentManagerNotFound:
-        raise HTTPException(status_code=404, detail="consent_manager_not_found") from None
-    response = ConsentManagerOut.model_validate(row)
-    await record_idempotent_response(
-        db, key, endpoint, 200, response.model_dump(mode="json"), user.id
-    )
-    return response

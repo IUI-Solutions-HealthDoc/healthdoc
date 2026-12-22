@@ -24,6 +24,8 @@ from app.auth.deps import AuthUser, require_roles
 from app.common.config import get_settings
 from app.common.db import get_db
 from app.departments.models import Department
+from app.dpdp import service as dpdp_service
+from app.dpdp.schemas import ConsentManagerCreate, ConsentManagerOut, ConsentManagerUpdate
 from app.monitor.models import MonitorScope
 from app.platform import geo, onboarding
 from app.users.models import Facility, User
@@ -612,3 +614,67 @@ async def remove_monitor_scope(
     )
     await db.delete(scope)
     await db.flush()
+
+
+# =============================================================================
+# Platform-wide DPDP Consent Managers registry
+# =============================================================================
+
+
+@router.get("/consent-managers", response_model=list[ConsentManagerOut])
+async def list_platform_consent_managers(
+    is_active: bool | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> list[ConsentManagerOut]:
+    """List platform-wide DPDP consent managers."""
+    rows = await dpdp_service.list_consent_managers(db, is_active=is_active)
+    return [ConsentManagerOut.model_validate(row) for row in rows]
+
+
+@router.post("/consent-managers", status_code=201, response_model=ConsentManagerOut)
+async def create_platform_consent_manager(
+    payload: ConsentManagerCreate,
+    user: AuthUser = Depends(require_roles("superadmin")),
+    db: AsyncSession = Depends(get_db),
+) -> ConsentManagerOut:
+    """Register a global DPDP consent manager (superadmin-only)."""
+    try:
+        row = await dpdp_service.create_consent_manager(db, payload=payload)
+    except dpdp_service.ConsentManagerConflict as exc:
+        raise HTTPException(409, {"code": exc.code, "message": "Consent manager registration ID already exists"}) from exc
+    log.info(
+        "consent manager created",
+        extra={
+            "manager_id": str(row.id),
+            "cm_registration_id": row.cm_registration_id,
+            "created_by": user.sub,
+        },
+    )
+    return ConsentManagerOut.model_validate(row)
+
+
+@router.patch("/consent-managers/{manager_id}", response_model=ConsentManagerOut)
+async def update_platform_consent_manager(
+    manager_id: uuid.UUID,
+    payload: ConsentManagerUpdate,
+    user: AuthUser = Depends(require_roles("superadmin")),
+    db: AsyncSession = Depends(get_db),
+) -> ConsentManagerOut:
+    """Update or toggle a global DPDP consent manager (superadmin-only)."""
+    try:
+        row = await dpdp_service.update_consent_manager(
+            db,
+            manager_id=manager_id,
+            payload=payload,
+        )
+    except dpdp_service.ConsentManagerNotFound:
+        raise HTTPException(404, {"code": "consent_manager_not_found", "message": "Consent manager not found"}) from None
+    log.info(
+        "consent manager updated",
+        extra={
+            "manager_id": str(row.id),
+            "is_active": row.is_active,
+            "updated_by": user.sub,
+        },
+    )
+    return ConsentManagerOut.model_validate(row)

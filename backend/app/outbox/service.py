@@ -21,7 +21,7 @@ import json
 import uuid
 from typing import Any
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.outbox.models import OutboxDeadLetter, OutboxEvent
@@ -32,9 +32,19 @@ MAX_ATTEMPTS = 5
 def _facility_clause(column, facility_id: uuid.UUID | None):
     if facility_id is None:
         return None
-    # Keep pre-0109 legacy rows with NULL facility_id visible while isolating
-    # rows belonging to other facilities.
-    return or_(column == facility_id, column.is_(None))
+    # Strict tenant isolation: never expose NULL-facility rows across tenants.
+    return column == facility_id
+
+
+def _bind_uuid(value: uuid.UUID | str | None, *, is_pg: bool) -> str | None:
+    if value is None:
+        return None
+    if is_pg:
+        return str(value)
+    try:
+        return uuid.UUID(str(value)).hex
+    except ValueError:
+        return str(value)
 
 
 async def enqueue(
@@ -53,8 +63,9 @@ async def enqueue(
     # -> 0), so this is dialect-gated rather than a bare literal.
     is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
     payload_expr = "CAST(:pl AS jsonb)" if is_pg else ":pl"
-    fac_val = str(facility_id) if facility_id is not None else None
-    new_id = str(uuid.uuid4())
+    fac_val = _bind_uuid(facility_id, is_pg=is_pg)
+    new_id = _bind_uuid(uuid.uuid4(), is_pg=is_pg)
+    aid_val = _bind_uuid(aggregate_id, is_pg=is_pg)
     await db.execute(
         text(
             f"""
@@ -66,7 +77,7 @@ async def enqueue(
         {
             "id": new_id,
             "at": aggregate_type,
-            "aid": aggregate_id,
+            "aid": aid_val,
             "fid": fac_val,
             "et": event_type,
             "pl": json.dumps(payload),
@@ -305,7 +316,7 @@ async def replay_dead_letter(
     uid = uuid.UUID(str(dead_letter_id))
     dl_res = await db.execute(select(OutboxDeadLetter).where(OutboxDeadLetter.id == uid))
     dl = dl_res.scalar_one_or_none()
-    if not dl or (facility_id is not None and dl.facility_id is not None and dl.facility_id != facility_id):
+    if not dl or (facility_id is not None and dl.facility_id != facility_id):
         raise ValueError(f"Dead letter record {dead_letter_id} not found")
 
     dl.replay_count += 1
@@ -313,7 +324,7 @@ async def replay_dead_letter(
         id=uuid.uuid4(),
         aggregate_type=dl.aggregate_type,
         aggregate_id=dl.aggregate_id,
-        facility_id=dl.facility_id or facility_id,
+        facility_id=dl.facility_id,
         event_type=dl.event_type,
         payload=dl.payload_redacted,
         sensitivity="normal",

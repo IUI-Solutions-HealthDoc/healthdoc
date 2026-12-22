@@ -18,7 +18,9 @@ export async function listOtSchedules(filters?: {
   if (filters?.status) params.set("status", filters.status);
   if (filters?.date_from) params.set("date_from", filters.date_from);
   if (filters?.date_to) params.set("date_to", filters.date_to);
-  return api<OtSchedule[]>(`/ot/schedules?${params.toString()}`);
+  const qs = params.toString();
+  if (qs) return api<OtSchedule[]>(`/ot/schedules?${qs}`);
+  return api<OtSchedule[]>("/ot/schedules");
 }
 
 export async function createOtSchedule(body: CreateOtScheduleInput): Promise<OtSchedule> {

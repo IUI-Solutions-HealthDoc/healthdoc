@@ -32,9 +32,9 @@ from app.audit.sealer import (
 from app.common.config import get_settings
 from app.common.db import SessionLocal
 from app.common.patient_scope import facility_today
-from app.facilities.models import Facility
 from app.outbox.service import reap_stranded, ship_pending
 from app.reports.service import produce_kpi_snapshots
+from app.users.models import Facility
 
 log = logging.getLogger("healthdoc.workers")
 

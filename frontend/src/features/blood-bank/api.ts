@@ -20,7 +20,9 @@ export function fetchBloodDonors(params: {
   const q = new URLSearchParams();
   if (params.blood_group) q.set("blood_group", params.blood_group);
   if (params.is_eligible !== undefined) q.set("is_eligible", String(params.is_eligible));
-  return api<BloodDonor[]>(`/blood-bank/donors?${q.toString()}`);
+  const qs = q.toString();
+  if (qs) return api<BloodDonor[]>(`/blood-bank/donors?${qs}`);
+  return api<BloodDonor[]>("/blood-bank/donors");
 }
 
 export function registerBloodDonor(payload: BloodDonorCreate, idempotencyKey: string): Promise<BloodDonor> {
@@ -47,7 +49,9 @@ export function fetchBloodUnits(params: {
   if (params.status) q.set("status", params.status);
   if (params.blood_group) q.set("blood_group", params.blood_group);
   if (params.screening_status) q.set("screening_status", params.screening_status);
-  return api<BloodUnit[]>(`/blood-bank/units?${q.toString()}`);
+  const qs = q.toString();
+  if (qs) return api<BloodUnit[]>(`/blood-bank/units?${qs}`);
+  return api<BloodUnit[]>("/blood-bank/units");
 }
 
 export function createBloodUnit(payload: BloodUnitCreate, idempotencyKey: string): Promise<BloodUnit> {
@@ -86,7 +90,9 @@ export function fetchBloodCrossmatches(params: {
   if (params.patient_id) q.set("patient_id", params.patient_id);
   if (params.unit_id) q.set("unit_id", params.unit_id);
   if (params.pending_issue_only) q.set("pending_issue_only", "true");
-  return api<BloodCrossmatch[]>(`/blood-bank/crossmatches?${q.toString()}`);
+  const qs = q.toString();
+  if (qs) return api<BloodCrossmatch[]>(`/blood-bank/crossmatches?${qs}`);
+  return api<BloodCrossmatch[]>("/blood-bank/crossmatches");
 }
 
 export function crossmatchBlood(payload: BloodCrossmatchCreate, idempotencyKey: string): Promise<BloodCrossmatch> {

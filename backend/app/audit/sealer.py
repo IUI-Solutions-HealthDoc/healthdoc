@@ -148,8 +148,10 @@ async def seal_unsealed_logs(
     *,
     facility_id: uuid.UUID | None = None,
     batch_size: int = 500,
+    max_batches: int | None = None,
 ) -> dict[str, int]:
     """Seal pending `audit_logs` rows per facility in strict `chain_seq` order."""
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
     fac_query = select(AuditLog.facility_id).where(AuditLog.sealed_at.is_(None)).distinct()
     if facility_id is not None:
         fac_query = fac_query.where(AuditLog.facility_id == facility_id)
@@ -158,6 +160,14 @@ async def seal_unsealed_logs(
     sealed_total = 0
 
     for fid in facility_ids:
+        if is_pg:
+            lock_key = int.from_bytes(
+                hashlib.sha256(f"audit_sealer:{fid}".encode("utf-8")).digest()[:8],
+                "big",
+                signed=True,
+            )
+            await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
+
         last_sealed = (
             await db.execute(
                 select(AuditLog.chain_seq, AuditLog.entry_hash)
@@ -173,51 +183,64 @@ async def seal_unsealed_logs(
 
         prev_hash = last_sealed[1].strip() if last_sealed and last_sealed[1] else GENESIS_HASH
 
-        unsealed_rows = list(
-            (
-                await db.execute(
-                    select(AuditLog)
-                    .where(AuditLog.facility_id == fid, AuditLog.sealed_at.is_(None))
-                    .order_by(AuditLog.chain_seq.asc())
-                    .limit(batch_size)
+        batches = 0
+        while max_batches is None or batches < max_batches:
+            unsealed_rows = list(
+                (
+                    await db.execute(
+                        select(AuditLog)
+                        .where(AuditLog.facility_id == fid, AuditLog.sealed_at.is_(None))
+                        .order_by(AuditLog.chain_seq.asc())
+                        .limit(batch_size)
+                    )
                 )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
-        )
+            if not unsealed_rows:
+                break
 
-        now = datetime.now(timezone.utc)
-        for row in unsealed_rows:
-            entry_hash = compute_entry_hash(row, prev_hash)
-            signature, signer_key_id = sign_entry_hash(entry_hash)
-            await db.execute(
-                text(
-                    """
-                    UPDATE audit_logs
-                    SET prev_hash = :prev_hash,
-                        entry_hash = :entry_hash,
-                        signature = :signature,
-                        signer_key_id = :signer_key_id,
-                        sealed_at = :sealed_at
-                    WHERE id = :id
-                      AND created_at = :created_at
-                      AND sealed_at IS NULL
-                    """
-                ),
-                {
-                    "prev_hash": prev_hash,
-                    "entry_hash": entry_hash,
-                    "signature": signature,
-                    "signer_key_id": signer_key_id,
-                    "sealed_at": now,
-                    "id": row.id,
-                    "created_at": row.created_at,
-                },
-            )
-            prev_hash = entry_hash
-            sealed_total += 1
+            now = datetime.now(timezone.utc)
+            for row in unsealed_rows:
+                entry_hash = compute_entry_hash(row, prev_hash)
+                signature, signer_key_id = sign_entry_hash(entry_hash)
+                await db.execute(
+                    text(
+                        """
+                        UPDATE audit_logs
+                        SET prev_hash = :prev_hash,
+                            entry_hash = :entry_hash,
+                            signature = :signature,
+                            signer_key_id = :signer_key_id,
+                            sealed_at = :sealed_at
+                        WHERE id = :id
+                          AND created_at = :created_at
+                          AND sealed_at IS NULL
+                        """
+                    ),
+                    {
+                        "prev_hash": prev_hash,
+                        "entry_hash": entry_hash,
+                        "signature": signature,
+                        "signer_key_id": signer_key_id,
+                        "sealed_at": now,
+                        "id": row.id,
+                        "created_at": row.created_at,
+                    },
+                )
+                prev_hash = entry_hash
+                sealed_total += 1
+
+            batches += 1
+            if len(unsealed_rows) < batch_size:
+                break
 
     await db.flush()
+    # Raw SQL UPDATE bypasses SQLAlchemy's identity map; expire cached AuditLog
+    # instances so same-session callers (e.g. verify_facility_chains) read the
+    # freshly sealed hashes and signatures instead of stale NULL values.
+    if sealed_total:
+        db.expire_all()
     return {"sealed_count": sealed_total, "facilities_processed": len(facility_ids)}
 
 
@@ -242,6 +265,7 @@ async def verify_facility_chains(
                     select(AuditLog)
                     .where(AuditLog.facility_id == fid, AuditLog.sealed_at.is_not(None))
                     .order_by(AuditLog.chain_seq.asc())
+                    .execution_options(populate_existing=True)
                 )
             )
             .scalars()

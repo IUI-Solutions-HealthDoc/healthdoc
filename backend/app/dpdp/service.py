@@ -445,8 +445,8 @@ async def create_consent_manager(
     db: AsyncSession,
     *,
     payload: ConsentManagerCreate,
-    audit_facility_id: uuid.UUID,
-    actor_id: uuid.UUID,
+    audit_facility_id: uuid.UUID | None = None,
+    actor_id: uuid.UUID | None = None,
 ) -> ConsentManager:
     duplicate = (
         await db.execute(
@@ -469,19 +469,20 @@ async def create_consent_manager(
         await db.flush()
     except IntegrityError as exc:
         raise ConsentManagerConflict("cm_registration_id_exists") from exc
-    await write_audit_log(
-        db,
-        facility_id=audit_facility_id,
-        action="create",
-        resource_type="consent_managers",
-        resource_id=row.id,
-        user_id=actor_id,
-        new_value={
-            "cm_registration_id": row.cm_registration_id,
-            "name": row.name,
-            "is_active": row.is_active,
-        },
-    )
+    if audit_facility_id is not None:
+        await write_audit_log(
+            db,
+            facility_id=audit_facility_id,
+            action="create",
+            resource_type="consent_managers",
+            resource_id=row.id,
+            user_id=actor_id,
+            new_value={
+                "cm_registration_id": row.cm_registration_id,
+                "name": row.name,
+                "is_active": row.is_active,
+            },
+        )
     await db.refresh(row)
     return row
 
@@ -512,8 +513,8 @@ async def update_consent_manager(
     *,
     manager_id: uuid.UUID,
     payload: ConsentManagerUpdate,
-    audit_facility_id: uuid.UUID,
-    actor_id: uuid.UUID,
+    audit_facility_id: uuid.UUID | None = None,
+    actor_id: uuid.UUID | None = None,
 ) -> ConsentManager:
     row = await get_consent_manager(db, manager_id=manager_id)
     old_value = {
@@ -528,19 +529,20 @@ async def update_consent_manager(
     if payload.is_active is not None:
         row.is_active = payload.is_active
     await db.flush()
-    await write_audit_log(
-        db,
-        facility_id=audit_facility_id,
-        action="update",
-        resource_type="consent_managers",
-        resource_id=row.id,
-        user_id=actor_id,
-        old_value=old_value,
-        new_value={
-            "name": row.name,
-            "endpoint_url": row.endpoint_url,
-            "is_active": row.is_active,
-        },
-    )
+    if audit_facility_id is not None:
+        await write_audit_log(
+            db,
+            facility_id=audit_facility_id,
+            action="update",
+            resource_type="consent_managers",
+            resource_id=row.id,
+            user_id=actor_id,
+            old_value=old_value,
+            new_value={
+                "name": row.name,
+                "endpoint_url": row.endpoint_url,
+                "is_active": row.is_active,
+            },
+        )
     await db.refresh(row)
     return row

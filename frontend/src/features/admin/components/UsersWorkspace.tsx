@@ -6,6 +6,7 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import Link from "next/link";
 
+import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { useUserDetail } from "../hooks/useUserDetail";
@@ -20,6 +21,7 @@ import { UserProfileForm } from "./UserProfileForm";
 
 export function UsersWorkspace() {
   const { t } = useLocale();
+  const { user: currentUser } = useCurrentUser();
   const {
     users,
     loading: listLoading,
@@ -175,6 +177,7 @@ export function UsersWorkspace() {
             draft={editor.draft}
             busy={editor.busy}
             isDirty={editor.isDirty}
+            isSelf={Boolean(currentUser?.id && editor.draft.id === currentUser.id)}
             errors={editor.errors}
             departments={departments}
             onChange={(key, value) => {

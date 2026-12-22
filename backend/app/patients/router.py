@@ -4,7 +4,7 @@ import ipaddress
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -608,8 +608,8 @@ async def get_patient_access_history(
     patient_id: uuid.UUID,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
-    limit: int = 50,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:

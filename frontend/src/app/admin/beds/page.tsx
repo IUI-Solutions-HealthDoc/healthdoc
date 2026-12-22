@@ -40,6 +40,14 @@ export default function Page() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [wardName, setWardName] = useState("");
+  const [wardNameHi, setWardNameHi] = useState("");
+  const [wardDeptId, setWardDeptId] = useState("");
+  const [wardType, setWardType] = useState("");
+  const [wardAllowedSex, setWardAllowedSex] = useState("");
+  const [wardMinAge, setWardMinAge] = useState("");
+  const [wardMaxAge, setWardMaxAge] = useState("");
 
   // A ward's department decides which HOD sees it on the kitchen, laundry
   // and housekeeping screens (owner decision, 15 Dec 2026).
@@ -49,14 +57,23 @@ export default function Page() {
       .catch(() => setDepartments([]));
   }, []);
 
-  useEffect(() => {
-    api<Ward[]>("/wards")
-      .then((rows) => {
-        setWards(rows);
-        if (rows.length) setWardId((current) => current || rows[0].id);
-      })
-      .catch((reason) => setError(reason instanceof ApiError ? reason.message : translate("admin.msg.wardsCouldNotBeLoaded")));
+  const loadWards = useCallback(async (selectId?: string) => {
+    try {
+      const rows = await api<Ward[]>("/wards");
+      setWards(rows);
+      if (selectId) {
+        setWardId(selectId);
+      } else if (rows.length) {
+        setWardId((current) => current || rows[0].id);
+      }
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : translate("admin.msg.wardsCouldNotBeLoaded"));
+    }
   }, []);
+
+  useEffect(() => {
+    void loadWards();
+  }, [loadWards]);
 
   const loadBeds = useCallback(async (id: string) => {
     if (!id) return;
@@ -130,6 +147,54 @@ export default function Page() {
 
   const ward = wards?.find((w) => w.id === wardId) ?? null;
 
+  async function createWard() {
+    const trimmedName = wardName.trim();
+    if (!trimmedName) return;
+    const minAge = wardMinAge.trim() === "" ? null : Number(wardMinAge);
+    const maxAge = wardMaxAge.trim() === "" ? null : Number(wardMaxAge);
+    if (
+      (minAge !== null && (!Number.isInteger(minAge) || minAge < 0 || minAge > 120)) ||
+      (maxAge !== null && (!Number.isInteger(maxAge) || maxAge < 0 || maxAge > 120)) ||
+      (minAge !== null && maxAge !== null && minAge > maxAge)
+    ) {
+      setMessage(null);
+      setError(t("admin.wards.invalidAgeRange"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const created = await api<Ward>("/wards", {
+        method: "POST",
+        body: JSON.stringify({
+          name: trimmedName,
+          name_hi: wardNameHi.trim() || null,
+          department_id: wardDeptId || null,
+          ward_type: wardType || null,
+          allowed_sex: wardAllowedSex || null,
+          min_age_years: minAge,
+          max_age_years: maxAge,
+        }),
+        idempotencyKey: newIdempotencyKey(),
+      });
+      setWardName("");
+      setWardNameHi("");
+      setWardDeptId("");
+      setWardType("");
+      setWardAllowedSex("");
+      setWardMinAge("");
+      setWardMaxAge("");
+      setCreateOpen(false);
+      await loadWards(created.id);
+      setMessage(t("admin.wards.created", { name: created.name }));
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : t("admin.wards.createFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function setWardDepartment(departmentId: string) {
     if (!ward) return;
     setBusy(true);
@@ -152,16 +217,169 @@ export default function Page() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">{t("sidebar.wardsBeds")}</h1>
-        <p className="text-sm text-muted-foreground">{t("admin.ui.addBedsToAWardOr")}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">{t("sidebar.wardsBeds")}</h1>
+          <p className="text-sm text-muted-foreground">{t("admin.ui.addBedsToAWardOr")}</p>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setMessage(null);
+            setCreateOpen((open) => !open);
+          }}
+          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {t("admin.wards.addWard")}
+        </button>
       </div>
 
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       {message ? <p role="status" className="text-sm text-success">{message}</p> : null}
 
+      {createOpen ? (
+        <section className="surface-card space-y-4 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">{t("admin.wards.createWardTitle")}</h2>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setCreateOpen(false)}
+              className="text-xs text-muted-foreground underline"
+            >
+              {t("common.cancel")}
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label htmlFor="ward-create-name" className="text-sm">
+              <span className="block text-muted-foreground">{t("admin.wards.name")}</span>
+              <input
+                id="ward-create-name"
+                name="ward_name"
+                value={wardName}
+                maxLength={120}
+                onChange={(e) => setWardName(e.target.value)}
+                placeholder={t("admin.wards.namePlaceholder")}
+                className="mt-1 w-full rounded-md border border-border px-2 py-2"
+              />
+            </label>
+            <label htmlFor="ward-create-name-hi" className="text-sm">
+              <span className="block text-muted-foreground">{t("admin.wards.nameHi")}</span>
+              <input
+                id="ward-create-name-hi"
+                name="ward_name_hi"
+                value={wardNameHi}
+                maxLength={120}
+                onChange={(e) => setWardNameHi(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border px-2 py-2"
+              />
+            </label>
+            <label htmlFor="ward-create-department" className="text-sm">
+              <span className="block text-muted-foreground">{t("admin.wards.departmentOptional")}</span>
+              <select
+                id="ward-create-department"
+                name="ward_department_id"
+                value={wardDeptId}
+                onChange={(e) => setWardDeptId(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border px-2 py-2"
+              >
+                <option value="">{t("admin.wards.noDepartment")}</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="ward-create-type" className="text-sm">
+              <span className="block text-muted-foreground">{t("admin.wards.wardType")}</span>
+              <select
+                id="ward-create-type"
+                name="ward_type"
+                value={wardType}
+                onChange={(e) => setWardType(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border px-2 py-2"
+              >
+                <option value="">{t("admin.wards.typeUnspecified")}</option>
+                <option value="general">{t("admin.wards.typeGeneral")}</option>
+                <option value="icu">{t("admin.wards.typeIcu")}</option>
+                <option value="paediatric">{t("admin.wards.typePaediatric")}</option>
+                <option value="maternity">{t("admin.wards.typeMaternity")}</option>
+                <option value="isolation">{t("admin.wards.typeIsolation")}</option>
+                <option value="private">{t("admin.wards.typePrivate")}</option>
+                <option value="emergency">{t("admin.wards.typeEmergency")}</option>
+              </select>
+            </label>
+            <label htmlFor="ward-create-sex" className="text-sm">
+              <span className="block text-muted-foreground">{t("admin.wards.allowedSex")}</span>
+              <select
+                id="ward-create-sex"
+                name="ward_allowed_sex"
+                value={wardAllowedSex}
+                onChange={(e) => setWardAllowedSex(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border px-2 py-2"
+              >
+                <option value="">{t("admin.wards.sexAny")}</option>
+                <option value="male">{t("admin.wards.sexMale")}</option>
+                <option value="female">{t("admin.wards.sexFemale")}</option>
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label htmlFor="ward-create-min-age" className="text-sm">
+                <span className="block text-muted-foreground">{t("admin.wards.minAge")}</span>
+                <input
+                  id="ward-create-min-age"
+                  name="ward_min_age_years"
+                  type="number"
+                  min={0}
+                  max={120}
+                  value={wardMinAge}
+                  onChange={(e) => setWardMinAge(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-border px-2 py-2"
+                />
+              </label>
+              <label htmlFor="ward-create-max-age" className="text-sm">
+                <span className="block text-muted-foreground">{t("admin.wards.maxAge")}</span>
+                <input
+                  id="ward-create-max-age"
+                  name="ward_max_age_years"
+                  type="number"
+                  min={0}
+                  max={120}
+                  value={wardMaxAge}
+                  onChange={(e) => setWardMaxAge(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-border px-2 py-2"
+                />
+              </label>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy || !wardName.trim()}
+              onClick={() => void createWard()}
+              className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {t("admin.wards.saveWard")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {wards && wards.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("admin.ui.noWardsYetWardsAreCreated")}</p>
+        <div className="surface-card flex flex-wrap items-center justify-between gap-3 p-5">
+          <p className="text-sm text-muted-foreground">{t("admin.ui.noWardsYetWardsAreCreated")}</p>
+          {!createOpen ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setCreateOpen(true)}
+              className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {t("admin.wards.addWard")}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {wards && wards.length > 0 ? (

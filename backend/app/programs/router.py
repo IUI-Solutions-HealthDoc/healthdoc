@@ -44,17 +44,23 @@ async def find_candidate_patients(
     patient field, so Confirm Enrolment always failed (QA 17 Oct 2026)."""
     from sqlalchemy import or_, select
 
+    from app.common.search import escape_like
     from app.patients.models import Patient
 
-    term = q.strip().replace("%", "").replace("_", "")
-    like = f"%{term}%"
+    if not q.strip():
+        return []
+    like = f"%{escape_like(q)}%"
     rows = (
         await db.execute(
             select(Patient)
             .where(
                 Patient.facility_id == current_db_user.facility_id,
                 Patient.status == "active",
-                or_(Patient.uhid.ilike(like), Patient.thid.ilike(like), Patient.full_name.ilike(like)),
+                or_(
+                    Patient.uhid.ilike(like, escape="\\"),
+                    Patient.thid.ilike(like, escape="\\"),
+                    Patient.full_name.ilike(like, escape="\\"),
+                ),
             )
             .order_by(Patient.full_name)
             .limit(20)

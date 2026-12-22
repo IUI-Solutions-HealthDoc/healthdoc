@@ -31,7 +31,7 @@ export function DataAccessLogPanel({ rows, loading, channels }: Props) {
       label: t("consent.user"),
       render: (r) => (
         <Stack spacing={0.5}>
-          <Typography sx={{ fontSize: "0.8125rem" }}>{r.user_display ?? r.user_id}</Typography>
+          <Typography sx={{ fontSize: "0.8125rem" }}>{r.user_display ?? r.user_id ?? "—"}</Typography>
           <Typography sx={{ fontSize: "0.6875rem", color: meridian.textSecondary }}>
             {r.role ?? "—"}
           </Typography>
