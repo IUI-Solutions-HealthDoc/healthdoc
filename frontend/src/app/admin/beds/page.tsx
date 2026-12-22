@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { listDepartments, type Department } from "@/features/admin/api/departments";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
@@ -216,25 +218,25 @@ export default function Page() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{t("sidebar.wardsBeds")}</h1>
-          <p className="text-sm text-muted-foreground">{t("admin.ui.addBedsToAWardOr")}</p>
-        </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            setError(null);
-            setMessage(null);
-            setCreateOpen((open) => !open);
-          }}
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
-          {t("admin.wards.addWard")}
-        </button>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("sidebar.wardsBeds")}
+        subtitle={t("admin.ui.addBedsToAWardOr")}
+        actions={
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setMessage(null);
+              setCreateOpen((open) => !open);
+            }}
+            className="inline-flex h-9 items-center rounded-md bg-primary px-3.5 text-sm font-medium text-white hover:opacity-95 disabled:opacity-50"
+          >
+            {t("admin.wards.addWard")}
+          </button>
+        }
+      />
 
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       {message ? <p role="status" className="text-sm text-success">{message}</p> : null}
@@ -510,6 +512,6 @@ export default function Page() {
           )}
         </section>
       ) : null}
-    </div>
+    </PageShell>
   );
 }

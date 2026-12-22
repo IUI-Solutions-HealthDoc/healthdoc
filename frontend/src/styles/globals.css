@@ -131,15 +131,15 @@
     @apply font-sans font-semibold tracking-tight text-foreground;
   }
 
-  /* Mono for dense UI chrome only — do not bind to size utilities (.text-sm),
-     or Tailwind text-sm body copy becomes monospace and looks broken. */
+  /* Mono for dense UI chrome only — form labels stay in UI sans-serif so
+     inputs, selects, and filters share one clean typographic voice. */
   small,
-  label,
   th,
   caption {
     @apply font-mono;
   }
 
+  label,
   button,
   .btn,
   input,

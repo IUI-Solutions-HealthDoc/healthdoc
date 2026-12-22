@@ -1,11 +1,14 @@
 "use client";
 
-import Box from "@mui/material/Box";
+import { useState } from "react";
 import Stack from "@mui/material/Stack";
 
-import { PageHeading } from "@/components/common/PageHeading";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { BillingMisPanel, EdCensusPanel, MisDashboard, ReceptionistTrackerPanel } from "@/features/reports";
 import { ROLES } from "@/config/roles";
+import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 
 /**
@@ -20,17 +23,22 @@ const FINANCE_MIS_ROLES: string[] = [ROLES.ADMIN, ROLES.AUDITOR, ROLES.BILLING];
 
 export default function Page() {
   const { user } = useAuth();
+  const { t } = useLocale();
+  const [refreshTick, setRefreshTick] = useState(0);
   const role = user?.role ?? "";
 
   return (
-    <Box sx={{ mx: "auto", maxWidth: 1280, px: { xs: 2, md: 3 }, py: 3 }}>
-      <Stack spacing={3}>
-        <PageHeading titleKey="reports.title" />
+    <PageShell>
+      <PageHeader
+        title={t("reports.title")}
+        actions={<RefreshButton onClick={() => setRefreshTick((n) => n + 1)} />}
+      />
+      <Stack key={refreshTick} spacing={3}>
         <ReceptionistTrackerPanel />
         <EdCensusPanel />
         {CLINICAL_KPI_ROLES.includes(role) ? <MisDashboard /> : null}
         {FINANCE_MIS_ROLES.includes(role) ? <BillingMisPanel /> : null}
       </Stack>
-    </Box>
+    </PageShell>
   );
 }

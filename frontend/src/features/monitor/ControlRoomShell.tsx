@@ -47,7 +47,7 @@ function Shell({ children }: { children: ReactNode }) {
 
   if (!board.data) {
     return (
-      <div className="-mt-2 space-y-2 pb-4">
+      <div className="space-y-2">
         <h1 className="text-xl font-semibold">{t("monitor.title")}</h1>
         <p className={board.error ? "text-sm text-danger" : "text-sm text-muted-foreground"} role={board.error ? "alert" : undefined}>
           {board.error ?? t("common.loading")}
@@ -63,7 +63,7 @@ function Shell({ children }: { children: ReactNode }) {
   const captured = latestCapture(data);
 
   return (
-    <div className="-mt-2 min-w-0 space-y-4 pb-4">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold">{t("monitor.title")}</h1>

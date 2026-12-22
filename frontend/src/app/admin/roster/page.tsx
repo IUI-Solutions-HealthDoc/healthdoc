@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { listDepartments, type Department } from "@/features/admin/api/departments";
@@ -171,11 +173,8 @@ export default function Page() {
   }, [rows]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">{t("roster.title")}</h1>
-        <p className="text-sm text-muted-foreground">{t("roster.intro")}</p>
-      </div>
+    <PageShell>
+      <PageHeader title={t("roster.title")} subtitle={t("roster.intro")} />
 
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       {message ? <p role="status" className="text-sm text-success">{message}</p> : null}
@@ -183,15 +182,15 @@ export default function Page() {
       <section className="surface-card space-y-4 p-5">
         <div className="flex flex-wrap items-end gap-3 text-sm">
           <label htmlFor="roster-day">
-            <span className="block text-muted-foreground">{t("roster.day")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("roster.day")}</span>
             <input id="roster-day" name="roster_date" type="date" value={day} onChange={(e) => setDay(e.target.value)}
-              className="mt-1 rounded-md border border-border px-2 py-2" />
+              className="mt-1.5 h-9 rounded-md border border-border bg-card px-2.5 text-sm" />
           </label>
           <label htmlFor="roster-department">
-            <span className="block text-muted-foreground">{t("roster.department")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("roster.department")}</span>
             <select id="roster-department" name="department_id" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}
               disabled={!departments?.length}
-              className="mt-1 min-w-[11rem] rounded-md border border-border px-2 py-2">
+              className="mt-1.5 h-9 min-w-[11rem] rounded-md border border-border bg-card pl-2.5 pr-9 text-sm">
               <option value="">
                 {departments === null
                   ? t("common.loading")
@@ -203,9 +202,9 @@ export default function Page() {
             </select>
           </label>
           <label htmlFor="roster-staff">
-            <span className="block text-muted-foreground">{t("roster.staff")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("roster.staff")}</span>
             <select id="roster-staff" name="staff_user_id" value={staffId} onChange={(e) => setStaffId(e.target.value)} disabled={!candidates?.length}
-              className="mt-1 min-w-48 rounded-md border border-border px-2 py-2">
+              className="mt-1.5 h-9 min-w-48 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm">
               <option value="">{candidates === null ? t("common.loading") : candidates.length ? t("roster.pickStaff") : t("roster.noStaff")}</option>
               {(candidates ?? []).map((c) => (
                 <option key={c.staff_user_id} value={c.staff_user_id}>{c.staff_name}{c.designation ? ` · ${c.designation}` : ""}</option>
@@ -213,9 +212,9 @@ export default function Page() {
             </select>
           </label>
           <label htmlFor="roster-room">
-            <span className="block text-muted-foreground">{t("roster.room")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("roster.room")}</span>
             <select id="roster-room" name="room_id" value={roomId} onChange={(e) => setRoomId(e.target.value)}
-              className="mt-1 min-w-32 rounded-md border border-border px-2 py-2">
+              className="mt-1.5 h-9 min-w-32 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm">
               <option value="">{t("roster.noRoom")}</option>
               {(roomsByDept[departmentId] ?? []).map((room) => (
                 <option key={room.id} value={room.id}>{room.room_number}</option>
@@ -301,6 +300,6 @@ export default function Page() {
           </table>
         ) : null}
       </section>
-    </div>
+    </PageShell>
   );
 }

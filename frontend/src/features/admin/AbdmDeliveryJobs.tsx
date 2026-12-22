@@ -14,7 +14,7 @@ const JOB_STATE_KEYS: Record<string, MessageKey> = {
 };
 
 interface Job { id: string; kind: string; status: string; attempts: number; available_at: string; last_error: string | null }
-export function AbdmDeliveryJobs() {
+export function AbdmDeliveryJobs({ refreshSignal = 0 }: { refreshSignal?: number } = {}) {
   const { t } = useLocale();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [status, setStatus] = useState("dead");
@@ -31,7 +31,7 @@ export function AbdmDeliveryJobs() {
       .catch((reason) => { if (active) setError(getUserFacingError(reason, t("admin.abdm.jobs.loadFailed"))); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [status, offset, refresh, t]);
+  }, [status, offset, refresh, refreshSignal, t]);
   async function retry(id: string) {
     setBusy(true); setError(null);
     try { await api<Job>(`/abdm/operations/jobs/${id}/retry`, { method: "POST", idempotencyKey: newIdempotencyKey() }); setRefresh((value) => value + 1); }
@@ -47,7 +47,7 @@ export function AbdmDeliveryJobs() {
       <select
         id="abdm-jobs-delivery-state"
         name="abdm_delivery_state"
-        className="rounded border border-border p-2"
+        className="h-9 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm"
         value={status}
         onChange={(event) => { setStatus(event.target.value); setOffset(0); }}
       >

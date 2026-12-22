@@ -30,7 +30,7 @@ const TYPE_KEYS: Record<MaintenanceType, MessageKey> = {
 
 const PAGE_SIZE = 20;
 
-export function MaintenanceLogPanel() {
+export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: number } = {}) {
   const { t, localizeField } = useLocale();
   const { user } = useCurrentUser();
   const roles = user?.roles ?? [];
@@ -122,7 +122,7 @@ export function MaintenanceLogPanel() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshSignal]);
 
   const submit = async () => {
     const missing = new Set<string>();

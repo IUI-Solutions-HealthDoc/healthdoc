@@ -6,6 +6,8 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { useLocale } from "@/lib/i18n";
 import { ExportButton } from "@/components/ui/ExportButton";
 import { toast } from "@/components/ui/toast";
@@ -142,38 +144,46 @@ export function AuditTrailDashboard() {
     }
   };
 
+  const handleRefreshActiveTab = () => {
+    if (tab === "audit") void logs.refresh();
+    else if (tab === "data_access") void dataAccess.refresh();
+    else if (tab === "files") void files.refresh();
+    else void integrity.refresh();
+  };
+
+  const activeTabLoading =
+    tab === "audit"
+      ? logs.loading
+      : tab === "data_access"
+        ? dataAccess.loading
+        : tab === "files"
+          ? files.loading
+          : integrity.loading;
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 2 }}>
-        <Box>
-          <Typography
-            component="h1"
-            sx={{
-              m: 0,
-              fontSize: "1.5rem",
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-              color: meridian.textPrimary,
-            }}
-          >
-            {t("audit.title")}
-          </Typography>
-        </Box>
-        <ExportButton
-          formats={["csv"]}
-          label={
-            tab === "audit"
-              ? t("audit.export.auditCsv")
-              : tab === "data_access"
-                ? t("audit.export.accessCsv")
-                : tab === "files"
-                  ? t("audit.export.fileCsv")
-                  : t("audit.export.integrityCsv")
-          }
-          loading={exporting}
-          onExport={handleExport}
-        />
-      </Box>
+      <PageHeader
+        title={t("audit.title")}
+        actions={
+          <>
+            <RefreshButton onClick={handleRefreshActiveTab} loading={activeTabLoading} />
+            <ExportButton
+              formats={["csv"]}
+              label={
+                tab === "audit"
+                  ? t("audit.export.auditCsv")
+                  : tab === "data_access"
+                    ? t("audit.export.accessCsv")
+                    : tab === "files"
+                      ? t("audit.export.fileCsv")
+                      : t("audit.export.integrityCsv")
+              }
+              loading={exporting}
+              onExport={handleExport}
+            />
+          </>
+        }
+      />
 
       <Box
         sx={{

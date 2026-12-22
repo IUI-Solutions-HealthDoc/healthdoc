@@ -3,6 +3,9 @@
 import { formatScheduleAge, humanizeCode } from "@/lib/format-age";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, BookOpen, RefreshCw, Search, Syringe } from "lucide-react";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { fetchVaccineCatalogue, fetchImmunizationCertificate } from "./api";
 import { ImmunizationCertificateModal } from "./components/ImmunizationCertificateModal";
 import { ImmunizationScheduleView } from "./components/ImmunizationScheduleView";
@@ -158,43 +161,42 @@ export function ImmunizationPage() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Navigation Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-foreground flex items-center gap-2">
-            <Syringe className="h-7 w-7 text-primary" />
-            {t("immunization.title")}
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">{t("immunization.subtitle")}</p>
-        </div>
-
-        {/* Tab switcher */}
-        <div className="inline-flex rounded-xl bg-muted p-1 border border-border">
-          <button
-            onClick={() => setTopTab("patient")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              topTab === "patient"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Syringe className="h-3.5 w-3.5" />
-            {t("immunization.tab.patientSchedule")}
-          </button>
-          <button
-            onClick={() => setTopTab("catalogue")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              topTab === "catalogue"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            {t("immunization.tab.catalogueCount", { count: catalogue.length })}
-          </button>
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("immunization.title")}
+        subtitle={t("immunization.subtitle")}
+        actions={
+          <>
+            <div className="inline-flex h-9 items-center rounded-md bg-muted p-0.5 border border-border">
+              <button
+                type="button"
+                onClick={() => setTopTab("patient")}
+                className={`flex h-8 items-center gap-1.5 rounded px-3 text-xs font-semibold transition-all ${
+                  topTab === "patient"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Syringe className="h-3.5 w-3.5" />
+                {t("immunization.tab.patientSchedule")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTopTab("catalogue")}
+                className={`flex h-8 items-center gap-1.5 rounded px-3 text-xs font-semibold transition-all ${
+                  topTab === "catalogue"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                {t("immunization.tab.catalogueCount", { count: catalogue.length })}
+              </button>
+            </div>
+            <RefreshButton onClick={() => void loadCatalogue()} loading={loadingCatalogue} />
+          </>
+        }
+      />
 
       {topTab === "patient" ? (
         <div className="space-y-6">
@@ -314,6 +316,6 @@ export function ImmunizationPage() {
         onClose={() => setIsCertModalOpen(false)}
         certificate={certificateData}
       />
-    </div>
+    </PageShell>
   );
 }

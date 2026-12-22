@@ -12,8 +12,6 @@ import {
 
   FileSpreadsheet,
 
-  FileText,
-
   History,
 
   Layers,
@@ -23,6 +21,10 @@ import {
   Search,
 
 } from "lucide-react";
+
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 
 import { fetchFormDefinitions, fetchOrderSets, fetchPatientSubmissions } from "./api";
 
@@ -281,63 +283,39 @@ export function FormsPage() {
 
   return (
 
-    <div className="space-y-6">
+    <PageShell>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <PageHeader
+        title={t("forms.title")}
+        subtitle={t("forms.subtitle")}
+        actions={
+          <>
+            <RefreshButton onClick={() => void loadData()} loading={loading} />
 
-        <div>
+            {/* CSV import/export is admin-only on the server; for anyone else
+                the button opened a dialog whose Download did nothing (QA 12 Oct 2026). */}
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setIsCsvAdminOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-semibold text-foreground hover:bg-muted transition-colors"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
+                {t("forms.csvAdmin")}
+              </button>
+            ) : null}
 
-          <h1 className="text-2xl font-black tracking-tight text-foreground flex items-center gap-2">
-
-            <FileText className="h-7 w-7 text-primary" />
-
-            {t("forms.title")}
-
-          </h1>
-
-          <p className="text-xs text-muted-foreground mt-1">{t("forms.subtitle")}</p>
-
-        </div>
-
-
-
-        <div className="flex items-center gap-2">
-
-          {/* CSV import/export is admin-only on the server; for anyone else
-              the button opened a dialog whose Download did nothing (QA 12 Oct 2026). */}
-          {isAdmin ? (
-          <button
-
-            onClick={() => setIsCsvAdminOpen(true)}
-
-            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted transition-colors shadow-sm"
-
-          >
-
-            <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
-
-            {t("forms.csvAdmin")}
-
-          </button>
-          ) : null}
-
-          <button
-
-            onClick={() => setIsOrderSetOpen(true)}
-
-            className="flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm"
-
-          >
-
-            <Layers className="h-4 w-4" />
-
-            {t("forms.previewOrderSets")}
-
-          </button>
-
-        </div>
-
-      </div>
+            <button
+              type="button"
+              onClick={() => setIsOrderSetOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              <Layers className="h-4 w-4" />
+              {t("forms.previewOrderSets")}
+            </button>
+          </>
+        }
+      />
 
 
 
@@ -751,7 +729,7 @@ export function FormsPage() {
 
       />
 
-    </div>
+    </PageShell>
 
   );
 

@@ -8,6 +8,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
@@ -92,26 +93,28 @@ export function AccountRequestsWorkspace() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       <AdminPageHeader
-        backHref="/admin"
-        eyebrow={t("admin.eyebrow")}
         title={t("admin.hub.accountRequestsTitle")}
         subtitle={t("admin.hub.accountRequestsSubtitle")}
         actions={
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={() => setCreateOpen(true)}
-            sx={{
-              textTransform: "none",
-              fontWeight: 700,
-              borderRadius: "10px",
-              bgcolor: meridian.brandPrimary,
-              color: "#ffffff",
-              "&:hover": { bgcolor: meridian.brandDeep },
-            }}
-          >
-            {t("admin.accountRequests.newRequest")}
-          </Button>
+          <>
+            <RefreshButton onClick={() => void refresh()} loading={loading} />
+            <Button
+              variant="contained"
+              color="primary"
+              onClick={() => setCreateOpen(true)}
+              sx={{
+                height: 36,
+                textTransform: "none",
+                fontWeight: 600,
+                borderRadius: "6px",
+                bgcolor: meridian.brandPrimary,
+                color: "#ffffff",
+                "&:hover": { bgcolor: meridian.brandDeep },
+              }}
+            >
+              {t("admin.accountRequests.newRequest")}
+            </Button>
+          </>
         }
       />
 

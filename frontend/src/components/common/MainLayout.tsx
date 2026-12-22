@@ -85,7 +85,7 @@ export default function MainLayout({
       <main
         id="main-content"
         tabIndex={-1}
-        className={`min-h-[calc(100vh-64px)] px-4 sm:px-8 pt-24 pb-12 transition-[margin] duration-300 ${open ? "lg:ml-[260px]" : "lg:ml-0"}`}
+        className={`min-h-[calc(100vh-64px)] px-6 pt-[84px] pb-6 transition-[margin] duration-300 ${open ? "lg:ml-[260px]" : "lg:ml-0"}`}
       >
         {children}
       </main>

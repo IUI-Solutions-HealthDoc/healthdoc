@@ -4,9 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import AddIcon from "@mui/icons-material/Add";
 import CheckIcon from "@mui/icons-material/Check";
 import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
-import LocalHospitalOutlinedIcon from "@mui/icons-material/LocalHospitalOutlined";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
-import RefreshIcon from "@mui/icons-material/Refresh";
 import StopIcon from "@mui/icons-material/Stop";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -33,6 +31,9 @@ import Typography from "@mui/material/Typography";
 
 import Alert from "@mui/material/Alert";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { api, getUserFacingError } from "@/lib/api";
 import { localDateTimeNow } from "@/lib/dates";
@@ -334,45 +335,24 @@ export function OtDashboard() {
   };
 
   return (
-    <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 1380, mx: "auto" }}>
-      {/* Header Banner */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 2,
-          mb: 3,
-        }}
-      >
-        <Box>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-            <LocalHospitalOutlinedIcon color="primary" sx={{ fontSize: 32 }} />
-            <Typography component="h1" variant="h5" sx={{ fontWeight: 800 }}>
-              {t("ot.title")}
-            </Typography>
-            <Chip label={t("ot.chipSafety")} color="primary" size="small" sx={{ fontWeight: 700 }} />
-          </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            {t("ot.subtitle")}
-          </Typography>
-        </Box>
-
-        <Box sx={{ display: "flex", gap: 1.5 }}>
-          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadSchedules} disabled={loading}>
-            {t("common.refresh")}
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={openScheduleDialog}
-            sx={{ fontWeight: 700 }}
-          >
-            {t("ot.scheduleSurgery")}
-          </Button>
-        </Box>
-      </Box>
+    <PageShell>
+      <PageHeader
+        title={t("ot.title")}
+        subtitle={t("ot.subtitle")}
+        actions={
+          <>
+            <RefreshButton onClick={() => void loadSchedules()} loading={loading} />
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={openScheduleDialog}
+              sx={{ height: 36, textTransform: "none", fontWeight: 600, borderRadius: "6px" }}
+            >
+              {t("ot.scheduleSurgery")}
+            </Button>
+          </>
+        }
+      />
 
       {/* Metrics Summary Strip */}
       <Box
@@ -976,6 +956,6 @@ export function OtDashboard() {
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </PageShell>
   );
 }

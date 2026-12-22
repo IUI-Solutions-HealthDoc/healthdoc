@@ -7,6 +7,9 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/providers/auth-provider";
 import { useLocale, translate } from "@/lib/i18n";
@@ -49,24 +52,14 @@ export function BillingDashboard() {
   };
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-      <Box>
-        <Typography
-          component="h1"
-          sx={{
-            m: 0,
-            fontSize: "1.5rem",
-            fontWeight: 700,
-            letterSpacing: "-0.03em",
-            color: meridian.textPrimary,
-          }}
-        >
-          {t("billing.title")}
-        </Typography>
-        <Typography sx={{ m: 0, mt: 0.5, fontSize: "0.875rem", color: meridian.textSecondary }}>
-          {t("billing.subtitle")}
-        </Typography>
-      </Box>
+    <PageShell>
+      <PageHeader
+        title={t("billing.title")}
+        subtitle={t("billing.subtitle")}
+        actions={
+          <RefreshButton onClick={() => void refreshList()} loading={listLoading} />
+        }
+      />
 
       {listError ? (
         <Typography role="alert" sx={{ color: meridian.danger, fontSize: "0.875rem" }}>
@@ -104,7 +97,7 @@ export function BillingDashboard() {
           refreshList={refreshList}
         />
       </Box>
-    </Box>
+    </PageShell>
   );
 }
 
