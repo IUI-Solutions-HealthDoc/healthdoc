@@ -5,7 +5,6 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
-  Droplets,
   Heart,
   Package,
   RefreshCw,
@@ -14,6 +13,9 @@ import {
   TestTube,
   X,
 } from "lucide-react";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import {
   fetchBloodCrossmatches,
   fetchBloodDonors,
@@ -158,63 +160,61 @@ export function BloodBankPage() {
   ).length;
 
   return (
-    <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-foreground flex items-center gap-2">
-            <Droplets className="h-7 w-7 text-rose-500" />
-            {t("bloodBank.title")}
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            {t("bloodBank.subtitle")}
-          </p>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="inline-flex flex-wrap rounded-xl bg-muted p-1 border border-border">
-          <button
-            onClick={() => setActiveTab("inventory")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              activeTab === "inventory"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Package className="h-3.5 w-3.5 text-rose-500" />
-            {t("bloodBank.tab.inventory", { count: loaded ? units.length : "—" })}
-          </button>
-          <button
-            onClick={() => setActiveTab("donors")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              activeTab === "donors"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Heart className="h-3.5 w-3.5 text-rose-500" />
-            {t("bloodBank.tab.donors", { count: loaded ? donors.length : "—" })}
-          </button>
-          <button
-            onClick={() => setActiveTab("crossmatches")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              activeTab === "crossmatches"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <TestTube className="h-3.5 w-3.5 text-rose-500" />
-            <span>
-              Crossmatches & Issue ({loaded ? crossmatches.length : "—"})
-            </span>
-            {pendingIssueCount > 0 && (
-              <span className="ml-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                {pendingIssueCount} reserved
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("bloodBank.title")}
+        subtitle={t("bloodBank.subtitle")}
+        actions={
+          <>
+            <div className="inline-flex flex-wrap items-center rounded-md bg-muted p-0.5 border border-border">
+              <button
+                type="button"
+                onClick={() => setActiveTab("inventory")}
+                className={`flex h-8 items-center gap-1.5 rounded px-3 text-xs font-semibold transition-all ${
+                  activeTab === "inventory"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Package className="h-3.5 w-3.5 text-rose-500" />
+                {t("bloodBank.tab.inventory", { count: loaded ? units.length : "—" })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("donors")}
+                className={`flex h-8 items-center gap-1.5 rounded px-3 text-xs font-semibold transition-all ${
+                  activeTab === "donors"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Heart className="h-3.5 w-3.5 text-rose-500" />
+                {t("bloodBank.tab.donors", { count: loaded ? donors.length : "—" })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("crossmatches")}
+                className={`flex h-8 items-center gap-1.5 rounded px-3 text-xs font-semibold transition-all ${
+                  activeTab === "crossmatches"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <TestTube className="h-3.5 w-3.5 text-rose-500" />
+                <span>
+                  Crossmatches & Issue ({loaded ? crossmatches.length : "—"})
+                </span>
+                {pendingIssueCount > 0 && (
+                  <span className="ml-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    {pendingIssueCount} reserved
+                  </span>
+                )}
+              </button>
+            </div>
+            <RefreshButton onClick={() => void loadData()} loading={loading} />
+          </>
+        }
+      />
 
       {loading ? (
         <div className="flex items-center justify-center p-16 text-muted-foreground">
@@ -569,6 +569,6 @@ export function BloodBankPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -9,11 +9,13 @@ import {
   Eye,
   Lock,
   Radio,
-  RefreshCw,
   RotateCcw,
   ShieldAlert,
   X,
 } from "lucide-react";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import {
   fetchDeadLetters,
   fetchOutboxEvents,
@@ -106,25 +108,14 @@ export function IntegrationConsole() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-foreground flex items-center gap-2">
-            <Radio className="h-7 w-7 text-primary" />
-            {t("integration.title")}
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">{t("integration.subtitle")}</p>
-        </div>
-
-        <button
-          onClick={loadData}
-          className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted transition-colors shadow-sm self-start"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          {t("integration.refreshMetrics")}
-        </button>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("integration.title")}
+        subtitle={t("integration.subtitle")}
+        actions={
+          <RefreshButton onClick={() => void loadData()} loading={loading} />
+        }
+      />
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
@@ -396,6 +387,6 @@ export function IntegrationConsole() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

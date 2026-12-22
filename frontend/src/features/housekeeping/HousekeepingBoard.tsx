@@ -10,6 +10,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
@@ -70,17 +73,18 @@ export function HousekeepingBoard() {
   const beds = tasks?.filter((task) => task.task_type === "bed_turnover").length ?? 0;
 
   return (
-    <div className="space-y-5 p-6">
-      <div>
-        <h1 className="text-xl font-semibold">{t("housekeeping.title")}</h1>
-        <p className="text-sm text-muted-foreground">{t("housekeeping.intro")}</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("housekeeping.title")}
+        subtitle={t("housekeeping.intro")}
+        actions={<RefreshButton onClick={() => void load()} loading={tasks === null && !error} />}
+      />
       <RaiseForm onSaved={() => void load()} />
       <div className="flex gap-2 text-sm">
         <button type="button" onClick={() => setState("open")}
-          className={`rounded-md px-3 py-1 ${state === "open" ? "bg-primary text-white" : "border border-border"}`}>{t("housekeeping.openTab")}</button>
+          className={`h-9 rounded-md px-3 text-sm font-medium ${state === "open" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}>{t("housekeeping.openTab")}</button>
         <button type="button" onClick={() => setState("closed")}
-          className={`rounded-md px-3 py-1 ${state === "closed" ? "bg-primary text-white" : "border border-border"}`}>{t("housekeeping.closedTab")}</button>
+          className={`h-9 rounded-md px-3 text-sm font-medium ${state === "closed" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}>{t("housekeeping.closedTab")}</button>
       </div>
       {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
       {notice ? <p className="text-sm text-success" role="status">{notice}</p> : null}
@@ -94,7 +98,7 @@ export function HousekeepingBoard() {
           ))}
         </ul>
       ) : null}
-    </div>
+    </PageShell>
   );
 }
 

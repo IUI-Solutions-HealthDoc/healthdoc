@@ -14,6 +14,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { listUsers } from "@/features/admin/api/users";
 import type { User } from "@/features/admin/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
@@ -213,11 +215,8 @@ export function DpdpGovernance() {
   };
 
   return (
-    <div className="space-y-8 p-6">
-      <div>
-        <h1 className="text-3xl font-semibold">{t("dpdp.title")}</h1>
-        <p className="mt-2 max-w-prose text-sm text-muted-foreground">{t("dpdp.subtitle")}</p>
-      </div>
+    <PageShell>
+      <PageHeader title={t("dpdp.title")} subtitle={t("dpdp.subtitle")} />
 
       {error ? (
         <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
@@ -443,6 +442,6 @@ export function DpdpGovernance() {
           </ul>
         )}
       </section>
-    </div>
+    </PageShell>
   );
 }

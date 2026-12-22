@@ -11,6 +11,9 @@ import {
 } from "@/features/receptionist/types";
 import { searchPatients } from "@/features/receptionist/api";
 import { ApiError } from "@/lib/api";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { AbdmDeliveryJobs } from "@/features/admin/AbdmDeliveryJobs";
 import { useLocale } from "@/lib/i18n";
 
@@ -27,6 +30,7 @@ export default function Page() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [unlinkReason, setUnlinkReason] = useState("");
+  const [jobsRefresh, setJobsRefresh] = useState(0);
   // The fields a refusal is about, so they are marked rather than only named
   // in a banner (QA 17 Oct 2026).
   const [badFields, setBadFields] = useState<Set<string>>(new Set());
@@ -108,13 +112,14 @@ export default function Page() {
   }
 
   return (
-    <div className="space-y-8 p-6">
-      <div>
-        <h1 className="text-3xl font-semibold">{t("admin.abdm.title")}</h1>
-        <p className="mt-2 max-w-3xl text-sm text-muted-foreground">{t("admin.abdm.subtitle")}</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("admin.abdm.title")}
+        subtitle={t("admin.abdm.subtitle")}
+        actions={<RefreshButton onClick={() => setJobsRefresh((n) => n + 1)} />}
+      />
 
-      <AbdmDeliveryJobs />
+      <AbdmDeliveryJobs refreshSignal={jobsRefresh} />
 
       {error ? <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">{error}</p> : null}
       {message ? <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">{message}</p> : null}
@@ -190,6 +195,6 @@ export default function Page() {
           ) : null}
         </section>
       ) : null}
-    </div>
+    </PageShell>
   );
 }

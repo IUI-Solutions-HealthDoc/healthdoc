@@ -7,6 +7,8 @@
  */
 import QRCode from "react-qr-code";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
 
@@ -14,12 +16,14 @@ export function StockQrCard() {
   const { t } = useLocale();
   const { user, loading, error } = useCurrentUser();
 
-  if (loading) return <p className="p-6 text-sm text-muted-foreground">{t("common.loading")}</p>;
+  if (loading) return <PageShell><p className="text-sm text-muted-foreground">{t("common.loading")}</p></PageShell>;
   if (!user) {
     return (
-      <p className="p-6 text-sm text-danger" role="alert">
-        {error}
-      </p>
+      <PageShell>
+        <p className="text-sm text-danger" role="alert">
+          {error}
+        </p>
+      </PageShell>
     );
   }
   const url = `${window.location.origin}/pharmacy-stock/${user.facility.id}`;
@@ -29,20 +33,18 @@ export function StockQrCard() {
   const published = user.facility.publish_pharmacy_stock === true;
   if (!published) {
     return (
-      <div className="space-y-4 p-6">
-        <h1 className="text-xl font-semibold">{t("stock.qrTitle")}</h1>
-        <p className="text-sm text-muted-foreground">{t("stock.qrIntro")}</p>
+      <PageShell>
+        <PageHeader title={t("stock.qrTitle")} subtitle={t("stock.qrIntro")} />
         <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
           {t("stock.qrOff")} The QR code and Print button appear once it is turned on.
         </p>
-      </div>
+      </PageShell>
     );
   }
   return (
-    <div className="space-y-4 p-6">
+    <PageShell>
       <div className="print:hidden">
-        <h1 className="text-xl font-semibold">{t("stock.qrTitle")}</h1>
-        <p className="text-sm text-muted-foreground">{t("stock.qrIntro")}</p>
+        <PageHeader title={t("stock.qrTitle")} subtitle={t("stock.qrIntro")} />
       </div>
       <figure className="inline-flex flex-col items-center gap-3 rounded-lg border border-border bg-white p-6 text-black">
         <p className="text-lg font-semibold">{user.facility.name}</p>
@@ -51,13 +53,13 @@ export function StockQrCard() {
         <figcaption className="max-w-64 break-all text-center text-xs">{url}</figcaption>
       </figure>
       <div className="flex gap-2 print:hidden">
-        <button type="button" onClick={() => window.print()} className="rounded-md border border-primary bg-primary px-3 py-1.5 text-sm text-primary-foreground">
+        <button type="button" onClick={() => window.print()} className="inline-flex h-9 items-center rounded-md border border-primary bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:opacity-95">
           {t("stock.qrPrint")}
         </button>
-        <a href={url} target="_blank" rel="noreferrer" className="rounded-md border border-border px-3 py-1.5 text-sm">
+        <a href={url} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3.5 text-sm font-medium hover:bg-muted">
           {t("stock.qrOpen")}
         </a>
       </div>
-    </div>
+    </PageShell>
   );
 }

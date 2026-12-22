@@ -7,6 +7,9 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { getWardLocations } from "@/lib/wardLocations";
@@ -81,11 +84,17 @@ export function LaundryBoard() {
   }, []);
 
   return (
-    <div className="space-y-5 p-6">
-      <div>
-        <h1 className="text-xl font-semibold">{t("laundry.title")}</h1>
-        <p className="text-sm text-muted-foreground">{t("laundry.intro")}</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("laundry.title")}
+        subtitle={t("laundry.intro")}
+        actions={
+          <RefreshButton
+            onClick={() => void load()}
+            loading={tab === "summary" ? summary === null && !error : batches === null && !error}
+          />
+        }
+      />
       <CollectForm
         wards={wards}
         isDepartmentScoped={isDepartmentScoped}
@@ -98,21 +107,21 @@ export function LaundryBoard() {
         <button
           type="button"
           onClick={() => setTab("open")}
-          className={`rounded-md px-3 py-1 ${tab === "open" ? "bg-primary text-white" : "border border-border"}`}
+          className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "open" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
           {t("laundry.openTab")}
         </button>
         <button
           type="button"
           onClick={() => setTab("returned")}
-          className={`rounded-md px-3 py-1 ${tab === "returned" ? "bg-primary text-white" : "border border-border"}`}
+          className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "returned" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
           {t("laundry.returnedTab")}
         </button>
         <button
           type="button"
           onClick={() => setTab("summary")}
-          className={`rounded-md px-3 py-1 ${tab === "summary" ? "bg-primary text-white" : "border border-border"}`}
+          className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "summary" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
           Audit summary
         </button>
@@ -158,7 +167,7 @@ export function LaundryBoard() {
           ) : null}
         </>
       )}
-    </div>
+    </PageShell>
   );
 }
 

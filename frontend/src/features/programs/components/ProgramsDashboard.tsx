@@ -4,8 +4,6 @@ import { useEffect, useState } from "react";
 import AddIcon from "@mui/icons-material/Add";
 import EventNoteIcon from "@mui/icons-material/EventNote";
 import HistoryIcon from "@mui/icons-material/History";
-import MonitorHeartOutlinedIcon from "@mui/icons-material/MonitorHeartOutlined";
-import RefreshIcon from "@mui/icons-material/Refresh";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
@@ -27,6 +25,9 @@ import Typography from "@mui/material/Typography";
 
 import Alert from "@mui/material/Alert";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { api, getUserFacingError } from "@/lib/api";
 import { localToday } from "@/lib/dates";
@@ -216,45 +217,24 @@ export function ProgramsDashboard() {
   };
 
   return (
-    <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 1380, mx: "auto" }}>
-      {/* Header */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 2,
-          mb: 3,
-        }}
-      >
-        <Box>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-            <MonitorHeartOutlinedIcon color="primary" sx={{ fontSize: 32 }} />
-            <Typography component="h1" variant="h5" sx={{ fontWeight: 800 }}>
-              {t("programs.title")}
-            </Typography>
-            <Chip label={t("programs.chip")} color="success" size="small" sx={{ fontWeight: 700 }} />
-          </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            {t("programs.subtitle")}
-          </Typography>
-        </Box>
-
-        <Box sx={{ display: "flex", gap: 1.5 }}>
-          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadData} disabled={loading}>
-            {t("common.refresh")}
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={openEnrolDialog}
-            sx={{ fontWeight: 700 }}
-          >
-            {t("programs.enrolPatient")}
-          </Button>
-        </Box>
-      </Box>
+    <PageShell>
+      <PageHeader
+        title={t("programs.title")}
+        subtitle={t("programs.subtitle")}
+        actions={
+          <>
+            <RefreshButton onClick={() => void loadData()} loading={loading} />
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={openEnrolDialog}
+              sx={{ height: 36, textTransform: "none", fontWeight: 600, borderRadius: "6px" }}
+            >
+              {t("programs.enrolPatient")}
+            </Button>
+          </>
+        }
+      />
 
       {/* Cohort Statistics */}
       <Box
@@ -637,6 +617,6 @@ export function ProgramsDashboard() {
           <Button variant="contained" color="error" onClick={handleExit} sx={{ fontWeight: 700 }}>{t("programs.ui.confirmExit")}</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </PageShell>
   );
 }

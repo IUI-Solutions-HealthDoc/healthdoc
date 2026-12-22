@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import {
   createDepartment,
   createRoom,
@@ -130,12 +131,32 @@ export default function Page() {
   }
 
   return (
-    <div className="space-y-8 p-6">
-      <div>
-        <Link href="/admin" className="mb-3 inline-block text-sm font-medium text-primary underline">{t("admin.ui.backToAdministration")}</Link>
-        <h1 className="text-3xl font-semibold">{t("admin.departmentsTitle")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("admin.ui.allRecordsAndMutationsAreRestricted")}</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("admin.departmentsTitle")}
+        subtitle={t("admin.ui.allRecordsAndMutationsAreRestricted")}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowDepartmentForm((current) => !current)}
+              className="inline-flex h-9 items-center rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:opacity-95"
+              aria-expanded={showDepartmentForm}
+            >
+              {showDepartmentForm ? t("admin.departments.cancelDepartment") : t("admin.departments.createDepartment")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRoomForm((current) => !current)}
+              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+              aria-expanded={showRoomForm}
+              disabled={!departments?.some((department) => department.is_active)}
+            >
+              {showRoomForm ? t("admin.departments.cancelRoom") : t("admin.departments.createRoom")}
+            </button>
+          </>
+        }
+      />
 
       {error ? (
         <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
@@ -147,26 +168,6 @@ export default function Page() {
           {message}
         </p>
       ) : null}
-
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={() => setShowDepartmentForm((current) => !current)}
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-          aria-expanded={showDepartmentForm}
-        >
-          {showDepartmentForm ? t("admin.departments.cancelDepartment") : t("admin.departments.createDepartment")}
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowRoomForm((current) => !current)}
-          className="rounded-md border border-border px-4 py-2 text-sm font-medium"
-          aria-expanded={showRoomForm}
-          disabled={!departments?.some((department) => department.is_active)}
-        >
-          {showRoomForm ? t("admin.departments.cancelRoom") : t("admin.departments.createRoom")}
-        </button>
-      </div>
 
       {showDepartmentForm || showRoomForm ? (
         <div className="grid gap-6 lg:grid-cols-2">
@@ -329,6 +330,6 @@ export default function Page() {
         })}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

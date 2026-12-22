@@ -15,12 +15,24 @@ const button = (tree, label) => find(tree, (n) => n.type === "button" && content
 // assertions read a normalized rendering instead of relying on exact spacing.
 const flat = (node) => content(node).replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").replace(/:\s+/g, ": ").trim();
 const alerts = (tree) => nodes(tree).filter((n) => n.props?.role === "alert").map(flat).join(" | ");
+const pageChrome = {
+  "@/components/common/PageShell": {
+    PageShell: ({ children }) => ({ type: "div", props: { children } }),
+  },
+  "@/components/common/PageHeader": {
+    PageHeader: ({ title, subtitle, actions }) => ({ type: "header", props: { children: [title, subtitle, actions] } }),
+  },
+  "@/components/common/RefreshButton": {
+    RefreshButton: ({ onClick, disabled }) => ({ type: "button", props: { onClick, disabled, children: "Refresh" } }),
+  },
+};
 
 function formsPage({ definitions, orderSets, submissions, search }) {
   const editors = [];
   const modals = {};
   const h = componentHarness((runtime) => compile(source("features/forms/FormsPage.tsx"), {
     ...runtime,
+    ...pageChrome,
     "lucide-react": icons("AlertCircle", "FileCheck", "FileSpreadsheet", "FileText", "History", "Layers", "RefreshCw", "Search"),
     "./api": { fetchFormDefinitions: definitions, fetchOrderSets: orderSets, fetchPatientSubmissions: submissions },
     "./components/ClinicalOrderSetsModal": { ClinicalOrderSetsModal() { return null; } },
@@ -241,6 +253,7 @@ test("blood bank: a failed read is a failure with retry, not an empty inventory,
   let grid;
   const h = componentHarness((runtime) => compile(source("features/blood-bank/BloodBankPage.tsx"), {
     ...runtime,
+    ...pageChrome,
     "lucide-react": icons("AlertCircle", "AlertTriangle", "CheckCircle2", "Droplets", "Heart", "Package", "RefreshCw", "Send", "ShieldAlert", "TestTube", "X"),
     "@/lib/api": { formatDateTime: (v) => String(v ?? "") },
     "@/lib/auth": { workspaceRoles: () => ["lab_tech"] },
@@ -285,7 +298,9 @@ test("immunization: a failed catalogue read blocks dose entry with a retry, and 
   let catalogueAttempts = 0;
   const responses = [];
   const h = componentHarness((runtime) => compile(source("features/immunization/ImmunizationPage.tsx"), {
-    ...runtime, "lucide-react": icons("AlertCircle", "BookOpen", "RefreshCw", "Search", "Syringe"),
+    ...runtime,
+    ...pageChrome,
+    "lucide-react": icons("AlertCircle", "BookOpen", "RefreshCw", "Search", "Syringe"),
     "./api": {
       fetchVaccineCatalogue: async () => { if (catalogueAttempts++ === 0) throw new Error("catalogue unavailable (500)"); return [{ id: "v1", code: "BCG", name: "BCG", target_disease: "TB", min_age_days: 0, standard_doses: 1, route: "intradermal", site: null }]; },
       fetchImmunizationCertificate: async () => { throw new Error("certificate render failed"); },

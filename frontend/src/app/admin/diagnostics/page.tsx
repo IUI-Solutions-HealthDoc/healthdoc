@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { ApiError } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
@@ -149,11 +151,8 @@ export default function Page() {
   const s = register?.summary;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">{t("diagnostics.title")}</h1>
-        <p className="text-sm text-muted-foreground">{t("diagnostics.intro")}</p>
-      </div>
+    <PageShell>
+      <PageHeader title={t("diagnostics.title")} subtitle={t("diagnostics.intro")} />
 
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       {message ? <p role="status" className="text-sm text-success">{message}</p> : null}
@@ -162,28 +161,28 @@ export default function Page() {
         <h2 className="text-lg font-semibold">{t("diagnostics.registerTitle")}</h2>
         <div className="flex flex-wrap items-end gap-3 text-sm">
           <label htmlFor="diag-reg-from">
-            <span className="block text-muted-foreground">{t("diagnostics.from")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.from")}</span>
             <input id="diag-reg-from" name="register_date_from" type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
-              className="mt-1 rounded-md border border-border px-2 py-2" />
+              className="mt-1.5 h-9 rounded-md border border-border bg-card px-2.5 text-sm" />
           </label>
           <label htmlFor="diag-reg-to">
-            <span className="block text-muted-foreground">{t("diagnostics.to")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.to")}</span>
             <input id="diag-reg-to" name="register_date_to" type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
-              className="mt-1 rounded-md border border-border px-2 py-2" />
+              className="mt-1.5 h-9 rounded-md border border-border bg-card px-2.5 text-sm" />
           </label>
           <label htmlFor="diag-reg-category">
-            <span className="block text-muted-foreground">{t("diagnostics.category")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.category")}</span>
             <select id="diag-reg-category" name="register_category" value={category} onChange={(e) => setCategory(e.target.value as DiagnosticCategory | "")}
-              className="mt-1 rounded-md border border-border px-2 py-2">
+              className="mt-1.5 h-9 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm">
               <option value="">{t("diagnostics.all")}</option>
               <option value="pathology">{t("diagnostics.pathology")}</option>
               <option value="radiology">{t("diagnostics.radiology")}</option>
             </select>
           </label>
           <label htmlFor="diag-reg-processing">
-            <span className="block text-muted-foreground">{t("diagnostics.where")}</span>
+            <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.where")}</span>
             <select id="diag-reg-processing" name="register_processing" value={processing} onChange={(e) => setProcessing(e.target.value as ProcessingSite | "")}
-              className="mt-1 rounded-md border border-border px-2 py-2">
+              className="mt-1.5 h-9 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm">
               <option value="">{t("diagnostics.all")}</option>
               <option value="in_house">{t("diagnostics.inHouse")}</option>
               <option value="outsourced">{t("diagnostics.outsourced")}</option>
@@ -408,6 +407,6 @@ export default function Page() {
           </div>
         ) : null}
       </section>
-    </div>
+    </PageShell>
   );
 }

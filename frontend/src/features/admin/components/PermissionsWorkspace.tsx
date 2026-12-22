@@ -46,8 +46,6 @@ export function PermissionsWorkspace() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       <AdminPageHeader
-        backHref="/admin"
-        eyebrow={t("admin.eyebrow")}
         title={t("sidebar.permissions")}
         subtitle={t("admin.ui.manageFacilityModulesAndReviewThe")}
       />

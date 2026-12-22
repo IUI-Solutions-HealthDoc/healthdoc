@@ -65,8 +65,6 @@ export function UsersWorkspace() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       <AdminPageHeader
-        backHref="/admin"
-        eyebrow="Admin"
         title={t("admin.usersTitle")}
         actions={
           <>

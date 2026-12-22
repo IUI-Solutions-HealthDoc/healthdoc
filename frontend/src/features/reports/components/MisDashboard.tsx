@@ -257,7 +257,7 @@ export function MisDashboard() {
               {t("reports.kpi.eyebrow")}
             </Typography>
             <Typography
-              component="h1"
+              component="h2"
               sx={{
                 m: 0,
                 fontSize: { xs: "1.625rem", md: "1.875rem" },
