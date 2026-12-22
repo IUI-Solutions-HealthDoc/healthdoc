@@ -414,3 +414,61 @@ async def test_ward_locations_list_places_without_patients(db, seed):
     assert [b.model_dump() for b in mine.beds] == [{"bed_id": bed.id, "bed_number": bed.bed_number, "status": "occupied"}]
     other = await _other_facility_caller(db)
     assert await wards.list_locations(current_db_user=other, db=db) == []
+
+
+async def test_housekeeping_rejects_junk_notes_and_paginates_closed_history(db, seed):
+    caller, ward, bed, _admission = await _admitted(db, seed)
+
+    for junk in ("ygujhbhb", "111", "aaa", "---a", "zxcvbnm"):
+        with pytest.raises(HTTPException) as refused:
+            await housekeeping.raise_task(
+                housekeeping.TaskCreate(ward_id=ward.id, bed_id=bed.id, task_type="spill", notes=junk),
+                current_db_user=caller, idempotency_key=_key(), db=db,
+            )
+        assert refused.value.status_code == 422
+        assert refused.value.detail["code"] == "notes_invalid"
+
+    # Valid English, clinical acronym, and Devanagari notes succeed
+    t1 = await housekeeping.raise_task(
+        housekeeping.TaskCreate(ward_id=ward.id, bed_id=bed.id, task_type="spill", notes="ICU floor spill"),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+    t2 = await housekeeping.raise_task(
+        housekeeping.TaskCreate(ward_id=ward.id, bed_id=bed.id, task_type="other", notes="वार्ड सफ़ाई"),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+    await housekeeping.complete_task(
+        t1.id, housekeeping.TaskComplete(assigned_to_name="Sita", surfaces_disinfected=True),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+    await housekeeping.complete_task(
+        t2.id, housekeeping.TaskComplete(assigned_to_name="Gita", surfaces_disinfected=True),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+
+    page1 = await housekeeping.list_tasks(
+        current_db_user=caller, db=db, state="closed", ward_id=ward.id, limit=1, offset=0,
+    )
+    page2 = await housekeeping.list_tasks(
+        current_db_user=caller, db=db, state="closed", ward_id=ward.id, limit=1, offset=1,
+    )
+    assert len(page1) == 1 and len(page2) == 1 and page1[0].id != page2[0].id
+
+
+async def test_laundry_summary_separates_collected_washing_and_ready_stages(db, seed):
+    caller, ward, _bed, _admission = await _admitted(db, seed)
+
+    b_collected = await _batch(db, caller, ward)
+    b_washing = await _batch(db, caller, ward)
+    await _advance(db, caller, b_washing.id, "washing")
+    b_ready = await _batch(db, caller, ward)
+    await _advance(db, caller, b_ready.id, "washing")
+    await _advance(db, caller, b_ready.id, "ready")
+
+    summary = await laundry.laundry_summary(current_db_user=caller, db=db, ward_id=ward.id)
+    assert summary.total_open_batches == 3
+    # Each batch has 10 bed_sheets + 2 blankets = 12 items; stages must NOT be lumped into in_wash.
+    assert summary.total_collected == 12
+    assert summary.total_in_wash == 12
+    assert summary.total_ready == 12
+    assert b_collected.status == "collected"

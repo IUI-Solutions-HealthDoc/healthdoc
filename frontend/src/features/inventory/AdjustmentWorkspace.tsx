@@ -235,6 +235,7 @@ export function AdjustmentWorkspace() {
                           className="w-full px-2 py-1 text-left hover:bg-gray-100"
                           onClick={() => {
                             setItem(match);
+                            setBrowsing(false);
                             setMatches([]);
                             setTerm("");
                           }}

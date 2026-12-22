@@ -44,7 +44,9 @@ export interface BatchEvent {
 
 export interface ItemSummary {
   item_type: LinenItemType;
+  collected?: number;
   in_wash: number;
+  ready?: number;
   returned: number;
   condemned: number;
   missing: number;
@@ -55,7 +57,9 @@ export interface WardSummary {
   ward_name: string;
   open_batches: number;
   overdue_batches: number;
+  collected?: number;
   in_wash: number;
+  ready?: number;
   returned: number;
   condemned: number;
   missing: number;
@@ -65,7 +69,9 @@ export interface WardSummary {
 export interface LaundrySummary {
   total_open_batches: number;
   overdue_batches: number;
+  total_collected?: number;
   total_in_wash: number;
+  total_ready?: number;
   total_returned: number;
   total_condemned: number;
   total_missing: number;
@@ -82,9 +88,10 @@ export function getBatchHistory(id: string): Promise<BatchEvent[]> {
 }
 
 export function getLaundrySummary(wardId?: string | null): Promise<LaundrySummary> {
-  const params = new URLSearchParams();
-  if (wardId) params.set("ward_id", wardId);
-  return api<LaundrySummary>(`/laundry/summary?${params.toString()}`);
+  if (wardId) {
+    return api<LaundrySummary>(`/laundry/summary?ward_id=${encodeURIComponent(wardId)}`);
+  }
+  return api<LaundrySummary>("/laundry/summary");
 }
 
 export function collectLinen(

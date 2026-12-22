@@ -164,7 +164,9 @@ async def summary(
         return {
             "total_open_batches": 0,
             "overdue_batches": 0,
+            "total_collected": 0,
             "total_in_wash": 0,
+            "total_ready": 0,
             "total_returned": 0,
             "total_condemned": 0,
             "total_missing": 0,
@@ -182,7 +184,9 @@ async def summary(
     now = datetime.now(UTC)
     total_open_batches = 0
     overdue_batches = 0
+    total_collected = 0
     total_in_wash = 0
+    total_ready = 0
     total_returned = 0
     total_condemned = 0
     total_missing = 0
@@ -199,7 +203,9 @@ async def summary(
                 "ward_name": wkey[1],
                 "open_batches": 0,
                 "overdue_batches": 0,
+                "collected": 0,
                 "in_wash": 0,
+                "ready": 0,
                 "returned": 0,
                 "condemned": 0,
                 "missing": 0,
@@ -216,7 +222,9 @@ async def summary(
                 wentry["overdue_batches"] += 1
 
         for line in items_by_batch.get(batch.id, []):
-            in_wash_q = line.quantity if is_open else 0
+            collected_q = line.quantity if batch.status == "collected" else 0
+            in_wash_q = line.quantity if batch.status == "washing" else 0
+            ready_q = line.quantity if batch.status == "ready" else 0
             ret_q = line.returned_quantity or 0 if not is_open else 0
             cond_q = line.condemned_quantity if not is_open else 0
             miss_q = (
@@ -225,12 +233,16 @@ async def summary(
                 else 0
             )
 
+            total_collected += collected_q
             total_in_wash += in_wash_q
+            total_ready += ready_q
             total_returned += ret_q
             total_condemned += cond_q
             total_missing += miss_q
 
+            wentry["collected"] += collected_q
             wentry["in_wash"] += in_wash_q
+            wentry["ready"] += ready_q
             wentry["returned"] += ret_q
             wentry["condemned"] += cond_q
             wentry["missing"] += miss_q
@@ -238,9 +250,19 @@ async def summary(
             for bucket in (overall_items, wentry["_items"]):
                 it = bucket.setdefault(
                     line.item_type,
-                    {"item_type": line.item_type, "in_wash": 0, "returned": 0, "condemned": 0, "missing": 0},
+                    {
+                        "item_type": line.item_type,
+                        "collected": 0,
+                        "in_wash": 0,
+                        "ready": 0,
+                        "returned": 0,
+                        "condemned": 0,
+                        "missing": 0,
+                    },
                 )
+                it["collected"] += collected_q
                 it["in_wash"] += in_wash_q
+                it["ready"] += ready_q
                 it["returned"] += ret_q
                 it["condemned"] += cond_q
                 it["missing"] += miss_q
@@ -254,7 +276,9 @@ async def summary(
     return {
         "total_open_batches": total_open_batches,
         "overdue_batches": overdue_batches,
+        "total_collected": total_collected,
         "total_in_wash": total_in_wash,
+        "total_ready": total_ready,
         "total_returned": total_returned,
         "total_condemned": total_condemned,
         "total_missing": total_missing,

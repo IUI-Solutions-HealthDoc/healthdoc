@@ -21,7 +21,37 @@ from app.housekeeping.models import OPEN_STATUSES, HousekeepingTask
 from app.laundry import service as laundry
 
 _DEDUPED_TASK_TYPES = ("routine_clean", "terminal_clean", "linen_change")
-_VALID_NOTE_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]")
+_LETTER_RE = re.compile(r"[A-Za-z\u0900-\u097F]")
+_ASCII_WORD_RE = re.compile(r"^[A-Za-z]+$")
+_VOWEL_RE = re.compile(r"[aeiouyAEIOUY]")
+_LONG_CONSONANT_RUN_RE = re.compile(r"[bcdfghjklmnpqrstvwxzBCDFGHJKLMNPQRSTVWXZ]{5,}")
+_ALLOWED_CLINICAL_ABBREVS = frozenset({
+    "ICU", "NICU", "PICU", "CCU", "HDU", "OT", "ER", "ED", "OPD", "IPD",
+    "CSSD", "BMW", "PPE", "MRSA", "TB", "HIV", "NABH", "WHO", "WARD",
+})
+
+
+def _validate_meaningful_note(text: str, *, code: str = "notes_invalid", message: str | None = None) -> str:
+    clean = (text or "").strip()
+    err_msg = message or "Enter a clear, meaningful note (at least 3 characters with real words)."
+    letters = _LETTER_RE.findall(clean)
+    alnum = re.findall(r"[A-Za-z0-9\u0900-\u097F]", clean)
+    if len(clean) < 3 or len(letters) < 2 or len(alnum) < 3:
+        raise HousekeepingError(code, err_msg, 422)
+    compact = re.sub(r"\s+", "", clean.lower())
+    if len(set(compact)) < 2:
+        raise HousekeepingError(code, err_msg, 422)
+    tokens = re.findall(r"[A-Za-z0-9\u0900-\u097F]+", clean)
+    if not tokens:
+        raise HousekeepingError(code, err_msg, 422)
+    # Reject keyboard-mash single ASCII tokens like "ygujhbhb" or "asdfghj"
+    # while allowing Devanagari, numbers with labels ("Bed 3"), and clinical acronyms.
+    if len(tokens) == 1 and _ASCII_WORD_RE.match(tokens[0]):
+        word = tokens[0]
+        if word.upper() not in _ALLOWED_CLINICAL_ABBREVS and len(word) >= 5:
+            if not _VOWEL_RE.search(word) or _LONG_CONSONANT_RUN_RE.search(word):
+                raise HousekeepingError(code, err_msg, 422)
+    return clean
 
 
 class HousekeepingError(ValueError):
@@ -88,8 +118,8 @@ async def raise_task(
     notes = (notes or "").strip() or None
     if task_type == "other" and notes is None:
         raise HousekeepingError("notes_required", "Say what needs doing", 422)
-    if notes is not None and (len(notes) < 3 or not _VALID_NOTE_RE.search(notes)):
-        raise HousekeepingError("notes_invalid", "Enter a clear note (at least 3 characters)", 422)
+    if notes is not None:
+        notes = _validate_meaningful_note(notes)
     if task_type in _DEDUPED_TASK_TYPES:
         dup_stmt = select(HousekeepingTask.id).where(
             HousekeepingTask.facility_id == facility_id,
@@ -182,6 +212,7 @@ async def complete(
     task.surfaces_disinfected, task.waste_removed = surfaces_disinfected, waste_removed
     notes = (notes or "").strip() or None
     if notes:
+        notes = _validate_meaningful_note(notes)
         task.notes = f"{task.notes}\n{notes}" if task.notes else notes
     if not task.isolation_protocol:
         await _free_bed(db, task)
@@ -206,6 +237,11 @@ async def cancel(db: AsyncSession, task: HousekeepingTask, *, user_id: uuid.UUID
     reason = (reason or "").strip()
     if not reason:
         raise HousekeepingError("reason_required", "Say why the task is cancelled", 422)
+    reason = _validate_meaningful_note(
+        reason,
+        code="reason_invalid",
+        message="Enter a clear cancellation reason (at least 3 characters with real words).",
+    )
     task.status, task.cancel_reason = "cancelled", reason
     task.completed_at, task.completed_by = datetime.now(UTC), user_id
     await _free_bed(db, task)

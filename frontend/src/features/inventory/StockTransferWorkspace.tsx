@@ -143,6 +143,7 @@ export function StockTransferWorkspace() {
           ],
     );
     setPicking(null);
+    setBrowsing(false);
     setTerm("");
     setMatches([]);
   };
@@ -344,7 +345,10 @@ export function StockTransferWorkspace() {
                   <button
                     type="button"
                     className="w-full px-2 py-1 text-left hover:bg-gray-100"
-                    onClick={() => setPicking(m)}
+                    onClick={() => {
+                      setPicking(m);
+                      setBrowsing(false);
+                    }}
                   >
                     {m.name}
                     <span className="text-gray-500">

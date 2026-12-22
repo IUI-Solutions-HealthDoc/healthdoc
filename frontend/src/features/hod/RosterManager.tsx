@@ -267,7 +267,9 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
             {SHIFTS.map((item) => (
               <option key={item.value} value={item.value}>
                 {t(item.labelKey)}
-                {entries.some((e) => e.staff_user_id === staffId && e.shift === item.value) ? " (already rostered)" : ""}
+                {entries.some((e) => e.staff_user_id === staffId && e.shift === item.value)
+                  ? ` ${t("hod.roster.alreadyRosteredSuffix")}`
+                  : ""}
               </option>
             ))}
           </select>
@@ -335,7 +337,9 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-4 py-3 capitalize">{entry.shift}</td>
+                    <td className="px-4 py-3">
+                      {t(`hod.roster.shift.${entry.shift}` as MessageKey)}
+                    </td>
                     <td className="px-4 py-3">{room?.room_number ?? "—"}</td>
                     <td className="px-4 py-3">
                       <span
@@ -345,7 +349,7 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
                             : "bg-amber-100 text-amber-900"
                         }`}
                       >
-                        {entry.is_available ? "available" : "unavailable"}
+                        {entry.is_available ? t("hod.roster.available") : t("hod.roster.unavailable")}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -356,7 +360,7 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
                         className="text-sm underline disabled:opacity-50"
                       >
                         {updatingId === entry.id
-                          ? "Updating…"
+                          ? t("hod.roster.updating")
                           : entry.is_available
                             ? t("hod.ui.markUnavailable")
                             : t("hod.ui.markAvailable")}

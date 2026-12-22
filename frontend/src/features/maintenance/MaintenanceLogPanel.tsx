@@ -34,11 +34,11 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
   const { t, localizeField } = useLocale();
   const { user } = useCurrentUser();
   const roles = user?.roles ?? [];
+  // Matches backend app.wards.scope.FACILITY_WIDE_ROLES so a department-scoped
+  // HOD (including doctor+hod) is locked to their own department's equipment.
   const isHodDeptLocked =
     roles.includes("hod") &&
-    !roles.includes("admin") &&
-    !roles.includes("lab_tech") &&
-    !roles.includes("radiology_tech") &&
+    !roles.some((r) => ["admin", "nurse", "supervisor", "superadmin"].includes(r)) &&
     Boolean(user?.department?.id);
   const hodDeptId = user?.department?.id ?? "";
 
@@ -88,9 +88,15 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
   // than free text the Equipment page has never heard of (QA 17 Oct 2026).
   const reloadMachines = useCallback(() => {
     listEquipment()
-      .then((rows) => setMachines(rows.filter((m) => m.status !== "retired")))
+      .then((rows) =>
+        setMachines(
+          rows.filter(
+            (m) => m.status !== "retired" && (!isHodDeptLocked || m.department_id === hodDeptId),
+          ),
+        ),
+      )
       .catch(() => setMachines([]));
-  }, []);
+  }, [isHodDeptLocked, hodDeptId]);
 
   useEffect(() => {
     reloadMachines();
@@ -174,6 +180,8 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
         fieldsFromError(reason, {
           machine_not_registered: ["machine_id"],
           machine_retired: ["machine_id"],
+          equipment_out_of_scope: ["machine_id", "department_id"],
+          equipment_department_mismatch: ["machine_id", "department_id"],
           performed_by_required: ["performed_by_vendor"],
           downtime_required: ["downtime_minutes"],
           department_not_found: ["department_id"],

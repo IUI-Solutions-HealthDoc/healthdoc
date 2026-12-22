@@ -54,18 +54,21 @@ async def create_maintenance_log(
     if cached is not None:
         return MaintenanceLogOut.model_validate(cached.response_body)
 
+    enforce_dept_id: uuid.UUID | None = None
     if is_department_scoped(current_db_user):
         if current_db_user.department_id is None or payload.department_id != current_db_user.department_id:
             raise HTTPException(
                 status_code=403,
                 detail={"code": "department_out_of_scope", "message": "You can only log maintenance for your own department."},
             )
+        enforce_dept_id = current_db_user.department_id
     try:
         row = await service.create_maintenance_log(
             db,
             payload=payload,
             facility_id=current_db_user.facility_id,
             actor_id=current_db_user.id,
+            enforce_department_id=enforce_dept_id,
         )
     except service.DepartmentNotFound:
         raise HTTPException(
