@@ -20,7 +20,7 @@ import { useLocale } from "@/lib/i18n";
 type PermTab = "modules" | "roles";
 
 export function PermissionsWorkspace() {
-  const { t } = useLocale();
+  const { t, localizeField } = useLocale();
   const [tab, setTab] = useState<PermTab>("modules");
   const { modules, capabilities, loading, error, busyCode, toggle } = useFacilityModules();
   const { user: currentUser } = useCurrentUser();
@@ -46,8 +46,6 @@ export function PermissionsWorkspace() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       <AdminPageHeader
-        backHref="/admin"
-        eyebrow="Admin"
         title={t("sidebar.permissions")}
         subtitle={t("admin.ui.manageFacilityModulesAndReviewThe")}
       />
@@ -82,14 +80,23 @@ export function PermissionsWorkspace() {
             // The real facility, from GET /users/me — this used to render a
             // hardcoded mock UUID, which is a poor label anyway: an admin
             // checking they are configuring the right hospital wants its name.
-            { key: "fac", label: currentUser?.facility.name ?? "…" },
+            {
+              key: "fac",
+              label: currentUser
+                ? localizeField(currentUser.facility.name, currentUser.facility.name_hi)
+                : "…",
+            },
             {
               key: "on",
-              label: loading ? "… enabled" : `${enabledCount} enabled`,
+              label: loading
+                ? `… ${t("admin.permissions.enabledWord")}`
+                : t("admin.permissions.enabledCount", { count: enabledCount }),
             },
             {
               key: "off",
-              label: loading ? "… disabled" : `${disabledCount} disabled`,
+              label: loading
+                ? `… ${t("admin.permissions.disabledWord")}`
+                : t("admin.permissions.disabledCount", { count: disabledCount }),
             },
           ].map((p) => (
             <Chip
@@ -122,7 +129,7 @@ export function PermissionsWorkspace() {
             <Chip
               key={c.code}
               size="small"
-              label={`${c.label}: ${c.on ? "on" : "off"}`}
+              label={`${c.label}: ${c.on ? t("admin.ui.on") : t("admin.ui.off")}`}
               sx={{
                 height: 24,
                 fontWeight: 600,

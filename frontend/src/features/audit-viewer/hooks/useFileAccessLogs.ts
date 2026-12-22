@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { listFileAccessLogs } from "../api";
 import type { FileAccessAction, FileAccessFilters, FileAccessLog } from "../types";
@@ -8,7 +8,7 @@ import { translate } from "@/lib/i18n";
 
 export function useFileAccessLogs(initial: FileAccessFilters = { action: "all" }) {
   const [filters, setFilters] = useState<FileAccessFilters>(initial);
-  const [rows, setRows] = useState<FileAccessLog[]>([]);
+  const [rawRows, setRawRows] = useState<FileAccessLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -16,18 +16,34 @@ export function useFileAccessLogs(initial: FileAccessFilters = { action: "all" }
     setLoading(true);
     setError(null);
     try {
-      setRows(await listFileAccessLogs(filters));
+      // query and action are client-side filters over the loaded page.
+      setRawRows(await listFileAccessLogs({}));
     } catch (reason) {
-      setRows([]);
+      setRawRows([]);
       setError(reason instanceof Error ? reason.message : translate("audit.msg.failedToLoadFileAccessLogs"));
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, []);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const rows = useMemo(() => {
+    const q = filters.query?.trim().toLowerCase() ?? "";
+    return rawRows.filter((row) => {
+      if (filters.action && filters.action !== "all" && row.action !== filters.action) {
+        return false;
+      }
+      if (!q) return true;
+      return [row.id, row.file_id, row.file_name, row.user_id, row.user_display, row.action, row.ip_address]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [rawRows, filters.query, filters.action]);
 
   return {
     rows,

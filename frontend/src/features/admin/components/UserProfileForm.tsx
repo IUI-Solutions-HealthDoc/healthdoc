@@ -23,6 +23,7 @@ type Props = {
   draft: User;
   busy: boolean;
   isDirty: boolean;
+  isSelf?: boolean;
   errors: FieldErrors;
   departments: Department[];
   onChange: (key: keyof User, value: string) => void;
@@ -46,6 +47,7 @@ export function UserProfileForm({
   draft,
   busy,
   isDirty,
+  isSelf = false,
   errors,
   departments,
   onChange,
@@ -54,6 +56,7 @@ export function UserProfileForm({
 }: Props) {
   const { t, localizeField } = useLocale();
   const saveDisabled = busy || !isDirty;
+  const selfDeactivateBlocked = draft.is_active && isSelf;
 
   return (
     <Box
@@ -131,7 +134,8 @@ export function UserProfileForm({
         <Stack direction="row" useFlexGap sx={{ gap: 1.25, flexWrap: "wrap" }}>
           <Button
             variant="outlined"
-            disabled={busy}
+            disabled={busy || selfDeactivateBlocked}
+            title={selfDeactivateBlocked ? t("admin.users.cannotDeactivateSelf") : undefined}
             onClick={onToggleActive}
             sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px" }}
           >

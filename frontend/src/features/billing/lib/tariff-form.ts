@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { translate } from "@/lib/i18n";
 
+z.config({ jitless: true });
+
 const noControl = (value: string) => [...value].every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127);
 const code = z.string().trim().min(1, { error: () => translate("billing.msg.enterAChargeCode") }).max(30, { error: () => translate("billing.msg.useAtMost30Characters") })
   .refine(noControl, { error: () => translate("billing.msg.controlCharactersAreNotAllowed") });

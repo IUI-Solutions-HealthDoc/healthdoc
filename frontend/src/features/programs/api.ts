@@ -22,7 +22,9 @@ export async function listEnrolments(filters?: {
   if (filters?.program_code) params.set("program_code", filters.program_code);
   if (filters?.patient_id) params.set("patient_id", filters.patient_id);
   if (filters?.status) params.set("status", filters.status);
-  return api<ProgramEnrolment[]>(`/programs/enrolments?${params.toString()}`);
+  const qs = params.toString();
+  if (qs) return api<ProgramEnrolment[]>(`/programs/enrolments?${qs}`);
+  return api<ProgramEnrolment[]>("/programs/enrolments");
 }
 
 export async function enrolPatient(body: EnrolPatientInput): Promise<ProgramEnrolment> {

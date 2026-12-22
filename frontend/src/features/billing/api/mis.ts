@@ -25,11 +25,9 @@ export function getDailyRevenue(range: MisDateRange = {}): Promise<DailyRevenueR
   const params = new URLSearchParams();
   if (range.date_from) params.set("date_from", range.date_from);
   if (range.date_to) params.set("date_to", range.date_to);
-  // Query string appended unconditionally rather than via a nested ternary
-  // template: check_frontend_contracts parses these paths statically, and a
-  // `${qs ? `?${qs}` : ""}` inside the template yields a malformed path it
-  // cannot match against OpenAPI. An empty ?  is harmless.
-  return api<DailyRevenueResponse>(`/billing/mis/daily-revenue?${params.toString()}`);
+  const qs = params.toString();
+  if (qs) return api<DailyRevenueResponse>(`/billing/mis/daily-revenue?${qs}`);
+  return api<DailyRevenueResponse>("/billing/mis/daily-revenue");
 }
 
 /**
@@ -47,5 +45,7 @@ export function getSchemeBreakdown(range: MisDateRange = {}): Promise<SchemeBrea
   const params = new URLSearchParams();
   if (range.date_from) params.set("date_from", range.date_from);
   if (range.date_to) params.set("date_to", range.date_to);
-  return api<SchemeBreakdownResponse>(`/billing/mis/scheme-breakdown?${params.toString()}`);
+  const qs = params.toString();
+  if (qs) return api<SchemeBreakdownResponse>(`/billing/mis/scheme-breakdown?${qs}`);
+  return api<SchemeBreakdownResponse>("/billing/mis/scheme-breakdown");
 }

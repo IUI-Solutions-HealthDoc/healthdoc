@@ -8,6 +8,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
@@ -92,26 +93,28 @@ export function AccountRequestsWorkspace() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
       <AdminPageHeader
-        backHref="/admin"
-        eyebrow={t("admin.eyebrow")}
         title={t("admin.hub.accountRequestsTitle")}
         subtitle={t("admin.hub.accountRequestsSubtitle")}
         actions={
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={() => setCreateOpen(true)}
-            sx={{
-              textTransform: "none",
-              fontWeight: 700,
-              borderRadius: "10px",
-              bgcolor: meridian.brandPrimary,
-              color: "#ffffff",
-              "&:hover": { bgcolor: meridian.brandDeep },
-            }}
-          >
-            {t("admin.accountRequests.newRequest")}
-          </Button>
+          <>
+            <RefreshButton onClick={() => void refresh()} loading={loading} />
+            <Button
+              variant="contained"
+              color="primary"
+              onClick={() => setCreateOpen(true)}
+              sx={{
+                height: 36,
+                textTransform: "none",
+                fontWeight: 600,
+                borderRadius: "6px",
+                bgcolor: meridian.brandPrimary,
+                color: "#ffffff",
+                "&:hover": { bgcolor: meridian.brandDeep },
+              }}
+            >
+              {t("admin.accountRequests.newRequest")}
+            </Button>
+          </>
         }
       />
 
@@ -269,9 +272,22 @@ export function AccountRequestsWorkspace() {
                 <Box component="span" sx={{ fontWeight: 700 }}>{t("admin.accountRequests.justification")} </Box>
                 {selected.justification}
               </Typography>
-              <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mb: 2 }}>{t("admin.ui.requestedByRequestedByValueValue2", { requested_by: selected.requested_by, value: selected.decided_by ? ` · decided_by ${selected.decided_by}` : "", value2: selected.created_user_id ? ` · created_user_id ${selected.created_user_id}` : "", value3: selected.rejection_reason
-                  ? ` · rejection_reason ${selected.rejection_reason}`
-                  : "" })}</Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mb: 2 }}>
+                {[
+                  t("admin.accountRequests.metaRequestedBy", { id: selected.requested_by }),
+                  selected.decided_by
+                    ? t("admin.accountRequests.metaDecidedBy", { id: selected.decided_by })
+                    : null,
+                  selected.created_user_id
+                    ? t("admin.accountRequests.metaCreatedUser", { id: selected.created_user_id })
+                    : null,
+                  selected.rejection_reason
+                    ? t("admin.accountRequests.metaRejectionReason", { reason: selected.rejection_reason })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography>
 
               {selected.status === "pending" ? (
                 <>
@@ -291,6 +307,9 @@ export function AccountRequestsWorkspace() {
                     </Box>
                   ) : decision === "approve" ? (
                     <TextField
+                      id="account-request-approve-password"
+                      name="approve_temporary_password"
+                      autoComplete="new-password"
                       autoFocus
                       label={t("admin.accountRequests.temporaryPassword")}
                       type="password"

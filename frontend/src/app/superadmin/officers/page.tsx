@@ -34,7 +34,7 @@ export default function SuperadminOfficersPage() {
   }, []);
 
   return (
-    <div className="-mt-2 min-w-0 space-y-4 pb-4">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">

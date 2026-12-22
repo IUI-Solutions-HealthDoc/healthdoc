@@ -1,5 +1,5 @@
 import type { ModuleCode, RealmRole } from "./types";
-import { translate } from "@/lib/i18n";
+import { translate, type MessageKey } from "@/lib/i18n";
 
 // Retired (P1.1):
 //
@@ -23,14 +23,14 @@ export const MODULE_CODES: ModuleCode[] = [
 ];
 
 export const MODULE_CODE_LABELS: Record<ModuleCode, string> = {
-  lab: "Lab",
+  get lab() { return translate("sidebar.laboratory"); },
   get radiology() { return translate("sidebar.radiology"); },
   get pharmacy() { return translate("doctor.orderType.pharmacy"); },
-  ot: "OT",
+  get ot() { return translate("sidebar.operationTheatre"); },
   get blood_bank() { return translate("admin.msg.bloodBank"); },
 };
 
-/** Core modules that can never be disabled (schema text — display legend only). */
+/** Core modules that can never be disabled (display legend only). */
 export const CORE_ALWAYS_ON_MODULES = [
   "patients",
   "registration",
@@ -51,6 +51,28 @@ export const CORE_ALWAYS_ON_MODULES = [
   "refunds",
 ] as const;
 
+export type CoreModuleId = (typeof CORE_ALWAYS_ON_MODULES)[number];
+
+export const CORE_MODULE_LABEL_KEYS: Record<CoreModuleId, MessageKey> = {
+  patients: "admin.coreModule.patients",
+  registration: "admin.coreModule.registration",
+  "encounters/opd": "admin.coreModule.encountersOpd",
+  queue: "admin.coreModule.queue",
+  departments: "admin.coreModule.departments",
+  billing: "admin.coreModule.billing",
+  consent: "admin.coreModule.consent",
+  audit: "admin.coreModule.audit",
+  files: "admin.coreModule.files",
+  users: "admin.coreModule.users",
+  notifications: "admin.coreModule.notifications",
+  inventory: "admin.coreModule.inventory",
+  ipd: "admin.coreModule.ipd",
+  emergency: "admin.coreModule.emergency",
+  patient_portal: "admin.coreModule.patientPortal",
+  abdm: "admin.coreModule.abdm",
+  refunds: "admin.coreModule.refunds",
+};
+
 export const REALM_ROLES: RealmRole[] = [
   "receptionist",
   "doctor",
@@ -60,6 +82,7 @@ export const REALM_ROLES: RealmRole[] = [
   "pharmacist",
   "emergency",
   "supervisor",
+  "billing",
   "admin",
   "hod",
   "auditor",

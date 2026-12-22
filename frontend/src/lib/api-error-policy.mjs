@@ -19,6 +19,7 @@ export function userFacingApiError(code, payload) {
     stale_write: "This record changed after you opened it. Reload and try again.",
     self_approval: "You cannot approve or reject your own request.",
     self_approval_not_allowed: "You cannot approve your own request.",
+    self_deactivation_not_allowed: "You cannot deactivate your own account.",
     self_unmerge_not_allowed: "The approving user cannot also undo this merge.",
     not_pending: "This request has already been decided.",
     username_taken: "That username is already in use.",

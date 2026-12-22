@@ -7,6 +7,9 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
@@ -41,6 +44,7 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
   const [doctors, setDoctors] = useState<DoctorSummary[] | null>(null);
   const [doctorId, setDoctorId] = useState("");
   const [data, setData] = useState<DoctorPatients | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -56,12 +60,15 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
 
   const load = useCallback(async () => {
     if (pickDoctor && !doctorId) return;
+    setLoading(true);
     setData(null);
     try {
       setData(await getDoctorPatients(dateFrom, dateTo, pickDoctor ? doctorId : undefined));
       setError(null);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("doctorView.errLoad"));
+    } finally {
+      setLoading(false);
     }
   }, [dateFrom, dateTo, doctorId, pickDoctor, t]);
 
@@ -74,45 +81,65 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
   const multiDay = dateFrom !== dateTo;
 
   return (
-    <div className="space-y-5 p-6">
-      <div>
-        <h1 className="text-xl font-semibold">{pickDoctor ? t("doctorView.adminTitle") : t("doctorView.title")}</h1>
-        <p className="text-sm text-muted-foreground">{t("doctorView.intro")}</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={pickDoctor ? t("doctorView.adminTitle") : t("doctorView.title")}
+        subtitle={t("doctorView.intro")}
+        actions={
+          <RefreshButton
+            onClick={() => void load()}
+            loading={loading}
+            disabled={pickDoctor && !doctorId}
+          />
+        }
+      />
 
       <div className="flex flex-wrap items-end gap-3 text-sm">
         {pickDoctor ? (
-          <label>
-            <span className="block text-muted-foreground">{t("diagnostics.doctor")}</span>
-            <select value={doctorId} onChange={(e) => setDoctorId(e.target.value)}
-              className="mt-1 rounded-md border border-border px-2 py-2">
+          <label htmlFor="doctor-activity-doctor">
+            <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.doctor")}</span>
+            <select
+              id="doctor-activity-doctor"
+              name="doctor_id"
+              value={doctorId}
+              disabled={!doctors?.length}
+              onChange={(e) => setDoctorId(e.target.value)}
+              className="mt-1.5 h-9 min-w-[11rem] rounded-md border border-border bg-card pl-2.5 pr-9 text-sm"
+            >
+              <option value="">
+                {doctors === null
+                  ? t("common.loading")
+                  : doctors.length
+                    ? t("doctorView.pickDoctor")
+                    : t("doctorView.noDoctors")}
+              </option>
               {(doctors ?? []).map((d) => (
                 <option key={d.id} value={d.id}>{d.name}{d.department ? ` · ${d.department}` : ""}</option>
               ))}
             </select>
           </label>
         ) : null}
-        <label>
-          <span className="block text-muted-foreground">{t("diagnostics.from")}</span>
-          <input type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
-            className="mt-1 rounded-md border border-border px-2 py-2" />
+        <label htmlFor="doctor-activity-from">
+          <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.from")}</span>
+          <input id="doctor-activity-from" name="date_from" type="date" value={dateFrom} max={dateTo} onChange={(e) => setDateFrom(e.target.value)}
+            className="mt-1.5 h-9 rounded-md border border-border bg-card px-2.5 text-sm" />
         </label>
-        <label>
-          <span className="block text-muted-foreground">{t("diagnostics.to")}</span>
-          <input type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
-            className="mt-1 rounded-md border border-border px-2 py-2" />
+        <label htmlFor="doctor-activity-to">
+          <span className="block text-xs font-medium text-muted-foreground">{t("diagnostics.to")}</span>
+          <input id="doctor-activity-to" name="date_to" type="date" value={dateTo} min={dateFrom} onChange={(e) => setDateTo(e.target.value)}
+            className="mt-1.5 h-9 rounded-md border border-border bg-card px-2.5 text-sm" />
         </label>
         <div className="flex gap-2">
-          <button type="button" className="rounded-md border border-border px-3 py-2"
+          <button type="button" className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-sm font-medium hover:bg-muted"
             onClick={() => { const d = istToday(); setDateFrom(d); setDateTo(d); }}>{t("doctorView.today")}</button>
           <button type="button" className="rounded-md border border-border px-3 py-2"
             onClick={() => { const d = istToday(); setDateFrom(shiftDays(d, -6)); setDateTo(d); }}>{t("doctorView.last7")}</button>
           <button type="button" className="rounded-md border border-border px-3 py-2"
             onClick={() => { const d = istToday(); setDateFrom(shiftDays(d, -29)); setDateTo(d); }}>{t("doctorView.last30")}</button>
         </div>
-        <label>
+        <label htmlFor="doctor-activity-search">
           <span className="block text-muted-foreground">{t("common.search")}</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("doctorView.searchHint")}
+          <input id="doctor-activity-search" name="patient_search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("doctorView.searchHint")}
             className="mt-1 rounded-md border border-border px-2 py-2" />
         </label>
       </div>
@@ -121,7 +148,9 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
         <p className="text-sm text-muted-foreground">{t("doctorView.noDoctors")}</p>
       ) : null}
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-      {!data && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
+      {!data && !error && !(pickDoctor && doctors !== null && doctors.length === 0) ? (
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+      ) : null}
 
       {data ? (
         <>
@@ -212,6 +241,6 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
           </section>
         </>
       ) : null}
-    </div>
+    </PageShell>
   );
 }

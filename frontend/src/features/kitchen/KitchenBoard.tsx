@@ -9,6 +9,9 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { getWardLocations } from "@/lib/wardLocations";
@@ -138,58 +141,63 @@ export function KitchenBoard() {
   }
 
   return (
-    <div className="space-y-5 p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3 print:hidden">
-        <div>
-          <h1 className="text-xl font-semibold">{t("kitchen.title")}</h1>
-          <p className="text-sm text-muted-foreground">{t("kitchen.intro")}</p>
-        </div>
-        {board ? (
-          <div className="flex flex-wrap gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setShowTally((v) => !v)}
-              className="rounded-md border border-border px-3 py-1.5 font-medium"
-            >
-              {showTally ? "Hide production tally" : "Show production tally"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowPrintSheet((v) => !v)}
-              className="rounded-md border border-border px-3 py-1.5 font-medium"
-            >
-              {showPrintSheet ? "Back to board" : "Printable tally & tray cards"}
-            </button>
-            {showPrintSheet ? (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="rounded-md bg-primary px-3 py-1.5 font-medium text-white"
-              >
-                Print
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+    <PageShell>
+      <div className="print:hidden">
+        <PageHeader
+          title={t("kitchen.title")}
+          subtitle={t("kitchen.intro")}
+          actions={
+            <>
+              <RefreshButton onClick={() => void load()} loading={board === null && !error} />
+              {board ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowTally((v) => !v)}
+                    className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs font-medium hover:bg-muted"
+                  >
+                    {showTally ? "Hide production tally" : "Show production tally"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintSheet((v) => !v)}
+                    className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs font-medium hover:bg-muted"
+                  >
+                    {showPrintSheet ? "Back to board" : "Printable tally & tray cards"}
+                  </button>
+                  {showPrintSheet ? (
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-white hover:opacity-95"
+                    >
+                      Print
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          }
+        />
       </div>
 
       <div className="flex flex-wrap items-end gap-3 text-sm print:hidden">
         <label>
-          <span className="text-muted-foreground">{t("kitchen.date")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("kitchen.date")}</span>
           <input
             type="date"
             value={day}
             max={istToday()}
             onChange={(e) => e.target.value && setDay(e.target.value)}
-            className="mt-1 block rounded-md border border-border px-2 py-1.5"
+            className="mt-1.5 block h-9 rounded-md border border-border bg-card px-2.5 text-sm"
           />
         </label>
         <label>
-          <span className="text-muted-foreground">{t("kitchen.ward")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("kitchen.ward")}</span>
           <select
             value={wardId}
             onChange={(e) => setWardId(e.target.value)}
-            className="mt-1 block rounded-md border border-border px-2 py-1.5"
+            className="mt-1.5 block h-9 rounded-md border border-border bg-card pl-2.5 pr-9 text-sm"
           >
             <option value="">{t("kitchen.allWards")}</option>
             {wards.map((ward) => (
@@ -286,7 +294,7 @@ export function KitchenBoard() {
           )}
         </>
       ) : null}
-    </div>
+    </PageShell>
   );
 }
 

@@ -14,6 +14,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { listUsers } from "@/features/admin/api/users";
 import type { User } from "@/features/admin/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
@@ -27,13 +29,28 @@ import {
   listConsentManagers,
   listDpoHistory,
   listGrievances,
-  registerConsentManager,
   transitionGrievance,
-  updateConsentManager,
 } from "./api";
-import type { ConsentManager, Dpo, Grievance, GrievanceStatus } from "./types";
+import type { ConsentManager, Dpo, Grievance, GrievanceStatus, GrievanceType } from "./types";
 
 type TransitionOption = { value: GrievanceStatus; labelKey: MessageKey };
+
+const GRIEVANCE_TYPE_KEYS: Record<GrievanceType, MessageKey> = {
+  access: "dpdp.grievance.type.access",
+  correction: "dpdp.grievance.type.correction",
+  erasure: "dpdp.grievance.type.erasure",
+  consent: "dpdp.grievance.type.consent",
+  breach: "dpdp.grievance.type.breach",
+  other: "dpdp.grievance.type.other",
+};
+
+const GRIEVANCE_STATUS_KEYS: Record<GrievanceStatus, MessageKey> = {
+  pending: "dpdp.grievance.status.pending",
+  under_review: "dpdp.grievance.status.under_review",
+  resolved: "dpdp.grievance.status.resolved",
+  escalated_dpb: "dpdp.grievance.status.escalated_dpb",
+  closed: "dpdp.grievance.status.closed",
+};
 
 function statusTone(status: string): string {
   if (status === "resolved" || status === "closed") return "bg-green-100 text-green-800";
@@ -57,7 +74,8 @@ function isReachableContact(contact: string): boolean {
 }
 
 export function DpdpGovernance() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const dateLocale = locale === "hi" ? "hi-IN" : "en-IN";
   const { user, loading: sessionLoading } = useCurrentUser();
   const isAdmin = (user?.roles ?? []).includes("admin");
 
@@ -91,26 +109,11 @@ export function DpdpGovernance() {
   const [publishContact, setPublishContact] = useState(false);
   const [contact, setContact] = useState("");
 
-  const [cmRegistrationId, setCmRegistrationId] = useState("");
-  const [cmName, setCmName] = useState("");
-  const [cmEndpoint, setCmEndpoint] = useState("");
-
   const load = useCallback(async () => {
     if (sessionLoading) return;
     try {
-      // The DPO read 404s when none has ever been appointed. That is an ANSWER,
-      // not an error — handled separately so it does not poison the rest of the
-      // screen, and surfaced as a warning rather than swallowed.
-      const dpoResult = await getActiveDpo().catch((reason) => {
-        // ApiError carries `code`, not `status` — see lib/api.ts.
-        if (reason instanceof ApiError && reason.code === 404) {
-          setDpoMissing(true);
-          return null;
-        }
-        throw reason;
-      });
-
-      const [historyResult, grievanceResult, managerResult, staffPage] = await Promise.all([
+      const [dpoResult, historyResult, grievanceResult, managerResult, staffPage] = await Promise.all([
+        getActiveDpo(),
         listDpoHistory(),
         listGrievances(),
         listConsentManagers(),
@@ -121,7 +124,7 @@ export function DpdpGovernance() {
       ]);
 
       setDpo(dpoResult);
-      if (dpoResult) setDpoMissing(false);
+      setDpoMissing(dpoResult === null);
       setHistory(historyResult);
       setGrievances(grievanceResult);
       setManagers(managerResult);
@@ -212,11 +215,8 @@ export function DpdpGovernance() {
   };
 
   return (
-    <div className="space-y-8 p-6">
-      <div>
-        <h1 className="text-3xl font-semibold">{t("dpdp.title")}</h1>
-        <p className="mt-2 max-w-prose text-sm text-muted-foreground">{t("dpdp.subtitle")}</p>
-      </div>
+    <PageShell>
+      <PageHeader title={t("dpdp.title")} subtitle={t("dpdp.subtitle")} />
 
       {error ? (
         <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
@@ -236,7 +236,7 @@ export function DpdpGovernance() {
           <div className="rounded border border-border p-4 text-sm">
             <p className="font-medium">{nameOf(dpo.user_id)}</p>
             <p className="mt-1 text-muted-foreground">
-              {t("dpdp.dpoAppointed", { date: new Date(dpo.appointed_at).toLocaleDateString() })}
+              {t("dpdp.dpoAppointed", { date: new Date(dpo.appointed_at).toLocaleDateString(dateLocale) })}
             </p>
             {dpo.contact_published ? (
               <p className="mt-1">{t("dpdp.dpoPublishedContact", { contact: dpo.published_contact ?? "" })}</p>
@@ -262,9 +262,11 @@ export function DpdpGovernance() {
               {dpo ? t("dpdp.dpoAppointSuccessor") : t("dpdp.dpoAppoint")}
             </h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="text-sm">
+              <label htmlFor="dpdp-dpo-officer" className="text-sm">
                 <span className="block text-muted-foreground">{t("dpdp.dpoOfficer")}</span>
                 <select
+                  id="dpdp-dpo-officer"
+                  name="dpo_user_id"
                   className="mt-1 w-full rounded border border-gray-300 p-2"
                   value={appointee}
                   onChange={(e) => setAppointee(e.target.value)}
@@ -277,9 +279,11 @@ export function DpdpGovernance() {
                   ))}
                 </select>
               </label>
-              <label className="text-sm">
+              <label htmlFor="dpdp-dpo-contact" className="text-sm">
                 <span className="block text-muted-foreground">{t("dpdp.dpoPublishedContactLabel")}</span>
                 <input
+                  id="dpdp-dpo-contact"
+                  name="dpo_published_contact"
                   className="mt-1 w-full rounded border border-gray-300 p-2"
                   placeholder={t("dpdp.dpoContactPlaceholder")}
                   value={contact}
@@ -292,8 +296,10 @@ export function DpdpGovernance() {
                 ) : null}
               </label>
             </div>
-            <label className="mt-3 flex items-center gap-2 text-sm">
+            <label htmlFor="dpdp-dpo-publish" className="mt-3 flex items-center gap-2 text-sm">
               <input
+                id="dpdp-dpo-publish"
+                name="dpo_contact_published"
                 type="checkbox"
                 checked={publishContact}
                 onChange={(e) => {
@@ -326,7 +332,7 @@ export function DpdpGovernance() {
                 <li key={entry.id} className="text-muted-foreground">
                   {t("dpdp.dpoHistoryEntry", {
                     name: nameOf(entry.user_id),
-                    date: new Date(entry.appointed_at).toLocaleDateString(),
+                    date: new Date(entry.appointed_at).toLocaleDateString(dateLocale),
                     current: entry.is_active ? t("dpdp.dpoCurrentSuffix") : "",
                   })}
                 </li>
@@ -355,18 +361,18 @@ export function DpdpGovernance() {
                     <span className="font-medium">{grievance.grievance_number}</span>
                     <span className="text-muted-foreground">
                       {" "}
-                      · {grievance.grievance_type.replace("_", " ")}
+                      · {grievance.grievance_type in GRIEVANCE_TYPE_KEYS ? t(GRIEVANCE_TYPE_KEYS[grievance.grievance_type]) : grievance.grievance_type.replaceAll("_", " ")}
                     </span>
                   </div>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(grievance.status)}`}>
-                    {grievance.status.replace("_", " ")}
+                    {grievance.status in GRIEVANCE_STATUS_KEYS ? t(GRIEVANCE_STATUS_KEYS[grievance.status]) : grievance.status.replaceAll("_", " ")}
                   </span>
                 </div>
 
                 <p className="mt-1">{grievance.description}</p>
 
                 <p className={`mt-1 text-xs ${isOverdue(grievance) ? "text-danger" : "text-muted-foreground"}`}>
-                  {t("dpdp.grievanceDue", { date: new Date(grievance.due_at).toLocaleString() })}
+                  {t("dpdp.grievanceDue", { date: new Date(grievance.due_at).toLocaleString(dateLocale) })}
                   {isOverdue(grievance) ? t("dpdp.grievanceOverdue") : ""}
                 </p>
 
@@ -401,6 +407,9 @@ export function DpdpGovernance() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold">{t("dpdp.consentManagersSection", { count: managers.length })}</h2>
         <p className="text-sm text-muted-foreground">{t("dpdp.consentManagersHint")}</p>
+        <p className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          {t("dpdp.consentManagersPlatformManaged")}
+        </p>
 
         {managers.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("dpdp.consentManagersEmpty")}</p>
@@ -428,82 +437,11 @@ export function DpdpGovernance() {
                     {manager.endpoint_url}
                   </p>
                 ) : null}
-                {isAdmin ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void act(
-                        () =>
-                          updateConsentManager(manager.id, { is_active: !manager.is_active }),
-                        t("dpdp.consentManagerUpdateFailed"),
-                      )
-                    }
-                    className="mt-2 rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
-                  >
-                    {manager.is_active ? t("dpdp.consentManagerDeactivate") : t("dpdp.consentManagerReactivate")}
-                  </button>
-                ) : null}
               </li>
             ))}
           </ul>
         )}
-
-        {isAdmin ? (
-          <div className="rounded border border-border p-4">
-            <h3 className="text-base font-semibold">{t("dpdp.registerConsentManager")}</h3>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <label className="text-sm">
-                <span className="block text-muted-foreground">{t("dpdp.registrationId")}</span>
-                <input
-                  className="mt-1 w-full rounded border border-gray-300 p-2"
-                  value={cmRegistrationId}
-                  onChange={(e) => setCmRegistrationId(e.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                <span className="block text-muted-foreground">{t("dpdp.managerName")}</span>
-                <input
-                  className="mt-1 w-full rounded border border-gray-300 p-2"
-                  value={cmName}
-                  onChange={(e) => setCmName(e.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                <span className="block text-muted-foreground">{t("dpdp.endpointUrl")}</span>
-                <input
-                  className="mt-1 w-full rounded border border-gray-300 p-2"
-                  placeholder={t("admin.ui.https")}
-                  value={cmEndpoint}
-                  onChange={(e) => setCmEndpoint(e.target.value)}
-                />
-              </label>
-            </div>
-            <button
-              type="button"
-              disabled={busy || !cmRegistrationId.trim() || !cmName.trim()}
-              onClick={() =>
-                void act(
-                  () =>
-                    registerConsentManager({
-                      cm_registration_id: cmRegistrationId.trim(),
-                      name: cmName.trim(),
-                      endpoint_url: cmEndpoint.trim() || null,
-                    }).then(() => {
-                      setCmRegistrationId("");
-                      setCmName("");
-                      setCmEndpoint("");
-                    }),
-                  t("dpdp.registerConsentManagerFailed"),
-                )
-              }
-              className="mt-4 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
-            >
-              {t("dpdp.register")}
-            </button>
-          </div>
-        ) : null}
       </section>
-    </div>
+    </PageShell>
   );
 }

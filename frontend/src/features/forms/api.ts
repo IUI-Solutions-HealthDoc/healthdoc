@@ -29,7 +29,9 @@ export function fetchPatientSubmissions(patientId: string): Promise<FormSubmissi
 export function fetchOrderSets(category?: string): Promise<ClinicalOrderSet[]> {
   const q = new URLSearchParams();
   if (category) q.set("category", category);
-  return api<ClinicalOrderSet[]>(`/order-sets?${q.toString()}`);
+  const qs = q.toString();
+  if (qs) return api<ClinicalOrderSet[]>(`/order-sets?${qs}`);
+  return api<ClinicalOrderSet[]>("/order-sets");
 }
 
 export function applyOrderSet(

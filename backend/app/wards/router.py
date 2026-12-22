@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ from app.wards.schemas import (
     BedMismatchOut,
     BedOccupantOut,
     BedReconciliationOut,
+    WardCreate,
     WardOut,
 )
 from app.wards.scope import ensure_ward_in_scope, natural_bed_sort_key, ward_filter
@@ -106,6 +107,79 @@ async def list_wards(
     query = query.order_by(Ward.name)
     rows = (await db.execute(query)).scalars().all()
     return [WardOut.model_validate(row) for row in rows]
+
+
+@router.post(
+    "",
+    response_model=WardOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def create_ward(
+    payload: WardCreate,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> WardOut:
+    """Create a ward at the caller's facility."""
+    from app.departments.models import Department
+
+    if payload.department_id is not None:
+        department = await db.get(Department, payload.department_id)
+        if department is None or department.facility_id != current_db_user.facility_id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                {"code": "department_not_found", "message": "Department not found"},
+            )
+        if not department.is_active:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                {"code": "invalid_department", "message": "Select an active department in your facility."},
+            )
+
+    existing = (
+        await db.execute(
+            select(Ward.id).where(
+                Ward.facility_id == current_db_user.facility_id,
+                Ward.is_active.is_(True),
+                func.lower(Ward.name) == payload.name.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "ward_name_exists", "message": f"Ward '{payload.name}' already exists in this facility"},
+        )
+
+    ward = Ward(
+        id=uuid.uuid4(),
+        name=payload.name,
+        name_hi=payload.name_hi,
+        department_id=payload.department_id,
+        facility_id=current_db_user.facility_id,
+        is_active=True,
+        ward_type=payload.ward_type,
+        min_age_years=payload.min_age_years,
+        max_age_years=payload.max_age_years,
+        allowed_sex=payload.allowed_sex,
+    )
+    db.add(ward)
+    await db.flush()
+    await write_audit_log(
+        db,
+        facility_id=current_db_user.facility_id,
+        action=AuditAction.CREATE,
+        resource_type="wards",
+        user_id=current_db_user.id,
+        resource_id=ward.id,
+        new_value={
+            "name": ward.name,
+            "department_id": str(ward.department_id) if ward.department_id else None,
+            "ward_type": ward.ward_type,
+            "allowed_sex": ward.allowed_sex,
+        },
+    )
+    return WardOut.model_validate(ward)
 
 
 @router.get(

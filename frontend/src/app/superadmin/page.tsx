@@ -140,7 +140,7 @@ export default function SuperadminFacilitiesPage() {
   }
 
   return (
-    <div className="-mt-2 min-w-0 space-y-4 pb-4">
+    <div className="min-w-0 space-y-4">
       {/* Page Header with Single Primary CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">

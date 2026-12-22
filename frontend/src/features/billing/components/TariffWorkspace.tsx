@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
 import { Modal } from "@/components/ui/Modal";
 import { formatMoney, newIdempotencyKey } from "@/lib/api";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
@@ -89,15 +91,25 @@ export function TariffWorkspace() {
     return <Alert severity="error">{t("billing.tariff.accessDenied")}</Alert>;
   }
 
-  return <Stack spacing={2.5} sx={{ color: meridian.textPrimary }}>
-    <Typography component="h1" variant="h5" sx={{ fontWeight: 700 }}>{t("billing.tariffsTitle")}</Typography>
-    <Typography>{t("billing.tariff.maintainIntro")}</Typography>
+  return <PageShell>
+    <PageHeader
+      title={t("billing.tariffsTitle")}
+      subtitle={t("billing.tariff.maintainIntro")}
+      actions={
+        <Button
+          variant="contained"
+          onClick={() => { setMessage(null); setForm({ revision: null }); }}
+          sx={{ height: 36, textTransform: "none", fontWeight: 600, borderRadius: "6px" }}
+        >
+          {t("billing.tariff.newTariff")}
+        </Button>
+      }
+    />
     {message && <Alert severity="success" onClose={() => setMessage(null)}>{message}</Alert>}
-    <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 2, alignItems: "center" }}>
-      <TextField label={t("billing.tariff.searchLabel")} value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ minWidth: 280 }} />
+    <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1.5, alignItems: "center" }}>
+      <TextField size="small" label={t("billing.tariff.searchLabel")} value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ minWidth: 280 }} />
       <FormControlLabel label={t("billing.tariff.includeRetired")} control={<Checkbox checked={includeRetired} onChange={(e) => { setIncludeRetired(e.target.checked); setPage(0); }} />} />
-      <Button onClick={() => void reload()} disabled={loading}>{t("billing.tariff.reloadCatalogue")}</Button>
-      <Button variant="contained" onClick={() => { setMessage(null); setForm({ revision: null }); }}>{t("billing.tariff.newTariff")}</Button>
+      <Button variant="outlined" size="small" onClick={() => void reload()} disabled={loading} sx={{ height: 36, textTransform: "none", borderRadius: "6px" }}>{t("billing.tariff.reloadCatalogue")}</Button>
     </Stack>
     <Typography variant="body2">{t("billing.tariff.enabledHint")}</Typography>
     {error ? <Alert severity="error">{error} {t("billing.tariff.reloadRetry")}</Alert> : loading || snapshot?.history !== includeRetired ?
@@ -138,5 +150,5 @@ export function TariffWorkspace() {
         <Alert severity="warning">{t("billing.tariff.retireWarning")}</Alert>
       </Stack>}
     </Modal>
-  </Stack>;
+  </PageShell>;
 }

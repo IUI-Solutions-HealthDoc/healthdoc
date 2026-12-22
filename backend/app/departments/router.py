@@ -6,8 +6,9 @@ No delete endpoints — deactivation is PATCH is_active=false
 """
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
  
 from app.auth.deps import CurrentDbUser, require_roles
@@ -50,8 +51,8 @@ async def create_department(
 async def list_departments(
     current_db_user: CurrentDbUser,
     is_active: bool | None = None,
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     items, total = await service.list_departments(
@@ -91,8 +92,8 @@ async def list_rooms(
     current_db_user: CurrentDbUser,
     department_id: uuid.UUID | None = None,
     is_active: bool | None = None,
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     items, total = await service.list_rooms(

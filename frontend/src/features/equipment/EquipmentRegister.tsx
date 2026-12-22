@@ -11,6 +11,9 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { listDepartments, type Department } from "@/features/admin/api/departments";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { humanizeCode } from "@/lib/format-age";
@@ -70,11 +73,12 @@ export function EquipmentRegister() {
   const notWorking = items?.filter((item) => item.status === "down" || item.status === "maintenance").length ?? 0;
 
   return (
-    <div className="space-y-5 p-6">
-      <div>
-        <h1 className="text-xl font-semibold">{t("equipment.title")}</h1>
-        <p className="text-sm text-muted-foreground">{t("equipment.intro")}</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title={t("equipment.title")}
+        subtitle={t("equipment.intro")}
+        actions={<RefreshButton onClick={() => void load()} loading={items === null && !error} />}
+      />
       {error ? (
         <p className="text-sm text-danger" role="alert">
           {error}
@@ -101,7 +105,7 @@ export function EquipmentRegister() {
           )}
         </>
       ) : null}
-    </div>
+    </PageShell>
   );
 }
 
