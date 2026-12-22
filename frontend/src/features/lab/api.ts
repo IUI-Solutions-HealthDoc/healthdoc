@@ -26,7 +26,9 @@ function worklistQuery(params: LabWorklistParams = {}): string {
 }
 
 export function listLabWork(params: LabWorklistParams = {}): Promise<LabOrderItemList> {
-  return api<LabOrderItemList>(`/pathology/order-items?${worklistQuery(params)}`);
+  return api<LabOrderItemList>(`/pathology/order-items?${worklistQuery(params)}`, {
+    cache: "no-store",
+  });
 }
 
 export function collectLabSample(itemId: string, barcode: string): Promise<LabOrderItem> {

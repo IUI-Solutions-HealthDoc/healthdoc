@@ -29,10 +29,17 @@ export async function radiologyStageCounts(statuses: string[]): Promise<Record<s
   return Object.fromEntries(totals);
 }
 
-export function listRadiologyWork(status?: string): Promise<RadiologyOrderItemList> {
-  const params = new URLSearchParams({ page: "1", page_size: "100" });
-  if (status && status !== "all") params.set("status", status);
-  return api<RadiologyOrderItemList>(`/radiology/order-items?${params.toString()}`);
+export function listRadiologyWork(
+  params: { status?: string; page?: number; pageSize?: number } = {},
+): Promise<RadiologyOrderItemList> {
+  const search = new URLSearchParams({
+    page: String(params.page ?? 1),
+    page_size: String(params.pageSize ?? 20),
+  });
+  if (params.status && params.status !== "all") search.set("status", params.status);
+  return api<RadiologyOrderItemList>(`/radiology/order-items?${search.toString()}`, {
+    cache: "no-store",
+  });
 }
 
 /**
@@ -80,10 +87,37 @@ export function cancelScan(itemId: string, reason: string): Promise<RadiologyOrd
  * measured from here, so a tech marking a batch complete at end of shift
  * understates every TAT in it.
  */
-export function markScanComplete(itemId: string): Promise<RadiologyOrderItem> {
+export interface ScanCompletionDetails {
+  pacs_study_uid?: string | null;
+  contrast_used?: boolean;
+  radiation_dose?: string | null;
+}
+
+export function markScanComplete(
+  itemId: string,
+  details: ScanCompletionDetails = {},
+): Promise<RadiologyOrderItem> {
   return api<RadiologyOrderItem>(`/radiology/order-items/${itemId}/scan-complete`, {
     method: "PUT",
-    body: JSON.stringify({}),
+    body: JSON.stringify({
+      ...(details.pacs_study_uid?.trim() ? { pacs_study_uid: details.pacs_study_uid.trim() } : {}),
+      ...(typeof details.contrast_used === "boolean" ? { contrast_used: details.contrast_used } : {}),
+      ...(details.radiation_dose?.trim() ? { radiation_dose: details.radiation_dose.trim() } : {}),
+    }),
+  });
+}
+
+export function updateScanPacsMetadata(
+  itemId: string,
+  details: ScanCompletionDetails,
+): Promise<RadiologyOrderItem> {
+  return api<RadiologyOrderItem>(`/radiology/order-items/${itemId}/pacs`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      pacs_study_uid: details.pacs_study_uid?.trim() || "",
+      ...(typeof details.contrast_used === "boolean" ? { contrast_used: details.contrast_used } : {}),
+      ...(details.radiation_dose !== undefined ? { radiation_dose: details.radiation_dose?.trim() || "" } : {}),
+    }),
   });
 }
 

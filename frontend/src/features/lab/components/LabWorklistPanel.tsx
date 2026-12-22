@@ -1,7 +1,9 @@
 "use client";
 
 import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { RefreshButton } from "@/components/common/RefreshButton";
+import { toast } from "@/components/ui/toast";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Clock,
@@ -259,6 +261,10 @@ export function LabWorklistPanel() {
   const [amendJson, setAmendJson] = useState("");
   const [amendRemarks, setAmendRemarks] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
   // An action's refusal and a failed load are different things: one shared
   // state rendered "Unable to load live data · Try again" for a maker-checker
   // refusal (QA 16 Oct 2026).
@@ -285,7 +291,8 @@ export function LabWorklistPanel() {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
+    setRefreshing(true);
     try {
       const response = await listLabWork({
         page,
@@ -295,14 +302,28 @@ export function LabWorklistPanel() {
       setRows(response.items);
       setTotal(response.total);
       setLoadError(null);
-      if (selectedId && !response.items.some((row) => row.id === selectedId)) {
-        setSelectedId(null);
-        setHistory([]);
+      setLastUpdated(new Date().toISOString());
+      const openId = selectedIdRef.current;
+      if (openId) {
+        const refreshedItem = response.items.find((row) => row.id === openId);
+        if (!refreshedItem) {
+          setSelectedId(null);
+          setHistory([]);
+        } else if (manual && refreshedItem.status !== "placed" && refreshedItem.status !== "in_progress") {
+          void getLabResultHistory(refreshedItem.id)
+            .then((res) => setHistory(res.items))
+            .catch(() => undefined);
+        }
+      }
+      if (manual) {
+        toast.success(t("lab.worklistRefreshed"));
       }
     } catch (reason) {
       setLoadError(reason instanceof ApiError ? reason.message : t("lab.errLoadWorklist"));
+    } finally {
+      setRefreshing(false);
     }
-  }, [page, selectedId, statusFilter, t]);
+  }, [page, statusFilter, t]);
 
   useEffect(() => {
     void load();
@@ -311,6 +332,21 @@ export function LabWorklistPanel() {
   useEffect(() => {
     setPage(1);
   }, [statusFilter]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (rejectModalOpen) {
+        setRejectModalOpen(false);
+      } else if (timelineModalOpen) {
+        setTimelineModalOpen(false);
+      } else if (selectedId) {
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [rejectModalOpen, timelineModalOpen, selectedId]);
 
   async function loadHistory(item: LabOrderItem) {
     if (item.status === "placed" || item.status === "in_progress") {
@@ -552,12 +588,17 @@ export function LabWorklistPanel() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="text-sm text-muted-foreground">
-          {rows === null ? t("lab.ui.loadingLiveOrders") : `${total} order${total === 1 ? "" : "s"}`}
-        </p>
-        <button type="button" className="text-sm underline" onClick={() => void load()}>
-          {t("common.refresh")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <span>
+            {rows === null ? t("lab.ui.loadingLiveOrders") : `${total} order${total === 1 ? "" : "s"}`}
+          </span>
+          {lastUpdated ? (
+            <span className="text-xs text-muted-foreground/80">
+              · {formatDateTime(lastUpdated)}
+            </span>
+          ) : null}
+        </div>
+        <RefreshButton onClick={() => void load(true)} loading={refreshing} />
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -676,18 +717,18 @@ export function LabWorklistPanel() {
 
       {selected ? (
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/40 backdrop-blur-[1px]"
+          className="fixed inset-x-0 top-16 bottom-0 z-40 flex justify-end bg-black/40 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-label={selected.test_name}
           onClick={() => setSelectedId(null)}
         >
           <section
-            className="h-full w-full max-w-2xl overflow-y-auto bg-card p-6 shadow-2xl space-y-5 border-l border-border"
+            className="h-full w-full max-w-2xl overflow-y-auto bg-card px-6 pb-6 pt-0 shadow-2xl space-y-5 border-l border-border"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-              <div>
+            <div className="sticky top-0 z-10 -mx-6 flex flex-wrap items-start justify-between gap-3 border-b border-border bg-card px-6 py-4">
+              <div className="min-w-0">
                 <h2 className="text-lg font-semibold text-foreground">{selected.test_name}</h2>
                 <p className="text-sm text-muted-foreground">
                   {selected.accession_number} · {selected.sample_type}
@@ -699,7 +740,7 @@ export function LabWorklistPanel() {
                   </p>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {history.length > 0 ? (
                   <button
                     type="button"
@@ -733,6 +774,17 @@ export function LabWorklistPanel() {
                 </button>
               </div>
             </div>
+
+          {error ? (
+            <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+              {error}
+            </p>
+          ) : null}
+          {message ? (
+            <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">
+              {message}
+            </p>
+          ) : null}
 
           {!canManageResults && (
             <p className="text-sm text-muted-foreground">{t("lab.ui.readOnlyResultViewSampleCollection")}</p>
@@ -988,7 +1040,7 @@ export function LabWorklistPanel() {
       {/* Specimen Rejection Modal */}
       {rejectModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
         >
@@ -1060,7 +1112,7 @@ export function LabWorklistPanel() {
       {/* Specimen Timeline Modal */}
       {timelineModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
         >
