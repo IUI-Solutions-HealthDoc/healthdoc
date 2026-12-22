@@ -120,6 +120,31 @@ async def test_a_ward_cannot_be_given_another_facilitys_department(db, seed):
     assert cleared.department_id is None
 
 
+async def test_dual_role_doctor_hod_can_list_all_wards_for_clinical_disposition(db, seed):
+    _admin, hod_doctor, (ward_a, *_), (ward_b, *_), _other = await _two_wards(db, seed)
+
+    # Default ward scope stays strictly department-scoped for an HOD.
+    default_ids = {
+        w.id for w in await wards.list_wards(current_db_user=hod_doctor, active_only=True, scope="default", db=db)
+    }
+    assert ward_a.id in default_ids
+    assert ward_b.id not in default_ids
+
+    # Clinical disposition passes scope="all": a dual-role doctor+hod sees all active facility wards.
+    all_ids = {
+        w.id for w in await wards.list_wards(current_db_user=hod_doctor, active_only=True, scope="all", db=db)
+    }
+    assert {ward_a.id, ward_b.id} <= all_ids
+
+    # A pure HOD without doctor role stays department-scoped even if scope="all" is passed.
+    pure_hod = _Caller(hod_doctor.facility_id, hod_doctor.id, ["hod"], hod_doctor.department_id)
+    pure_ids = {
+        w.id for w in await wards.list_wards(current_db_user=pure_hod, active_only=True, scope="all", db=db)
+    }
+    assert ward_a.id in pure_ids
+    assert ward_b.id not in pure_ids
+
+
 async def test_an_hod_sees_and_reports_only_their_departments_machines(db, seed):
     admin, hod, _a, _b, other = await _two_wards(db, seed)
 

@@ -61,6 +61,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.main  # noqa: F401 -- registers every mapped model for FK resolution
 from app.common.config import get_settings
 from app.common.db import SessionLocal
+from app.immunization.service import ensure_catalogue_seeded
+from app.inventory.formulary import infer_medicine_metadata
 from app.monitor import service as monitor
 from app.monitor.models import MonitorScope
 from app.users.models import Facility, User
@@ -500,24 +502,36 @@ async def load_pharmacy(db: AsyncSession, ctx: Context, medicines: list[Medicine
     counts = {"items": 0, "batches": 0}
     for med in medicines:
         form, item_type = FORM_FOR_UNIT.get(med.unit, (None, "medicine"))
+        generic_name, strength, ingredient_code = (
+            infer_medicine_metadata(med.description) if item_type == "medicine" else (None, None, None)
+        )
         row = (await db.execute(text("SELECT id FROM inventory_items WHERE upper(name)=upper(:n) LIMIT 1"),
                                 {"n": med.description})).first()
         if row is None:
             item_id = _id("item", med.description.upper())
             low, high = QTY_RANGE.get(form, QTY_RANGE[None])
             await db.execute(text(
-                "INSERT INTO inventory_items (id, name, form, item_type, reorder_level, is_active)"
-                " VALUES (:i,:n,:f,:t,:r,true)"),
-                {"i": item_id, "n": med.description, "f": form, "t": item_type,
+                "INSERT INTO inventory_items (id, name, generic_name, strength, ingredient_code, form, item_type, reorder_level, is_active)"
+                " VALUES (:i,:n,:g,:s,:c,:f,:t,:r,true)"),
+                {"i": item_id, "n": med.description, "g": generic_name, "s": strength,
+                 "c": ingredient_code, "f": form, "t": item_type,
                  "r": Decimal(max(2, (low + high) // 10))})
             counts["items"] += 1
         else:
             item_id = row[0]
             if item_id == _id("item", med.description.upper()):
-                # Ours from an earlier run: keep its reorder level in step with QTY_RANGE.
+                # Ours from an earlier run: keep its reorder level in step with QTY_RANGE
+                # and backfill any missing clinical metadata without overwriting admin edits.
                 low, high = QTY_RANGE.get(form, QTY_RANGE[None])
-                await db.execute(text("UPDATE inventory_items SET reorder_level=:r WHERE id=:i"),
-                                 {"r": Decimal(max(2, (low + high) // 10)), "i": item_id})
+                await db.execute(text(
+                    "UPDATE inventory_items"
+                    " SET reorder_level=:r,"
+                    "     generic_name=COALESCE(generic_name, :g),"
+                    "     strength=COALESCE(strength, :s),"
+                    "     ingredient_code=COALESCE(ingredient_code, :c)"
+                    " WHERE id=:i"),
+                    {"r": Decimal(max(2, (low + high) // 10)), "g": generic_name,
+                     "s": strength, "c": ingredient_code, "i": item_id})
         ctx.items[med.description.upper()] = (item_id, med.unit)
         low, high = QTY_RANGE.get(form, QTY_RANGE[None])
         # About one line in twelve is running short, as a real shelf does.
@@ -936,6 +950,7 @@ async def main() -> int:
 
         summary: dict[str, object] = {"rosters": await ensure_rosters(db, ctx, today, args.opd_days)}
         summary["icd_titles_added"] = await ensure_icd_titles(db)
+        await ensure_catalogue_seeded(db)
         existing = (await db.execute(text("SELECT count(*) FROM patients WHERE facility_id=:f"),
                                      {"f": facility.id})).scalar_one()
         if args.medicines:

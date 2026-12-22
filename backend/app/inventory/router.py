@@ -18,6 +18,8 @@ from app.common.idempotency import (
 )
 from app.inventory import service
 from app.inventory.schemas import (
+    InventoryItemMetadataUpdate,
+    InventoryItemOut,
     PurchaseOrderCreate,
     PurchaseOrderListOut,
     PurchaseOrderOut,
@@ -65,6 +67,22 @@ async def _idempotent(
 @router.get("/ping")
 async def ping() -> dict:
     return {"module": "inventory", "status": "ok"}
+
+
+@router.patch("/items/{item_id}", response_model=InventoryItemOut)
+async def update_inventory_item(
+    item_id: UUID,
+    payload: InventoryItemMetadataUpdate,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> InventoryItemOut:
+    return await service.update_inventory_item_metadata(
+        db,
+        item_id,
+        payload,
+        facility_id=current_user.facility_id,
+        actor_id=current_user.id,
+    )
 
 
 @router.post("/purchase-orders", response_model=PurchaseOrderOut, status_code=201)

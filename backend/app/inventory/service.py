@@ -3,12 +3,16 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
 from app.common.patient_scope import facility_today
+from app.departments.models import Department
+from app.inventory.models import InventoryItem
 from app.inventory.schemas import (
+    InventoryItemMetadataUpdate,
+    InventoryItemOut,
     PurchaseOrderCreate,
     PurchaseOrderItemOut,
     PurchaseOrderListOut,
@@ -692,3 +696,82 @@ async def list_stock_transfers(
         page_size=page_size,
         total=total,
     )
+
+
+async def update_inventory_item_metadata(
+    db: AsyncSession,
+    item_id: UUID,
+    payload: InventoryItemMetadataUpdate,
+    *,
+    facility_id: UUID,
+    actor_id: UUID,
+) -> InventoryItemOut:
+    item = (
+        await db.execute(
+            select(InventoryItem)
+            .outerjoin(Department, Department.id == InventoryItem.owning_department_id)
+            .where(
+                InventoryItem.id == item_id,
+                or_(
+                    InventoryItem.owning_department_id.is_(None),
+                    Department.facility_id == facility_id,
+                ),
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Inventory item not found")
+
+    fields_set = payload.model_fields_set
+    if not fields_set:
+        return InventoryItemOut.model_validate(item, from_attributes=True)
+
+    updates: dict[str, object] = {}
+    old_values: dict[str, object] = {}
+    new_values: dict[str, object] = {}
+
+    def _clean_text(val: str | None, *, uppercase: bool = False) -> str | None:
+        if val is None:
+            return None
+        cleaned = val.strip()
+        if not cleaned:
+            return None
+        return cleaned.upper() if uppercase else cleaned
+
+    if "generic_name" in fields_set:
+        updates["generic_name"] = _clean_text(payload.generic_name)
+    if "strength" in fields_set:
+        updates["strength"] = _clean_text(payload.strength)
+    if "ingredient_code" in fields_set:
+        updates["ingredient_code"] = _clean_text(payload.ingredient_code, uppercase=True)
+    if "form" in fields_set:
+        updates["form"] = payload.form
+    if "is_controlled_drug" in fields_set and payload.is_controlled_drug is not None:
+        updates["is_controlled_drug"] = payload.is_controlled_drug
+    if "reorder_level" in fields_set and payload.reorder_level is not None:
+        updates["reorder_level"] = payload.reorder_level
+    if "is_active" in fields_set and payload.is_active is not None:
+        updates["is_active"] = payload.is_active
+
+    if not updates:
+        return InventoryItemOut.model_validate(item, from_attributes=True)
+
+    for key, val in updates.items():
+        old_raw = getattr(item, key)
+        old_values[key] = str(old_raw) if old_raw is not None else None
+        new_values[key] = str(val) if val is not None else None
+        setattr(item, key, val)
+
+    await db.flush()
+    await write_audit_log(
+        db,
+        facility_id=facility_id,
+        user_id=actor_id,
+        action="update",
+        resource_type="inventory_items",
+        resource_id=item_id,
+        old_value=old_values,
+        new_value=new_values,
+    )
+    await db.refresh(item)
+    return InventoryItemOut.model_validate(item, from_attributes=True)

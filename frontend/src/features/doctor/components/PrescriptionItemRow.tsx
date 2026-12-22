@@ -118,7 +118,13 @@ export function PrescriptionItemRow({
           }
           size="small"
           disabled={noDuration}
-          helperText={noDuration ? t("doctor.ui.asNeeded") : "days"}
+          helperText={
+            noDuration
+              ? item.frequency === "STAT"
+                ? t("doctor.ui.singleDose")
+                : t("doctor.ui.asNeeded")
+              : "days"
+          }
           sx={{ width: 120 }}
         />
         <TextField

@@ -20,7 +20,12 @@ function harness({ withdraw, transition }) {
       "@/lib/api": { newIdempotencyKey: () => `key-${++keys}` },
       "../api/consent": { withdrawConsent: withdraw, transitionConsentStatus: transition },
       "@/lib/i18n": { useLocale: () => ({ t: (key) => key }) },
-      "../i18nLabels": { consentStatusLabel: () => "", consentChannelLabel: () => "", consentPurposeLabel: () => "" },
+      "../i18nLabels": {
+        consentStatusLabel: () => "",
+        consentChannelLabel: () => "",
+        consentPurposeLabel: () => "",
+        consentGrantedByLabel: (_t, v) => `consent.grantedBy.${v}`,
+      },
       "../lib/formatters": { formatDate: () => "", formatDateTime: () => "" },
       "./ConsentAccessHistory": { ConsentAccessHistory: "ConsentAccessHistory" },
     });
@@ -87,4 +92,24 @@ test("a second click while a decision is in flight sends nothing", async () => {
 
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], { id: "c-2", body: { status: "granted" }, key: "key-1" });
+});
+
+test("guardian consent record renders guardian name and relationship alongside granted-by type", () => {
+  const record = {
+    id: "c-3",
+    patient_id: "p-1",
+    status: "granted",
+    granted_by_type: "guardian",
+    guardian_name: "Priya Sharma",
+    guardian_relationship: "Mother",
+  };
+  const { h } = harness({ withdraw: async () => ({}), transition: async () => record });
+  const tree = h.render({ record });
+  const text = content(tree);
+
+  assert.match(text, /consent\.grantedBy\.guardian/);
+  assert.match(text, /consent\.ui\.guardianName/);
+  assert.match(text, /Priya Sharma/);
+  assert.match(text, /consent\.ui\.guardianRelationship/);
+  assert.match(text, /Mother/);
 });

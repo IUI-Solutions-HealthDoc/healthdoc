@@ -43,6 +43,16 @@ class PrescriptionValidationError(Exception):
         self.message = message
 
 
+class DuplicatePrescriptionMedicine(Exception):
+    """Raised when a medicine or active ingredient is already prescribed on an
+    active order for the same visit (preventing accidental duplicate dispensing)."""
+
+    def __init__(self, medicine_name: str, message: str):
+        super().__init__(message)
+        self.medicine_name = medicine_name
+        self.message = message
+
+
 class PatientMismatch(Exception):
     def __init__(self, expected_patient_id: UUID):
         self.expected_patient_id = expected_patient_id
@@ -342,6 +352,46 @@ async def create_prescription(
         )
         if route_err:
             raise PrescriptionValidationError(route_err)
+
+    # Prevent prescribing the same medicine (or same active ingredient) twice
+    # across separate prescription saves within the same visit.
+    existing_visit_items = (
+        await db.execute(
+            select(
+                PrescriptionItem.medicine_item_id,
+                PrescriptionItem.medicine_name,
+                InventoryItem.ingredient_code,
+            )
+            .join(Prescription, Prescription.id == PrescriptionItem.prescription_id)
+            .join(Encounter, Encounter.id == Prescription.encounter_id)
+            .outerjoin(InventoryItem, InventoryItem.id == PrescriptionItem.medicine_item_id)
+            .where(
+                Encounter.visit_id == encounter.visit_id,
+                PrescriptionItem.status.notin_(("cancelled", "discontinued")),
+            )
+        )
+    ).all()
+    existing_item_ids = {row[0] for row in existing_visit_items if row[0] is not None}
+    existing_names = {
+        " ".join(row[1].lower().split()) for row in existing_visit_items if row[1]
+    }
+    existing_ingredients = {
+        row[2].strip().upper() for row in existing_visit_items if row[2]
+    }
+    for item in payload.items:
+        inv_item = inventory_cache.get(item.medicine_item_id) if item.medicine_item_id else None
+        ing = (inv_item.ingredient_code or "").strip().upper() if inv_item else ""
+        norm_name = " ".join(item.medicine_name.lower().split())
+        if (
+            (item.medicine_item_id is not None and item.medicine_item_id in existing_item_ids)
+            or norm_name in existing_names
+            or (ing and ing in existing_ingredients)
+        ):
+            raise DuplicatePrescriptionMedicine(
+                item.medicine_name,
+                f"'{item.medicine_name}' is already prescribed in this visit. "
+                "Review the saved prescription instead of prescribing a duplicate.",
+            )
 
     prescription = Prescription(
         id=uuid.uuid4(),
