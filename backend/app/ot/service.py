@@ -20,9 +20,12 @@ from app.ot.schemas import (
     OtScheduleCreate,
     OtScheduleDetailOut,
     OtScheduleOut,
+    OtSurgeonOut,
     WhoSafetyChecklistUpdate,
 )
 from app.patients.models import Patient
+from app.departments.models import Department
+from app.users import directory as user_directory
 from app.users.models import User
 
 MAX_OT_SLOT_HOURS = 12
@@ -344,12 +347,12 @@ async def start_ot_case(
         )
 
     chk = schedule.pre_op_checklist or {}
-    if not bool(chk.get("sign_in")):
+    if not (bool(chk.get("sign_in")) and bool(chk.get("time_out"))):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={
-                "code": "who_sign_in_required",
-                "message": "Complete Phase 1 (Sign-In) of the WHO Surgical Safety Checklist before starting the surgery.",
+                "code": "who_pre_incision_required",
+                "message": "Complete Phase 1 (Sign-In) and Phase 2 (Time-Out) of the WHO Surgical Safety Checklist before starting the surgery.",
             },
         )
 
@@ -429,20 +432,37 @@ async def complete_ot_case(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="The surgery start time cannot be in the future.",
         )
-    for label, user_id in (("Surgeon", body.surgeon_user_id), ("Anaesthetist", body.anesthetist_user_id)):
+    if ended_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The surgery end time cannot be in the future.",
+        )
+    doctors = await user_directory.doctor_subs()
+    for label, user_id, require_doctor in (
+        ("Surgeon", body.surgeon_user_id, True),
+        ("Anaesthetist", body.anesthetist_user_id, False),
+    ):
         if user_id is None:
             continue
         member = (
             await db.execute(
-                select(User.id).where(
+                select(User.id, User.keycloak_sub).where(
                     User.id == user_id, User.facility_id == facility_id, User.is_active.is_(True)
                 )
             )
-        ).scalar_one_or_none()
+        ).first()
         if member is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"{label} is not an active staff member of this hospital.",
+            )
+        if require_doctor and member[1] not in doctors:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "surgeon_must_be_doctor",
+                    "message": "Operating surgeon must be an active doctor of this hospital.",
+                },
             )
     existing_record = (
         await db.execute(select(OtRecord.id).where(OtRecord.ot_schedule_id == schedule_id).limit(1))
@@ -563,3 +583,29 @@ async def get_theatre_day_list(
         grouped.setdefault(item.theatre_number, []).append(item)
 
     return grouped
+
+
+async def list_ot_surgeons(
+    db: AsyncSession,
+    facility_id: uuid.UUID,
+) -> list[OtSurgeonOut]:
+    """Return active doctors in this facility eligible to be recorded as operating surgeon."""
+    doctors = await user_directory.doctor_subs()
+    rows = (
+        await db.execute(
+            select(User.id, User.full_name, User.username, User.keycloak_sub, User.department_id, Department.name)
+            .outerjoin(Department, Department.id == User.department_id)
+            .where(User.facility_id == facility_id, User.is_active.is_(True))
+            .order_by(User.full_name.asc(), User.username.asc())
+        )
+    ).all()
+    return [
+        OtSurgeonOut(
+            id=user_id,
+            full_name=(full_name or username or "").strip(),
+            department_id=department_id,
+            department_name=department_name,
+        )
+        for user_id, full_name, username, keycloak_sub, department_id, department_name in rows
+        if keycloak_sub in doctors
+    ]

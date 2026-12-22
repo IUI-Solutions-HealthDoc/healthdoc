@@ -151,3 +151,28 @@ async def test_codes_come_from_the_data_not_a_catalogue(db):
     codes = await reports_router.list_kpi_codes(_Caller(fid), db=db)
 
     assert codes["items"] == ["alos", "bed_occupancy"]
+
+
+async def test_daily_granularity_produces_one_snapshot_set_per_day(db):
+    from app.reports.schemas import KpiProduceRequest
+
+    fid = await _facility(db)
+    end_day = date.today()
+    start_day = end_day - timedelta(days=2)
+
+    resp = await reports_router.produce_kpis(
+        KpiProduceRequest(
+            period_start=start_day,
+            period_end=end_day,
+            kpi_codes=["OPD_REGISTRATIONS"],
+            granularity="daily",
+        ),
+        _Caller(fid),
+        db=db,
+    )
+    assert resp.snapshots_created == 3
+    assert [(item.period_start, item.period_end) for item in resp.items] == [
+        (start_day, start_day),
+        (start_day + timedelta(days=1), start_day + timedelta(days=1)),
+        (end_day, end_day),
+    ]

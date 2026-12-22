@@ -61,6 +61,7 @@ export type KpiProduceRequest = {
   period_start: string;
   period_end: string;
   kpi_codes?: string[];
+  granularity?: "period" | "daily";
 };
 
 export type KpiProduceResponse = {

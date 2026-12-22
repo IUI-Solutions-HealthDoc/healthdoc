@@ -19,6 +19,7 @@ import { formatPeriodShort } from "../lib/kpiView";
 
 type Props = {
   latest: Partial<Record<CoreKpiCode, KpiSnapshot>>;
+  codes?: readonly CoreKpiCode[];
   loading: boolean;
 };
 
@@ -30,7 +31,7 @@ const COLUMN_KEYS: MessageKey[] = [
   "reports.kpi.col.denominator",
 ];
 
-export function KpiLatestTable({ latest, loading }: Props) {
+export function KpiLatestTable({ latest, codes = CORE_KPI_CODES, loading }: Props) {
   const { t } = useLocale();
   return (
     <Box
@@ -81,7 +82,7 @@ export function KpiLatestTable({ latest, loading }: Props) {
           </TableRow>
         </TableHead>
         <TableBody>
-          {CORE_KPI_CODES.map((code) => {
+          {codes.map((code) => {
             const row = latest[code];
             const unit = kpiUnit(code);
             return (

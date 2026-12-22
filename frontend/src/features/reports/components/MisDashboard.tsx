@@ -37,6 +37,8 @@ import { visibleKpiCodes } from "../lib/capabilitiesFilter";
 import {
   deltaVsPrior,
   downloadTextFile,
+  formatWindowRange,
+  inclusiveDayCount,
   latestByCode,
   periodWindowLabel,
   pivotForChart,
@@ -97,6 +99,8 @@ export function MisDashboard() {
   };
   const {
     items,
+    periodStart,
+    periodEnd,
     loading,
     error,
     period,
@@ -129,6 +133,7 @@ export function MisDashboard() {
       const res = await produceKpis({
         period_start: targetStart,
         period_end: targetEnd,
+        granularity: "daily",
       });
       toast.success(
         t("reports.kpi.recalcSuccess", { count: res.snapshots_created }),
@@ -166,7 +171,14 @@ export function MisDashboard() {
     [items, chartCodes],
   );
   const sparkDataAll = useMemo(() => pivotForChart(items, tileCodes), [items, tileCodes]);
-  const windowLabel = useMemo(() => periodWindowLabel(items), [items]);
+  const windowLabel = useMemo(
+    () => formatWindowRange(periodStart, periodEnd) ?? periodWindowLabel(items),
+    [periodStart, periodEnd, items],
+  );
+  const expectedDays = useMemo(
+    () => inclusiveDayCount(periodStart, periodEnd),
+    [periodStart, periodEnd],
+  );
   const dayCount = useMemo(() => {
     const days = new Set(items.map((r) => r.period_start));
     return days.size;
@@ -425,6 +437,8 @@ export function MisDashboard() {
         windowLabel={windowLabel}
         snapshotCount={items.length}
         dayCount={dayCount}
+        expectedDays={expectedDays}
+        measureCount={tileCodes.length}
         focusCode={focusCode}
         onClearFocus={() => setFocusCode(null)}
       />
@@ -546,7 +560,7 @@ export function MisDashboard() {
         </Box>
       ) : null}
 
-      <KpiLatestTable latest={latest} loading={loading} />
+      <KpiLatestTable latest={latest} codes={tileCodes} loading={loading} />
 
     </Box>
   );
