@@ -21,13 +21,15 @@ id exists, which turns this endpoint into an enumeration oracle for another
 facility's staff list; 404 is indistinguishable from a nonexistent id.
 """
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.search import escape_like
 from app.departments.models import Department
 from app.users.models import User
 from app.users.schemas import UserCreate, UserOut, UserUpdate
@@ -101,8 +103,8 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
     is_active: bool | None = None,
     search: str | None = None,
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> dict:
     """Staff at the caller's facility.
 
@@ -124,12 +126,12 @@ async def list_users(
     if is_active is not None:
         q = q.where(User.is_active == is_active)
     if search and search.strip():
-        term = f"%{search.strip()}%"
+        term = f"%{escape_like(search)}%"
         q = q.where(
             or_(
-                User.username.ilike(term),
-                User.full_name.ilike(term),
-                User.employee_id.ilike(term),
+                User.username.ilike(term, escape="\\"),
+                User.full_name.ilike(term, escape="\\"),
+                User.employee_id.ilike(term, escape="\\"),
             )
         )
     q = q.order_by(User.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
@@ -175,7 +177,10 @@ async def create_user(
 
     existing = await db.execute(select(User).where(User.username == payload.username))
     if existing.scalar_one_or_none():
-        raise HTTPException(409, f"Username '{payload.username}' already exists")
+        raise HTTPException(
+            409,
+            {"code": "username_taken", "message": f"Username '{payload.username}' already exists"},
+        )
 
     # Keycloak first (source of truth for identity), then the profile row.
     sub = await KeycloakAdmin().create_user(
@@ -221,6 +226,14 @@ async def deactivate_user(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    if user_id == current_db_user.id:
+        raise HTTPException(
+            409,
+            {
+                "code": "self_deactivation_not_allowed",
+                "message": "You cannot deactivate your own account.",
+            },
+        )
     user = await _get_scoped_user(db, user_id, current_db_user.facility_id)
     await KeycloakAdmin().set_enabled(user.keycloak_sub, False)
     user.is_active = False

@@ -190,10 +190,12 @@ async def find_admittable_visits(
     The Admit form offered only "paste Visit UUID", so an emergency patient
     was admitted with an id copied out of a network response (QA 16 Oct 2026).
     """
+    from app.common.search import escape_like
+
     term = q.strip()
     if len(term) < 2:
         return []
-    like = f"%{term.replace('%', '').replace('_', '')}%"
+    like = f"%{escape_like(term)}%"
     admitted = select(Admission.patient_id).where(Admission.status == "admitted")
     conditions = [Visit.facility_id == facility_id, Visit.status.notin_(CLOSED_VISIT_STATUSES)]
     if not include_admitted:
@@ -204,10 +206,10 @@ async def find_admittable_visits(
         .where(
             *conditions,
             or_(
-                Patient.uhid.ilike(like),
-                Patient.thid.ilike(like),
-                Visit.visit_number.ilike(like),
-                Patient.full_name.ilike(like),
+                Patient.uhid.ilike(like, escape="\\"),
+                Patient.thid.ilike(like, escape="\\"),
+                Visit.visit_number.ilike(like, escape="\\"),
+                Patient.full_name.ilike(like, escape="\\"),
             ),
         )
         .order_by(Visit.created_at.desc())

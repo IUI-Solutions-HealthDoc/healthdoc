@@ -27,9 +27,7 @@ import {
   listConsentManagers,
   listDpoHistory,
   listGrievances,
-  registerConsentManager,
   transitionGrievance,
-  updateConsentManager,
 } from "./api";
 import type { ConsentManager, Dpo, Grievance, GrievanceStatus } from "./types";
 
@@ -91,26 +89,11 @@ export function DpdpGovernance() {
   const [publishContact, setPublishContact] = useState(false);
   const [contact, setContact] = useState("");
 
-  const [cmRegistrationId, setCmRegistrationId] = useState("");
-  const [cmName, setCmName] = useState("");
-  const [cmEndpoint, setCmEndpoint] = useState("");
-
   const load = useCallback(async () => {
     if (sessionLoading) return;
     try {
-      // The DPO read 404s when none has ever been appointed. That is an ANSWER,
-      // not an error — handled separately so it does not poison the rest of the
-      // screen, and surfaced as a warning rather than swallowed.
-      const dpoResult = await getActiveDpo().catch((reason) => {
-        // ApiError carries `code`, not `status` — see lib/api.ts.
-        if (reason instanceof ApiError && reason.code === 404) {
-          setDpoMissing(true);
-          return null;
-        }
-        throw reason;
-      });
-
-      const [historyResult, grievanceResult, managerResult, staffPage] = await Promise.all([
+      const [dpoResult, historyResult, grievanceResult, managerResult, staffPage] = await Promise.all([
+        getActiveDpo(),
         listDpoHistory(),
         listGrievances(),
         listConsentManagers(),
@@ -121,7 +104,7 @@ export function DpdpGovernance() {
       ]);
 
       setDpo(dpoResult);
-      if (dpoResult) setDpoMissing(false);
+      setDpoMissing(dpoResult === null);
       setHistory(historyResult);
       setGrievances(grievanceResult);
       setManagers(managerResult);
@@ -401,6 +384,9 @@ export function DpdpGovernance() {
       <section className="space-y-3">
         <h2 className="text-xl font-semibold">{t("dpdp.consentManagersSection", { count: managers.length })}</h2>
         <p className="text-sm text-muted-foreground">{t("dpdp.consentManagersHint")}</p>
+        <p className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          {t("dpdp.consentManagersPlatformManaged")}
+        </p>
 
         {managers.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("dpdp.consentManagersEmpty")}</p>
@@ -428,81 +414,10 @@ export function DpdpGovernance() {
                     {manager.endpoint_url}
                   </p>
                 ) : null}
-                {isAdmin ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void act(
-                        () =>
-                          updateConsentManager(manager.id, { is_active: !manager.is_active }),
-                        t("dpdp.consentManagerUpdateFailed"),
-                      )
-                    }
-                    className="mt-2 rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
-                  >
-                    {manager.is_active ? t("dpdp.consentManagerDeactivate") : t("dpdp.consentManagerReactivate")}
-                  </button>
-                ) : null}
               </li>
             ))}
           </ul>
         )}
-
-        {isAdmin ? (
-          <div className="rounded border border-border p-4">
-            <h3 className="text-base font-semibold">{t("dpdp.registerConsentManager")}</h3>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <label className="text-sm">
-                <span className="block text-muted-foreground">{t("dpdp.registrationId")}</span>
-                <input
-                  className="mt-1 w-full rounded border border-gray-300 p-2"
-                  value={cmRegistrationId}
-                  onChange={(e) => setCmRegistrationId(e.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                <span className="block text-muted-foreground">{t("dpdp.managerName")}</span>
-                <input
-                  className="mt-1 w-full rounded border border-gray-300 p-2"
-                  value={cmName}
-                  onChange={(e) => setCmName(e.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                <span className="block text-muted-foreground">{t("dpdp.endpointUrl")}</span>
-                <input
-                  className="mt-1 w-full rounded border border-gray-300 p-2"
-                  placeholder={t("admin.ui.https")}
-                  value={cmEndpoint}
-                  onChange={(e) => setCmEndpoint(e.target.value)}
-                />
-              </label>
-            </div>
-            <button
-              type="button"
-              disabled={busy || !cmRegistrationId.trim() || !cmName.trim()}
-              onClick={() =>
-                void act(
-                  () =>
-                    registerConsentManager({
-                      cm_registration_id: cmRegistrationId.trim(),
-                      name: cmName.trim(),
-                      endpoint_url: cmEndpoint.trim() || null,
-                    }).then(() => {
-                      setCmRegistrationId("");
-                      setCmName("");
-                      setCmEndpoint("");
-                    }),
-                  t("dpdp.registerConsentManagerFailed"),
-                )
-              }
-              className="mt-4 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
-            >
-              {t("dpdp.register")}
-            </button>
-          </div>
-        ) : null}
       </section>
     </div>
   );

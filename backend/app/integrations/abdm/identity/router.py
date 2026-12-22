@@ -310,6 +310,7 @@ async def unlink_abha(
         event_type="abha_unlinked",
         payload={},
         sensitivity="important",
+        facility_id=current_db_user.facility_id,
     )
     await db.refresh(patient)
     return AbhaOut(patient_id=patient.id, abha_number=None)
@@ -776,6 +777,7 @@ async def _bind_issued_identity(
         event_type="abha_linked",
         payload={"abha_number": normalised},
         sensitivity="important",
+        facility_id=patient.facility_id,
     )
 
 

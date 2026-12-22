@@ -50,7 +50,10 @@ export function DataAccessLogPanel({
     {
       key: "user_display",
       label: translate("consent.user"),
-      render: (r) => `${r.user_display ?? r.user_id} (${r.role})`,
+      render: (r) => {
+        const actor = r.user_display ?? r.user_id ?? "—";
+        return r.role ? `${actor} (${r.role})` : actor;
+      },
     },
     {
       key: "patient_display",

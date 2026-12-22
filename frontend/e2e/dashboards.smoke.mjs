@@ -301,21 +301,7 @@ const ROLE_DASHBOARDS = [
         requiredRequests: [{ method: "GET", path: "/api/v1/abdm/hfr/hpr-login" }],
       },
       { path: "/audit-viewer", expectCalls: true },
-      {
-        path: "/admin/data-protection",
-        expectCalls: true,
-        // A facility that has never appointed a DPO genuinely has none, and
-        // the screen says so in a warning rather than an error. The other
-        // three reads on this page must still succeed.
-        expectedResponses: [
-          {
-            method: "GET",
-            path: "/api/v1/dpdp/dpo",
-            status: 404,
-            reason: "No DPO has been appointed at the seeded facility",
-          },
-        ],
-      },
+      { path: "/admin/data-protection", expectCalls: true },
       { path: "/admin/maintenance", expectCalls: true },
       { path: "/reports", expectCalls: true },
       { path: "/billing", expectCalls: true },
@@ -346,20 +332,7 @@ const ROLE_DASHBOARDS = [
     landingPath: "/audit-viewer",
     dashboards: [
       { path: "/audit-viewer", expectCalls: true },
-      {
-        path: "/admin/data-protection",
-        expectCalls: true,
-        // Same legitimate absence as the admin view. The auditor must not need
-        // admin-only GET /users merely to load this register.
-        expectedResponses: [
-          {
-            method: "GET",
-            path: "/api/v1/dpdp/dpo",
-            status: 404,
-            reason: "No DPO has been appointed at the seeded facility",
-          },
-        ],
-      },
+      { path: "/admin/data-protection", expectCalls: true },
       { path: "/reports", expectCalls: true },
       { path: "/admin/integration", expectCalls: true },
     ],

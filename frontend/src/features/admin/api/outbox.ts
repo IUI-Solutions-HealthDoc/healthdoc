@@ -49,7 +49,9 @@ export function fetchOutboxEvents(params: {
   if (params.status) q.set("status", params.status);
   if (params.aggregate_type) q.set("aggregate_type", params.aggregate_type);
   if (params.limit) q.set("limit", String(params.limit));
-  return api<OutboxEvent[]>(`/outbox/events?${q.toString()}`);
+  const qs = q.toString();
+  if (qs) return api<OutboxEvent[]>(`/outbox/events?${qs}`);
+  return api<OutboxEvent[]>("/outbox/events");
 }
 
 export function fetchDeadLetters(limit: number = 50): Promise<OutboxDeadLetter[]> {

@@ -641,9 +641,11 @@ async def list_handover_candidates(
         User.is_active.is_(True),
     )
     if search and search.strip():
-        term = f"%{search.strip()}%"
+        from app.common.search import escape_like
+
+        term = f"%{escape_like(search)}%"
         statement = statement.where(
-            or_(User.full_name.ilike(term), User.username.ilike(term))
+            or_(User.full_name.ilike(term, escape="\\"), User.username.ilike(term, escape="\\"))
         )
     statement = statement.order_by(User.full_name).limit(10)
     return list((await db.execute(statement)).scalars().all())

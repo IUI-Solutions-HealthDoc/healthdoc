@@ -55,7 +55,7 @@ export function FileAccessLogPanel({
     {
       key: "user_display",
       label: translate("consent.user"),
-      render: (r) => r.user_display ?? r.user_id,
+      render: (r) => r.user_display ?? r.user_id ?? "—",
     },
     {
       key: "action",

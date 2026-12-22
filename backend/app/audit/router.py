@@ -76,8 +76,8 @@ async def list_audit_logs(
     resource_type: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     action: Annotated[str | None, Query(max_length=50)] = None,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -107,10 +107,19 @@ async def list_audit_logs(
         sa.select(Patient.id, sa.func.coalesce(Patient.uhid, Patient.thid)).where(
             Patient.id.in_({r.patient_id for r in items if r.patient_id}), Patient.facility_id == user.facility_id)
     )).all()) if items else {}
+    def _actor_display(row) -> str | None:
+        if row.user_id is not None:
+            return users.get(row.user_id)
+        if row.role == "monitor" and isinstance(row.new_value, dict):
+            monitor_username = row.new_value.get("monitor_username")
+            if isinstance(monitor_username, str) and monitor_username.strip():
+                return f"monitor ({monitor_username.strip()})"
+        return row.role or None
+
     return AuditLogListOut(
         items=[
             AuditLogOut.model_validate(r).model_copy(
-                update={"user_display": users.get(r.user_id), "patient_uhid": patients.get(r.patient_id)})
+                update={"user_display": _actor_display(r), "patient_uhid": patients.get(r.patient_id)})
             for r in items
         ],
         page=page,

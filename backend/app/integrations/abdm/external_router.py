@@ -250,6 +250,7 @@ async def _bind_linked_identity(db: AsyncSession, link: AbdmCareContextLink) -> 
         event_type="abha_linked",
         payload={"abha_number": patient.abha_number},
         sensitivity="important",
+        facility_id=link.facility_id,
     )
 
 

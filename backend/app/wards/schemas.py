@@ -1,8 +1,38 @@
 """wards module schemas."""
 import uuid
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class WardCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    name_hi: str | None = Field(default=None, max_length=120)
+    department_id: uuid.UUID | None = None
+    ward_type: str | None = Field(default=None, max_length=50)
+    min_age_years: int | None = Field(default=None, ge=0, le=120)
+    max_age_years: int | None = Field(default=None, ge=0, le=120)
+    allowed_sex: Literal["male", "female", "any"] | None = None
+
+    @field_validator("name_hi", "ward_type")
+    @classmethod
+    def _empty_to_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value or None
+
+    @model_validator(mode="after")
+    def _validate_age_bounds(self) -> "WardCreate":
+        if (
+            self.min_age_years is not None
+            and self.max_age_years is not None
+            and self.min_age_years > self.max_age_years
+        ):
+            raise ValueError("min_age_years must be less than or equal to max_age_years")
+        return self
 
 
 class WardOut(BaseModel):

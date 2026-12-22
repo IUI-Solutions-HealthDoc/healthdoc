@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
+from app.common.search import escape_like
 from app.departments.models import Department
 from app.equipment import service as equipment_service
 from app.maintenance.models import MachineMaintenanceLog
@@ -189,11 +190,11 @@ async def list_maintenance_logs(
     page_size: int = 20,
 ) -> tuple[list[MachineMaintenanceLog], int]:
     statement = _scoped_logs(facility_id)
-    if machine_id is not None:
+    if machine_id is not None and machine_id.strip():
         # Part of a name or tag, any case: typing "mr" found nothing because
         # the filter wanted the exact stored value (QA 17 Oct 2026).
-        term = machine_id.strip().replace("%", "").replace("_", "")
-        statement = statement.where(MachineMaintenanceLog.machine_id.ilike(f"%{term}%"))
+        escaped = escape_like(machine_id)
+        statement = statement.where(MachineMaintenanceLog.machine_id.ilike(f"%{escaped}%", escape="\\"))
     if department_id is not None:
         statement = statement.where(
             MachineMaintenanceLog.department_id == department_id

@@ -9,7 +9,7 @@
  *   raise a grievance               admin, auditor, receptionist
  *   read / transition a grievance   admin, auditor
  *   read consent managers           admin, auditor
- *   change consent managers         admin
+ *   change consent managers         platform superadmin (/platform/consent-managers)
  *
  * Receptionist can RAISE a grievance but not read the queue — front desk is
  * where a patient complains, and the register is the DPO's to work.
@@ -24,16 +24,13 @@ import type {
   GrievanceStatus,
   GrievanceTransitionInput,
   RaiseGrievanceInput,
-  RegisterConsentManagerInput,
-  UpdateConsentManagerInput,
 } from "./types";
 
 /* ---------------------------------------------------------------- the DPO */
 
-/** The sitting DPO. 404 when the facility has never appointed one — which is
- *  itself the answer the screen needs to show. */
-export function getActiveDpo(): Promise<Dpo> {
-  return api<Dpo>("/dpdp/dpo");
+/** The sitting DPO, or null when the facility has never appointed one. */
+export function getActiveDpo(): Promise<Dpo | null> {
+  return api<Dpo | null>("/dpdp/dpo");
 }
 
 /** Every appointment, current and past. Succession is a matter of record. */
@@ -108,25 +105,4 @@ export async function listConsentManagers(): Promise<ConsentManager[]> {
   // object. Treating it as {items} returned undefined and the page crashed on
   // managers.length even though the request itself was a clean 200.
   return api<ConsentManager[]>("/dpdp/consent-managers");
-}
-
-export function registerConsentManager(
-  input: RegisterConsentManagerInput,
-): Promise<ConsentManager> {
-  return api<ConsentManager>("/dpdp/consent-managers", {
-    method: "POST",
-    body: JSON.stringify(input),
-    idempotencyKey: newIdempotencyKey(),
-  });
-}
-
-export function updateConsentManager(
-  managerId: string,
-  input: UpdateConsentManagerInput,
-): Promise<ConsentManager> {
-  return api<ConsentManager>(`/dpdp/consent-managers/${managerId}`, {
-    method: "PATCH",
-    body: JSON.stringify(input),
-    idempotencyKey: null, // PATCH is not idempotency-keyed on this endpoint
-  });
 }
