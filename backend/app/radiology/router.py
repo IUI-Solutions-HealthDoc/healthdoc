@@ -28,6 +28,7 @@ from app.radiology.fhir import build_diagnostic_report_bundle
 from app.radiology.models import RadiologyAttachment, RadiologyOrderItem, RadiologyReport
 from app.radiology.schemas import (
     CancelScanRequest,
+    PacsMetadataUpdate,
     RadiologyAttachmentListOut,
     RadiologyAttachmentOut,
     RadiologyOrderItemCreate,
@@ -389,6 +390,41 @@ async def mark_scan_complete(
     await _write_audit_log(db, table_name="radiology_order_items", row_id=item.id,
                             action="update", actor_id=current_db_user.id,
                             facility_id=current_db_user.facility_id)
+    await db.flush()
+    await db.refresh(item)
+    return item
+
+
+@router.patch("/order-items/{item_id}/pacs", response_model=RadiologyOrderItemOut)
+async def update_scan_pacs_metadata(
+    current_db_user: CurrentDbUser,
+    item_id: uuid.UUID,
+    payload: PacsMetadataUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles("radiology_tech", "doctor")),
+):
+    """Allow radiology technicians or doctors to record/update PACS Study UID and
+    acquisition metadata before final sign-off."""
+    item = await _scoped_item(db, item_id, current_db_user.facility_id)
+    if item.status in ("released", "cancelled"):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot modify PACS metadata after report is released or scan is cancelled",
+        )
+    if payload.pacs_study_uid is not None:
+        item.pacs_study_uid = payload.pacs_study_uid.strip() or None
+    if payload.contrast_used is not None:
+        item.contrast_used = payload.contrast_used
+    if payload.radiation_dose is not None:
+        item.radiation_dose = payload.radiation_dose.strip() or None
+    await _write_audit_log(
+        db,
+        table_name="radiology_order_items",
+        row_id=item.id,
+        action="update",
+        actor_id=current_db_user.id,
+        facility_id=current_db_user.facility_id,
+    )
     await db.flush()
     await db.refresh(item)
     return item

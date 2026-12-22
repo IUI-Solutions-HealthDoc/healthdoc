@@ -410,6 +410,26 @@ async def test_check_in_without_an_open_queue_says_no_token(db, world, fake_visi
     assert appt.status == "checked_in"
 
 
+async def test_check_in_never_routes_booked_doctor_to_another_doctors_queue(db, world, fake_visit):
+    other_doctor = User(
+        id=uuid.uuid4(),
+        facility_id=world["facility_id"],
+        department_id=world["dept"].id,
+        keycloak_sub=f"other-doc-{uuid.uuid4().hex[:8]}",
+        username=f"priya{uuid.uuid4().hex[:6]}",
+        full_name="Dr. Priya Agarwal",
+        is_active=True,
+    )
+    db.add(other_doctor)
+    await db.flush()
+    await _open_queue(db, {**world, "doctor": other_doctor})
+    appt = await _book(db, world)  # booked with world["doctor"] (no open queue)
+    result = await _check_in(db, world, appt)
+    assert (result.token_status, result.token_id, result.token_display) == ("not_issued", None, None)
+    assert result.token_not_issued_reason == "booked_doctor_queue_not_open"
+    assert appt.token_id is None
+
+
 async def test_refused_token_keeps_the_visit_and_reports_why(db, world, fake_visit):
     queue = await _open_queue(db, world, is_open=False)
     appt = await _book(db, world)

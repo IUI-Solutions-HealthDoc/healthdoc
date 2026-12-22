@@ -46,6 +46,7 @@ export function appointmentActions(status: AppointmentStatus): AppointmentAction
 
 const KNOWN_TOKEN_REASONS = new Set([
   "no_open_queue",
+  "booked_doctor_queue_not_open",
   "multiple_open_queues",
   "visit_type_not_queued",
   "no_token_at_check_in",

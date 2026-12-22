@@ -627,14 +627,17 @@ async def _resolve_check_in_queue(
         Queue.is_open.is_(True),
     )
     rows = (await db.execute(stmt)).all()
+    if not rows:
+        return None, "no_open_queue"
     if appt.doctor_user_id is not None:
         for queue_id, doctor_id in rows:
             if doctor_id == appt.doctor_user_id:
                 return queue_id, None
+        # Never route a patient booked with a specific doctor into another
+        # doctor's open queue without explicit reassignment.
+        return None, "booked_doctor_queue_not_open"
     if len(rows) == 1:
         return rows[0][0], None
-    if not rows:
-        return None, "no_open_queue"
     return None, "multiple_open_queues"
 
 

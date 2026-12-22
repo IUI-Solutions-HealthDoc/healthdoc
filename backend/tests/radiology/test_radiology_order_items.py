@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 import uuid
 import pytest
 
@@ -71,3 +72,50 @@ def test_list_radiology_order_items(client_as, seeded_order_id):
     body = resp.json()["data"]
     assert "items" in body
     assert "total" in body
+
+
+def test_radiology_tech_can_update_pacs_metadata_before_release_but_not_after(client_as, seeded_order_id):
+    doc_client = client_as(DOCTOR)
+    item = doc_client.post(
+        f"/api/v1/radiology/order-items?order_id={seeded_order_id}",
+        json={"modality": "ct", "scan_type": "CT Head"},
+    ).json()["data"]
+
+    tech_client = client_as(RAD_TECH)
+    sched = tech_client.put(
+        f"/api/v1/radiology/order-items/{item['id']}/schedule",
+        json={"scheduled_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(), "machine_id": "CT-01"},
+    )
+    assert sched.status_code == 200
+
+    comp = tech_client.put(
+        f"/api/v1/radiology/order-items/{item['id']}/scan-complete",
+        json={"pacs_study_uid": "1.2.840.10008.1", "contrast_used": True, "radiation_dose": "1.5 mSv"},
+    )
+    assert comp.status_code == 200
+    assert comp.json()["data"]["pacs_study_uid"] == "1.2.840.10008.1"
+
+    patch = tech_client.patch(
+        f"/api/v1/radiology/order-items/{item['id']}/pacs",
+        json={"pacs_study_uid": "1.2.840.10008.2", "radiation_dose": "1.8 mSv"},
+    )
+    assert patch.status_code == 200
+    assert patch.json()["data"]["pacs_study_uid"] == "1.2.840.10008.2"
+
+    # Release the report; subsequent PACS mutations must be refused with 409.
+    rad_client = client_as(RADIOLOGIST)
+    assert rad_client.post(
+        f"/api/v1/radiology/order-items/{item['id']}/reports",
+        json={"findings": "Normal parenchyma.", "impression": "No acute intracranial hemorrhage."},
+    ).status_code == 201
+    assert rad_client.put(
+        f"/api/v1/radiology/order-items/{item['id']}/reports/sign-off",
+        json={},
+    ).status_code == 200
+
+    tech_client = client_as(RAD_TECH)
+    blocked = tech_client.patch(
+        f"/api/v1/radiology/order-items/{item['id']}/pacs",
+        json={"pacs_study_uid": "1.2.840.10008.999"},
+    )
+    assert blocked.status_code == 409
