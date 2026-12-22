@@ -274,23 +274,31 @@ export function ImmunizationPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {catalogue.map((v) => (
-                  <tr key={v.id} className="hover:bg-muted/30">
-                    <td className="p-3 font-semibold text-foreground">{v.name}</td>
-                    <td className="p-3 font-mono font-medium text-primary">{v.code}</td>
-                    <td className="p-3 text-muted-foreground">{v.target_disease}</td>
-                    <td className="p-3 font-medium">
-                      {v.min_age_days === 0 ? t("immunization.atBirth") : formatScheduleAge(v.min_age_days)}
+                {catalogue.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-sm text-muted-foreground">
+                      {t("immunization.catalogueEmpty")}
                     </td>
-                    <td className="p-3">
-                      <span className="whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
-                        {t("immunization.doseLabel", { n: v.standard_doses })}
-                      </span>
-                    </td>
-                    <td className="p-3 text-muted-foreground">{humanizeCode(v.route)}</td>
-                    <td className="p-3 text-muted-foreground">{humanizeCode(v.site)}</td>
                   </tr>
-                ))}
+                ) : (
+                  catalogue.map((v) => (
+                    <tr key={v.id} className="hover:bg-muted/30">
+                      <td className="p-3 font-semibold text-foreground">{v.name}</td>
+                      <td className="p-3 font-mono font-medium text-primary">{v.code}</td>
+                      <td className="p-3 text-muted-foreground">{v.target_disease}</td>
+                      <td className="p-3 font-medium">
+                        {v.min_age_days === 0 ? t("immunization.atBirth") : formatScheduleAge(v.min_age_days)}
+                      </td>
+                      <td className="p-3">
+                        <span className="whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                          {t("immunization.doseLabel", { n: v.standard_doses })}
+                        </span>
+                      </td>
+                      <td className="p-3 text-muted-foreground">{humanizeCode(v.route)}</td>
+                      <td className="p-3 text-muted-foreground">{humanizeCode(v.site)}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

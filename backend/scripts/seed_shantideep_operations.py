@@ -544,8 +544,8 @@ def _equipment_dept_code(category: str, location: str | None) -> str | None:
     if "icu" in loc:
         return "ICU"
     if category in ("surgical", "sterilisation") or "theatre" in loc or "cssd" in loc:
-        return "SURG"
-    return "MED"
+        return "GENSURG"
+    return "GENMED"
 
 
 async def ensure_equipment(db: AsyncSession, ctx: Ctx, today: date) -> None:

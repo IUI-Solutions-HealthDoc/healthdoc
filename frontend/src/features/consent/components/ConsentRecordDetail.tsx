@@ -17,7 +17,12 @@ import { newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { transitionConsentStatus, withdrawConsent } from "../api/consent";
-import { consentChannelLabel, consentPurposeLabel, consentStatusLabel } from "../i18nLabels";
+import {
+  consentChannelLabel,
+  consentGrantedByLabel,
+  consentPurposeLabel,
+  consentStatusLabel,
+} from "../i18nLabels";
 import { formatDate, formatDateTime } from "../lib/formatters";
 import type { ConsentRecord } from "../types";
 import { ConsentAccessHistory } from "./ConsentAccessHistory";
@@ -182,7 +187,19 @@ export function ConsentRecordDetail({
             value={record.expires_at ? formatDate(record.expires_at) : "open-ended"}
           />
           <Meta label={t("consent.status.granted")} value={formatDateTime(record.granted_at)} />
-          <Meta label={t("consent.ui.grantedBy")} value={String(record.granted_by_type)} />
+          <Meta
+            label={t("consent.ui.grantedBy")}
+            value={consentGrantedByLabel(t, record.granted_by_type)}
+          />
+          {record.guardian_name ? (
+            <Meta label={t("consent.ui.guardianName")} value={record.guardian_name} />
+          ) : null}
+          {record.guardian_relationship ? (
+            <Meta
+              label={t("consent.ui.guardianRelationship")}
+              value={record.guardian_relationship}
+            />
+          ) : null}
           <Meta
             label={t("consent.statusChanged")}
             value={formatDateTime(record.status_changed_at)}

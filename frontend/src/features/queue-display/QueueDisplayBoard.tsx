@@ -137,6 +137,92 @@ function CounterCard({
   );
 }
 
+function WaitingCounterCard({ waiting }: { waiting: WaitingQueueSummary }) {
+  const { t } = useLocale();
+  return (
+    <div
+      style={{
+        borderRadius: 20,
+        padding: "clamp(1.25rem, 3vw, 2.5rem)",
+        background: "rgba(255,255,255,0.05)",
+        border: "1px solid rgba(255,255,255,0.12)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "0.75rem",
+        minWidth: 0,
+      }}
+    >
+      <p
+        style={{
+          margin: 0,
+          fontSize: "clamp(1rem, 1.5vw, 1.4rem)",
+          letterSpacing: "0.08em",
+          textTransform: "uppercase",
+          color: "rgba(255,255,255,0.66)",
+        }}
+      >
+        {waiting.room_number
+          ? t("queueDisplay.room", { number: waiting.room_number })
+          : t("queueDisplay.consultingRoom")}
+      </p>
+
+      <p
+        style={{
+          margin: 0,
+          fontSize: "clamp(1.75rem, 4vw, 3.25rem)",
+          fontWeight: 700,
+          lineHeight: 1.15,
+          color: "rgba(248,250,252,0.85)",
+        }}
+      >
+        {t("queueDisplay.waitingToCall")}
+      </p>
+
+      <p
+        style={{
+          margin: 0,
+          fontSize: "clamp(1rem, 1.8vw, 1.75rem)",
+          color: "rgba(255,255,255,0.88)",
+        }}
+      >
+        {waiting.doctor_name ?? t("common.doctor")}
+      </p>
+
+      <div
+        style={{
+          marginTop: "0.75rem",
+          paddingTop: "0.75rem",
+          borderTop: "1px solid rgba(255,255,255,0.12)",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: "0.5rem",
+        }}
+      >
+        <span style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.6)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+          Next ({waiting.waiting_count}):
+        </span>
+        {waiting.next_tokens.map((tok) => (
+          <span
+            key={tok}
+            style={{
+              padding: "0.2rem 0.65rem",
+              borderRadius: 999,
+              background: "rgba(255,255,255,0.12)",
+              fontSize: "0.95rem",
+              fontWeight: 600,
+              fontVariantNumeric: "tabular-nums",
+              color: "#f8fafc",
+            }}
+          >
+            {tok}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function QueueDisplayBoard({ departmentId }: { departmentId: string | null }) {
   const { localizeField, t } = useLocale();
   const {
@@ -174,9 +260,18 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
   );
 
   const idleWaiting = useMemo(
-    () => waitingByQueue.filter((w) => !serving[w.queue_id] && w.waiting_count > 0),
+    () =>
+      waitingByQueue
+        .filter((w) => !serving[w.queue_id] && w.waiting_count > 0)
+        .sort((a, b) =>
+          (a.room_number ?? "").localeCompare(b.room_number ?? "", undefined, {
+            numeric: true,
+          }),
+        ),
     [waitingByQueue, serving],
   );
+
+  const hasAnyQueue = counters.length > 0 || idleWaiting.length > 0;
 
   const deptHeading = departmentName ? localizeField(departmentName, departmentNameHi) : null;
 
@@ -249,7 +344,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
         <p style={{ fontSize: "clamp(1rem, 2vw, 1.75rem)", color: "rgba(255,255,255,0.72)" }}>
           {t("queueDisplay.noDepartment")}
         </p>
-      ) : counters.length === 0 ? (
+      ) : !hasAnyQueue ? (
         <div style={{ display: "flex", flex: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: "1.5rem" }}>
           <div>
             <p style={{ fontSize: "clamp(1.25rem, 2.5vw, 2.25rem)", margin: 0 }}>
@@ -261,30 +356,6 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
               </p>
             )}
           </div>
-          {idleWaiting.length > 0 ? (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", justifyContent: "center", maxWidth: "60rem" }}>
-              {idleWaiting.map((w) => (
-                <div
-                  key={w.queue_id}
-                  style={{
-                    borderRadius: 16,
-                    padding: "1rem 1.5rem",
-                    background: "rgba(255,255,255,0.06)",
-                    border: "1px solid rgba(255,255,255,0.12)",
-                    textAlign: "left",
-                  }}
-                >
-                  <p style={{ margin: 0, fontSize: "0.9rem", color: "rgba(255,255,255,0.65)" }}>
-                    {w.room_number ? t("queueDisplay.room", { number: w.room_number }) : t("queueDisplay.consultingRoom")}
-                    {w.doctor_name ? ` · ${w.doctor_name}` : ""}
-                  </p>
-                  <p style={{ margin: "0.4rem 0 0", fontSize: "1.1rem", fontWeight: 600 }}>
-                    Next ({w.waiting_count}): {w.next_tokens.join(", ")}
-                  </p>
-                </div>
-              ))}
-            </div>
-          ) : null}
         </div>
       ) : (
         <div
@@ -298,6 +369,9 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
         >
           {counters.map((entry) => (
             <CounterCard key={entry.queue_id} entry={entry} waiting={waitingMap.get(entry.queue_id)} />
+          ))}
+          {idleWaiting.map((w) => (
+            <WaitingCounterCard key={w.queue_id} waiting={w} />
           ))}
         </div>
       )}

@@ -188,3 +188,52 @@ test("HealthDoc's plain-string refusals are shown; ids and infrastructure text a
     "Please check the highlighted fields and try again.",
   );
 });
+
+test("list-element model validation errors omit the container 'Items:' prefix", () => {
+  const payload = [
+    {
+      type: "value_error",
+      loc: ["body", "items", 0],
+      msg: "Value error, Oral route is not valid for 'INJ ACIVIR 500' — parenteral formulations cannot be prescribed orally",
+      input: { medicine_name: "INJ ACIVIR 500", route: "oral" },
+    },
+  ];
+  const message = userFacingApiError(422, payload);
+  assert.equal(
+    message,
+    "Oral route is not valid for 'INJ ACIVIR 500' — parenteral formulations cannot be prescribed orally.",
+  );
+  assert.doesNotMatch(message, /^Items:/);
+
+  // Field-level errors inside an item keep their field name.
+  const fieldErr = userFacingApiError(422, [
+    {
+      type: "value_error",
+      loc: ["body", "items", 0, "dosage"],
+      msg: "Value error, include a unit (e.g. 500 mg)",
+      input: "50",
+    },
+  ]);
+  assert.equal(fieldErr, "Dosage: include a unit (e.g. 500 mg).");
+});
+
+test("duplicate admission order and duplicate prescription conflicts stay clear", () => {
+  assert.equal(
+    userFacingApiError(409, {
+      code: "admission_order_already_pending",
+      message: "Admission order already pending for this visit.",
+    }),
+    "Admission order already pending for this visit.",
+  );
+  assert.equal(
+    userFacingApiError(409, { code: "admission_order_already_pending" }),
+    "Admission order already pending for this visit.",
+  );
+  assert.equal(
+    userFacingApiError(409, {
+      code: "duplicate_prescription_medicine",
+      message: "Dolo 650 is already prescribed on this visit.",
+    }),
+    "Dolo 650 is already prescribed on this visit.",
+  );
+});

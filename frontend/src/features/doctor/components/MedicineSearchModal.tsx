@@ -87,6 +87,7 @@ export function MedicineSearchModal({
   const selectedReorder = value?.reorder_level ?? 0;
   const selectedOut = Boolean(value) && selectedQty <= 0;
   const selectedLow = Boolean(value) && selectedQty > 0 && selectedReorder > 0 && selectedQty <= selectedReorder;
+  const selectedAlreadyPrescribed = Boolean(value && excludeIds.includes(value.id));
 
   return (
     <Modal
@@ -103,7 +104,7 @@ export function MedicineSearchModal({
             variant={selectedOut ? "outlined" : "contained"}
             sx={doctorButtonSx}
             onClick={() => value && pickAndClose(value)}
-            disabled={!value}
+            disabled={!value || selectedAlreadyPrescribed}
           >
             {selectedOut ? t("doctor.stock.addAnywayOutOfStock") : t("doctor.medicineModalAdd")}
           </Button>
@@ -154,6 +155,12 @@ export function MedicineSearchModal({
         />
 
         {error ? <Alert severity="error">{error}</Alert> : null}
+
+        {value && selectedAlreadyPrescribed ? (
+          <Alert severity="warning">
+            {t("doctor.stock.alreadyOnPrescription", { name: value.name })}
+          </Alert>
+        ) : null}
 
         {value ? (
           <Box

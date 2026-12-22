@@ -66,10 +66,20 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
     currentUser?.facility.name ?? "",
     currentUser?.facility.name_hi,
   );
-  const prescribedIds = React.useMemo(
-    () => items.map((i) => i.medicine_item_id).filter((id): id is string => Boolean(id)),
-    [items],
-  );
+  const prescribedIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const i of items) {
+      if (i.medicine_item_id) ids.add(i.medicine_item_id);
+    }
+    for (const rx of savedPrescriptions) {
+      for (const i of rx.items) {
+        if (i.status !== "cancelled" && i.medicine_item_id) {
+          ids.add(i.medicine_item_id);
+        }
+      }
+    }
+    return Array.from(ids);
+  }, [items, savedPrescriptions]);
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>

@@ -782,6 +782,7 @@ async def test_ot_complete_refuses_bad_times_and_unknown_surgeon_with_422(db):
     for kw in (
         {"ended_at": now - timedelta(minutes=50)},       # ends before it starts
         {"started_at": now + timedelta(hours=1), "ended_at": now + timedelta(hours=2)},
+        {"ended_at": now + timedelta(hours=1)},          # ended_at in the future
         {"surgeon_user_id": uuid.uuid4()},               # not a user here
     ):
         with pytest.raises(HTTPException) as exc:
@@ -790,6 +791,81 @@ async def test_ot_complete_refuses_bad_times_and_unknown_surgeon_with_422(db):
 
     done = await attempt()
     assert done.status == "completed"
+
+
+async def test_ot_start_requires_both_sign_in_and_time_out_and_surgeon_must_be_doctor(db, monkeypatch):
+    from app.ot.service import list_ot_surgeons
+
+    facility, cashier_user, _, surgeon_user, patient = await _setup_suite_7_env(db)
+    visit = Visit(
+        id=uuid.uuid4(), visit_number=f"VIS-OT-ROLE-{uuid.uuid4().hex[:6].upper()}",
+        facility_id=facility.id, patient_id=patient.id, visit_type="ipd",
+        visit_date=datetime.now(timezone.utc), status="registered", created_by=surgeon_user.id,
+    )
+    db.add(visit)
+    await db.flush()
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    sch = await create_ot_schedule(
+        db, facility_id=facility.id,
+        body=OtScheduleCreate(
+            patient_id=patient.id, visit_id=visit.id, theatre_number="OT-1",
+            scheduled_start=now + timedelta(minutes=15), scheduled_end=now + timedelta(hours=1),
+            procedure_name="Laparoscopic Appendectomy",
+        ),
+        actor_user_id=surgeon_user.id,
+    )
+
+    # Phase 1 alone must NOT allow starting surgery
+    await update_who_checklist(
+        db, schedule_id=sch.id, facility_id=facility.id,
+        body=WhoSafetyChecklistUpdate(sign_in_confirmed=True, time_out_confirmed=False, sign_out_confirmed=False),
+        actor_user_id=surgeon_user.id,
+    )
+    with pytest.raises(HTTPException) as exc_start:
+        await start_ot_case(db, schedule_id=sch.id, facility_id=facility.id, actor_user_id=surgeon_user.id)
+    assert exc_start.value.status_code == 422
+    assert exc_start.value.detail["code"] == "who_pre_incision_required"
+
+    # Phase 1 + Phase 2 allows starting
+    await update_who_checklist(
+        db, schedule_id=sch.id, facility_id=facility.id,
+        body=WhoSafetyChecklistUpdate(sign_in_confirmed=True, time_out_confirmed=True, sign_out_confirmed=False),
+        actor_user_id=surgeon_user.id,
+    )
+    started = await start_ot_case(db, schedule_id=sch.id, facility_id=facility.id, actor_user_id=surgeon_user.id)
+    assert started.status == "in_progress"
+
+    # Complete Sign-Out, then restrict doctor_subs to only surgeon_user
+    await update_who_checklist(
+        db, schedule_id=sch.id, facility_id=facility.id,
+        body=WhoSafetyChecklistUpdate(sign_in_confirmed=True, time_out_confirmed=True, sign_out_confirmed=True),
+        actor_user_id=surgeon_user.id,
+    )
+
+    async def only_surgeon():
+        return frozenset({surgeon_user.keycloak_sub})
+
+    monkeypatch.setattr("app.users.directory.doctor_subs", only_surgeon)
+
+    surgeons = await list_ot_surgeons(db, facility_id=facility.id)
+    assert [s.id for s in surgeons] == [surgeon_user.id]
+
+    with pytest.raises(HTTPException) as exc_role:
+        await complete_ot_case(
+            db,
+            schedule_id=sch.id,
+            facility_id=facility.id,
+            body=OtRecordCreate(
+                started_at=now - timedelta(minutes=30),
+                ended_at=now - timedelta(minutes=5),
+                surgeon_user_id=cashier_user.id,
+                procedure_performed="Laparoscopic Appendectomy",
+                sponge_needle_count_correct=True,
+            ),
+            actor_user_id=cashier_user.id,
+        )
+    assert exc_role.value.status_code == 422
+    assert exc_role.value.detail["code"] == "surgeon_must_be_doctor"
 
 
 async def test_hd27_cancel_ot_case(db):

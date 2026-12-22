@@ -154,23 +154,28 @@ async def list_tasks(
     db: AsyncSession = Depends(get_db),
     state: Literal["open", "closed"] = Query("open"),
     ward_id: uuid.UUID | None = Query(None),
+    limit: int | None = Query(None, ge=1, le=200),
+    offset: int = Query(0, ge=0),
 ) -> list[TaskOut]:
-    stmt = select(HousekeepingTask, Ward.name, Bed.bed_number).join(Ward, Ward.id == HousekeepingTask.ward_id).outerjoin(
+    base = select(HousekeepingTask, Ward.name, Bed.bed_number).join(Ward, Ward.id == HousekeepingTask.ward_id).outerjoin(
         Bed, Bed.id == HousekeepingTask.bed_id
     ).where(HousekeepingTask.facility_id == current_db_user.facility_id)
     if ward_id is not None:
-        stmt = stmt.where(HousekeepingTask.ward_id == ward_id)
+        base = base.where(HousekeepingTask.ward_id == ward_id)
     if (clause := ward_filter(current_db_user)) is not None:
-        stmt = stmt.where(clause)
+        base = base.where(clause)
     if state == "open":
-        # Urgent first, then oldest first: the bed waiting longest is the one a ward is short of.
-        stmt = stmt.where(HousekeepingTask.status.in_(OPEN_STATUSES)).order_by(
+        base = base.where(HousekeepingTask.status.in_(OPEN_STATUSES))
+        ordered = base.order_by(
             case((HousekeepingTask.priority == "urgent", 0), else_=1), HousekeepingTask.requested_at
         )
     else:
-        stmt = stmt.where(HousekeepingTask.status.not_in(OPEN_STATUSES)).order_by(
-            HousekeepingTask.completed_at.desc()
-        ).limit(100)
+        base = base.where(HousekeepingTask.status.not_in(OPEN_STATUSES))
+        ordered = base.order_by(HousekeepingTask.completed_at.desc())
+
+    effective_limit = limit if isinstance(limit, int) else (100 if state == "closed" else 200)
+    effective_offset = offset if isinstance(offset, int) else 0
+    stmt = ordered.offset(effective_offset).limit(effective_limit)
     rows = (await db.execute(stmt)).all()
     names = await _staff_names(db, [task for task, _, _ in rows])
     return [

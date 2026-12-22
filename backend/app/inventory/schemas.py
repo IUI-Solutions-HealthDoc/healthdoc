@@ -115,3 +115,42 @@ class StockTransferListOut(BaseModel):
     page: int
     page_size: int
     total: int
+
+
+InventoryForm = Literal[
+    "tablet",
+    "capsule",
+    "injection",
+    "syrup",
+    "ointment",
+    "fluid",
+    "reagent",
+    "consumable",
+    "film",
+    "implant",
+    "blood_component",
+]
+
+
+class InventoryItemMetadataUpdate(BaseModel):
+    generic_name: str | None = Field(default=None, max_length=250)
+    strength: str | None = Field(default=None, max_length=50)
+    ingredient_code: str | None = Field(default=None, max_length=50)
+    form: InventoryForm | None = None
+    is_controlled_drug: bool | None = None
+    reorder_level: Decimal | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class InventoryItemOut(BaseModel):
+    id: UUID
+    name: str
+    generic_name: str | None = None
+    strength: str | None = None
+    form: str | None = None
+    item_type: str | None = None
+    ingredient_code: str | None = None
+    is_controlled_drug: bool
+    reorder_level: Decimal
+    is_active: bool
+    updated_at: datetime

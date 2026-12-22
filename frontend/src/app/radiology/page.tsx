@@ -2,10 +2,13 @@
 
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
-import { PageHeading } from "@/components/common/PageHeading";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
+import { toast } from "@/components/ui/toast";
 import {
   amendRadiologyReport,
   cancelScan,
@@ -18,6 +21,7 @@ import {
   rescheduleScan,
   scheduleScan,
   signOffRadiologyReport,
+  updateScanPacsMetadata,
   uploadOrderAttachment,
 } from "@/features/radiology/api";
 import type {
@@ -128,6 +132,8 @@ function StatusChip({ status }: { status: string }) {
   );
 }
 
+const PAGE_SIZE = 20;
+
 function RadiologyPageContent() {
   const { t } = useLocale();
   const { user } = useAuth();
@@ -136,6 +142,8 @@ function RadiologyPageContent() {
   const canOperate = heldRoles.includes("radiology_tech");
   const canReport = heldRoles.includes("doctor");
   const [items, setItems] = useState<RadiologyOrderItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
@@ -156,7 +164,13 @@ function RadiologyPageContent() {
   const [findings, setFindings] = useState("");
   const [impression, setImpression] = useState("");
   const [pacsStudyUid, setPacsStudyUid] = useState("");
+  const [contrastUsed, setContrastUsed] = useState(false);
+  const [radiationDose, setRadiationDose] = useState("");
   const [isCriticalFinding, setIsCriticalFinding] = useState(false);
+  const [amending, setAmending] = useState(false);
+  const [amendFindings, setAmendFindings] = useState("");
+  const [amendImpression, setAmendImpression] = useState("");
+  const [amendCritical, setAmendCritical] = useState(false);
   const [amendReason, setAmendReason] = useState("");
   const [rescheduleReason, setRescheduleReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
@@ -172,11 +186,14 @@ function RadiologyPageContent() {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await listRadiologyWork(filter);
+      const response = await listRadiologyWork({ status: filter, page, pageSize: PAGE_SIZE });
       setItems(response.items);
+      setTotal(response.total);
       if (response.stage_counts) {
         setCounts(response.stage_counts);
       }
@@ -195,11 +212,15 @@ function RadiologyPageContent() {
     } finally {
       setLoading(false);
     }
-  }, [filter, t]);
+  }, [filter, page, t]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter]);
 
   const loadReports = useCallback(async (itemId: string) => {
     try {
@@ -239,7 +260,13 @@ function RadiologyPageContent() {
       setFindings("");
       setImpression("");
       setPacsStudyUid(item.pacs_study_uid ?? "");
+      setContrastUsed(Boolean(item.contrast_used));
+      setRadiationDose(item.radiation_dose ?? "");
       setIsCriticalFinding(Boolean(item.is_critical_finding));
+      setAmending(false);
+      setAmendFindings("");
+      setAmendImpression("");
+      setAmendCritical(Boolean(item.is_critical_finding));
       setAmendReason("");
       setRescheduleReason("");
       setCancelReason("");
@@ -287,18 +314,23 @@ function RadiologyPageContent() {
 
   const syncSelected = useCallback(
     async (itemId: string, freshItems?: RadiologyOrderItem[]) => {
-      const list = freshItems ?? (await listRadiologyWork(filter)).items;
+      const list =
+        freshItems ??
+        (await listRadiologyWork({ status: filter, page, pageSize: PAGE_SIZE })).items;
       setItems(list);
       const updated = list.find((item) => item.id === itemId) ?? null;
       if (updated) {
         setSelected(updated);
+        setPacsStudyUid(updated.pacs_study_uid ?? "");
+        setContrastUsed(Boolean(updated.contrast_used));
+        setRadiationDose(updated.radiation_dose ?? "");
         // Scheduling refreshes the row without reopening it. Carry the saved
         // machine into the newly displayed reschedule form too.
         setRescheduleMachine(updated.machine_id ?? "");
       }
       await loadReports(itemId);
     },
-    [filter, loadReports],
+    [filter, page, loadReports],
   );
 
   const run = useCallback(
@@ -351,38 +383,48 @@ function RadiologyPageContent() {
   }, [items, selected]);
 
   const currentReport = reports.find((r) => r.is_current) ?? null;
+  const showingFrom = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const showingTo = Math.min(total, page * PAGE_SIZE);
 
   return (
-    <main className="space-y-6 p-6">
-      <PageHeading
-        titleKey="radiology.title"
-        subtitleKey={canOperate || canReport ? "radiology.subtitle" : "radiology.subtitleReadOnly"}
+    <PageShell>
+      <PageHeader
+        title={t("radiology.title")}
+        subtitle={t(canOperate || canReport ? "radiology.subtitle" : "radiology.subtitleReadOnly")}
+        actions={<RefreshButton onClick={() => void refresh()} loading={loading} />}
       />
 
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setFilter("all")}
-          className={`rounded-md border px-3 py-1 text-sm ${
-            filter === "all" ? "border-primary text-primary" : "border-border"
-          }`}
-        >
-          {t("radiology.filter.all")}
-        </button>
-        {WORKFLOW.map((stage) => (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
           <button
-            key={stage.status}
             type="button"
-            title={stage.hint}
-            onClick={() => setFilter(stage.status)}
-            className={`rounded-md border px-3 py-1 text-sm ${
-              filter === stage.status ? "border-primary text-primary" : "border-border"
+            onClick={() => setFilter("all")}
+            className={`h-9 rounded-md border px-3 text-sm ${
+              filter === "all" ? "border-primary bg-primary/5 font-medium text-primary" : "border-border bg-card hover:bg-muted"
             }`}
           >
-            {t(stage.labelKey)}
-            {counts[stage.status] ? ` (${counts[stage.status]})` : ""}
+            {t("radiology.filter.all")}
           </button>
-        ))}
+          {WORKFLOW.map((stage) => (
+            <button
+              key={stage.status}
+              type="button"
+              title={stage.hint}
+              onClick={() => setFilter(stage.status)}
+              className={`h-9 rounded-md border px-3 text-sm ${
+                filter === stage.status ? "border-primary bg-primary/5 font-medium text-primary" : "border-border bg-card hover:bg-muted"
+              }`}
+            >
+              {t(stage.labelKey)}
+              {counts[stage.status] ? ` (${counts[stage.status]})` : ""}
+            </button>
+          ))}
+        </div>
+        {total > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {t("radiology.ui.showingRange", { from: showingFrom, to: showingTo, total })}
+          </p>
+        )}
       </div>
 
       {error && (
@@ -391,58 +433,87 @@ function RadiologyPageContent() {
         </p>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
-        <section className="surface-card overflow-hidden">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <section className="surface-card min-w-0 overflow-hidden">
           {loading ? (
             <p className="p-6 text-sm text-muted-foreground">{t("radiology.loadingWorklist")}</p>
           ) : items.length === 0 ? (
             <p className="p-6 text-sm text-muted-foreground">{t("radiology.emptyStage")}</p>
           ) : (
-            <table className="min-w-full border-collapse">
-              <thead className="bg-muted">
-                <tr>
-                  {RADIOLOGY_COLUMNS.map((labelKey) => (
-                    <th key={labelKey} className="px-4 py-3 text-left text-xs">
-                      {t(labelKey)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr
-                    key={item.id}
-                    onClick={() => void openItem(item)}
-                    className={`cursor-pointer border-b border-border ${
-                      selected?.id === item.id ? "bg-muted" : ""
-                    }`}
-                  >
-                    <td className="px-4 py-3 font-mono text-xs">{item.accession_number}</td>
-                    <td className="px-4 py-3 text-sm"><PatientIdentityCell row={item} /></td>
-                    <td className="px-4 py-3">
-                      <div className="text-sm font-medium">
-                        {item.scan_type}
-                        <OutsourcedBadge processing={item.processing} partner={item.partner_lab} />
-                      </div>
-                      <div className="text-xs uppercase text-muted-foreground">
-                        {item.modality}
-                        {item.machine_id ? ` · ${item.machine_id}` : ""}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      {item.scheduled_at ? formatDateTime(item.scheduled_at) : "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusChip status={item.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              <div className="overflow-x-auto">
+                <table className="min-w-full border-collapse">
+                  <thead className="bg-muted">
+                    <tr>
+                      {RADIOLOGY_COLUMNS.map((labelKey) => (
+                        <th key={labelKey} className="px-4 py-3 text-left text-xs">
+                          {t(labelKey)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <tr
+                        key={item.id}
+                        onClick={() => void openItem(item)}
+                        className={`cursor-pointer border-b border-border ${
+                          selected?.id === item.id ? "bg-muted" : ""
+                        }`}
+                      >
+                        <td className="px-4 py-3 font-mono text-xs">{item.accession_number}</td>
+                        <td className="px-4 py-3 text-sm"><PatientIdentityCell row={item} /></td>
+                        <td className="px-4 py-3">
+                          <div className="text-sm font-medium">
+                            {item.scan_type}
+                            <OutsourcedBadge processing={item.processing} partner={item.partner_lab} />
+                          </div>
+                          <div className="text-xs uppercase text-muted-foreground">
+                            {item.modality}
+                            {item.machine_id ? ` · ${item.machine_id}` : ""}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          {item.scheduled_at ? formatDateTime(item.scheduled_at) : "—"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusChip status={item.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {totalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                  <span>
+                    {t("radiology.ui.showingRange", { from: showingFrom, to: showingTo, total })} · {t("common.pageOf", { page, total: totalPages })}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={page <= 1 || loading}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="h-8 rounded-md border border-border bg-card px-3 font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                      {t("common.previous")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages || loading}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="h-8 rounded-md border border-border bg-card px-3 font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                      {t("common.next")}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </section>
 
-        <section className="surface-card space-y-5 p-5">
+        <section className="surface-card min-w-0 space-y-5 overflow-hidden p-5">
           {!selected ? (
             <p className="text-sm text-muted-foreground">
               {t("radiology.selectScanHint")}
@@ -511,12 +582,46 @@ function RadiologyPageContent() {
                         : "",
                     })}
                   </p>
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted-foreground">{t("radiology.ui.pacsStudyUid")}</span>
+                    <input
+                      className="h-9 w-full rounded-md border border-border bg-background px-3 font-mono text-xs"
+                      value={pacsStudyUid}
+                      onChange={(e) => setPacsStudyUid(e.target.value)}
+                      placeholder={t("radiology.ui.optionalDicomStudyInstanceUid")}
+                    />
+                  </label>
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted-foreground">{t("radiology.ui.radiationDose")}</span>
+                    <input
+                      className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
+                      value={radiationDose}
+                      onChange={(e) => setRadiationDose(e.target.value)}
+                      placeholder={t("radiology.ui.radiationDosePlaceholder")}
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={contrastUsed}
+                      onChange={(e) => setContrastUsed(e.target.checked)}
+                    />
+                    {t("radiology.ui.contrastUsed")}
+                  </label>
                   <button
                     type="button"
                     disabled={busy}
-                    className="rounded-md bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
+                    className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-white disabled:opacity-50"
                     onClick={() =>
-                      void run(() => markScanComplete(selected.id), t("radiology.errComplete"))
+                      void run(
+                        () =>
+                          markScanComplete(selected.id, {
+                            pacs_study_uid: pacsStudyUid,
+                            contrast_used: contrastUsed,
+                            radiation_dose: radiationDose,
+                          }),
+                        t("radiology.errComplete"),
+                      )
                     }
                   >
                     {t("radiology.markScanComplete")}
@@ -611,144 +716,295 @@ function RadiologyPageContent() {
                   <p className="text-sm font-medium">
                     {selected.status === "scanned" ? t("radiology.ui.draftReport") : t("radiology.ui.report")}
                   </p>
-                  {!canReport && selected.status !== "released" && (
-                    <p className="text-sm text-muted-foreground">{t("radiology.ui.awaitingADoctorSReportAnd")}</p>
-                  )}
-                  {canReport && selected.status !== "released" && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-muted-foreground">{t("radiology.ui.templateLabel")}</span>
-                      {REPORT_TEMPLATES.map((tpl) => (
+
+                  {!canReport ? (
+                    <>
+                      {selected.status === "scanned" ? (
+                        <p className="rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
+                          {t("radiology.ui.awaitingADoctorSReportAnd")}
+                        </p>
+                      ) : (
+                        <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3 text-sm">
+                          {selected.status === "reporting" && (
+                            <p className="text-xs text-muted-foreground">
+                              {t("radiology.ui.awaitingADoctorSReportAnd")}
+                            </p>
+                          )}
+                          <div>
+                            <p className="text-xs font-medium text-muted-foreground">{t("radiology.ui.findings")}</p>
+                            <p className="mt-1 whitespace-pre-wrap break-words text-foreground">
+                              {findings || "—"}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs font-medium text-muted-foreground">{t("radiology.ui.impression")}</p>
+                            <p className="mt-1 whitespace-pre-wrap break-words text-foreground">
+                              {impression || "—"}
+                            </p>
+                          </div>
+                          {isCriticalFinding && (
+                            <p className="text-xs font-semibold text-red-700 dark:text-red-400">
+                              {t("radiology.ui.criticalFindingFlag")}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {canOperate && selected.status !== "released" && (
+                        <div className="space-y-3 border-t border-border pt-3">
+                          <label className="block space-y-1 text-sm">
+                            <span className="text-muted-foreground">{t("radiology.ui.pacsStudyUid")}</span>
+                            <input
+                              className="h-9 w-full rounded-md border border-border bg-background px-3 font-mono text-xs"
+                              value={pacsStudyUid}
+                              onChange={(e) => setPacsStudyUid(e.target.value)}
+                              placeholder={t("radiology.ui.optionalDicomStudyInstanceUid")}
+                            />
+                          </label>
+                          <label className="block space-y-1 text-sm">
+                            <span className="text-muted-foreground">{t("radiology.ui.radiationDose")}</span>
+                            <input
+                              className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
+                              value={radiationDose}
+                              onChange={(e) => setRadiationDose(e.target.value)}
+                              placeholder={t("radiology.ui.radiationDosePlaceholder")}
+                            />
+                          </label>
+                          <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                            <input
+                              type="checkbox"
+                              checked={contrastUsed}
+                              onChange={(e) => setContrastUsed(e.target.checked)}
+                            />
+                            {t("radiology.ui.contrastUsed")}
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="h-9 rounded-md border border-border bg-card px-3.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                            onClick={() =>
+                              void run(
+                                async () => {
+                                  await updateScanPacsMetadata(selected.id, {
+                                    pacs_study_uid: pacsStudyUid,
+                                    contrast_used: contrastUsed,
+                                    radiation_dose: radiationDose,
+                                  });
+                                  toast.success(t("radiology.ui.pacsSaved"));
+                                },
+                                t("radiology.ui.errSavePacs"),
+                              )
+                            }
+                          >
+                            {t("radiology.ui.savePacsUid")}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {selected.status === "released" && (
+                        <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                          {t("radiology.ui.finalizedNotice")}
+                        </p>
+                      )}
+                      {selected.status !== "released" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-muted-foreground">{t("radiology.ui.templateLabel")}</span>
+                          {REPORT_TEMPLATES.map((tpl) => (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => {
+                                setFindings(tpl.findings);
+                                setImpression(tpl.impression);
+                              }}
+                              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+                            >
+                              {tpl.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <label className="block space-y-1 text-sm">
+                        <span className="text-muted-foreground">{t("radiology.ui.findings")}</span>
+                        <textarea
+                          rows={5}
+                          className="w-full rounded-md border border-border bg-background px-3 py-2 disabled:cursor-not-allowed disabled:bg-muted/40 disabled:text-foreground/80"
+                          value={findings}
+                          onChange={(e) => setFindings(e.target.value)}
+                          disabled={selected.status === "released"}
+                        />
+                      </label>
+                      <label className="block space-y-1 text-sm">
+                        <span className="text-muted-foreground">{t("radiology.ui.impression")}</span>
+                        <textarea
+                          rows={3}
+                          className="w-full rounded-md border border-border bg-background px-3 py-2 disabled:cursor-not-allowed disabled:bg-muted/40 disabled:text-foreground/80"
+                          value={impression}
+                          onChange={(e) => setImpression(e.target.value)}
+                          disabled={selected.status === "released"}
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-medium text-red-700 dark:text-red-400">
+                        <input
+                          type="checkbox"
+                          checked={isCriticalFinding}
+                          onChange={(e) => setIsCriticalFinding(e.target.checked)}
+                          disabled={selected.status === "released"}
+                        />
+                        {t("radiology.ui.criticalFindingFlag")}
+                      </label>
+                      <label className="block space-y-1 text-sm">
+                        <span className="text-muted-foreground">{t("radiology.ui.pacsStudyUid")}</span>
+                        <input
+                          className="h-9 w-full rounded-md border border-border bg-background px-3 font-mono text-xs disabled:cursor-not-allowed disabled:bg-muted/40"
+                          value={pacsStudyUid}
+                          onChange={(e) => setPacsStudyUid(e.target.value)}
+                          disabled={selected.status === "released"}
+                          placeholder={t("radiology.ui.optionalDicomStudyInstanceUid")}
+                        />
+                      </label>
+
+                      {selected.status === "scanned" && (
                         <button
-                          key={tpl.id}
                           type="button"
-                          onClick={() => {
-                            setFindings(tpl.findings);
-                            setImpression(tpl.impression);
-                          }}
-                          className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+                          disabled={busy || !findings.trim() || !impression.trim()}
+                          className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-white disabled:opacity-50"
+                          onClick={() =>
+                            void run(
+                              () =>
+                                draftRadiologyReport(
+                                  selected.id,
+                                  findings,
+                                  impression,
+                                  pacsStudyUid,
+                                  isCriticalFinding,
+                                ),
+                              t("radiology.errDraft"),
+                            )
+                          }
                         >
-                          {tpl.label}
+                          {t("radiology.savePreliminary")}
                         </button>
-                      ))}
-                    </div>
-                  )}
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("radiology.ui.findings")}</span>
-                    <textarea
-                      rows={5}
-                      className="w-full rounded-md border border-border px-3 py-2"
-                      value={findings}
-                      onChange={(e) => setFindings(e.target.value)}
-                      disabled={!canReport}
-                    />
-                  </label>
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("radiology.ui.impression")}</span>
-                    <textarea
-                      rows={3}
-                      className="w-full rounded-md border border-border px-3 py-2"
-                      value={impression}
-                      onChange={(e) => setImpression(e.target.value)}
-                      disabled={!canReport}
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-medium text-red-700 dark:text-red-400">
-                    <input
-                      type="checkbox"
-                      checked={isCriticalFinding}
-                      onChange={(e) => setIsCriticalFinding(e.target.checked)}
-                      disabled={!canReport}
-                    />
-                    {t("radiology.ui.criticalFindingFlag")}
-                  </label>
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("radiology.ui.pacsStudyUid")}</span>
-                    <input
-                      className="w-full rounded-md border border-border px-3 py-2 font-mono text-xs"
-                      value={pacsStudyUid}
-                      onChange={(e) => setPacsStudyUid(e.target.value)}
-                      disabled={!canReport || selected.status === "released"}
-                      placeholder={t("radiology.ui.optionalDicomStudyInstanceUid")}
-                    />
-                  </label>
+                      )}
 
-                  {canReport && selected.status === "scanned" && (
-                    <button
-                      type="button"
-                      disabled={busy || !findings.trim() || !impression.trim()}
-                      className="rounded-md bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
-                      onClick={() =>
-                        void run(
-                          () =>
-                            draftRadiologyReport(
-                              selected.id,
-                              findings,
-                              impression,
-                              pacsStudyUid,
-                              isCriticalFinding,
-                            ),
-                          t("radiology.errDraft"),
-                        )
-                      }
-                    >
-                      {t("radiology.savePreliminary")}
-                    </button>
-                  )}
+                      {selected.status === "reporting" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-white disabled:opacity-50"
+                          onClick={() =>
+                            void run(
+                              () =>
+                                signOffRadiologyReport(
+                                  selected.id,
+                                  findings,
+                                  impression,
+                                  isCriticalFinding,
+                                ),
+                              t("radiology.errSignOff"),
+                            )
+                          }
+                        >
+                          {t("radiology.signOffFinal")}
+                        </button>
+                      )}
 
-                  {canReport && selected.status === "reporting" && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className="rounded-md bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
-                      onClick={() =>
-                        void run(
-                          () =>
-                            signOffRadiologyReport(
-                              selected.id,
-                              findings,
-                              impression,
-                              isCriticalFinding,
-                            ),
-                          t("radiology.errSignOff"),
-                        )
-                      }
-                    >
-                      {t("radiology.signOffFinal")}
-                    </button>
-                  )}
-
-                  {canReport && selected.status === "released" && (
-                    <div className="space-y-2 border-t border-border pt-3">
-                      <p className="text-xs font-semibold text-foreground">{t("radiology.ui.addendumTitle")}</p>
-                      <input
-                        minLength={5}
-                        maxLength={500}
-                        className="w-full rounded-md border border-border px-3 py-2 text-sm"
-                        placeholder={t("radiology.ui.addendumReasonPlaceholder")}
-                        value={amendReason}
-                        onChange={(e) => setAmendReason(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        disabled={busy || amendReason.trim().length < 5}
-                        className="rounded-md border border-primary px-4 py-2 text-sm font-medium text-primary disabled:opacity-50"
-                        onClick={() =>
-                          void run(
-                            () =>
-                              amendRadiologyReport(
-                                selected.id,
-                                amendReason,
-                                findings,
-                                impression,
-                                isCriticalFinding,
-                              ),
-                            t("radiology.errAmend"),
-                          )
-                        }
-                      >
-                        {t("radiology.ui.saveAddendum")}
-                      </button>
-                    </div>
+                      {selected.status === "released" && (
+                        <div className="space-y-3 border-t border-border pt-3">
+                          {!amending ? (
+                            <button
+                              type="button"
+                              className="h-9 rounded-md border border-primary px-3.5 text-sm font-medium text-primary hover:bg-primary/5"
+                              onClick={() => {
+                                setAmendFindings(findings);
+                                setAmendImpression(impression);
+                                setAmendCritical(isCriticalFinding);
+                                setAmendReason("");
+                                setAmending(true);
+                              }}
+                            >
+                              {t("radiology.ui.openAddendum")}
+                            </button>
+                          ) : (
+                            <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3">
+                              <p className="text-xs font-semibold text-foreground">{t("radiology.ui.addendumTitle")}</p>
+                              <label className="block space-y-1 text-sm">
+                                <span className="text-muted-foreground">{t("radiology.ui.findings")}</span>
+                                <textarea
+                                  rows={4}
+                                  className="w-full rounded-md border border-border bg-background px-3 py-2"
+                                  value={amendFindings}
+                                  onChange={(e) => setAmendFindings(e.target.value)}
+                                />
+                              </label>
+                              <label className="block space-y-1 text-sm">
+                                <span className="text-muted-foreground">{t("radiology.ui.impression")}</span>
+                                <textarea
+                                  rows={2}
+                                  className="w-full rounded-md border border-border bg-background px-3 py-2"
+                                  value={amendImpression}
+                                  onChange={(e) => setAmendImpression(e.target.value)}
+                                />
+                              </label>
+                              <label className="flex items-center gap-2 text-xs font-medium text-red-700 dark:text-red-400">
+                                <input
+                                  type="checkbox"
+                                  checked={amendCritical}
+                                  onChange={(e) => setAmendCritical(e.target.checked)}
+                                />
+                                {t("radiology.ui.criticalFindingFlag")}
+                              </label>
+                              <input
+                                minLength={5}
+                                maxLength={500}
+                                className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
+                                placeholder={t("radiology.ui.addendumReasonPlaceholder")}
+                                value={amendReason}
+                                onChange={(e) => setAmendReason(e.target.value)}
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busy || amendReason.trim().length < 5}
+                                  className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-white disabled:opacity-50"
+                                  onClick={() =>
+                                    void run(
+                                      async () => {
+                                        await amendRadiologyReport(
+                                          selected.id,
+                                          amendReason,
+                                          amendFindings,
+                                          amendImpression,
+                                          amendCritical,
+                                        );
+                                        setAmendReason("");
+                                        setAmending(false);
+                                      },
+                                      t("radiology.errAmend"),
+                                    )
+                                  }
+                                >
+                                  {t("radiology.ui.saveAddendum")}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  className="h-9 rounded-md border border-border bg-card px-3 text-sm font-medium hover:bg-muted disabled:opacity-50"
+                                  onClick={() => {
+                                    setAmendReason("");
+                                    setAmending(false);
+                                  }}
+                                >
+                                  {t("common.cancel")}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -787,7 +1043,7 @@ function RadiologyPageContent() {
                   {fhirError ? (
                     <p className="mt-2 text-xs text-danger">{fhirError}</p>
                   ) : fhirBundle ? (
-                    <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted p-3 text-xs">
+                    <pre className="mt-2 max-h-48 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs">
                       {JSON.stringify(fhirBundle, null, 2)}
                     </pre>
                   ) : fhirLoading ? (
@@ -858,13 +1114,13 @@ function RadiologyPageContent() {
               </div>
 
               {selected.pacs_study_uid && (
-                <p className="border-t border-border pt-4 font-mono text-xs text-muted-foreground">{t("radiology.ui.pacsStudyUidPacsStudyUid", { pacs_study_uid: selected.pacs_study_uid })}</p>
+                <p className="border-t border-border pt-4 break-all font-mono text-xs text-muted-foreground">{t("radiology.ui.pacsStudyUidPacsStudyUid", { pacs_study_uid: selected.pacs_study_uid })}</p>
               )}
             </>
           )}
         </section>
       </div>
-    </main>
+    </PageShell>
   );
 }
 

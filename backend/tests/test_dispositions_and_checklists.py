@@ -378,7 +378,7 @@ async def test_admit_disposition_requires_ward_and_indication(db):
     assert [p for p in pending if p["visit_id"] == visit_id] == []
 
 
-async def test_second_admit_for_same_visit_replaces_pending_order(db):
+async def test_second_admit_for_same_visit_returns_conflict(db):
     facility_id = await _make_facility(db)
     user_id = await _make_user(db, facility_id)
     patient_id = await _make_patient(db, facility_id, user_id)
@@ -389,17 +389,39 @@ async def test_second_admit_for_same_visit_replaces_pending_order(db):
         db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
         disposition_type="admit", recommended_ward_id=ward_id, reason="Fever", created_by=user_id,
     )
-    second = await service.create_clinical_disposition(
-        db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
-        disposition_type="admit", priority="urgent", recommended_ward_id=ward_id,
-        reason="Dengue with warning signs", created_by=user_id,
-    )
-    assert second.id == first.id
-    assert second.priority == "urgent"
+    with pytest.raises(service.DispositionConflict) as conflict:
+        await service.create_clinical_disposition(
+            db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_id,
+            disposition_type="admit", priority="urgent", recommended_ward_id=ward_id,
+            reason="Dengue with warning signs", created_by=user_id,
+        )
+    assert conflict.value.code == "admission_order_already_pending"
+    assert conflict.value.message == "Admission order already pending for this visit."
     pending = [p for p in await service.list_pending_admissions(db, facility_id=facility_id)
                if p["visit_id"] == visit_id]
     assert len(pending) == 1
-    assert pending[0]["reason"] == "Dengue with warning signs"
+    assert pending[0]["disposition_id"] == first.id
+    assert pending[0]["reason"] == "Fever"
+
+
+async def test_second_admit_for_same_patient_other_visit_returns_conflict(db):
+    facility_id = await _make_facility(db)
+    user_id = await _make_user(db, facility_id)
+    patient_id = await _make_patient(db, facility_id, user_id)
+    visit_1 = await _make_visit(db, patient_id, facility_id, user_id)
+    visit_2 = await _make_visit(db, patient_id, facility_id, user_id)
+    ward_id, _ = await _make_ward_and_bed(db, facility_id)
+
+    await service.create_clinical_disposition(
+        db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_1,
+        disposition_type="admit", recommended_ward_id=ward_id, reason="Initial admit", created_by=user_id,
+    )
+    with pytest.raises(service.DispositionConflict) as conflict:
+        await service.create_clinical_disposition(
+            db, facility_id=facility_id, patient_id=patient_id, visit_id=visit_2,
+            disposition_type="admit", recommended_ward_id=ward_id, reason="Second visit admit", created_by=user_id,
+        )
+    assert conflict.value.code == "admission_order_already_pending"
 
 
 async def test_disposition_refuses_ward_of_another_facility(db):

@@ -244,6 +244,7 @@ export function PurchaseOrderWorkspace() {
                               { item_id: m.item_id, item_name: m.name, quantity: "", unit_price: "" },
                             ],
                       );
+                      setBrowsing(false);
                       setTerm("");
                       setMatches([]);
                     }}

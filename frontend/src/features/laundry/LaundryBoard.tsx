@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { formatDurationHours } from "@/lib/format-duration";
 import { useLocale } from "@/lib/i18n";
 import { getWardLocations } from "@/lib/wardLocations";
 import { useAuth } from "@/providers/auth-provider";
@@ -123,7 +124,7 @@ export function LaundryBoard() {
           onClick={() => setTab("summary")}
           className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "summary" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
-          Audit summary
+          {t("laundry.summaryTab")}
         </button>
       </div>
       {error ? (
@@ -173,77 +174,114 @@ export function LaundryBoard() {
 
 function SummaryView({ summary }: { summary: LaundrySummary }) {
   const { t } = useLocale();
+  const totalCollected = summary.total_collected ?? 0;
+  const totalReady = summary.total_ready ?? 0;
+
   return (
     <div className="space-y-4 text-sm">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
         <div className="rounded border border-border p-3">
-          <p className="text-xs text-muted-foreground">Open batches</p>
+          <p className="text-xs text-muted-foreground">{t("laundry.summary.openBatches")}</p>
           <p className="text-lg font-semibold">{summary.total_open_batches}</p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitBatches")}</p>
         </div>
         <div className="rounded border border-border p-3">
-          <p className="text-xs text-muted-foreground">Overdue (&gt;48h)</p>
+          <p className="text-xs text-muted-foreground">{t("laundry.summary.overdueBatches")}</p>
           <p className={`text-lg font-semibold ${summary.overdue_batches > 0 ? "text-red-700" : ""}`}>
             {summary.overdue_batches}
           </p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitBatches")}</p>
         </div>
         <div className="rounded border border-border p-3">
-          <p className="text-xs text-muted-foreground">In wash</p>
-          <p className="text-lg font-semibold">{summary.total_in_wash}</p>
+          <p className="text-xs text-muted-foreground">{t("laundry.status.collected")}</p>
+          <p className="text-lg font-semibold text-amber-800">{totalCollected}</p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitItems")}</p>
         </div>
         <div className="rounded border border-border p-3">
-          <p className="text-xs text-muted-foreground">Returned</p>
+          <p className="text-xs text-muted-foreground">{t("laundry.summary.inWash")}</p>
+          <p className="text-lg font-semibold text-sky-800">{summary.total_in_wash}</p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitItems")}</p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">{t("laundry.status.ready")}</p>
+          <p className="text-lg font-semibold text-emerald-700">{totalReady}</p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitItems")}</p>
+        </div>
+        <div className="rounded border border-border p-3">
+          <p className="text-xs text-muted-foreground">{t("laundry.status.returned")}</p>
           <p className="text-lg font-semibold text-emerald-800">{summary.total_returned}</p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitItems")}</p>
         </div>
         <div className="rounded border border-border p-3">
-          <p className="text-xs text-muted-foreground">Condemned</p>
+          <p className="text-xs text-muted-foreground">{t("laundry.condemned")}</p>
           <p className="text-lg font-semibold text-amber-800">{summary.total_condemned}</p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitItems")}</p>
         </div>
         <div className="rounded border border-border p-3">
-          <p className="text-xs text-muted-foreground">Missing</p>
+          <p className="text-xs text-muted-foreground">{t("laundry.summary.missing")}</p>
           <p className={`text-lg font-semibold ${summary.total_missing > 0 ? "text-red-700" : ""}`}>
             {summary.total_missing}
           </p>
+          <p className="text-[11px] text-muted-foreground">{t("laundry.summary.unitItems")}</p>
         </div>
       </div>
 
       {summary.by_ward.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No linen batches recorded yet.</p>
+        <p className="text-sm text-muted-foreground">{t("laundry.summary.empty")}</p>
       ) : (
         <div className="overflow-x-auto rounded border border-border">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-muted-foreground">
-                <th className="p-2 font-medium">Ward / Source</th>
-                <th className="p-2 font-medium">Open</th>
-                <th className="p-2 font-medium">Overdue</th>
-                <th className="p-2 font-medium">In wash</th>
-                <th className="p-2 font-medium">Returned</th>
-                <th className="p-2 font-medium">Condemned</th>
-                <th className="p-2 font-medium">Missing</th>
-                <th className="p-2 font-medium">By item type</th>
+                <th className="p-2 font-medium">{t("laundry.summary.colWard")}</th>
+                <th className="p-2 font-medium">{t("laundry.summary.colOpenBatches")}</th>
+                <th className="p-2 font-medium">{t("laundry.summary.colOverdue")}</th>
+                <th className="p-2 font-medium">{t("laundry.status.collected")}</th>
+                <th className="p-2 font-medium">{t("laundry.summary.inWash")}</th>
+                <th className="p-2 font-medium">{t("laundry.status.ready")}</th>
+                <th className="p-2 font-medium">{t("laundry.status.returned")}</th>
+                <th className="p-2 font-medium">{t("laundry.condemned")}</th>
+                <th className="p-2 font-medium">{t("laundry.summary.missing")}</th>
+                <th className="p-2 font-medium">{t("laundry.summary.colByItem")}</th>
               </tr>
             </thead>
             <tbody>
               {summary.by_ward.map((w) => (
-                <tr key={w.ward_id ?? w.ward_name} className="border-b border-border/50">
+                <tr key={w.ward_id ?? w.ward_name} className="border-b border-border/50 align-top">
                   <td className="p-2 font-medium">{w.ward_name}</td>
                   <td className="p-2">{w.open_batches}</td>
                   <td className={`p-2 ${w.overdue_batches > 0 ? "font-semibold text-red-700" : ""}`}>
                     {w.overdue_batches}
                   </td>
+                  <td className="p-2">{w.collected ?? 0}</td>
                   <td className="p-2">{w.in_wash}</td>
+                  <td className="p-2">{w.ready ?? 0}</td>
                   <td className="p-2">{w.returned}</td>
                   <td className="p-2">{w.condemned}</td>
                   <td className={`p-2 ${w.missing > 0 ? "font-semibold text-red-700" : ""}`}>
                     {w.missing}
                   </td>
                   <td className="p-2">
-                    {w.by_item_type
-                      .map(
-                        (it) =>
-                          `${t(`laundry.item.${it.item_type}` as "laundry.item.other")}: ${it.in_wash} wash / ${it.returned} ret / ${it.condemned} cond / ${it.missing} miss`,
-                      )
-                      .join(" · ")}
+                    <ul className="space-y-1">
+                      {w.by_item_type.map((it) => {
+                        const parts = [
+                          (it.collected ?? 0) > 0 ? `${it.collected} ${t("laundry.status.collected").toLowerCase()}` : null,
+                          it.in_wash > 0 ? `${it.in_wash} ${t("laundry.summary.inWash").toLowerCase()}` : null,
+                          (it.ready ?? 0) > 0 ? `${it.ready} ${t("laundry.status.ready").toLowerCase()}` : null,
+                          it.returned > 0 ? `${it.returned} ${t("laundry.status.returned").toLowerCase()}` : null,
+                          it.condemned > 0 ? `${it.condemned} ${t("laundry.condemned").toLowerCase()}` : null,
+                          it.missing > 0 ? `${it.missing} ${t("laundry.summary.missing").toLowerCase()}` : null,
+                        ].filter(Boolean);
+                        return (
+                          <li key={it.item_type}>
+                            <span className="font-medium">
+                              {t(`laundry.item.${it.item_type}` as "laundry.item.other")}
+                            </span>
+                            {parts.length ? `: ${parts.join(", ")}` : ""}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </td>
                 </tr>
               ))}
@@ -382,22 +420,22 @@ function CollectForm({
           </label>
         ) : null}
         <label>
-          <span className="text-muted-foreground">Laundry vendor (optional)</span>
+          <span className="text-muted-foreground">{t("laundry.vendorLabel")}</span>
           <input
             value={vendorName}
             onChange={(e) => setVendorName(e.target.value)}
             maxLength={120}
-            placeholder="e.g. CleanCare Services"
+            placeholder={t("laundry.vendorPlaceholder")}
             className="mt-1 block rounded-md border border-border px-2 py-1.5"
           />
         </label>
         <label>
-          <span className="text-muted-foreground">Challan / gate pass #</span>
+          <span className="text-muted-foreground">{t("laundry.challanLabel")}</span>
           <input
             value={challanNumber}
             onChange={(e) => setChallanNumber(e.target.value)}
             maxLength={80}
-            placeholder="e.g. CH-2026-041"
+            placeholder={t("laundry.challanPlaceholder")}
             className="mt-1 block rounded-md border border-border px-2 py-1.5"
           />
         </label>
@@ -420,12 +458,12 @@ function CollectForm({
         ))}
       </div>
       <label className="block text-xs">
-        <span className="text-muted-foreground">Collection notes (optional)</span>
+        <span className="text-muted-foreground">{t("laundry.collectionNotesLabel")}</span>
         <input
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           maxLength={500}
-          placeholder="Special wash instructions, stain details, or handover remarks"
+          placeholder={t("laundry.collectionNotesPlaceholder")}
           className="mt-1 w-full rounded-md border border-border px-2 py-1.5"
         />
       </label>
@@ -446,7 +484,7 @@ function CollectForm({
 }
 
 function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice: string) => void }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const next = NEXT_STATUS[batch.status];
   const [returned, setReturned] = useState<Partial<Record<LinenItemType, string>>>({});
   const [condemned, setCondemned] = useState<Partial<Record<LinenItemType, string>>>({});
@@ -545,7 +583,12 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
             ) : null}
             {batch.is_overdue ? (
               <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-800">
-                Overdue ({batch.hours_in_laundry ?? ">48"}h)
+                {t("laundry.overdueWithDuration", {
+                  duration:
+                    batch.hours_in_laundry != null
+                      ? formatDurationHours(batch.hours_in_laundry, locale)
+                      : ">48h",
+                })}
               </span>
             ) : null}
           </p>
@@ -628,7 +671,7 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
           onClick={() => void toggleHistory()}
           className="text-xs underline disabled:opacity-50"
         >
-          {history !== null ? "Hide timeline" : "Timeline"}
+          {history !== null ? t("laundry.hideTimeline") : t("laundry.timeline")}
         </button>
       </div>
       {error ? (

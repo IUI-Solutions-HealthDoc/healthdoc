@@ -1,6 +1,6 @@
 import type { MessageKey } from "@/lib/i18n";
 
-import type { AccessChannel, ConsentChannel, ConsentStatus } from "./types";
+import type { AccessChannel, ConsentChannel, ConsentStatus, GrantedByType } from "./types";
 
 export const CONSENT_STATUSES: ConsentStatus[] = [
   "requested",
@@ -29,6 +29,12 @@ export function consentChannelLabel(t: TranslateFn, channel: ConsentChannel | st
   const key = `consent.channel.${channel}` as MessageKey;
   const translated = t(key);
   return translated === key ? String(channel) : translated;
+}
+
+export function consentGrantedByLabel(t: TranslateFn, grantedBy: GrantedByType | string): string {
+  const key = `consent.grantedBy.${grantedBy}` as MessageKey;
+  const translated = t(key);
+  return translated === key ? String(grantedBy) : translated;
 }
 
 /** Grant-form channel options (written / verbal use dedicated copy keys). */

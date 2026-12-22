@@ -18,6 +18,7 @@ from app.ot.schemas import (
     OtScheduleCreate,
     OtScheduleDetailOut,
     OtScheduleOut,
+    OtSurgeonOut,
     WhoSafetyChecklistUpdate,
 )
 from app.wards.scope import department_filter, is_department_scoped
@@ -30,6 +31,19 @@ _OT_ROLES = ("doctor", "nurse", "admin", "supervisor", "hod")
 @router.get("/ping", dependencies=[Depends(require_roles("admin"))])
 async def ping() -> dict:
     return {"module": "ot", "status": "ok"}
+
+
+@router.get(
+    "/surgeons",
+    response_model=list[OtSurgeonOut],
+    dependencies=[Depends(require_roles(*_OT_ROLES))],
+    summary="Active doctors in this facility eligible as operating surgeon",
+)
+async def list_surgeons(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> list[OtSurgeonOut]:
+    return await service.list_ot_surgeons(db=db, facility_id=current_db_user.facility_id)
 
 
 @router.get(

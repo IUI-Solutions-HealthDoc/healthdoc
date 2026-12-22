@@ -40,12 +40,44 @@ export function deltaVsPrior(
   };
 }
 
+export function formatWindowRange(
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+): string | null {
+  if (!startIso && !endIso) return null;
+  const start = startIso ?? endIso!;
+  const end = endIso ?? startIso!;
+  if (start === end) return formatPeriodShort(start);
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  if (sameYear) {
+    return `${formatPeriodShort(start)} – ${formatPeriodShort(end)}`;
+  }
+  const fmtYear = (iso: string) =>
+    new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  return `${fmtYear(start)} – ${fmtYear(end)}`;
+}
+
+export function inclusiveDayCount(
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+): number | null {
+  if (!startIso || !endIso) return null;
+  const startMs = Date.parse(`${startIso}T00:00:00Z`);
+  const endMs = Date.parse(`${endIso}T00:00:00Z`);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) return null;
+  return Math.round((endMs - startMs) / 86_400_000) + 1;
+}
+
 export function periodWindowLabel(items: KpiSnapshot[]): string | null {
   if (items.length === 0) return null;
   const starts = items.map((r) => r.period_start).sort();
-  const first = starts[0]!;
-  const last = starts[starts.length - 1]!;
-  return first === last ? first : `${first} → ${last}`;
+  const ends = items.map((r) => r.period_end).sort();
+  return formatWindowRange(starts[0], ends[ends.length - 1]);
 }
 
 export function formatPeriodShort(isoDate: string): string {

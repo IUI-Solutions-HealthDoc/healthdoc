@@ -5,7 +5,7 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,12 +33,13 @@ _REPORT_ROLES = ("supervisor", "admin", "auditor", "receptionist", "doctor", "nu
 def _window(
     period: str, date_from: date | None, date_to: date | None, today: date
 ) -> tuple[date, date]:
-    """Resolve the requested window, ending on the facility's business day."""
+    """Resolve the requested inclusive window, ending on the facility's business day."""
     if date_from and date_to:
         return date_from, date_to
 
-    spans = {"daily": 1, "weekly": 7, "monthly": 30, "quarterly": 90, "yearly": 365}
-    return today - timedelta(days=spans.get(period, 30)), today
+    # Inclusive day spans: daily = today..today (1 day), weekly = 7 days, monthly = 30 days.
+    spans = {"daily": 0, "weekly": 6, "monthly": 29, "quarterly": 89, "yearly": 364}
+    return today - timedelta(days=spans.get(period, 29)), today
 
 
 @router.get("/ping", dependencies=[Depends(require_roles("admin"))])
@@ -137,13 +138,39 @@ async def produce_kpis(
     db: AsyncSession = Depends(get_db),
 ) -> KpiProduceResponse:
     """Calculate and store idempotent closed-period KPI snapshots for this facility."""
-    snapshots = await produce_kpi_snapshots(
-        db=db,
-        facility_id=current_db_user.facility_id,
-        period_start=body.period_start,
-        period_end=body.period_end,
-        kpi_codes=body.kpi_codes,
-    )
+    if body.period_end < body.period_start:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "invalid_period_range", "message": "period_end must be on or after period_start."},
+        )
+    if body.granularity == "daily":
+        span_days = (body.period_end - body.period_start).days + 1
+        if span_days > 90:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "period_too_large", "message": "Daily recalculation supports at most 90 days at a time."},
+            )
+        snapshots: list[KpiOut] = []
+        day = body.period_start
+        while day <= body.period_end:
+            snapshots.extend(
+                await produce_kpi_snapshots(
+                    db=db,
+                    facility_id=current_db_user.facility_id,
+                    period_start=day,
+                    period_end=day,
+                    kpi_codes=body.kpi_codes,
+                )
+            )
+            day += timedelta(days=1)
+    else:
+        snapshots = await produce_kpi_snapshots(
+            db=db,
+            facility_id=current_db_user.facility_id,
+            period_start=body.period_start,
+            period_end=body.period_end,
+            kpi_codes=body.kpi_codes,
+        )
     await db.commit()
     return KpiProduceResponse(
         facility_id=current_db_user.facility_id,

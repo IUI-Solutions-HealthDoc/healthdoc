@@ -88,6 +88,13 @@ class ScanCompletionRequest(BaseModel):
     pacs_study_uid: str | None = Field(default=None, max_length=128)
 
 
+class PacsMetadataUpdate(BaseModel):
+    """Body for PATCH /radiology/order-items/{item_id}/pacs"""
+    pacs_study_uid: str | None = Field(default=None, max_length=128)
+    contrast_used: bool | None = None
+    radiation_dose: str | None = Field(default=None, max_length=120)
+
+
 class RadiologyOrderItemListOut(BaseModel):
     items: list[RadiologyOrderItemOut]
     page: int

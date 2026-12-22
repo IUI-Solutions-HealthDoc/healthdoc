@@ -83,6 +83,7 @@ async def create_maintenance_log(
     payload: MaintenanceLogCreate,
     facility_id: uuid.UUID,
     actor_id: uuid.UUID,
+    enforce_department_id: uuid.UUID | None = None,
 ) -> MachineMaintenanceLog:
     department = (
         await db.execute(
@@ -104,6 +105,18 @@ async def create_maintenance_log(
     machine, linked_equipment = await _registered_machine(
         db, facility_id, payload.machine_id, payload.equipment_id
     )
+    if linked_equipment is not None:
+        eq_dept_id = getattr(linked_equipment, "department_id", None)
+        if enforce_department_id is not None and eq_dept_id != enforce_department_id:
+            raise MaintenanceRefused(
+                "equipment_out_of_scope",
+                "You can only log maintenance for machines assigned to your own department.",
+            )
+        if eq_dept_id is not None and eq_dept_id != department.id:
+            raise MaintenanceRefused(
+                "equipment_department_mismatch",
+                "This machine belongs to a different department. Choose the machine's owning department.",
+            )
 
     row = MachineMaintenanceLog(
         id=uuid.uuid4(),

@@ -8,7 +8,6 @@ import Typography from "@mui/material/Typography";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 
-import { PERIOD_OPTIONS } from "../constants";
 import { KPI_PERIOD_MESSAGE_KEYS } from "../lib/periodLabels";
 import type { CoreKpiCode, KpiPeriod } from "../types";
 import { kpiLabel } from "@/lib/kpi";
@@ -18,6 +17,8 @@ type Props = {
   windowLabel: string | null;
   snapshotCount: number;
   dayCount: number;
+  expectedDays?: number | null;
+  measureCount: number;
   focusCode: CoreKpiCode | null;
   onClearFocus: () => void;
 };
@@ -27,17 +28,31 @@ export function KpiSummaryBar({
   windowLabel,
   snapshotCount,
   dayCount,
+  expectedDays,
+  measureCount,
   focusCode,
   onClearFocus,
 }: Props) {
   const { t } = useLocale();
   const periodLabel = t(KPI_PERIOD_MESSAGE_KEYS[period]);
 
+  const dayPillLabel =
+    expectedDays && dayCount > 0 && dayCount < expectedDays
+      ? t("reports.kpi.daysOfWindow", { count: dayCount, total: expectedDays })
+      : dayCount === 1
+        ? t("reports.kpi.daySingular")
+        : t("reports.kpi.days", { count: dayCount });
+
+  const snapshotPillLabel =
+    snapshotCount === 1
+      ? t("reports.kpi.snapshotSingular")
+      : t("reports.kpi.snapshots", { count: snapshotCount });
+
   const pills = [
     { key: "period", label: periodLabel },
     windowLabel ? { key: "window", label: windowLabel } : null,
-    { key: "days", label: t("reports.kpi.days", { count: dayCount }) },
-    { key: "rows", label: t("reports.kpi.snapshots", { count: snapshotCount }) },
+    { key: "days", label: dayPillLabel },
+    { key: "rows", label: snapshotPillLabel },
   ].filter(Boolean) as { key: string; label: string }[];
 
   return (
@@ -97,7 +112,7 @@ export function KpiSummaryBar({
         />
       ) : (
         <Typography sx={{ m: 0, fontSize: "0.75rem", color: meridian.textSecondary }}>
-          {t("reports.kpi.showingBoth")}
+          {t("reports.kpi.showingAll", { count: measureCount })}
         </Typography>
       )}
     </Box>

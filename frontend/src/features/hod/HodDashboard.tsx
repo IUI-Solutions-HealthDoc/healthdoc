@@ -27,7 +27,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError, formatDateTime } from "@/lib/api";
-import { useLocale, translate } from "@/lib/i18n";
+import { formatDurationMinutes } from "@/lib/format-duration";
+import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 
 import {
   getOverview,
@@ -65,28 +66,22 @@ function facilityToday(timezone: string): string {
   }).format(new Date());
 }
 
-function formatLabStatus(status: string): { label: string; tone: string } {
+function formatLabStatus(
+  status: string,
+  t: (key: MessageKey) => string,
+): { label: string; tone: string } {
   switch (status) {
     case "placed":
-      return { label: "Ordered", tone: "bg-slate-100 text-slate-800" };
+      return { label: t("hod.labStatus.ordered"), tone: "bg-slate-100 text-slate-800" };
     case "accepted":
-      return { label: "Accepted", tone: "bg-sky-100 text-sky-900" };
+      return { label: t("hod.labStatus.accepted"), tone: "bg-sky-100 text-sky-900" };
     case "in_progress":
-      return { label: "In progress", tone: "bg-amber-100 text-amber-900" };
+      return { label: t("hod.labStatus.inProgress"), tone: "bg-amber-100 text-amber-900" };
     case "completed":
-      return { label: "Awaiting verification", tone: "bg-indigo-100 text-indigo-900" };
+      return { label: t("hod.labStatus.awaitingVerification"), tone: "bg-indigo-100 text-indigo-900" };
     default:
       return { label: status.replaceAll("_", " "), tone: "bg-muted text-muted-foreground" };
   }
-}
-
-function formatElapsed(minutes: number | undefined): string {
-  if (minutes == null) return "—";
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${minutes % 60}m`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h`;
 }
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
@@ -99,7 +94,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: str
 }
 
 export function HodDashboard() {
-  const { localizeField, t } = useLocale();
+  const { localizeField, t, locale } = useLocale();
   const { user, loading: sessionLoading } = useCurrentUser();
   const department = user?.department ?? null;
 
@@ -190,7 +185,7 @@ export function HodDashboard() {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Open waiting-room display
+            {t("hod.openWaitingDisplay")}
           </a>
           <button type="button" className="text-sm underline" onClick={() => void load()}>
             {t("common.refresh")}
@@ -233,7 +228,7 @@ export function HodDashboard() {
                 <span className="text-muted-foreground">
                   {" "}
                   · {e.status}
-                  {e.doctor_name ? ` · ${e.doctor_name}` : " · no doctor assigned"}
+                  {e.doctor_name ? ` · ${e.doctor_name}` : ` · ${t("hod.noDoctorAssigned")}`}
                 </span>
               </li>
             ))}
@@ -262,7 +257,7 @@ export function HodDashboard() {
                       : "bg-gray-100 text-gray-700"
                   }`}
                 >
-                  {q.is_open ? "open" : "closed"}
+                  {q.is_open ? t("hod.queueStatus.open") : t("hod.queueStatus.closed")}
                 </span>
               </div>
               <p className="mt-1 text-muted-foreground">
@@ -271,10 +266,12 @@ export function HodDashboard() {
                   value: q.now_serving
                     ? translate("hod.msg.nowServingNowServing", undefined, { now_serving: q.now_serving })
                     : (q.completed_count ?? 0) > 0
-                      ? ` · ${q.completed_count} completed today`
-                      : " · none called yet",
+                      ? ` · ${t("hod.completedTodayInline", { count: q.completed_count ?? 0 })}`
+                      : ` · ${t("hod.noneCalledYet")}`,
                 })}
-                {q.now_serving && (q.completed_count ?? 0) > 0 ? ` · ${q.completed_count} completed` : ""}
+                {q.now_serving && (q.completed_count ?? 0) > 0
+                  ? ` · ${t("hod.completedInline", { count: q.completed_count ?? 0 })}`
+                  : ""}
               </p>
               <QueueHandOver queue={q} others={overview.queues} onDone={() => void load()} />
             </li>
@@ -286,7 +283,7 @@ export function HodDashboard() {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xl font-semibold">{t("hod.ui.indentsAwaitingYourApprovalCount", { count: approvals.length })}</h2>
           <Link href="/inventory?tab=indents" className="text-sm underline">
-            Open Indents to approve
+            {t("hod.openIndentsToApprove")}
           </Link>
         </div>
         <p className="text-sm text-muted-foreground">{t("hod.ui.approvalIsADepartmentalBudgetDecision")}</p>
@@ -324,13 +321,13 @@ export function HodDashboard() {
                   <th className="px-4 py-3 text-left">{t("lab.col.accession")}</th>
                   <th className="px-4 py-3 text-left">{t("lab.col.test")}</th>
                   <th className="px-4 py-3 text-left">{t("common.status")}</th>
-                  <th className="px-4 py-3 text-left">Ordered</th>
+                  <th className="px-4 py-3 text-left">{t("hod.col.ordered")}</th>
                   <th className="px-4 py-3 text-right">{t("hod.ui.estMinutes")}</th>
                 </tr>
               </thead>
               <tbody>
                 {labOrders.map((o) => {
-                  const badge = formatLabStatus(o.status);
+                  const badge = formatLabStatus(o.status, t);
                   const elapsed = o.elapsed_minutes ?? Math.max(0, Math.floor((nowMs - new Date(o.created_at).getTime()) / 60_000));
                   const overdue = o.is_overdue ?? elapsed > (o.estimated_minutes ?? 24 * 60);
                   return (
@@ -346,7 +343,9 @@ export function HodDashboard() {
                         </span>
                         {overdue ? (
                           <span className="ml-2 inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
-                            Overdue ({formatElapsed(elapsed)})
+                            {t("hod.overdueWithDuration", {
+                              duration: formatDurationMinutes(elapsed, locale),
+                            })}
                           </span>
                         ) : null}
                       </td>

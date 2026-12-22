@@ -411,3 +411,38 @@ async def test_list_medicine_alternatives_ranks_same_ingredient_then_same_class_
             db_session, item_id=uuid.uuid4(), facility_id=inventory_seed["facility_id"]
         )
     assert missing.value.status_code == 404
+
+    # Brand-stem fallback for completely uncoded medicines (NULL ingredient_code and generic_name)
+    uncoded_src = uuid.uuid4()
+    uncoded_alt = uuid.uuid4()
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_items (id, name, form, item_type, reorder_level)
+            VALUES
+                (:src, 'TAB NOVABRANDX 120MG', 'tablet', 'medicine', 10),
+                (:alt, 'TAB NOVABRANDX 180MG', 'tablet', 'medicine', 10)
+        """),
+        {"src": uncoded_src, "alt": uncoded_alt},
+    )
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_batches
+                (id, item_id, batch_number, expiry_date, quantity, stock_location_id)
+            VALUES (:bid, :iid, :bno, :exp, :qty, :loc)
+        """),
+        {
+            "bid": uuid.uuid4(),
+            "iid": uncoded_alt,
+            "bno": f"B-{uuid.uuid4().hex[:6]}",
+            "exp": future,
+            "qty": 40,
+            "loc": inventory_seed["location_id"],
+        },
+    )
+    await db_session.flush()
+    fallback_resp = await list_medicine_alternatives(
+        db_session, item_id=uncoded_src, facility_id=inventory_seed["facility_id"]
+    )
+    assert [(a.item_id, a.match_reason) for a in fallback_resp.items] == [
+        (uncoded_alt, "same_ingredient")
+    ]

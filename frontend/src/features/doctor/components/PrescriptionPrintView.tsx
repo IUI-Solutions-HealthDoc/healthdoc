@@ -75,7 +75,13 @@ export function PrescriptionPrintView({ context, items, notes, allergyNames = []
               <td>{it.dosage || "—"}</td>
               <td>{frequencyLabel(it.frequency)}</td>
               <td>{routeLabel(it.route)}</td>
-              <td>{it.duration_days ? `${it.duration_days} days` : t("doctor.ui.asNeeded")}</td>
+              <td>
+                {it.duration_days
+                  ? `${it.duration_days} days`
+                  : it.frequency === "STAT"
+                    ? t("doctor.ui.singleDose")
+                    : t("doctor.ui.asNeeded")}
+              </td>
               <td>{it.instructions || "—"}</td>
             </tr>
           ))}
