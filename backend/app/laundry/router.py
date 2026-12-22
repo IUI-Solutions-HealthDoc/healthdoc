@@ -118,7 +118,9 @@ LinenBatchOut = BatchOut
 
 class ItemSummaryOut(BaseModel):
     item_type: str
+    collected: int = 0
     in_wash: int
+    ready: int = 0
     returned: int
     condemned: int
     missing: int
@@ -129,7 +131,9 @@ class WardSummaryOut(BaseModel):
     ward_name: str
     open_batches: int
     overdue_batches: int
+    collected: int = 0
     in_wash: int
+    ready: int = 0
     returned: int
     condemned: int
     missing: int
@@ -139,7 +143,9 @@ class WardSummaryOut(BaseModel):
 class LaundrySummaryOut(BaseModel):
     total_open_batches: int
     overdue_batches: int
+    total_collected: int = 0
     total_in_wash: int
+    total_ready: int = 0
     total_returned: int
     total_condemned: int
     total_missing: int

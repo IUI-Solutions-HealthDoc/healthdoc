@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { formatDurationMinutes } from "@/lib/format-duration";
 import { useLocale } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 import { getWardLocations, type WardLocation } from "@/lib/wardLocations";
@@ -49,22 +50,48 @@ const STATUS_BADGE: Record<TaskStatus, string> = {
 /** The linen a bed usually gives up; other items go through the Laundry screen. */
 const BED_LINEN = ["bed_sheet", "draw_sheet", "pillow_cover", "blanket"] as const;
 
+const CLOSED_PAGE_SIZE = 20;
+
 export function HousekeepingBoard() {
   const { t } = useLocale();
   const [state, setState] = useState<"open" | "closed">("open");
+  const [wards, setWards] = useState<WardLocation[]>([]);
+  const [wardFilterId, setWardFilterId] = useState<string>("");
+  const [closedPage, setClosedPage] = useState(1);
+  const [hasMoreClosed, setHasMoreClosed] = useState(false);
   const [tasks, setTasks] = useState<HousekeepingTask[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    getWardLocations().then(setWards).catch(() => setWards([]));
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      setTasks(await listTasks(state));
+      if (state === "closed") {
+        const fetched = await listTasks("closed", {
+          wardId: wardFilterId || undefined,
+          limit: CLOSED_PAGE_SIZE + 1,
+          offset: (closedPage - 1) * CLOSED_PAGE_SIZE,
+        });
+        setHasMoreClosed(fetched.length > CLOSED_PAGE_SIZE);
+        setTasks(fetched.slice(0, CLOSED_PAGE_SIZE));
+      } else {
+        setHasMoreClosed(false);
+        setTasks(
+          await listTasks("open", {
+            wardId: wardFilterId || undefined,
+          }),
+        );
+      }
       setError(null);
     } catch (reason) {
       setTasks(null);
+      setHasMoreClosed(false);
       setError(reason instanceof ApiError ? reason.message : t("housekeeping.errLoad"));
     }
-  }, [state, t]);
+  }, [state, wardFilterId, closedPage, t]);
 
   useEffect(() => {
     void load();
@@ -79,12 +106,50 @@ export function HousekeepingBoard() {
         subtitle={t("housekeeping.intro")}
         actions={<RefreshButton onClick={() => void load()} loading={tasks === null && !error} />}
       />
-      <RaiseForm onSaved={() => void load()} />
-      <div className="flex gap-2 text-sm">
-        <button type="button" onClick={() => setState("open")}
-          className={`h-9 rounded-md px-3 text-sm font-medium ${state === "open" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}>{t("housekeeping.openTab")}</button>
-        <button type="button" onClick={() => setState("closed")}
-          className={`h-9 rounded-md px-3 text-sm font-medium ${state === "closed" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}>{t("housekeeping.closedTab")}</button>
+      <RaiseForm wards={wards} onSaved={() => void load()} />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setState("open");
+              setClosedPage(1);
+            }}
+            className={`h-9 rounded-md px-3 text-sm font-medium ${state === "open" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
+          >
+            {t("housekeeping.openTab")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setState("closed");
+              setClosedPage(1);
+            }}
+            className={`h-9 rounded-md px-3 text-sm font-medium ${state === "closed" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
+          >
+            {t("housekeeping.closedTab")}
+          </button>
+        </div>
+        {wards.length > 0 ? (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{t("housekeeping.filterWard")}</span>
+            <select
+              value={wardFilterId}
+              onChange={(e) => {
+                setWardFilterId(e.target.value);
+                setClosedPage(1);
+              }}
+              className="h-9 rounded-md border border-border bg-card px-2.5 text-sm text-foreground"
+            >
+              <option value="">{t("housekeeping.allWards")}</option>
+              {wards.map((w) => (
+                <option key={w.ward_id} value={w.ward_id}>
+                  {w.ward_name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
       {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
       {notice ? <p className="text-sm text-success" role="status">{notice}</p> : null}
@@ -98,13 +163,35 @@ export function HousekeepingBoard() {
           ))}
         </ul>
       ) : null}
+      {state === "closed" && (closedPage > 1 || hasMoreClosed) ? (
+        <div className="flex items-center justify-between pt-2 text-sm">
+          <button
+            type="button"
+            disabled={closedPage <= 1}
+            onClick={() => setClosedPage((p) => Math.max(1, p - 1))}
+            className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+          >
+            {t("common.previous")}
+          </button>
+          <span className="text-xs text-muted-foreground">
+            {t("housekeeping.pageNumber", { page: closedPage })}
+          </span>
+          <button
+            type="button"
+            disabled={!hasMoreClosed}
+            onClick={() => setClosedPage((p) => p + 1)}
+            className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+          >
+            {t("common.next")}
+          </button>
+        </div>
+      ) : null}
     </PageShell>
   );
 }
 
-function RaiseForm({ onSaved }: { onSaved: () => void }) {
+function RaiseForm({ wards, onSaved }: { wards: WardLocation[]; onSaved: () => void }) {
   const { t } = useLocale();
-  const [wards, setWards] = useState<WardLocation[]>([]);
   const [wardId, setWardId] = useState("");
   const [bedId, setBedId] = useState("");
   const [taskType, setTaskType] = useState<TaskType>("routine_clean");
@@ -115,10 +202,6 @@ function RaiseForm({ onSaved }: { onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-
-  useEffect(() => {
-    getWardLocations().then(setWards).catch(() => setWards([]));
-  }, []);
 
   const beds = wards.find((ward) => ward.ward_id === wardId)?.beds ?? [];
 
@@ -248,7 +331,7 @@ function RaiseForm({ onSaved }: { onSaved: () => void }) {
 }
 
 function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (notice: string) => void }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { user } = useAuth();
   const userRoles = user?.roles ?? (user?.role ? [user.role] : []);
   const canCancel = userRoles.some((r) => ["nurse", "admin", "supervisor", "hod"].includes(r));
@@ -371,11 +454,11 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (noti
           ) : null}
           {slaBreached ? (
             <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
-              {t("housekeeping.slaBreach", { minutes: elapsedMin })}
+              {t("housekeeping.slaBreachFormatted", { duration: formatDurationMinutes(elapsedMin, locale) })}
             </span>
           ) : slaWarning ? (
             <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
-              {t("housekeeping.slaWarning", { minutes: elapsedMin })}
+              {t("housekeeping.slaWarningFormatted", { duration: formatDurationMinutes(elapsedMin, locale) })}
             </span>
           ) : null}
           {task.priority === "urgent" ? <span className="text-xs font-medium text-amber-800">{t("housekeeping.priority.urgent")}</span> : null}

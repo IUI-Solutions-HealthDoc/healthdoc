@@ -50,8 +50,15 @@ export interface CompletePayload {
   linen_infected: boolean;
 }
 
-export function listTasks(state: "open" | "closed"): Promise<HousekeepingTask[]> {
-  return api<HousekeepingTask[]>(`/housekeeping/tasks?state=${state}`);
+export function listTasks(
+  state: "open" | "closed",
+  options?: { wardId?: string; limit?: number; offset?: number },
+): Promise<HousekeepingTask[]> {
+  const params = new URLSearchParams({ state });
+  if (options?.wardId) params.set("ward_id", options.wardId);
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  if (options?.offset !== undefined && options.offset > 0) params.set("offset", String(options.offset));
+  return api<HousekeepingTask[]>(`/housekeeping/tasks?${params.toString()}`);
 }
 
 export function raiseTask(

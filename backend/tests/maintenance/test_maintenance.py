@@ -265,3 +265,73 @@ async def test_service_names_a_registered_machine_and_says_who_did_it(db, seed):
     assert row.machine_id == "MR-01"
     rows, total = await service.list_maintenance_logs(db, facility_id=department.facility_id, machine_id="mr")
     assert total == 1 and rows[0].id == row.id
+
+
+async def test_maintenance_enforces_equipment_department_ownership_and_hod_scope(db, seed):
+    from app.equipment.models import Equipment
+
+    department, _room, actor = seed
+    other_dept = Department(
+        id=uuid.uuid4(),
+        facility_id=department.facility_id,
+        code="RADIO",
+        name="Radiology",
+    )
+    db.add(other_dept)
+    await db.flush()
+
+    rad_machine = Equipment(
+        id=uuid.uuid4(),
+        facility_id=department.facility_id,
+        department_id=other_dept.id,
+        name="CT Scanner",
+        category="imaging",
+        asset_tag="CT-01",
+        status="working",
+        status_since=datetime.now(UTC),
+        created_by=actor.id,
+    )
+    own_machine = Equipment(
+        id=uuid.uuid4(),
+        facility_id=department.facility_id,
+        department_id=department.id,
+        name="ECG Machine",
+        category="monitoring",
+        asset_tag="ECG-01",
+        status="working",
+        status_since=datetime.now(UTC),
+        created_by=actor.id,
+    )
+    db.add_all([rad_machine, own_machine])
+    await db.flush()
+
+    # HOD scoped to `department` cannot log maintenance for Radiology's machine.
+    with pytest.raises(service.MaintenanceRefused) as out_of_scope:
+        await service.create_maintenance_log(
+            db,
+            payload=_payload(department.id, machine_id="CT-01", equipment_id=rad_machine.id),
+            facility_id=department.facility_id,
+            actor_id=actor.id,
+            enforce_department_id=department.id,
+        )
+    assert out_of_scope.value.code == "equipment_out_of_scope"
+
+    # Even a facility-wide role cannot log a machine under a mismatched department_id.
+    with pytest.raises(service.MaintenanceRefused) as mismatch:
+        await service.create_maintenance_log(
+            db,
+            payload=_payload(department.id, machine_id="CT-01", equipment_id=rad_machine.id),
+            facility_id=department.facility_id,
+            actor_id=actor.id,
+        )
+    assert mismatch.value.code == "equipment_department_mismatch"
+
+    # Logging the HOD's own department machine succeeds.
+    ok = await service.create_maintenance_log(
+        db,
+        payload=_payload(department.id, machine_id="ECG-01", equipment_id=own_machine.id),
+        facility_id=department.facility_id,
+        actor_id=actor.id,
+        enforce_department_id=department.id,
+    )
+    assert ok.equipment_id == own_machine.id

@@ -247,6 +247,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                               },
                             ],
                       );
+                      setBrowsing(false);
                       setTerm("");
                       setMatches([]);
                     }}
