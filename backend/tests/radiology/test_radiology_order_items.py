@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 import uuid
 import pytest
 
@@ -75,17 +76,15 @@ def test_list_radiology_order_items(client_as, seeded_order_id):
 
 def test_radiology_tech_can_update_pacs_metadata_before_release_but_not_after(client_as, seeded_order_id):
     doc_client = client_as(DOCTOR)
-    tech_client = client_as(RAD_TECH)
-    rad_client = client_as(RADIOLOGIST)
-
     item = doc_client.post(
         f"/api/v1/radiology/order-items?order_id={seeded_order_id}",
         json={"modality": "ct", "scan_type": "CT Head"},
     ).json()["data"]
 
+    tech_client = client_as(RAD_TECH)
     sched = tech_client.put(
         f"/api/v1/radiology/order-items/{item['id']}/schedule",
-        json={"scheduled_at": "2026-12-22T10:00:00Z", "machine_id": "CT-01"},
+        json={"scheduled_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(), "machine_id": "CT-01"},
     )
     assert sched.status_code == 200
 
@@ -104,6 +103,7 @@ def test_radiology_tech_can_update_pacs_metadata_before_release_but_not_after(cl
     assert patch.json()["data"]["pacs_study_uid"] == "1.2.840.10008.2"
 
     # Release the report; subsequent PACS mutations must be refused with 409.
+    rad_client = client_as(RADIOLOGIST)
     assert rad_client.post(
         f"/api/v1/radiology/order-items/{item['id']}/reports",
         json={"findings": "Normal parenchyma.", "impression": "No acute intracranial hemorrhage."},
@@ -113,6 +113,7 @@ def test_radiology_tech_can_update_pacs_metadata_before_release_but_not_after(cl
         json={},
     ).status_code == 200
 
+    tech_client = client_as(RAD_TECH)
     blocked = tech_client.patch(
         f"/api/v1/radiology/order-items/{item['id']}/pacs",
         json={"pacs_study_uid": "1.2.840.10008.999"},

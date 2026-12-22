@@ -593,7 +593,7 @@ export function LabWorklistPanel() {
             {rows === null ? t("lab.ui.loadingLiveOrders") : `${total} order${total === 1 ? "" : "s"}`}
           </span>
           {lastUpdated ? (
-            <span className="text-xs text-muted-foreground/80">
+            <span className="text-xs text-muted-foreground">
               · {formatDateTime(lastUpdated)}
             </span>
           ) : null}
