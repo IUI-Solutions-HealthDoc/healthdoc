@@ -150,6 +150,8 @@ const CODE_SENTENCES = {
   consent_manager_inactive: () => "This consent manager is not active.",
   prescription_item_mismatch: () => "This line does not belong to the prescription being dispensed.",
   substitute_matches_prescribed_item: () => "The substitute is the same medicine as the one prescribed.",
+  admission_order_already_pending: () => "Admission order already pending for this visit.",
+  duplicate_prescription_medicine: () => "This medicine is already prescribed on this visit.",
 };
 
 function codeParams(value) {
@@ -207,7 +209,18 @@ function validationSummary(payload) {
   const parts = [];
   for (const item of items.slice(0, 3)) {
     if (!item || typeof item !== "object") continue;
-    const loc = Array.isArray(item.loc) ? item.loc.filter((part) => typeof part === "string" && part !== "body") : [];
+    const rawLoc = Array.isArray(item.loc) ? item.loc : [];
+    // Pydantic @model_validator on a list element emits loc=["body", "items", 0]
+    // with type="value_error" and a full clinical sentence (e.g. "Oral route is
+    // not valid for 'INJ ACIVIR 500'"). Do not prepend the parent container name
+    // ("Items: ...") onto an already self-contained sentence.
+    const isListElementModelError =
+      item.type === "value_error" &&
+      rawLoc.length >= 2 &&
+      typeof rawLoc[rawLoc.length - 1] === "number";
+    const loc = isListElementModelError
+      ? []
+      : rawLoc.filter((part) => typeof part === "string" && part !== "body");
     const field = loc.length ? loc[loc.length - 1].replace(/_/g, " ") : "";
     if (!item || typeof item.msg !== "string") {
       // Still name the field: "check the highlighted fields" with nothing

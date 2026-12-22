@@ -111,17 +111,34 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     };
   }, [items, context.patient_id]);
 
-  const addMedicine = useCallback((m: Medicine) => {
-    setItems((prev) =>
-      prev.some(
+  const addMedicine = useCallback(
+    (m: Medicine) => {
+      const normalizedName = m.name.trim().toLowerCase();
+      const inDraft = items.some(
         (i) =>
           i.medicine_item_id === m.id ||
-          i.medicine_name.trim().toLowerCase() === m.name.trim().toLowerCase(),
-      )
-        ? prev
-        : [...prev, itemFromMedicine(m)],
-    );
-  }, []);
+          i.medicine_name.trim().toLowerCase() === normalizedName,
+      );
+      if (inDraft) {
+        toast.warning(t("doctor.stock.alreadyOnPrescription", { name: m.name }));
+        return;
+      }
+      const inSaved = savedPrescriptions.some((rx) =>
+        rx.items.some(
+          (i) =>
+            i.status !== "cancelled" &&
+            (i.medicine_item_id === m.id ||
+              i.medicine_name.trim().toLowerCase() === normalizedName),
+        ),
+      );
+      if (inSaved) {
+        toast.warning(t("doctor.stock.alreadyPrescribedInVisit", { name: m.name }));
+        return;
+      }
+      setItems((prev) => [...prev, itemFromMedicine(m)]);
+    },
+    [items, savedPrescriptions, t],
+  );
 
   const updateItem = useCallback(
     (tempId: string, patch: Partial<DraftPrescriptionItem>) =>
@@ -148,14 +165,27 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     (tempId: string, next: Medicine): boolean => {
       const current = items.find((i) => i.tempId === tempId);
       if (!current) return false;
+      const normalizedNext = next.name.trim().toLowerCase();
       const existsElsewhere = items.some(
         (i) =>
           i.tempId !== tempId &&
           (i.medicine_item_id === next.id ||
-            i.medicine_name.trim().toLowerCase() === next.name.trim().toLowerCase()),
+            i.medicine_name.trim().toLowerCase() === normalizedNext),
       );
       if (existsElsewhere) {
         toast.warning(t("doctor.stock.alreadyOnPrescription", { name: next.name }));
+        return false;
+      }
+      const existsInSaved = savedPrescriptions.some((rx) =>
+        rx.items.some(
+          (i) =>
+            i.status !== "cancelled" &&
+            (i.medicine_item_id === next.id ||
+              i.medicine_name.trim().toLowerCase() === normalizedNext),
+        ),
+      );
+      if (existsInSaved) {
+        toast.warning(t("doctor.stock.alreadyPrescribedInVisit", { name: next.name }));
         return false;
       }
       // Clear dosage if strength or dosage form changed so a stale dose
@@ -190,7 +220,7 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
       );
       return true;
     },
-    [items, t],
+    [items, savedPrescriptions, t],
   );
 
   /** Anaphylaxis: cannot be prescribed at all, no override at any length. */

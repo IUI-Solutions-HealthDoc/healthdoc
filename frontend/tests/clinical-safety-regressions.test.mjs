@@ -173,6 +173,7 @@ test("late consent transition cannot show success in a different patient's works
         consentStatusLabel: () => "status",
         consentChannelLabel: () => "channel",
         consentPurposeLabel: () => "purpose",
+        consentGrantedByLabel: () => "patient",
       },
       "../lib/formatters": { formatDate: () => "", formatDateTime: () => "" },
       "./ConsentAccessHistory": { ConsentAccessHistory: "ConsentAccessHistory" },

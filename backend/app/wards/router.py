@@ -97,12 +97,18 @@ async def list_locations(current_db_user: CurrentDbUser, db: AsyncSession = Depe
 async def list_wards(
     current_db_user: CurrentDbUser,
     active_only: bool = Query(default=True),
+    scope: Literal["default", "all"] = Query(default="default"),
     db: AsyncSession = Depends(get_db),
 ) -> list[WardOut]:
     query = select(Ward).where(Ward.facility_id == current_db_user.facility_id)
     if active_only:
         query = query.where(Ward.is_active.is_(True))
-    if (clause := ward_filter(current_db_user)) is not None:
+    # Dual-role clinicians (doctor + hod) recommending an IPD admission from
+    # Consultation need the facility's full active ward list (e.g. ICU,
+    # Female Ward, Surgical Ward) rather than only their own department's
+    # wards; department-scoped HOD management screens keep the default scope.
+    allow_facility_wards = scope == "all" and "doctor" in set(current_db_user.roles)
+    if not allow_facility_wards and (clause := ward_filter(current_db_user)) is not None:
         query = query.where(clause)
     query = query.order_by(Ward.name)
     rows = (await db.execute(query)).scalars().all()

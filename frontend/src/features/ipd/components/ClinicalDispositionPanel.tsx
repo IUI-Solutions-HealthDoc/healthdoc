@@ -48,7 +48,7 @@ export function ClinicalDispositionPanel({
   React.useEffect(() => {
     let active = true;
     setLoadingWards(true);
-    getWards()
+    getWards({ scope: "all" })
       .then((data) => {
         if (active) {
           setWards(data || []);
@@ -228,8 +228,8 @@ export function ClinicalDispositionPanel({
             onChange={(e) => setRecommendedWardId(e.target.value)}
             helperText={loadingWards ? t("ipd.loadingWards") : t("ipd.selectWardHelper")}
           >
-            <MenuItem value="">
-              <em>{t("ipd.unassignedWard")}</em>
+            <MenuItem value="" disabled>
+              <em>{t("ipd.selectWardPlaceholder")}</em>
             </MenuItem>
             {wards.map((ward) => (
               <MenuItem key={ward.id} value={ward.id}>

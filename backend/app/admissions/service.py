@@ -93,6 +93,16 @@ class ClinicalDispositionNotFound(Exception):
         self.disposition_id = disposition_id
 
 
+class DispositionConflict(Exception):
+    """Raised when a pending disposition of the same type already exists for
+    this visit (or patient for admit) — mapped to HTTP 409 Conflict."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 class ChecklistTaskNotFound(Exception):
     def __init__(self, task_id: UUID):
         self.task_id = task_id
@@ -823,7 +833,7 @@ async def create_clinical_disposition(
 
     # Deduplicate pending dispositions: per visit for all types, and across open
     # visits per (patient_id, facility_id) for 'admit' so the same patient is
-    # never queued twice in the To Admit queue (HOD Bug 21, Vani Doctor Bug 3).
+    # never queued twice in the To Admit queue.
     existing_query = select(ClinicalDisposition).where(
         ClinicalDisposition.facility_id == facility_id,
         ClinicalDisposition.disposition_type == disposition_type,
@@ -842,41 +852,15 @@ async def create_clinical_disposition(
         await db.execute(existing_query.order_by(ClinicalDisposition.created_at.desc()))
     ).scalars().first()
     if existing is not None:
-        old_value = {
-            "visit_id": str(existing.visit_id),
-            "priority": existing.priority,
-            "recommended_ward_id": str(existing.recommended_ward_id) if existing.recommended_ward_id else None,
-            "reason": existing.reason,
-            "notes": existing.notes,
-        }
-        existing.visit_id = visit_id
-        existing.encounter_id = encounter_id or existing.encounter_id
-        existing.priority = priority
-        existing.recommended_ward_id = recommended_ward_id
-        existing.recommended_department_id = recommended_department_id
-        existing.reason = reason
-        existing.notes = notes
-        existing.updated_by = created_by
-        await db.flush()
-        await write_audit_log(
-            db,
-            facility_id=facility_id,
-            action="update",
-            resource_type="clinical_dispositions",
-            resource_id=existing.id,
-            user_id=created_by,
-            patient_id=patient_id,
-            visit_id=visit_id,
-            old_value=old_value,
-            new_value={
-                "visit_id": str(visit_id),
-                "priority": priority,
-                "recommended_ward_id": str(recommended_ward_id) if recommended_ward_id else None,
-                "reason": reason,
-                "notes": notes,
-            },
+        if disposition_type == "admit":
+            raise DispositionConflict(
+                "admission_order_already_pending",
+                "Admission order already pending for this visit.",
+            )
+        raise DispositionConflict(
+            "disposition_already_pending",
+            "A pending clinical disposition of this type already exists for this visit.",
         )
-        return existing
 
     disp = ClinicalDisposition(
         id=uuid.uuid4(),
@@ -893,23 +877,22 @@ async def create_clinical_disposition(
         notes=notes,
         created_by=created_by,
     )
-    db.add(disp)
     try:
         async with db.begin_nested():
+            db.add(disp)
             await db.flush()
-    except IntegrityError:
-        existing = (
-            await db.execute(
-                select(ClinicalDisposition).where(
-                    ClinicalDisposition.visit_id == visit_id,
-                    ClinicalDisposition.disposition_type == disposition_type,
-                    ClinicalDisposition.status == "pending",
-                )
-            )
-        ).scalars().first()
-        if existing is not None:
-            return existing
-        raise
+    except IntegrityError as exc:
+        if disp in db:
+            db.expunge(disp)
+        if disposition_type == "admit":
+            raise DispositionConflict(
+                "admission_order_already_pending",
+                "Admission order already pending for this visit.",
+            ) from exc
+        raise DispositionConflict(
+            "disposition_already_pending",
+            "A pending clinical disposition of this type already exists for this visit.",
+        ) from exc
 
     await write_audit_log(
         db,
@@ -1126,7 +1109,14 @@ async def update_clinical_disposition(
     if notes is not None:
         disp.notes = notes
     disp.updated_by = updated_by
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            await db.flush()
+    except IntegrityError as exc:
+        raise DispositionConflict(
+            "admission_order_already_pending",
+            "Admission order already pending for this visit.",
+        ) from exc
     await db.refresh(disp)
     return disp
 

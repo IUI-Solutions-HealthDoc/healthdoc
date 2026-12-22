@@ -79,6 +79,102 @@ class TestCreatePrescription:
         assert items[0].duration_days == 3
         assert isinstance(items[0].duration_days, int)
 
+    async def test_create_rejects_duplicate_medicine_across_saves_in_same_visit(self, db, seed, encounter):
+        from app.inventory.models import InventoryItem
+
+        _dept, _room, doctor = seed
+        brand_a = InventoryItem(
+            id=uuid.uuid4(),
+            name="Dolo 650",
+            generic_name="Paracetamol",
+            ingredient_code="N02BE01",
+            form="tablet",
+            item_type="medicine",
+        )
+        brand_b = InventoryItem(
+            id=uuid.uuid4(),
+            name="Calpol 650",
+            generic_name="Paracetamol",
+            ingredient_code="N02BE01",
+            form="tablet",
+            item_type="medicine",
+        )
+        db.add_all([brand_a, brand_b])
+        await db.flush()
+
+        await service.create_prescription(
+            db,
+            PrescriptionCreate(
+                encounter_id=encounter.id,
+                items=[
+                    PrescriptionItemCreate(
+                        medicine_item_id=brand_a.id,
+                        medicine_name="Dolo 650",
+                        dosage="650 mg",
+                        frequency="TDS",
+                        duration_days=3,
+                    )
+                ],
+            ),
+            created_by=doctor.id,
+        )
+
+        # Same item ID on a second save in the same visit -> 409 conflict
+        with pytest.raises(service.DuplicatePrescriptionMedicine):
+            await service.create_prescription(
+                db,
+                PrescriptionCreate(
+                    encounter_id=encounter.id,
+                    items=[
+                        PrescriptionItemCreate(
+                            medicine_item_id=brand_a.id,
+                            medicine_name="Dolo 650",
+                            dosage="650 mg",
+                            frequency="BD",
+                            duration_days=3,
+                        )
+                    ],
+                ),
+                created_by=doctor.id,
+            )
+
+        # Same ingredient_code via another brand on the same visit -> 409 conflict
+        with pytest.raises(service.DuplicatePrescriptionMedicine):
+            await service.create_prescription(
+                db,
+                PrescriptionCreate(
+                    encounter_id=encounter.id,
+                    items=[
+                        PrescriptionItemCreate(
+                            medicine_item_id=brand_b.id,
+                            medicine_name="Calpol 650",
+                            dosage="650 mg",
+                            frequency="BD",
+                            duration_days=3,
+                        )
+                    ],
+                ),
+                created_by=doctor.id,
+            )
+
+        # Same normalized free-text medicine name (case-insensitive) -> 409 conflict
+        with pytest.raises(service.DuplicatePrescriptionMedicine):
+            await service.create_prescription(
+                db,
+                PrescriptionCreate(
+                    encounter_id=encounter.id,
+                    items=[
+                        PrescriptionItemCreate(
+                            medicine_name="  dolo   650  ",
+                            dosage="650 mg",
+                            frequency="OD",
+                            duration_days=3,
+                        )
+                    ],
+                ),
+                created_by=doctor.id,
+            )
+
 
 class TestGetPrescription:
     async def test_get_returns_none_for_unknown_id(self, db):

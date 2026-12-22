@@ -110,7 +110,10 @@ export async function dischargePatient(data: AddDischargeSchema) {
   });
 }
 
-export async function getWards() {
+export async function getWards(options?: { scope?: "default" | "all" }) {
+  if (options?.scope === "all") {
+    return api<Ward[]>("/wards?scope=all", { method: "GET" });
+  }
   return api<Ward[]>("/wards", { method: "GET" });
 }
 

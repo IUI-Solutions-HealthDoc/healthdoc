@@ -342,6 +342,11 @@ async def create_prescription(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "invalid_prescription", "message": e.message},
         )
+    except service.DuplicatePrescriptionMedicine as e:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail={"code": "duplicate_prescription_medicine", "message": e.message},
+        )
     except AllergyConflict as e:
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,

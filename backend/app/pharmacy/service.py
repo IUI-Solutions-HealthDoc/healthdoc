@@ -16,6 +16,7 @@ from app.allergies.service import AllergyConflict, check_prescription_item
 from app.audit.service import write_audit_log
 from app.common.enums import DispenseStatus, NotificationStatus
 from app.common.redis import publish_event, stock_alert_channel
+from app.inventory.formulary import extract_brand_stem, infer_medicine_metadata
 from app.inventory.models import InventoryBatch, InventoryItem, StockLedger, StockLocation
 from app.common.patient_scope import require_patient_scope
 from app.orders.models import Prescription
@@ -311,10 +312,15 @@ async def list_medicine_alternatives(
 
     src_ing = (src["ingredient_code"] or "").strip().upper() or None
     src_gen = (src["generic_name"] or "").strip().lower() or None
+    if not src_ing and not src_gen:
+        inferred_gen, _inferred_strength, inferred_ing = infer_medicine_metadata(src["name"])
+        src_ing = inferred_ing.strip().upper() if inferred_ing else None
+        src_gen = inferred_gen.strip().lower() if inferred_gen else None
     atc5 = src_ing[:5] if src_ing and len(src_ing) >= 5 else None
     atc4 = src_ing[:4] if src_ing and len(src_ing) >= 4 else None
+    src_stem = extract_brand_stem(src["name"])
 
-    if not src_ing and not src_gen:
+    if not src_ing and not src_gen and not src_stem:
         return MedicineAlternativesResponse(source_item_id=item_id, items=[])
 
     async def _query_candidates(atc_prefix: str | None):
@@ -332,6 +338,8 @@ async def list_medicine_alternatives(
         if atc_prefix:
             clauses.append("UPPER(TRIM(ii.ingredient_code)) LIKE :atc_like ESCAPE '\\'")
             params["atc_like"] = f"{_escape_like(atc_prefix)}%"
+        if not clauses:
+            return []
         where_match = " OR ".join(clauses)
         sql = text(f"""
             SELECT ii.id, ii.name, ii.generic_name, ii.ingredient_code, ii.strength,
@@ -354,9 +362,47 @@ async def list_medicine_alternatives(
         """)
         return (await db.execute(sql, params)).mappings().all()
 
+    async def _query_brand_stem_candidates():
+        if not src_stem:
+            return []
+        sql = text("""
+            SELECT ii.id, ii.name, ii.generic_name, ii.ingredient_code, ii.strength,
+                   ii.form, ii.is_controlled_drug, ii.reorder_level
+            FROM inventory_items ii
+            WHERE ii.item_type = 'medicine'
+              AND ii.is_active
+              AND ii.id <> :item_id
+              AND ii.name ILIKE :stem_like ESCAPE '\\'
+              AND EXISTS (
+                  SELECT 1
+                  FROM inventory_batches ib
+                  JOIN stock_locations sl ON sl.id = ib.stock_location_id
+                  JOIN facilities fac ON fac.id = sl.facility_id
+                  WHERE ib.item_id = ii.id
+                    AND sl.facility_id = :facility_id
+                    AND ib.quantity > ib.reserved_quantity
+                    AND ib.expiry_date >= (now() AT TIME ZONE fac.timezone)::date
+              )
+        """)
+        rows = (
+            await db.execute(
+                sql,
+                {
+                    "item_id": str(item_id),
+                    "facility_id": str(facility_id),
+                    "stem_like": f"%{_escape_like(src_stem)}%",
+                },
+            )
+        ).mappings().all()
+        return [r for r in rows if extract_brand_stem(r["name"]) == src_stem]
+
     candidate_rows = await _query_candidates(atc5)
     if not candidate_rows and atc4 and atc4 != atc5:
         candidate_rows = await _query_candidates(atc4)
+    matched_by_brand_stem = False
+    if not candidate_rows and src_stem:
+        candidate_rows = await _query_brand_stem_candidates()
+        matched_by_brand_stem = bool(candidate_rows)
 
     if not candidate_rows:
         return MedicineAlternativesResponse(source_item_id=item_id, items=[])
@@ -374,7 +420,8 @@ async def list_medicine_alternatives(
         row_ing = (row["ingredient_code"] or "").strip().upper() or None
         row_gen = (row["generic_name"] or "").strip().lower() or None
         is_same_ingredient = bool(
-            (src_ing and row_ing and row_ing == src_ing)
+            matched_by_brand_stem
+            or (src_ing and row_ing and row_ing == src_ing)
             or (src_gen and row_gen and row_gen == src_gen)
         )
         alternatives.append(

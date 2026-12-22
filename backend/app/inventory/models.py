@@ -48,7 +48,6 @@ class InventoryItem(Base, UUIDPk, Timestamps):
     item_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_controlled_drug: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     manufacturer: Mapped[str | None] = mapped_column(Text, nullable=True)
-    ingredient_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     owning_department_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("departments.id"), nullable=True
     )
