@@ -207,13 +207,30 @@ async def update_user(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     user = await _get_scoped_user(db, user_id, current_db_user.facility_id)
+    if "full_name" in payload.model_fields_set and not (payload.full_name or "").strip():
+        raise HTTPException(
+            422,
+            {"code": "full_name_required", "message": "Full name cannot be blank."},
+        )
     _validate_requester_fields(payload, user)
     if "department_id" in payload.model_fields_set:
         await _validate_department(db, payload.department_id, current_db_user.facility_id)
+
+    changes = payload.model_dump(exclude_unset=True, exclude={"facility_id"})
+    name_changed = "full_name" in changes and changes["full_name"] != user.full_name
+    email_changed = "email" in changes and changes["email"] != user.email
+    if name_changed or email_changed:
+        await KeycloakAdmin().update_user(
+            user.keycloak_sub,
+            full_name=changes["full_name"] if name_changed else None,
+            email=changes["email"] if email_changed else None,
+            update_email=email_changed,
+        )
+
     # facility_id is not updateable through this route even if the schema ever
     # gains it — moving a staff account between facilities is a transfer with
     # its own approval, not a field edit.
-    for field, value in payload.model_dump(exclude_unset=True, exclude={"facility_id"}).items():
+    for field, value in changes.items():
         setattr(user, field, value)
     await db.flush()
     await db.refresh(user)

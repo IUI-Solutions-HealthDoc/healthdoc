@@ -27,25 +27,31 @@ export function useCurrentUser(): {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    getMe()
-      .then((me) => {
-        if (!cancelled) {
-          setUser(me);
-          setError(null);
-        }
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) {
-          setUser(null);
-          setError(e instanceof Error ? e.message : translate("common.msg.couldNotLoadYourAccount"));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const load = () => {
+      setLoading(true);
+      getMe()
+        .then((me) => {
+          if (!cancelled) {
+            setUser(me);
+            setError(null);
+          }
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) {
+            setUser(null);
+            setError(e instanceof Error ? e.message : translate("common.msg.couldNotLoadYourAccount"));
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    };
+    load();
+    const onUpdated = () => load();
+    window.addEventListener("healthdoc:me-updated", onUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener("healthdoc:me-updated", onUpdated);
     };
   }, []);
 

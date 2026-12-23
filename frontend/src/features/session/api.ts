@@ -18,6 +18,7 @@ export interface CurrentUser {
   id: string;
   username: string;
   full_name: string;
+  designation?: string | null;
   roles: string[];
   facility: {
     id: string;
@@ -44,6 +45,18 @@ export interface CurrentUser {
   } | null;
 }
 
+export interface MyProfile extends CurrentUser {
+  email?: string | null;
+  mobile?: string | null;
+  employee_id?: string | null;
+  registration_number?: string | null;
+  qualification?: string | null;
+}
+
 export function getMe(): Promise<CurrentUser> {
   return api<CurrentUser>("/users/me");
+}
+
+export function getMyProfile(): Promise<MyProfile> {
+  return api<MyProfile>("/users/me/profile");
 }

@@ -23,7 +23,7 @@ export function UserHeader({ user, isDirty = false }: Props) {
       direction={{ xs: "column", sm: "row" }}
       sx={{ justifyContent: "space-between", gap: 2, alignItems: { sm: "flex-start" } }}
     >
-      <Box sx={{ minWidth: 0 }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
           sx={{
             m: 0,
@@ -31,11 +31,21 @@ export function UserHeader({ user, isDirty = false }: Props) {
             fontWeight: 700,
             letterSpacing: "-0.02em",
             color: meridian.textPrimary,
+            overflowWrap: "anywhere",
           }}
         >
           {user.full_name}
         </Typography>
-        <Typography sx={{ mt: 0.5, fontSize: "0.875rem", color: meridian.textSecondary }}>{t("admin.ui.valueEmployeeIdValue2", { value: user.designation ?? "—", value2: user.employee_id ?? "—" })}</Typography>
+        <Typography
+          sx={{
+            mt: 0.5,
+            fontSize: "0.875rem",
+            color: meridian.textSecondary,
+            overflowWrap: "anywhere",
+          }}
+        >
+          {t("admin.ui.valueEmployeeIdValue2", { value: user.designation ?? "—", value2: user.employee_id ?? "—" })}
+        </Typography>
         <Typography
           sx={{
             mt: 0.75,
@@ -43,12 +53,13 @@ export function UserHeader({ user, isDirty = false }: Props) {
             fontFamily: "var(--font-ibm-plex-mono), monospace",
             color: meridian.brandPrimary,
             fontWeight: 600,
+            overflowWrap: "anywhere",
           }}
         >
           {user.username}
         </Typography>
       </Box>
-      <Stack direction="row" useFlexGap sx={{ gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+      <Stack direction="row" useFlexGap sx={{ gap: 1, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
         {isDirty ? (
           <Chip
             size="small"

@@ -90,6 +90,7 @@ class MeOut(BaseModel):
     id: uuid.UUID
     username: str
     full_name: str
+    designation: str | None = None
     roles: list[str]
     facility: FacilityOut
     #: Added for the HOD dashboard, which is per-department.
@@ -104,6 +105,20 @@ class MeOut(BaseModel):
     #: a screen needs to scope and label itself. Nothing about the department's
     #: staff or configuration.
     department: DepartmentOut | None
+
+
+class MyProfileOut(MeOut):
+    """Caller's own staff profile for the My Profile screen and doctor header.
+
+    Deliberately separate from GET /users/me so /users/me stays narrow on every
+    page load, while still never exposing internal identity keys (keycloak_sub).
+    """
+
+    email: str | None = None
+    mobile: str | None = None
+    employee_id: str | None = None
+    registration_number: str | None = None
+    qualification: str | None = None
 
 
 @router.get("/me", response_model=MeOut)
@@ -136,9 +151,43 @@ async def get_me(
         id=user.id,
         username=user.username,
         full_name=user.full_name,
+        designation=user.designation,
         # From the token, not the users table: roles are Keycloak's to state,
         # and the app's copy can lag a realm change until the next login.
         roles=current_db_user.roles,
         facility=FacilityOut.model_validate(facility),
         department=DepartmentOut.model_validate(department) if department else None,
+    )
+
+
+@router.get("/me/profile", response_model=MyProfileOut)
+async def get_my_profile(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> MyProfileOut:
+    """The caller's own full staff profile (read-only self-service view)."""
+    row = (
+        await db.execute(
+            select(User, Facility, Department)
+            .join(Facility, Facility.id == User.facility_id)
+            .outerjoin(Department, Department.id == User.department_id)
+            .where(User.id == current_db_user.id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="user_not_found")
+    user, facility, department = row
+    return MyProfileOut(
+        id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        designation=user.designation,
+        roles=current_db_user.roles,
+        facility=FacilityOut.model_validate(facility),
+        department=DepartmentOut.model_validate(department) if department else None,
+        email=user.email,
+        mobile=user.mobile,
+        employee_id=user.employee_id,
+        registration_number=user.registration_number,
+        qualification=user.qualification,
     )

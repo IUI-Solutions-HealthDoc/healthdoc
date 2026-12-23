@@ -472,3 +472,96 @@ async def test_laundry_summary_separates_collected_washing_and_ready_stages(db, 
     assert summary.total_in_wash == 12
     assert summary.total_ready == 12
     assert b_collected.status == "collected"
+
+
+async def test_isolation_task_stays_open_for_maker_checker_supervisor_verification(db, seed):
+    caller, ward, bed, admission = await _admitted(db, seed)
+    dept, _room, _doctor = seed
+
+    # Create a distinct supervisor user in the same facility for maker-checker verification
+    supervisor_user = User(
+        id=uuid.uuid4(),
+        facility_id=dept.facility_id,
+        keycloak_sub=f"sub-{uuid.uuid4().hex[:12]}",
+        username=f"sup{uuid.uuid4().hex[:6]}",
+        full_name="Supervisor Meera",
+        is_active=True,
+    )
+    db.add(supervisor_user)
+    await db.flush()
+    supervisor = _Caller(dept.facility_id, supervisor_user.id, ["supervisor"])
+
+    # Verify the /verify route rejects nurse role at the FastAPI dependency layer
+    verify_route = next(
+        r for r in housekeeping.router.routes if getattr(r, "path", "").endswith("/tasks/{task_id}/verify")
+    )
+    dep_closures = [
+        cell.cell_contents
+        for dep in verify_route.dependencies
+        for cell in (getattr(dep.dependency, "__closure__", None) or ())
+    ]
+    assert any(isinstance(v, (set, frozenset, tuple)) and "supervisor" in v and "nurse" not in v for v in dep_closures)
+
+    # Non-isolation task cannot be verified
+    regular = await housekeeping.raise_task(
+        housekeeping.TaskCreate(ward_id=ward.id, bed_id=bed.id, task_type="spill", notes="Water spill"),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+    await housekeeping.complete_task(
+        regular.id,
+        housekeeping.TaskComplete(assigned_to_name="Raju", surfaces_disinfected=True),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+    with pytest.raises(HTTPException) as not_iso:
+        await housekeeping.verify_task(regular.id, current_db_user=supervisor, idempotency_key=_key(), db=db)
+    assert not_iso.value.status_code == 422
+    assert not_iso.value.detail["code"] == "isolation_protocol_required"
+
+    # Discharge patient so bed enters cleaning, then flag the turnover task for isolation protocol
+    await _discharge(db, admission, caller)
+    task = (
+        await db.execute(
+            select(HousekeepingTask).where(
+                HousekeepingTask.bed_id == bed.id,
+                HousekeepingTask.task_type == "bed_turnover",
+            )
+        )
+    ).scalar_one()
+    task.isolation_protocol = True
+    await db.flush()
+
+    done = await housekeeping.complete_task(
+        task.id,
+        housekeeping.TaskComplete(
+            assigned_to_name="Sunita",
+            linen_changed=True, mattress_disinfected=True, surfaces_disinfected=True, waste_removed=True,
+        ),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+    assert done.status == "done"
+    assert done.completed_by == caller.id
+    assert done.verified_at is None
+    await db.refresh(bed)
+    assert bed.status == "cleaning", "isolation bed must stay in cleaning until verified"
+
+    # Unverified isolation task stays in Open list and does not hide in Closed
+    open_ids = [t.id for t in await housekeeping.list_tasks(current_db_user=supervisor, db=db, state="open", ward_id=ward.id)]
+    closed_ids = [t.id for t in await housekeeping.list_tasks(current_db_user=supervisor, db=db, state="closed", ward_id=ward.id)]
+    assert task.id in open_ids
+    assert task.id not in closed_ids
+
+    # Completer cannot self-verify (maker-checker)
+    with pytest.raises(HTTPException) as self_verify:
+        await housekeeping.verify_task(task.id, current_db_user=caller, idempotency_key=_key(), db=db)
+    assert self_verify.value.status_code == 409
+    assert self_verify.value.detail["code"] == "self_verification_forbidden"
+
+    # Another supervisor verifies -> task moves to closed and bed becomes vacant
+    verified = await housekeeping.verify_task(task.id, current_db_user=supervisor, idempotency_key=_key(), db=db)
+    assert verified.verified_at is not None
+    await db.refresh(bed)
+    assert bed.status == "vacant"
+    open_after = [t.id for t in await housekeeping.list_tasks(current_db_user=supervisor, db=db, state="open", ward_id=ward.id)]
+    closed_after = [t.id for t in await housekeeping.list_tasks(current_db_user=supervisor, db=db, state="closed", ward_id=ward.id)]
+    assert task.id not in open_after
+    assert task.id in closed_after

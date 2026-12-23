@@ -2,6 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import CloseIcon from "@mui/icons-material/Close";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -9,6 +11,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -24,8 +27,12 @@ import type { RealmRole, User } from "../types";
 import {
   FACILITY_STAFF_ROLES,
   type FieldErrors,
+  PROFILE_FIELD_LIMITS,
+  optionalEmail,
+  optionalMobile,
   validateCreateUser,
 } from "../validation";
+import { PhoneInput } from "./PhoneInput";
 
 type Props = {
   open: boolean;
@@ -65,8 +72,21 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
   const [registration_number, setRegistrationNumber] = useState("");
   const [qualification, setQualification] = useState("");
   const [temporary_password, setTemporaryPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [roles, setRoles] = useState<RealmRole[]>([]);
   const [errors, setErrors] = useState<FieldErrors>({});
+
+  const setFieldError = (field: string, message?: string) => {
+    setErrors((current) => {
+      if (!message) {
+        if (!current[field]) return current;
+        const next = { ...current };
+        delete next[field];
+        return next;
+      }
+      return { ...current, [field]: message };
+    });
+  };
 
   const clearError = (field: string) => {
     setErrors((current) => {
@@ -94,6 +114,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
     setRegistrationNumber("");
     setQualification("");
     setTemporaryPassword("");
+    setShowPassword(false);
     setRoles([]);
     setErrors({});
   };
@@ -110,6 +131,10 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
       fullName: full_name,
       email,
       mobile,
+      designation,
+      employeeId: employee_id,
+      registrationNumber: registration_number,
+      qualification,
       temporaryPassword: temporary_password,
       roles,
     });
@@ -261,7 +286,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             autoComplete="new-password"
             label={t("admin.accountRequests.temporaryPassword")}
             size="small"
-            type="password"
+            type={showPassword ? "text" : "password"}
             required
             value={temporary_password}
             onChange={(e) => {
@@ -272,6 +297,22 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             sx={fieldSx}
             error={Boolean(errors.temporaryPassword)}
             helperText={errors.temporaryPassword ?? t("admin.ui.atLeast8CharactersTheUser")}
+            slotProps={{
+              input: {
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      aria-label={showPassword ? t("common.hidePassword") : t("common.showPassword")}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      edge="end"
+                      size="small"
+                    >
+                      {showPassword ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              },
+            }}
           />
         </Stack>
 
@@ -288,6 +329,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             }}
             disabled={busy}
             sx={fieldSx}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.full_name } }}
             error={Boolean(errors.fullName)}
             helperText={errors.fullName}
           />
@@ -295,6 +337,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             id="create-user-email"
             name="new_staff_email"
             autoComplete="off"
+            type="email"
             label={t("admin.ui.email")}
             size="small"
             value={email}
@@ -302,55 +345,80 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
               setEmail(e.target.value);
               clearError("email");
             }}
+            onBlur={() => setFieldError("email", optionalEmail(email))}
             disabled={busy}
             sx={fieldSx}
             error={Boolean(errors.email)}
             helperText={errors.email}
           />
-          <TextField
+          <PhoneInput
             label={t("field.mobile")}
-            size="small"
             value={mobile}
-            onChange={(e) => {
-              setMobile(e.target.value);
+            onChange={(nextVal) => {
+              setMobile(nextVal);
               clearError("mobile");
             }}
+            onBlur={() => setFieldError("mobile", optionalMobile(mobile))}
             disabled={busy}
             sx={fieldSx}
             error={Boolean(errors.mobile)}
-            helperText={errors.mobile ?? t("admin.ui.indianE164Format91xxxxxxxxxx")}
+            helperText={errors.mobile ?? t("admin.ui.phoneFormatHint")}
           />
           <TextField
             label={t("common.ui.designation")}
             size="small"
             value={designation}
-            onChange={(e) => setDesignation(e.target.value)}
+            onChange={(e) => {
+              setDesignation(e.target.value);
+              clearError("designation");
+            }}
             disabled={busy}
             sx={fieldSx}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.designation } }}
+            error={Boolean(errors.designation)}
+            helperText={errors.designation}
           />
           <TextField
             label={t("admin.ui.employeeId2")}
             size="small"
             value={employee_id}
-            onChange={(e) => setEmployeeId(e.target.value)}
+            onChange={(e) => {
+              setEmployeeId(e.target.value);
+              clearError("employeeId");
+            }}
             disabled={busy}
             sx={fieldSx}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.employee_id } }}
+            error={Boolean(errors.employeeId)}
+            helperText={errors.employeeId}
           />
           <TextField
             label={t("admin.ui.registrationNumber")}
             size="small"
             value={registration_number}
-            onChange={(e) => setRegistrationNumber(e.target.value)}
+            onChange={(e) => {
+              setRegistrationNumber(e.target.value);
+              clearError("registrationNumber");
+            }}
             disabled={busy}
             sx={fieldSx}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.registration_number } }}
+            error={Boolean(errors.registrationNumber)}
+            helperText={errors.registrationNumber}
           />
           <TextField
             label={t("common.ui.qualification")}
             size="small"
             value={qualification}
-            onChange={(e) => setQualification(e.target.value)}
+            onChange={(e) => {
+              setQualification(e.target.value);
+              clearError("qualification");
+            }}
             disabled={busy}
             sx={{ width: "100%" }}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.qualification } }}
+            error={Boolean(errors.qualification)}
+            helperText={errors.qualification}
           />
         </Stack>
 

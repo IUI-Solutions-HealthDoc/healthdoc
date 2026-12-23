@@ -70,6 +70,7 @@ export function LaundryBoard() {
     } catch (reason) {
       if (tab === "summary") setSummary(null);
       else setBatches(null);
+      setNotice(null);
       setError(reason instanceof ApiError ? reason.message : t("laundry.errLoad"));
     }
   }, [tab, t]);
@@ -91,7 +92,10 @@ export function LaundryBoard() {
         subtitle={t("laundry.intro")}
         actions={
           <RefreshButton
-            onClick={() => void load()}
+            onClick={() => {
+              setNotice(null);
+              void load();
+            }}
             loading={tab === "summary" ? summary === null && !error : batches === null && !error}
           />
         }
@@ -99,7 +103,9 @@ export function LaundryBoard() {
       <CollectForm
         wards={wards}
         isDepartmentScoped={isDepartmentScoped}
+        onStartAction={() => setNotice(null)}
         onSaved={(msg) => {
+          setError(null);
           setNotice(msg);
           void load();
         }}
@@ -107,21 +113,30 @@ export function LaundryBoard() {
       <div className="flex flex-wrap gap-2 text-sm">
         <button
           type="button"
-          onClick={() => setTab("open")}
+          onClick={() => {
+            setNotice(null);
+            setTab("open");
+          }}
           className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "open" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
           {t("laundry.openTab")}
         </button>
         <button
           type="button"
-          onClick={() => setTab("returned")}
+          onClick={() => {
+            setNotice(null);
+            setTab("returned");
+          }}
           className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "returned" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
           {t("laundry.returnedTab")}
         </button>
         <button
           type="button"
-          onClick={() => setTab("summary")}
+          onClick={() => {
+            setNotice(null);
+            setTab("summary");
+          }}
           className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "summary" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
         >
           {t("laundry.summaryTab")}
@@ -158,7 +173,9 @@ export function LaundryBoard() {
                 <BatchRow
                   key={batch.id}
                   batch={batch}
+                  onStartAction={() => setNotice(null)}
                   onChanged={(msg) => {
+                    setError(null);
                     setNotice(msg);
                     void load();
                   }}
@@ -296,10 +313,12 @@ function SummaryView({ summary }: { summary: LaundrySummary }) {
 function CollectForm({
   wards,
   isDepartmentScoped,
+  onStartAction,
   onSaved,
 }: {
   wards: { id: string; name: string }[];
   isDepartmentScoped: boolean;
+  onStartAction: () => void;
   onSaved: (notice: string) => void;
 }) {
   const { t } = useLocale();
@@ -343,6 +362,7 @@ function CollectForm({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
+    onStartAction();
     if (problem) {
       setError(problem);
       return;
@@ -483,7 +503,15 @@ function CollectForm({
   );
 }
 
-function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice: string) => void }) {
+function BatchRow({
+  batch,
+  onStartAction,
+  onChanged,
+}: {
+  batch: LinenBatch;
+  onStartAction: () => void;
+  onChanged: (notice: string) => void;
+}) {
   const { t, locale } = useLocale();
   const next = NEXT_STATUS[batch.status];
   const [returned, setReturned] = useState<Partial<Record<LinenItemType, string>>>({});
@@ -532,6 +560,7 @@ function BatchRow({ batch, onChanged }: { batch: LinenBatch; onChanged: (notice:
 
   async function move() {
     if (!next || busy) return;
+    onStartAction();
     if (next === "returned") {
       const problem = countProblem();
       if (problem) {
