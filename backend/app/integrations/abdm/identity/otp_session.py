@@ -45,7 +45,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import asdict, dataclass, fields, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 
 from app.common.redis import get_redis
@@ -89,13 +89,15 @@ class OtpSessionMismatch(Exception):
     """The session exists but does not belong to this caller or this purpose."""
 
 
-#: ABDM's own OTP validity is a few minutes; asking again inside this window
-#: only races the SMS that is already in flight.
-RESEND_COOLDOWN_SECONDS = 30
-#: Fresh gateway transactions per desk attempt. Each resend spends an SMS on the
-#: patient's phone and a request against the sandbox quota; three is enough to
-#: survive a dropped message and not enough to become a delivery-flood tool.
-MAX_RESENDS = 3
+#: NHA's M1 cases (CRT_ABHA_106/109, VRFY_ABHA_305/405) fix both numbers: Resend
+#: opens 60 seconds after an OTP, and an attempt may resend twice.
+RESEND_COOLDOWN_SECONDS = 60
+MAX_RESENDS = 2
+#: The same cases tell the desk to "try again after 30 mins". That has to be
+#: true: without a hold, "Start again" would send a fresh OTP the next second.
+RESEND_BLOCK_SECONDS = 30 * 60
+#: NHA's wording, shown as is.
+RESEND_LIMIT_MESSAGE = "Maximum OTP resend attempts reached. Please try again after 30 mins"
 
 
 class OtpResendTooSoon(Exception):
@@ -107,7 +109,14 @@ class OtpResendTooSoon(Exception):
 
 
 class OtpResendExhausted(Exception):
-    """This exchange has already been resent MAX_RESENDS times; start over."""
+    """This exchange has already been resent MAX_RESENDS times.
+
+    No OTP of this kind goes out for this patient until the hold ends.
+    """
+
+    def __init__(self, retry_after_seconds: int = RESEND_BLOCK_SECONDS) -> None:
+        super().__init__(retry_after_seconds)
+        self.retry_after_seconds = retry_after_seconds
 
 
 @dataclass(frozen=True)
@@ -155,6 +164,9 @@ class OtpSession:
     selection_token: str | None = None
     #: ABHA numbers ABDM returned for this OTP. The desk must choose one.
     account_choices: list[str] | None = None
+    #: ABHA addresses ABDM offered for this enrolment. One of these is taken as
+    #: ABDM wrote it; only an address the desk typed is held to NHA's rules.
+    suggested_addresses: list[str] | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self) | {"purpose": self.purpose.value})
@@ -234,6 +246,46 @@ async def save(session: OtpSession) -> None:
 
 def with_updates(session: OtpSession, **changes: object) -> OtpSession:
     return replace(session, **changes)
+
+
+def _hold_key(facility_id: str, patient_id: str, purpose: OtpPurpose, method: str | None) -> str:
+    # Keyed on the patient and the kind of OTP, never on the Aadhaar, ABHA or
+    # mobile number: this module keeps no form of those, hashed or otherwise.
+    return f"{_KEY_PREFIX}-hold:{facility_id}:{patient_id}:{purpose.value}:{method or 'abha-number'}"
+
+
+async def hold_further_otps(session: OtpSession, method: str | None = None) -> None:
+    """Start the 30-minute hold once an attempt has sent its last OTP."""
+    if session.resends < MAX_RESENDS or not session.patient_id:
+        return
+    until = datetime.now(UTC) + timedelta(seconds=RESEND_BLOCK_SECONDS)
+    await get_redis().set(
+        _hold_key(session.facility_id, session.patient_id, session.purpose, method or session.login_hint),
+        until.isoformat(),
+        ex=RESEND_BLOCK_SECONDS,
+    )
+
+
+async def refuse_if_held(
+    *, facility_id: str, patient_id: str | None, purpose: OtpPurpose, method: str
+) -> None:
+    """Refuse a new OTP while the hold runs. Other methods stay open to the desk."""
+    if not patient_id:
+        return
+    until = await get_redis().get(_hold_key(str(facility_id), str(patient_id), purpose, method))
+    if until is None:
+        return
+    remaining = (datetime.fromisoformat(until) - datetime.now(UTC)).total_seconds()
+    if remaining > 0:
+        raise OtpResendExhausted(int(remaining) or 1)
+
+
+async def release_hold(session: OtpSession, method: str | None = None) -> None:
+    """The last OTP worked, so there is nothing left to hold back."""
+    if session.patient_id:
+        await get_redis().delete(
+            _hold_key(session.facility_id, session.patient_id, session.purpose, method or session.login_hint)
+        )
 
 
 async def load(session_id: str, *, facility_id: str, purpose: OtpPurpose) -> OtpSession:

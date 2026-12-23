@@ -132,9 +132,30 @@ export interface AbhaIdentityLinked {
   session_id?: string | null;
   next_step?: "complete" | "mobile_verify" | "address_select" | string;
   suggested_addresses?: string[];
+  /** "@sbx" or "@abdm"; NHA counts it in the 18-character limit. */
+  address_ending?: string | null;
   /** Server has an NHA profile credential. This is not a local UHID card. */
   has_nha_card?: boolean;
   accounts?: { abha_number: string; name?: string | null }[];
+}
+
+/** What ABDM holds for a linked ABHA (CRT_ABHA_113). Shown, never saved: ABDM
+ *  masks some of it. `date_of_birth` may be a year alone. */
+export interface AbhaProfile {
+  abha_number: string;
+  abha_address: string | null;
+  name: string | null;
+  gender: string | null;
+  status: string | null;
+  kyc_verified: boolean | null;
+  date_of_birth: string | null;
+  mobile: string | null;
+  address: string | null;
+  district: string | null;
+  state: string | null;
+  pincode: string | null;
+  /** A data URI, JPEG or PNG only. */
+  photo: string | null;
 }
 
 /** English is NHA's published text; Hindi is HealthDoc's labelled translation. */

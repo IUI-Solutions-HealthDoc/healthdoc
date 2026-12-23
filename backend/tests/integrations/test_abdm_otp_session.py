@@ -94,6 +94,9 @@ async def test_the_aadhaar_number_is_never_stored(redis):
         "consent_code", "consent_version", "consent_language",
         "consent_granted_at", "stage",
         "selection_token", "account_choices",
+        # Addresses ABDM offered for this enrolment, so a typed one can be held
+        # to NHA's rules and an offered one taken as ABDM wrote it.
+        "suggested_addresses",
     }, "a new field here is a new thing kept about a patient — justify it"
 
     # And the property the substring check was reaching for, stated so it can

@@ -44,9 +44,16 @@ export function userFacingApiError(code, payload) {
     enrolment_consent_required: "Confirm the patient's enrolment consent before creating an ABHA.",
     enrolment_consent_refused: "ABHA enrolment stops when the patient does not consent.",
     enrolment_consent_language_unavailable: "Hindi enrolment consent is not available until an approved translation is loaded.",
-    abha_address_refused: "ABDM did not accept this ABHA address. Choose another suggestion.",
-    abha_address_invalid: "That is not a valid ABHA address. Choose one of the addresses ABDM suggested.",
-    otp_rejected: "ABDM did not accept this OTP. It may be wrong, expired or over the attempt limit. Check the code and try again, or request a new OTP.",
+    abha_address_refused: "ABDM did not accept this ABHA address; it may already exist. Choose another one, or proceed with the existing ABHA address.",
+    // NHA's own wording for CRT_ABHA_112.
+    abha_address_exists: "ABHA address already exists.",
+    abha_address_invalid: "That is not a valid ABHA address. Check it against the rules beside the field.",
+    abha_address_none: "ABDM holds no address for this ABHA yet. Choose or type one.",
+    // NHA's own wording for VRFY_ABHA_304/305, then what else ABDM may mean by it.
+    otp_rejected: "Invalid OTP. Please enter a valid OTP. If it keeps failing it may have expired; request a new one.",
+    // NHA's own wording for CRT_ABHA_106 and every other resend case.
+    otp_resend_exhausted: "Maximum OTP resend attempts reached. Please try again after 30 mins",
+    otp_resend_too_soon: "An OTP was sent less than a minute ago. Wait for the countdown before asking for another.",
     // Demographic creation (CRT_ABHA_301-309): refusals the desk cannot see
     // as a highlighted field, so each needs its own words.
     abdm_demographic_not_enabled: "Creating an ABHA from Aadhaar demographics is not enabled for this facility. NHA must grant the demographic-authentication role and benefit name first. Use Create ABHA (Aadhaar OTP) instead.",
@@ -65,7 +72,7 @@ export function userFacingApiError(code, payload) {
     file_erased: "This file has been erased and cannot be released.",
     file_not_found: "That file is not on this patient's chart.",
     aadhaar_invalid: "ABDM did not accept this Aadhaar number. Check the 12 digits and try again.",
-    abdm_auth_failed: "ABDM did not accept this OTP. It may be wrong, expired or over the attempt limit. Check the code and try again, or request a new OTP.",
+    abdm_auth_failed: "Invalid OTP. Please enter a valid OTP. If it keeps failing it may have expired; request a new one.",
     abha_mobile_required: "Enter the patient's 10-digit mobile number. ABDM needs it to create the ABHA.",
     abha_mobile_rejected: "ABDM did not accept this mobile number for the ABHA. Check the 10-digit number and try again.",
     // ABDM-1206: ABDM is up but cannot reach UIDAI, so no Aadhaar OTP can be sent.

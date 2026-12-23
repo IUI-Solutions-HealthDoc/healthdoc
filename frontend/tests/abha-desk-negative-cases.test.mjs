@@ -26,9 +26,17 @@ const button = (tree, text) => find(tree, (n) => n.type === "button" && content(
 const input = (tree) => find(tree, (n) => n.type === "input");
 const alertText = (tree) => nodes(tree).filter((n) => n.props?.role === "alert").map(content).join(" ");
 
+const PROFILE = {
+  abha_number: "91-1111-2222-3333", abha_address: "beta@sbx", name: "Synthetic Patient", gender: "F",
+  status: "ACTIVE", kyc_verified: true, date_of_birth: "02-04-1990", mobile: "******3210",
+  address: "12 Synthetic Lane", district: "SATARA", state: "MAHARASHTRA", pincode: "415001",
+  photo: "data:image/jpeg;base64,/9j/",
+};
+
 /** The panel's own child modules, compiled for real against the same stubs. */
 function panelParts(runtime, api) {
   const consent = compile(source("AbhaConsentDeclaration.tsx"), runtime);
+  const resend = compile(source("OtpResend.tsx"), runtime);
   const demographic = compile(source("DemographicAbhaEnrolment.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
@@ -41,10 +49,15 @@ function panelParts(runtime, api) {
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
     "./AbhaConsentDeclaration": consent,
     "./api": api,
+    "./OtpResend": resend,
     "./licencePhoto": { prepareLicencePhoto: async () => "c3ludGhldGlj" },
     "./patientValidation": compile(source("patientValidation.ts"), {}),
   });
+  const addressRules = compile(source("abhaAddressRules.ts"), {});
   return {
+    "./AbhaAddressStep": compile(source("AbhaAddressStep.tsx"), { ...runtime, "./abhaAddressRules": addressRules }),
+    "./AbhaProfileDetails": compile(source("AbhaProfileDetails.tsx"), { ...runtime, "./api": api }),
+    "./OtpResend": resend,
     "./AbhaConsentDeclaration": consent,
     "./DemographicAbhaEnrolment": demographic,
     "./DrivingLicenceAbhaEnrolment": licence,
@@ -54,7 +67,7 @@ function panelParts(runtime, api) {
 function desk(apiStubs) {
   const calls = [];
   const record = (name, impl) => async (...args) => { calls.push({ name, args }); return impl(...args); };
-  const api = Object.fromEntries(Object.entries(apiStubs).map(([name, impl]) => [name, record(name, impl)]));
+  const api = Object.fromEntries(Object.entries({ getAbhaProfile: async () => PROFILE, ...apiStubs }).map(([name, impl]) => [name, record(name, impl)]));
   const h = componentHarness((runtime) => compile(source("AbhaIdentityPanel.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
@@ -108,12 +121,12 @@ test("existing ABHA can be verified through Aadhaar OTP and the desk resends wit
 test("a resend re-supplies the identifier from memory, swaps to the new session and honours the server's cooldown and cap", async () => {
   let sessions = 0;
   const resendResponses = [
-    () => ({ session_id: `s${++sessions}`, masked_mobile: null, resends_remaining: 2 }),
+    () => ({ session_id: `s${++sessions}`, masked_mobile: null, resends_remaining: 1 }),
     () => { throw new TestApiError(429, "Wait 30 seconds before requesting another OTP", { code: "otp_resend_too_soon", retry_after_seconds: 30 }); },
     () => { throw new TestApiError(429, "No more OTP resends for this attempt.", { code: "otp_resend_exhausted" }); },
   ];
   const d = desk({
-    requestAbhaLoginOtp: async () => ({ session_id: `s${++sessions}`, masked_mobile: null, resends_remaining: 3 }),
+    requestAbhaLoginOtp: async () => ({ session_id: `s${++sessions}`, masked_mobile: null, resends_remaining: 2 }),
     resendAbhaOtp: async () => resendResponses.shift()(),
     verifyAbhaLoginOtp: async (sessionId) => ({ linked: true, linked_patient_id: "patient-A", abha_number: "91-1111-2222-3333", session: sessionId }),
     requestAbhaEnrolmentOtp: async () => { throw new Error("not this flow"); },
@@ -130,10 +143,12 @@ test("a resend re-supplies the identifier from memory, swaps to the new session 
     tree = d.render();
     assert.equal(button(tree, "Resend OTP").props.disabled, true, "cooldown right after the first OTP");
 
-    clock += 31_000; tickTimers(); tree = d.render();
+    clock += 59_000; tickTimers(); tree = d.render();
+    assert.equal(button(tree, "Resend OTP").props.disabled, true, "NHA's minute is not over");
+    clock += 2_000; tickTimers(); tree = d.render();
     const resend = button(tree, "Resend OTP");
     assert.equal(resend.props.disabled, false);
-    assert.match(content(resend), /3 left/);
+    assert.match(content(resend), /2 left/);
     await resend.props.onClick(); await flush();
     tree = d.render();
     const resendCall = d.calls.find((c) => c.name === "resendAbhaOtp");
@@ -143,7 +158,7 @@ test("a resend re-supplies the identifier from memory, swaps to the new session 
     // Verify now uses the NEW session, never the spent one.
     nodes(tree).filter((n) => n.type === "input").at(-1).props.onChange({ target: { value: "123456" } });
     tree = d.render();
-    clock += 31_000; tickTimers(); tree = d.render();
+    clock += 61_000; tickTimers(); tree = d.render();
     // Server says too soon (its clock is authoritative): the desk backs off for the stated seconds.
     await button(tree, "Resend OTP").props.onClick(); await flush();
     tree = d.render();
@@ -152,7 +167,7 @@ test("a resend re-supplies the identifier from memory, swaps to the new session 
     clock += 31_000; tickTimers(); tree = d.render();
     await button(tree, "Resend OTP").props.onClick(); await flush();
     tree = d.render();
-    assert.match(content(tree), /No more OTP resends for this attempt/);
+    assert.match(content(tree), /Maximum OTP resend attempts reached\. Please try again after 30 mins/);
     assert.equal(button(tree, "Resend OTP"), undefined);
 
     await button(tree, "Verify and link").props.onClick(); await flush();
@@ -332,7 +347,7 @@ test("creating an ABHA requires consent and does not preselect one of several ad
 function demographicDesk(apiStubs, patient) {
   const calls = [];
   const record = (name, impl) => async (...args) => { calls.push({ name, args }); return impl(...args); };
-  const api = Object.fromEntries(Object.entries(apiStubs).map(([name, impl]) => [name, record(name, impl)]));
+  const api = Object.fromEntries(Object.entries({ getAbhaProfile: async () => PROFILE, ...apiStubs }).map(([name, impl]) => [name, record(name, impl)]));
   const h = componentHarness((runtime) => compile(source("AbhaIdentityPanel.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
@@ -470,4 +485,129 @@ test("the mobile lookup sends the image check with the OTP request and spends it
   assert.match(alertText(tree), /did not match the image/);
   assert.equal(issued, 2, "a refused challenge is replaced, never retried");
   assert.equal(find(tree, (n) => n.type === "input" && n.props.name === "captcha_answer").props.value, "");
+});
+
+/** CRT_ABHA_112/113: from a verified communication mobile to a named, linked ABHA. */
+async function atTheAddress(overrides = {}) {
+  const issued = { linked: true, linked_patient_id: "patient-A", abha_number: "91-1111-2222-3333", session_id: "s1", has_nha_card: true };
+  const d = desk({
+    getAbhaEnrolmentDeclaration: async () => DECLARATION,
+    requestAbhaEnrolmentOtp: async () => ({ session_id: "s1", masked_mobile: "OTP sent to ******9999", resends_remaining: 0 }),
+    verifyAbhaEnrolmentOtp: async () => ({ ...issued, next_step: "mobile_verify" }),
+    requestEnrolmentMobileOtp: async () => ({ session_id: "s1", masked_mobile: "OTP sent to ******3210", resends_remaining: 2 }),
+    verifyEnrolmentMobileOtp: async () => ({
+      ...issued, next_step: "address_select", suggested_addresses: ["alpha", "beta", "gamma"], address_ending: "@sbx",
+    }),
+    submitEnrolmentAbhaAddress: async (_patient, _session, address) => ({ ...issued, abha_address: `${address}@sbx`, next_step: "complete" }),
+    keepEnrolmentAbhaAddress: async () => ({ ...issued, abha_address: "91111122223333@sbx", next_step: "complete" }),
+    ...overrides,
+  });
+  let tree = await openNewAbha(d);
+  tick(tree, "health_worker"); tree = d.render();
+  tick(tree, "beneficiary"); tree = d.render();
+  await button(tree, "Send OTP").props.onClick(); await flush(); tree = d.render();
+  const code = () => nodes(tree).find((n) => n.props?.autoComplete === "one-time-code").props;
+  const mobile = () => nodes(tree).find((n) => n.type === "input" && n.props.inputMode === "tel").props;
+  assert.equal(code().maxLength, 6);
+  code().onChange({ target: { value: "12345" } }); mobile().onChange({ target: { value: "9876543210" } }); tree = d.render();
+  assert.equal(button(tree, "Verify and link").props.disabled, true, "five digits are not an OTP");
+  code().onChange({ target: { value: "123456" } }); tree = d.render();
+  await button(tree, "Verify and link").props.onClick(); await flush(); tree = d.render();
+  // The Aadhaar OTP was used up; the mobile OTP starts its own count.
+  assert.doesNotMatch(content(tree), /Maximum OTP resend|9999/);
+  await button(tree, "Send mobile OTP").props.onClick(); await flush(); tree = d.render();
+  assert.match(content(tree), /3210/);
+  assert.match(content(button(tree, "Resend OTP")), /Resend OTP in \d+s/);
+  assert.equal(button(tree, "Send mobile OTP"), undefined, "one way to ask again, and it counts");
+  code().onChange({ target: { value: "654321" } }); tree = d.render();
+  await button(tree, "Verify mobile").props.onClick(); await flush(); tree = d.render();
+  return { d, tree };
+}
+const own = (tree) => field(tree, "own_abha_address").props;
+const rules = (tree) => Object.fromEntries(nodes(tree).filter((n) => n.props?.["data-rule"])
+  .map((n) => [n.props["data-rule"], n.props["data-met"]]));
+
+test("a typed ABHA address turns each of NHA's rules green or red before it can be saved", async () => {
+  let { d, tree } = await atTheAddress();
+  assert.match(content(tree), /At most 18 characters, counting @sbx/);
+  assert.deepEqual(rules(tree), { ruleMin: undefined, ruleMax: undefined, ruleCharacters: undefined, ruleEdges: undefined });
+  const verdicts = {
+    "ram": [false, true, true, true],
+    "ram.kumar1": [true, true, true, true],
+    "ram.kumar1@sbx": [true, true, true, true],
+    "ram.kumar1@abdm": [true, false, false, true],
+    "ramkumarsharma12": [true, false, true, true],
+    "ram.kumar.12": [true, true, false, true],
+    "ram-kumar1": [true, true, false, true],
+    "_ramkumar1": [true, true, true, false],
+    "ramkumar1.": [true, true, true, false],
+  };
+  for (const [typed, expected] of Object.entries(verdicts)) {
+    own(tree).onChange({ target: { value: typed } }); tree = d.render();
+    assert.deepEqual(Object.values(rules(tree)), expected, typed);
+    assert.equal(button(tree, "Save ABHA address").props.disabled, expected.includes(false), typed);
+    for (const n of nodes(tree).filter((x) => x.props?.["data-rule"])) {
+      assert.equal(n.props.className, n.props["data-met"] ? "text-success" : "text-danger");
+    }
+  }
+});
+
+test("a typed address and a suggestion replace each other", async () => {
+  const { d, tree: start } = await atTheAddress();
+  let tree = start;
+  const radio = (value) => find(tree, (n) => n.type === "input" && n.props.type === "radio" && n.props.value === value).props;
+  radio("beta").onChange(); tree = d.render();
+  own(tree).onChange({ target: { value: "ram.kumar1" } }); tree = d.render();
+  assert.equal(radio("beta").checked, false);
+  await button(tree, "Save ABHA address").props.onClick(); await flush();
+  assert.equal(d.calls.find((c) => c.name === "submitEnrolmentAbhaAddress").args[2], "ram.kumar1");
+});
+
+test("a taken address offers NHA's two ways on, and the existing one can be kept", async () => {
+  const taken = new TestApiError(409, "ABHA address already exists.", { code: "abha_address_exists" });
+  let { d, tree } = await atTheAddress({ submitEnrolmentAbhaAddress: async () => { throw taken; } });
+  assert.equal(button(tree, "Create a new ABHA address"), undefined);
+  own(tree).onChange({ target: { value: "ram.kumar1" } }); tree = d.render();
+  await button(tree, "Save ABHA address").props.onClick(); await flush(); tree = d.render();
+  assert.match(alertText(tree), /^ABHA address already exists\.$/);
+  button(tree, "Create a new ABHA address").props.onClick(); tree = d.render();
+  assert.equal(own(tree).value, "");
+  assert.equal(alertText(tree), "");
+  await button(tree, "Proceed with the existing ABHA address").props.onClick(); await flush(); tree = d.render();
+  assert.deepEqual(d.calls.find((c) => c.name === "keepEnrolmentAbhaAddress").args, ["patient-A", "s1", "synthetic-key"]);
+  assert.match(content(tree), /91111122223333@sbx/);
+});
+
+test("a linked ABHA is shown with every detail ABDM holds", async () => {
+  let { d, tree } = await atTheAddress();
+  await button(tree, "Proceed with the existing ABHA address").props.onClick(); await flush();
+  tree = d.render(); await flush(); tree = d.render();
+  assert.deepEqual(d.calls.find((c) => c.name === "getAbhaProfile").args, ["patient-A"]);
+  for (const shown of ["Synthetic Patient", "02-04-1990", "Female", "******3210", "12 Synthetic Lane", "SATARA", "MAHARASHTRA", "415001"]) {
+    assert.ok(content(tree).includes(shown), shown);
+  }
+  assert.equal(find(tree, (n) => n.type === "img").props.src, PROFILE.photo);
+});
+
+test("a profile that cannot be loaded says so, keeps the link and can be retried", async () => {
+  let fail = true;
+  let { d, tree } = await atTheAddress({ getAbhaProfile: async () => { if (fail) throw new TestApiError(503, "down"); return PROFILE; } });
+  await button(tree, "Proceed with the existing ABHA address").props.onClick(); await flush();
+  tree = d.render(); await flush(); tree = d.render();
+  assert.match(alertText(tree), /could not be loaded\. The ABHA is linked/);
+  assert.match(content(tree), /ABHA verified and linked/);
+  fail = false;
+  button(tree, "Retry").props.onClick();
+  tree = d.render(); await flush(); tree = d.render();
+  assert.match(content(tree), /MAHARASHTRA/);
+});
+
+test("a held patient is told to wait 30 minutes, not to retype the number", async () => {
+  const d = desk({
+    requestAbhaLoginOtp: async () => { throw new TestApiError(429, "Maximum OTP resend attempts reached. Please try again after 30 mins", { code: "otp_resend_exhausted", retry_after_seconds: 1700 }); },
+  });
+  let tree = d.render();
+  input(tree).props.onChange({ target: { value: "91-1111-2222-3333" } }); tree = d.render();
+  await button(tree, "Send OTP").props.onClick(); await flush(); tree = d.render();
+  assert.match(alertText(tree), /try again after 30 mins/);
 });
