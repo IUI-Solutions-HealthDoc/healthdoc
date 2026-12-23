@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.appointments.models import Appointment, AppointmentService
 from app.appointments.schemas import (
@@ -413,6 +414,7 @@ async def list_appointments(
     if appointment_id is not None:
         filters.append(Appointment.id == appointment_id)
 
+    token_doctor = aliased(User)
     stmt = (
         select(
             Appointment,
@@ -421,17 +423,70 @@ async def list_appointments(
             User.full_name.label("doctor_name"),
             Department.name.label("department_name"),
             Department.name_hi.label("department_name_hi"),
+            QueueToken.token_display.label("token_display"),
+            token_doctor.full_name.label("token_doctor_name"),
         )
         .join(Patient, Patient.id == Appointment.patient_id)
         .join(Department, Department.id == Appointment.department_id)
         .outerjoin(User, User.id == Appointment.doctor_user_id)
+        .outerjoin(QueueToken, QueueToken.id == Appointment.token_id)
+        .outerjoin(Queue, Queue.id == QueueToken.queue_id)
+        .outerjoin(token_doctor, token_doctor.id == Queue.doctor_user_id)
         .where(*filters)
         .order_by(Appointment.appointment_date, Appointment.start_time)
     )
 
     rows = (await db.execute(stmt)).all()
+
+    # If a token was issued later from the Queue desk for an appointment's visit,
+    # surface that live token too so the card reflects the issued token and doctor.
+    missing_visit_ids = [
+        appt.visit_id
+        for appt, *_ in rows
+        if appt.visit_id is not None and appt.token_id is None
+    ]
+    visit_tokens: dict[uuid.UUID, tuple[uuid.UUID, str, str | None]] = {}
+    if missing_visit_ids:
+        vt_doc = aliased(User)
+        vt_rows = (
+            await db.execute(
+                select(
+                    QueueToken.visit_id,
+                    QueueToken.id,
+                    QueueToken.token_display,
+                    vt_doc.full_name,
+                )
+                .join(Queue, Queue.id == QueueToken.queue_id)
+                .outerjoin(vt_doc, vt_doc.id == Queue.doctor_user_id)
+                .where(
+                    QueueToken.visit_id.in_(missing_visit_ids),
+                    Queue.facility_id == facility_id,
+                )
+                .order_by(QueueToken.created_at.desc())
+            )
+        ).all()
+        for visit_id, tok_id, tok_disp, tok_doc_name in vt_rows:
+            if visit_id not in visit_tokens:
+                visit_tokens[visit_id] = (tok_id, tok_disp, tok_doc_name)
+
     results = []
-    for appt, patient_name, patient_uhid, doctor_name, department_name, department_name_hi in rows:
+    for (
+        appt,
+        patient_name,
+        patient_uhid,
+        doctor_name,
+        department_name,
+        department_name_hi,
+        token_display,
+        token_doctor_name,
+    ) in rows:
+        resolved_token_id = appt.token_id
+        resolved_token_display = token_display
+        resolved_token_doctor_name = token_doctor_name
+        if resolved_token_id is None and appt.visit_id in visit_tokens:
+            resolved_token_id, resolved_token_display, resolved_token_doctor_name = visit_tokens[
+                appt.visit_id
+            ]
         d = {
             "id": appt.id,
             "facility_id": appt.facility_id,
@@ -451,7 +506,7 @@ async def list_appointments(
             "notes": appt.notes,
             "follow_up_from_visit_id": appt.follow_up_from_visit_id,
             "visit_id": appt.visit_id,
-            "token_id": appt.token_id,
+            "token_id": resolved_token_id,
             "cancellation_reason": appt.cancellation_reason,
             "created_at": appt.created_at,
             "patient_name": patient_name,
@@ -459,6 +514,8 @@ async def list_appointments(
             "doctor_name": doctor_name,
             "department_name": department_name,
             "department_name_hi": department_name_hi,
+            "token_display": resolved_token_display,
+            "token_doctor_name": resolved_token_doctor_name,
         }
         results.append(d)
     return results

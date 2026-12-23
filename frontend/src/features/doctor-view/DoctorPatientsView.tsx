@@ -6,6 +6,7 @@
  * A failed load says so instead of showing "no patients".
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
@@ -60,8 +61,11 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
 
   const load = useCallback(async () => {
     if (pickDoctor && !doctorId) return;
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setError(t("doctorView.errInvalidDateRange"));
+      return;
+    }
     setLoading(true);
-    setData(null);
     try {
       setData(await getDoctorPatients(dateFrom, dateTo, pickDoctor ? doctorId : undefined));
       setError(null);
@@ -194,15 +198,34 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
               <article key={p.encounter_id} className="surface-card space-y-2 p-4 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <div>
-                    <span className="text-base font-semibold">{p.patient_name ?? "—"}</span>
+                    {!pickDoctor && p.visit_id ? (
+                      <Link
+                        href={`/doctor/consultation?visit_id=${encodeURIComponent(p.visit_id)}`}
+                        className="text-base font-semibold text-primary hover:underline"
+                      >
+                        {p.patient_name ?? "—"}
+                      </Link>
+                    ) : (
+                      <span className="text-base font-semibold">{p.patient_name ?? "—"}</span>
+                    )}
                     <span className="ml-2 font-mono text-xs text-muted-foreground">{p.patient_uhid}</span>
                     <span className="ml-2 text-xs text-muted-foreground">
                       {[p.patient_age_years != null ? `${p.patient_age_years}y` : null, p.patient_sex].filter(Boolean).join(" · ")}
                     </span>
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    <span className="mr-2 rounded bg-muted px-1.5 py-0.5 uppercase">{p.visit_type}</span>
-                    {new Date(p.seen_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="rounded bg-muted px-1.5 py-0.5 uppercase">{p.visit_type}</span>
+                    <span>
+                      {new Date(p.seen_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}
+                    </span>
+                    {!pickDoctor && p.visit_id ? (
+                      <Link
+                        href={`/doctor/consultation?visit_id=${encodeURIComponent(p.visit_id)}`}
+                        className="rounded-md border border-primary/30 bg-primary/5 px-2 py-0.5 font-medium text-primary hover:bg-primary/10"
+                      >
+                        {t("doctorView.openConsultation")}
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
                 {p.chief_complaint ? <p><span className="text-muted-foreground">{t("doctorView.complaint")}:</span> {p.chief_complaint}</p> : null}

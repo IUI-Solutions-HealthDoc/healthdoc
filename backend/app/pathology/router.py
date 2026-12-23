@@ -45,6 +45,7 @@ from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
 from app.pathology.models import CriticalAlert, LabAnalyte, LabOrderItem, LabResult, LabSpecimenEvent
+from app.users.models import User
 from app.pathology.analyte_service import evaluate_result_analytes, get_analytes_for_test
 from app.pathology.schemas import (
     CriticalAlertAcknowledgeRequest,
@@ -477,8 +478,16 @@ async def list_lab_order_items(
     db: AsyncSession = Depends(get_db),
 ):
     query = (
-        select(LabOrderItem, Order.patient_id)
+        select(
+            LabOrderItem,
+            Order.patient_id,
+            Order.order_number,
+            Order.priority,
+            Order.ordered_at,
+            User.full_name.label("ordered_by_name"),
+        )
         .join(Order, Order.id == LabOrderItem.order_id)
+        .outerjoin(User, User.id == Order.created_by)
         .where(Order.facility_id == current_db_user.facility_id)
     )
     if status:
@@ -491,12 +500,18 @@ async def list_lab_order_items(
         .limit(page_size)
     )
     rows = result.all()
-    briefs = await patient_briefs(db, (pid for _, pid in rows), current_db_user.facility_id)
+    briefs = await patient_briefs(db, (pid for _, pid, *_ in rows), current_db_user.facility_id)
     items = []
-    for item, pid in rows:
-        out = LabOrderItemOut.model_validate(item)
+    for item, pid, order_number, priority, ordered_at, ordered_by_name in rows:
+        updates: dict = {
+            "order_number": order_number,
+            "priority": priority,
+            "ordered_at": ordered_at,
+            "ordered_by_name": ordered_by_name,
+        }
         if pid in briefs:
-            out = out.model_copy(update=briefs[pid].model_dump())
+            updates.update(briefs[pid].model_dump())
+        out = LabOrderItemOut.model_validate(item).model_copy(update=updates)
         items.append(out)
     return LabOrderItemListOut(items=items, page=page, page_size=page_size, total=total)
 

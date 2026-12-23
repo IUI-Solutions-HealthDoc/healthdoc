@@ -524,16 +524,22 @@ async def _raise_radiology_critical_alert(
     report: RadiologyReport,
     facility_id: uuid.UUID,
 ) -> None:
+    from app.opd.models import Encounter
     from app.pathology.models import CriticalAlert
 
     order = await db.get(Order, item.order_id)
     if order is None or order.patient_id is None:
         return
+    visit_id: uuid.UUID | None = None
+    if order.encounter_id is not None:
+        encounter = await db.get(Encounter, order.encounter_id)
+        if encounter is not None:
+            visit_id = encounter.visit_id
     alert = CriticalAlert(
         id=uuid.uuid4(),
         facility_id=facility_id,
         patient_id=order.patient_id,
-        visit_id=order.visit_id,
+        visit_id=visit_id,
         order_id=order.id,
         test_code=item.modality.upper()[:20],
         analyte_code="RAD_CRITICAL",

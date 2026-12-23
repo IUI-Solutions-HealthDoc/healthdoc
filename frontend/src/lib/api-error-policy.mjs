@@ -79,6 +79,8 @@ export function userFacingApiError(code, payload) {
     visit_date_in_future: "Follow-up visit date cannot be in the future.",
     duplicate_immunization_dose: "This vaccine dose has already been recorded for this patient.",
     reason_required: "Provide a reason for this status change.",
+    bad_range: "Start date must be on or before end date.",
+    range_too_long: "Select a date range of 31 days or fewer.",
   };
   if (domainCode && Object.hasOwn(domainMessages, domainCode)) {
     return domainMessages[domainCode];

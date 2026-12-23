@@ -113,7 +113,7 @@ export function ResultsWorklistPanel({
           ) : (
             <StatusChip status={row.status} />
           )}
-          {false && <CriticalBadge />}
+          {row.is_critical && <CriticalBadge />}
         </Stack>
       ),
     },

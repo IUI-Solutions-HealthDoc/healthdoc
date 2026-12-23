@@ -61,6 +61,7 @@ class DiagnosticLine(BaseModel):
 
 class PatientSeen(BaseModel):
     encounter_id: uuid.UUID
+    visit_id: uuid.UUID
     seen_at: datetime
     visit_type: str
     visit_number: str
@@ -147,7 +148,7 @@ async def my_patients(
     date_to = date_to or today
     date_from = date_from or date_to
     if date_from > date_to:
-        raise HTTPException(422, {"code": "bad_range", "message": "date_from is after date_to"})
+        raise HTTPException(422, {"code": "bad_range", "message": "Start date must be on or before end date."})
     if (date_to - date_from).days >= _MAX_DAYS:
         raise HTTPException(422, {"code": "range_too_long", "message": f"At most {_MAX_DAYS} days at a time"})
     start = datetime.combine(date_from, datetime.min.time(), tzinfo=zone)
@@ -234,7 +235,7 @@ async def my_patients(
                 figures.outsourced += 1
         brief = briefs.get(visit.patient_id)
         patients.append(PatientSeen(
-            encounter_id=enc.id, seen_at=when, visit_type=visit.visit_type, visit_number=visit.visit_number,
+            encounter_id=enc.id, visit_id=visit.id, seen_at=when, visit_type=visit.visit_type, visit_number=visit.visit_number,
             patient_id=visit.patient_id,
             patient_name=brief.patient_name if brief else None,
             patient_uhid=brief.patient_uhid if brief else None,

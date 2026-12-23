@@ -23,6 +23,8 @@ export interface DataTableColumn<T> {
   sortable?: boolean;
   align?: "left" | "center" | "right";
   width?: number | string;
+  /** Allow cell text to wrap across lines instead of forcing horizontal scroll. */
+  wrap?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -35,6 +37,8 @@ export interface DataTableProps<T> {
   onRowClick?: (row: T) => void;
   /** Highlights the active row when set (e.g. doctor queue selection). */
   selectedRowId?: string | number | null;
+  /** Compact horizontal padding for dense multi-column side-by-side layouts. */
+  dense?: boolean;
 
   /** Pagination — omit all three to render an unpaginated table */
   page?: number;
@@ -65,6 +69,7 @@ export function DataTable<T>({
   emptyMessage = translate("common.msg.noRecordsFound"),
   onRowClick,
   selectedRowId = null,
+  dense = false,
   page,
   rowsPerPage,
   totalCount,
@@ -142,7 +147,8 @@ export function DataTable<T>({
                     fontFamily:
                       'var(--font-ibm-plex-sans), "IBM Plex Sans", system-ui, sans-serif',
                     py: 1.5,
-                    px: 2,
+                    px: dense ? 1.25 : 2,
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {col.sortable ? (
@@ -172,7 +178,7 @@ export function DataTable<T>({
               Array.from({ length: rowsPerPage ?? 5 }).map((_, i) => (
                 <TableRow key={`skeleton-${i}`}>
                   {columns.map((col) => (
-                    <TableCell key={col.key} sx={{ px: 2, py: 1.5 }}>
+                    <TableCell key={col.key} sx={{ px: dense ? 1.25 : 2, py: 1.5 }}>
                       <Skeleton variant="text" />
                     </TableCell>
                   ))}
@@ -224,13 +230,13 @@ export function DataTable<T>({
                         key={col.key}
                         align={col.align ?? "left"}
                         sx={{
-                          px: 2,
-                          py: 1.6,
+                          px: dense ? 1.25 : 2,
+                          py: dense ? 1.25 : 1.6,
                           borderBottom: `1px solid rgb(0 31 84 / 0.06)`,
                           color: meridian.textPrimary,
                           fontSize: "0.875rem",
                           fontWeight: 500,
-                          whiteSpace: "nowrap",
+                          whiteSpace: col.wrap ? "normal" : "nowrap",
                           verticalAlign: "middle",
                         }}
                       >

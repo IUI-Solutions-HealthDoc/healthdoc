@@ -218,7 +218,7 @@ async def diagnostic_register(
     date_to = date_to or today
     date_from = date_from or date_to
     if date_from > date_to:
-        raise HTTPException(422, {"code": "bad_range", "message": "date_from is after date_to"})
+        raise HTTPException(422, {"code": "bad_range", "message": "Start date must be on or before end date."})
     if (date_to - date_from) > timedelta(days=_MAX_DAYS):
         raise HTTPException(422, {"code": "range_too_long", "message": f"At most {_MAX_DAYS} days at a time"})
     start, end = service.day_bounds(date_from, date_to, tz)

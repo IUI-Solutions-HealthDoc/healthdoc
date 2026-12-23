@@ -124,3 +124,5 @@ class AppointmentOut(BaseModel):
     doctor_name: str | None = None
     department_name: str | None = None
     department_name_hi: str | None = None
+    token_display: str | None = None
+    token_doctor_name: str | None = None

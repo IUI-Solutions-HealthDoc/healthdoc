@@ -228,6 +228,7 @@ async def test_a_doctor_sees_their_patients_prescriptions_and_daily_counts(db, s
     )
     assert {p.patient_name for p in out.patients} == {"Sita Devi", "Mohan Lal"}
     seen = out.patients[0]
+    assert seen.visit_id is not None
     assert seen.diagnoses == ["Typhoid fever"]
     assert [(m.medicine_name, m.frequency, m.duration_days) for m in seen.medicines] == [("Tab Paracetamol 650", "1-1-1", 5)]
     assert [(d.name, d.processing, d.partner_lab) for d in seen.diagnostics] == [("Widal", "outsourced", "SRL")]
@@ -270,6 +271,21 @@ async def test_a_long_range_is_refused(db, seed):
         await doctor_view.my_patients(current_db_user=_Caller(dept.facility_id, doctor.id, ["doctor"]), db=db,
                                       date_from=date(2026, 1, 1), date_to=date(2026, 6, 1), doctor_user_id=None)
     assert refused.value.status_code == 422
+
+
+async def test_reversed_date_range_returns_human_message(db, seed):
+    dept, _room, doctor = seed
+    with pytest.raises(HTTPException) as refused:
+        await doctor_view.my_patients(
+            current_db_user=_Caller(dept.facility_id, doctor.id, ["doctor"]),
+            db=db,
+            date_from=date(2026, 5, 10),
+            date_to=date(2026, 5, 1),
+            doctor_user_id=None,
+        )
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "bad_range"
+    assert "Start date" in refused.value.detail["message"]
 
 
 # ---------------------------------------------------------------- admin roster
