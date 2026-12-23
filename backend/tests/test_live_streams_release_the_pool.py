@@ -4,7 +4,12 @@ On 23 Dec 2026 a readiness check opened eleven notification streams as one nurse
 and every other request to the API timed out until they were closed. A yielded
 FastAPI dependency lives until the response ends, a stream ends when the browser
 goes away, and three stream routes depended on get_db().
+
+A stream must also end when the browser leaves. It did not: uvicorn drops data
+sent to a closed connection without an error, so each closed page left its
+stream running until the next restart.
 """
+import asyncio
 import inspect
 import uuid
 
@@ -25,7 +30,7 @@ def _stream_routes() -> dict[str, APIRoute]:
     return {
         route.path: route
         for route in _api_routes(app.router)
-        if "text/event-stream" in inspect.getsource(route.endpoint)
+        if "LiveStream(" in inspect.getsource(route.endpoint)
     }
 
 
@@ -78,3 +83,36 @@ async def test_one_account_cannot_open_streams_without_limit():
     for stream in streams:
         await stream.aclose()
     assert user not in sse._open_streams, "closed streams must give their slot back"
+
+
+@pytest.mark.asyncio
+async def test_a_stream_ends_when_the_browser_leaves():
+    """`send` never raises here, which is how uvicorn treats a closed connection."""
+    user = uuid.uuid4()
+    left = asyncio.Event()
+
+    async def quiet():
+        yield ": connected\n\n"
+        await asyncio.Event().wait()
+
+    async def receive():
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message.get("body"):
+            left.set()
+
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}}
+    stream = sse.LiveStream(sse.counted_stream(user, quiet()))
+    await asyncio.wait_for(stream(scope, receive, send), timeout=2)
+    assert user not in sse._open_streams
+
+
+def test_every_event_stream_uses_the_response_that_notices_a_disconnect():
+    plain = [
+        route.path
+        for route in _api_routes(app.router)
+        if "text/event-stream" in inspect.getsource(route.endpoint)
+    ]
+    assert plain == [], f"return LiveStream from: {plain}"

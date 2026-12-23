@@ -5,12 +5,11 @@ from datetime import datetime, timezone
 from typing import Annotated
  
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
  
 from app.common.sse import (
-    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS, counted_stream, refuse_too_many_streams,
+    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream, counted_stream, refuse_too_many_streams,
 )
 from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_roles
 from app.common.db import SessionLocal, get_db
@@ -110,7 +109,7 @@ async def department_notification_stream(
     current_user: StreamUser,
     request: Request,
     last_event_id: str | None = Header(None, alias="Last-Event-ID"),
-) -> StreamingResponse:
+) -> LiveStream:
     """Live staff alerts for one department, with reconnect catch-up.
 
     A browser's EventSource automatically sends back Last-Event-ID after
@@ -159,11 +158,7 @@ async def department_notification_stream(
                 event_id = datetime.now(timezone.utc).isoformat()
                 yield _format_sse(event_id, event["event_type"], event["payload"])
  
-    return StreamingResponse(
-        counted_stream(current_db_user.id, event_stream()),
-        media_type="text/event-stream",
-        headers=SSE_HEADERS,
-    )
+    return LiveStream(counted_stream(current_db_user.id, event_stream()))
  
  
 # ---------------- STAFF ALERTS: FACILITY-WIDE SSE STREAM ----------------
@@ -172,7 +167,7 @@ async def facility_notification_stream(
     facility_id: uuid.UUID,
     current_user: StreamUser,
     request: Request,
-) -> StreamingResponse:
+) -> LiveStream:
     """Live facility-wide staff alerts (e.g. blood bank supply issues)."""
     async with SessionLocal() as db:
         current_db_user = await get_current_db_user(current_user, db)
@@ -204,11 +199,7 @@ async def facility_notification_stream(
                     continue
                 yield f"data: {message['data']}\n\n"
  
-    return StreamingResponse(
-        counted_stream(current_db_user.id, event_stream()),
-        media_type="text/event-stream",
-        headers=SSE_HEADERS,
-    )
+    return LiveStream(counted_stream(current_db_user.id, event_stream()))
  
  
 # ---------------- NOTIFICATION HISTORY: LIST (hod/admin only) ----------------

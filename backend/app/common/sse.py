@@ -14,6 +14,8 @@ from collections.abc import AsyncGenerator, Iterator
 from contextlib import aclosing, contextmanager
 
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 #: Seconds of silence before a keep-alive comment is sent. Below the shortest
 #: idle timeout of the edges we sit behind (Railway ~60 s, Cloudflare 100 s).
@@ -29,10 +31,28 @@ SSE_HEADERS = {
     "X-Accel-Buffering": "no",
 }
 
-#: Live streams one signed-in account may hold open at once in this process. A
-#: clinician with several tabs stays well under it; a script does not, and each
-#: stream costs a socket and a Redis subscription for as long as it is open.
-MAX_STREAMS_PER_USER = 10
+
+class LiveStream(StreamingResponse):
+    """A stream that ends when the browser goes away.
+
+    Starlette stops listening for the disconnect when the server reports ASGI
+    2.4, because sending should then raise. Our uvicorn reports 2.4 and drops
+    the data silently, so every closed page left its stream running until the
+    next restart. Reporting 2.3 here makes Starlette listen.
+    """
+
+    def __init__(self, frames: AsyncGenerator[str, None]) -> None:
+        super().__init__(frames, media_type="text/event-stream", headers=SSE_HEADERS)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        asgi = {**scope.get("asgi", {}), "spec_version": "2.3"}
+        await super().__call__({**scope, "asgi": asgi}, receive, send)
+
+
+#: Live streams one signed-in account may hold open at once in this process.
+#: This only stops a script. It must stay far above what a clinician with many
+#: tabs can reach, because a refused stream means no critical lab alerts.
+MAX_STREAMS_PER_USER = 50
 
 _open_streams: dict[uuid.UUID, int] = {}
 

@@ -4,12 +4,11 @@ import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.sse import (
-    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS, counted_stream, refuse_too_many_streams,
+    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream, counted_stream, refuse_too_many_streams,
 )
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
@@ -254,11 +253,7 @@ async def stock_alerts_sse(
                 if message.get("type") == "message":
                     yield f"data: {message.get('data')}\n\n"
 
-    return StreamingResponse(
-        counted_stream(caller.id, event_generator()),
-        media_type="text/event-stream",
-        headers=SSE_HEADERS,
-    )
+    return LiveStream(counted_stream(caller.id, event_generator()))
 
 
 @router.post(
