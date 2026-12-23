@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import time
+from types import SimpleNamespace
 
 import jwt
 import pytest
@@ -87,13 +88,14 @@ def _wire(monkeypatch, jwks):
 
 
 def _mint(private_key, *, kid=KID, iss=ISSUER, aud=None, sub="user-sub-1",
-          exp_delta=3600, omit=()):
+          exp_delta=3600, omit=(), **extra):
     now = int(time.time())
     claims = {
         "sub": sub, "iss": iss, "iat": now, "exp": now + exp_delta,
         "preferred_username": "dev.doctor",
         "realm_access": {"roles": ["doctor"]},
         "amr": ["pwd"],
+        **extra,
     }
     if aud is not None:
         claims["aud"] = aud
@@ -302,3 +304,64 @@ async def test_jwks_outage_is_503_not_401(monkeypatch, keypair):
     with pytest.raises(HTTPException) as caught:
         await _call(_mint(keypair[0]))
     assert caught.value.status_code == 503
+
+
+# ------------------------------------------------------- sign-out and token type
+
+@pytest.mark.asyncio
+async def test_an_id_token_is_not_an_access_token(keypair):
+    from fastapi import HTTPException
+
+    assert (await _call(_mint(keypair[0], typ="Bearer"))).sub == "user-sub-1"
+    with pytest.raises(HTTPException) as refused:
+        await _call(_mint(keypair[0], typ="ID"))
+    assert refused.value.status_code == 401
+
+
+class _Redis:
+    def __init__(self):
+        self.store = {}
+
+    async def set(self, key, value, ex):
+        assert ex >= 900, "forgotten before the token expires"
+        self.store[key] = str(value)
+
+    async def get(self, key):
+        return self.store.get(key)
+
+
+@pytest.mark.asyncio
+async def test_a_token_stops_working_when_its_user_signs_out(keypair, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.auth import signed_out
+
+    redis = _Redis()
+    monkeypatch.setattr(signed_out, "get_redis", lambda: redis)
+    now = int(time.time())
+    monkeypatch.setattr(signed_out, "time", SimpleNamespace(time=lambda: now - 10))
+    copied, other_user, signed_in_again = (
+        _mint(keypair[0], sid="session-1", iat=now - 60),
+        _mint(keypair[0], sid="session-2", iat=now - 60),
+        _mint(keypair[0], sid="session-1", iat=now - 1),
+    )
+    await signed_out.sign_out((await _call(copied)).session_id)
+
+    with pytest.raises(HTTPException) as refused:
+        await _call(copied)
+    assert refused.value.status_code == 401
+    assert (await _call(other_user)).session_id == "session-2"
+    assert (await _call(signed_in_again)).session_id == "session-1"
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_redis_does_not_sign_everyone_out(keypair, monkeypatch, caplog):
+    from app.auth import signed_out
+
+    class _Down:
+        async def get(self, _key):
+            raise ConnectionRefusedError
+
+    monkeypatch.setattr(signed_out, "get_redis", lambda: _Down())
+    assert (await _call(_mint(keypair[0], sid="session-1"))).sub == "user-sub-1"
+    assert "could not check for a sign-out" in caplog.text
