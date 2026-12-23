@@ -62,11 +62,11 @@ export function useResults() {
   const isOutstanding = (i: ResultWorklistItem) =>
     Boolean(i.result_status) && i.review_status !== "signed_off";
 
+  const isCriticalResult = (i: ResultWorklistItem) =>
+    Boolean(i.result_status) && Boolean(i.is_critical);
+
   const visible = useMemo(() => {
-    // `critical` here means clinically urgent by ORDER PRIORITY. We do not derive
-    // criticality from result values — result_data has no agreed shape and a
-    // guessed critical flag is a patient-safety defect.
-    if (filter === "critical") return items.filter((i) => i.priority === "stat");
+    if (filter === "critical") return items.filter(isCriticalResult);
     if (filter === "unread") return items.filter(isOutstanding);
     return items;
   }, [items, filter]);
@@ -75,7 +75,7 @@ export function useResults() {
     () => ({
       total: items.length,
       unread: items.filter(isOutstanding).length,
-      critical: items.filter((i) => i.priority === "stat").length,
+      critical: items.filter(isCriticalResult).length,
     }),
     [items],
   );

@@ -157,8 +157,12 @@ export function DoctorDashboard() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) 340px",
-          gap: 3,
+          gridTemplateColumns: {
+            xs: "minmax(0, 1fr)",
+            lg: "minmax(0, 1fr) 300px",
+            xl: "minmax(0, 1fr) 320px",
+          },
+          gap: { xs: 2, xl: 2.5 },
           alignItems: "start",
         }}
       >

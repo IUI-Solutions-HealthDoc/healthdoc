@@ -304,3 +304,53 @@ def test_cancel_and_reschedule_reasons_are_validated(client_as, seeded_order_id)
         json={"scheduled_at": "2099-01-05T11:00:00", "machine_id": "USG-01"},
     )
     assert naive_time.status_code == 422, naive_time.text
+
+
+def test_critical_flag_reflects_reported_findings_not_pending_stat_orders(
+    client_as, seeded_order_id
+):
+    """R2A-5: A pending STAT order has is_critical=False; only a reported result
+    with a critical finding carries is_critical=True and sorts first."""
+    doc = client_as(DOCTOR)
+    stat_order = doc.post(
+        "/api/v1/orders",
+        json={
+            "encounter_id": str(ENCOUNTER_ID),
+            "patient_id": str(PATIENT_ID),
+            "order_type": "radiology",
+            "priority": "stat",
+        },
+    )
+    assert stat_order.status_code == 201, stat_order.text
+    pending_stat = _new_scan(doc, stat_order.json()["data"]["id"], scan_type="STAT Pending CT")
+
+    crit_item = _new_scan(doc, _new_order(doc), scan_type="Routine CXR with Critical Pneumothorax")
+
+    tech = client_as(RADIOLOGY_TECH)
+    assert tech.put(
+        f"/api/v1/radiology/order-items/{crit_item['id']}/schedule",
+        json={"scheduled_at": "2099-02-01T10:00:00Z", "machine_id": "XR-02"},
+    ).status_code == 200
+    assert tech.put(
+        f"/api/v1/radiology/order-items/{crit_item['id']}/scan-complete", json={},
+    ).status_code == 200
+
+    rad = client_as(RADIOLOGIST)
+    drafted = rad.post(
+        f"/api/v1/radiology/order-items/{crit_item['id']}/reports",
+        json={
+            "findings": "Large right tension pneumothorax with mediastinal shift.",
+            "impression": "Critical tension pneumothorax.",
+            "is_critical": True,
+        },
+    )
+    assert drafted.status_code == 201, drafted.text
+
+    doc = client_as(DOCTOR)
+    rows = _worklist(doc)
+    by_id = {r["id"]: r for r in rows}
+    assert by_id[pending_stat["id"]]["is_critical"] is False
+    assert by_id[crit_item["id"]]["is_critical"] is True
+    # Critical reported item ranks ahead of a pending STAT item.
+    ids = [r["id"] for r in rows]
+    assert ids.index(crit_item["id"]) < ids.index(pending_stat["id"])

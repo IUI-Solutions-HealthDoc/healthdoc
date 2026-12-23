@@ -64,6 +64,8 @@ export interface Appointment {
   doctor_name?: string | null;
   department_name?: string | null;
   department_name_hi?: string | null;
+  token_display?: string | null;
+  token_doctor_name?: string | null;
 }
 
 export interface AppointmentCreate {

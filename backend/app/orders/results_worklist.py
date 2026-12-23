@@ -48,7 +48,8 @@ WITH lab AS (
         NULL                       AS modality,
         li.status                  AS status,
         r.status                   AS result_status,
-        r.created_at               AS reported_at
+        r.created_at               AS reported_at,
+        COALESCE((r.result_data->>'_has_critical')::boolean, FALSE) AS is_critical
     FROM lab_order_items li
     JOIN orders o ON o.id = li.order_id
     LEFT JOIN lab_results r
@@ -70,7 +71,8 @@ rad AS (
         ri.modality                AS modality,
         ri.status                  AS status,
         rep.status                 AS result_status,
-        rep.created_at             AS reported_at
+        rep.created_at             AS reported_at,
+        COALESCE(rep.is_critical, FALSE) AS is_critical
     FROM radiology_order_items ri
     JOIN orders o ON o.id = ri.order_id
     LEFT JOIN radiology_reports rep
@@ -105,6 +107,7 @@ LEFT JOIN LATERAL (
      LIMIT 1
 ) dr ON true
 ORDER BY
+    m.is_critical DESC,
     CASE m.priority WHEN 'stat' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END,
     m.reported_at DESC NULLS LAST,
     m.accession_number

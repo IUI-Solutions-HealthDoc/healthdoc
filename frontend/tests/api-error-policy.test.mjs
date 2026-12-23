@@ -237,3 +237,14 @@ test("duplicate admission order and duplicate prescription conflicts stay clear"
     "Dolo 650 is already prescribed on this visit.",
   );
 });
+
+test("bad_range and range_too_long show human-readable date range copy", () => {
+  assert.equal(
+    userFacingApiError(422, { code: "bad_range", message: "date_from is after date_to" }),
+    "Start date must be on or before end date.",
+  );
+  assert.equal(
+    userFacingApiError(422, { code: "range_too_long" }),
+    "Select a date range of 31 days or fewer.",
+  );
+});

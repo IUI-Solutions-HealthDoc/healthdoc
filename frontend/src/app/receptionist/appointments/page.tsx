@@ -412,7 +412,7 @@ export default function AppointmentsPage() {
     setNotes("");
   }
 
-  async function handleCheckIn(appointmentId: string) {
+  async function handleCheckIn(appointmentId: string, isRetry = false) {
     setError(null);
     setFeedback(null);
     const payload = { priority: "normal" as const };
@@ -425,7 +425,9 @@ export default function AppointmentsPage() {
       if (outcome.tone === "success") {
         setFeedback({
           tone: "success",
-          text: t("receptionist.feedbackCheckIn", { visit: outcome.visit, token: outcome.token }),
+          text: isRetry
+            ? t("receptionist.feedbackTokenIssued", { token: outcome.token })
+            : t("receptionist.feedbackCheckIn", { visit: outcome.visit, token: outcome.token }),
         });
       } else {
         const reason = outcome.known
@@ -433,7 +435,9 @@ export default function AppointmentsPage() {
           : t("receptionist.tokenReasonOther", { code: outcome.reason });
         setFeedback({
           tone: "warning",
-          text: t("receptionist.feedbackCheckInNoToken", { visit: outcome.visit, reason }),
+          text: isRetry
+            ? t("receptionist.feedbackRetryNoToken", { reason })
+            : t("receptionist.feedbackCheckInNoToken", { visit: outcome.visit, reason }),
         });
       }
       void loadAppointments();
@@ -800,7 +804,7 @@ export default function AppointmentsPage() {
             </button>
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filteredAppointments.map((appt) => {
               const badgeStyle = STATUS_BADGE_STYLES[appt.status] ?? {
                 bg: "bg-slate-100",
@@ -886,62 +890,72 @@ export default function AppointmentsPage() {
                   {/* Actions */}
                   <div className="mt-5 border-t border-slate-100 pt-3 dark:border-slate-800">
                     {actions.checkIn && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleCheckIn(appt.id)}
-                          disabled={checkInBusy || updateBusy || appt.appointment_date !== todayStr}
-                          title={appt.appointment_date !== todayStr ? t("receptionist.checkInTodayOnly") : undefined}
-                          className="flex-1 rounded-md bg-emerald-600 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-                        >
-                          {checkInBusy ? t("common.loading") : t("receptionist.checkIn")}
-                        </button>
-                        {actions.confirm && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => void handleConfirm(appt.id)}
-                            disabled={checkInBusy || updateBusy}
-                            className="rounded-md border border-indigo-300 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300"
+                            onClick={() => void handleCheckIn(appt.id)}
+                            disabled={checkInBusy || updateBusy || appt.appointment_date !== todayStr}
+                            title={appt.appointment_date !== todayStr ? t("receptionist.checkInTodayOnly") : undefined}
+                            className="flex-1 whitespace-nowrap rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
-                            {t("receptionist.confirmAppointment")}
+                            {checkInBusy ? t("common.loading") : t("receptionist.checkIn")}
                           </button>
-                        )}
-                        {actions.reschedule && (
-                          <button
-                            type="button"
-                            onClick={() => openRescheduleDialog(appt)}
-                            disabled={checkInBusy || updateBusy}
-                            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400"
-                          >
-                            {t("receptionist.reschedule")}
-                          </button>
-                        )}
-                        {actions.cancel && (
-                          <button
-                            type="button"
-                            onClick={() => openCancelDialog(appt)}
-                            disabled={checkInBusy || updateBusy}
-                            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400"
-                          >
-                            {t("common.cancel")}
-                          </button>
-                        )}
-                        {appt.appointment_date <= todayStr && (
-                          <button
-                            type="button"
-                            onClick={() => void handleMarkNoShow(appt.id)}
-                            disabled={checkInBusy || updateBusy}
-                            className="rounded-md border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50 dark:border-amber-800 dark:text-amber-300"
-                          >
-                            {t("receptionist.markNoShow")}
-                          </button>
-                        )}
+                          {actions.confirm && (
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirm(appt.id)}
+                              disabled={checkInBusy || updateBusy}
+                              className="whitespace-nowrap rounded-md border border-indigo-300 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:text-indigo-300"
+                            >
+                              {t("receptionist.confirmAppointment")}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {actions.reschedule && (
+                            <button
+                              type="button"
+                              onClick={() => openRescheduleDialog(appt)}
+                              disabled={checkInBusy || updateBusy}
+                              className="whitespace-nowrap rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400"
+                            >
+                              {t("receptionist.reschedule")}
+                            </button>
+                          )}
+                          {actions.cancel && (
+                            <button
+                              type="button"
+                              onClick={() => openCancelDialog(appt)}
+                              disabled={checkInBusy || updateBusy}
+                              className="whitespace-nowrap rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400"
+                            >
+                              {t("common.cancel")}
+                            </button>
+                          )}
+                          {appt.appointment_date <= todayStr && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkNoShow(appt.id)}
+                              disabled={checkInBusy || updateBusy}
+                              className="whitespace-nowrap rounded-md border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50 dark:border-amber-800 dark:text-amber-300"
+                            >
+                              {t("receptionist.markNoShow")}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
                     {appt.status === "checked_in" && (
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400">
+                        <div
+                          className={`flex flex-wrap items-center justify-between gap-1 text-xs ${
+                            appt.token_id
+                              ? "text-emerald-700 dark:text-emerald-400"
+                              : "text-amber-700 dark:text-amber-400"
+                          }`}
+                        >
                           <span>{t("receptionist.checkedInAtArrival")}</span>
                           <span className="font-semibold">
                             {appt.token_id
@@ -949,13 +963,23 @@ export default function AppointmentsPage() {
                               : t("receptionist.tokenPendingLabel")}
                           </span>
                         </div>
+                        {appt.token_display && (
+                          <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                            <span className="font-mono font-semibold">{appt.token_display}</span>
+                            {appt.token_doctor_name && (
+                              <span className="text-emerald-700/90 dark:text-emerald-300/90">
+                                · {appt.token_doctor_name}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-2">
                           {!appt.token_id && (
                             <button
                               type="button"
-                              onClick={() => void handleCheckIn(appt.id)}
+                              onClick={() => void handleCheckIn(appt.id, true)}
                               disabled={checkInBusy || updateBusy}
-                              className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                              className="whitespace-nowrap rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
                             >
                               {checkInBusy ? t("common.loading") : t("receptionist.retryIssueToken")}
                             </button>
@@ -964,7 +988,7 @@ export default function AppointmentsPage() {
                             type="button"
                             onClick={() => void handleMarkCompleted(appt.id)}
                             disabled={checkInBusy || updateBusy}
-                            className="rounded-md border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 dark:border-emerald-800 dark:text-emerald-300"
+                            className="whitespace-nowrap rounded-md border border-emerald-300 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 dark:border-emerald-800 dark:text-emerald-300"
                           >
                             {t("receptionist.markCompleted")}
                           </button>
@@ -977,7 +1001,7 @@ export default function AppointmentsPage() {
                                 uhid: appt.patient_uhid ?? null,
                               })
                             }
-                            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                            className="whitespace-nowrap rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                           >
                             {t("consent.recordConsent")}
                           </Link>

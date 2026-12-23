@@ -286,16 +286,17 @@ async def create_queue(
     # Without it any staff id at the facility could be given a clinic.
     rostered = (
         await db.execute(
-            select(Roster.id)
+            select(Roster.id, Roster.room_id)
             .where(
                 Roster.staff_user_id == doctor_user_id,
                 Roster.department_id == department_id,
                 Roster.roster_date == service_date,
                 Roster.is_available.is_(True),
             )
+            .order_by(Roster.room_id.is_(None).asc())
             .limit(1)
         )
-    ).scalar_one_or_none()
+    ).first()
     if rostered is None:
         raise HTTPException(
             422,
@@ -305,7 +306,11 @@ async def create_queue(
             },
         )
 
-    if room_id is not None:
+    if room_id is None and rostered.room_id is not None:
+        rostered_room = await db.get(Room, rostered.room_id)
+        if rostered_room is not None and rostered_room.department_id == department_id and rostered_room.is_active:
+            room_id = rostered_room.id
+    elif room_id is not None:
         room = await db.get(Room, room_id)
         if room is None or room.department_id != department_id or not room.is_active:
             raise HTTPException(422, "Select an active room in this department")

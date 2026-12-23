@@ -48,6 +48,7 @@ function CounterCard({
   waiting?: WaitingQueueSummary;
 }) {
   const { t } = useLocale();
+  const roomNumber = entry.room_number?.trim() || "";
   return (
     <div
       style={{
@@ -59,31 +60,34 @@ function CounterCard({
         flexDirection: "column",
         gap: "0.75rem",
         minWidth: 0,
+        containerType: "inline-size",
       }}
     >
-      <p
-        style={{
-          margin: 0,
-          fontSize: "clamp(1rem, 1.5vw, 1.4rem)",
-          letterSpacing: "0.08em",
-          textTransform: "uppercase",
-          color: "rgba(255,255,255,0.66)",
-        }}
-      >
-        {entry.room_number
-          ? t("queueDisplay.room", { number: entry.room_number })
-          : t("queueDisplay.consultingRoom")}
-      </p>
+      {roomNumber ? (
+        <p
+          style={{
+            margin: 0,
+            fontSize: "clamp(1rem, 1.5vw, 1.4rem)",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            color: "rgba(255,255,255,0.66)",
+          }}
+        >
+          {t("queueDisplay.room", { number: roomNumber })}
+        </p>
+      ) : null}
 
       <p
         style={{
           margin: 0,
-          fontSize: "clamp(3.5rem, 10vw, 10rem)",
+          fontSize: "clamp(2.25rem, 14cqi, 6.5rem)",
           fontWeight: 800,
-          lineHeight: 1,
+          lineHeight: 1.05,
           letterSpacing: "-0.02em",
           fontVariantNumeric: "tabular-nums",
-          wordBreak: "break-all",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
           color: "#ffffff",
         }}
       >
@@ -139,6 +143,7 @@ function CounterCard({
 
 function WaitingCounterCard({ waiting }: { waiting: WaitingQueueSummary }) {
   const { t } = useLocale();
+  const roomNumber = waiting.room_number?.trim() || "";
   return (
     <div
       style={{
@@ -152,19 +157,19 @@ function WaitingCounterCard({ waiting }: { waiting: WaitingQueueSummary }) {
         minWidth: 0,
       }}
     >
-      <p
-        style={{
-          margin: 0,
-          fontSize: "clamp(1rem, 1.5vw, 1.4rem)",
-          letterSpacing: "0.08em",
-          textTransform: "uppercase",
-          color: "rgba(255,255,255,0.66)",
-        }}
-      >
-        {waiting.room_number
-          ? t("queueDisplay.room", { number: waiting.room_number })
-          : t("queueDisplay.consultingRoom")}
-      </p>
+      {roomNumber ? (
+        <p
+          style={{
+            margin: 0,
+            fontSize: "clamp(1rem, 1.5vw, 1.4rem)",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            color: "rgba(255,255,255,0.66)",
+          }}
+        >
+          {t("queueDisplay.room", { number: roomNumber })}
+        </p>
+      ) : null}
 
       <p
         style={{

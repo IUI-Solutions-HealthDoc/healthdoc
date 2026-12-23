@@ -22,6 +22,10 @@ export interface LabOrderItem {
   patient_uhid?: string | null;
   patient_age_years?: number | null;
   patient_sex?: string | null;
+  order_number?: string | null;
+  priority?: string | null;
+  ordered_at?: string | null;
+  ordered_by_name?: string | null;
 }
 
 export interface LabSpecimenEvent {

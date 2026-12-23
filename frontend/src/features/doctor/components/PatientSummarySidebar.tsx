@@ -137,7 +137,10 @@ function PatientSummary({ token }: { token: QueueToken }) {
   const failed = [patientRead, historyRead, allergiesRead].some((read) => read.status === "error");
 
   const canConsult = CONSULTABLE.includes(token.status);
-  const lastVisit = history[0];
+  // Exclude today's active visit so "Last visit" and "Previous diagnoses" only
+  // describe prior encounters — a brand-new visit should show "First visit".
+  const priorVisits = history.filter((visit) => visit.visit_id !== token.visit_id);
+  const lastVisit = priorVisits[0];
 
   return (
     <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -209,14 +212,14 @@ function PatientSummary({ token }: { token: QueueToken }) {
           <Typography role={historyRead.status === "error" ? "alert" : "status"} sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
             {historyRead.status === "error" ? t("doctor.summaryHistoryUnavailable") : t("doctor.summaryLoadingHistory")}
           </Typography>
-        ) : history.some((visit) => visit.diagnoses.length > 0) ? (
+        ) : priorVisits.some((visit) => visit.diagnoses.length > 0) ? (
           <Stack spacing={0.5}>
-            {history.flatMap((v) =>
+            {priorVisits.flatMap((v) =>
               v.diagnoses.map((d) => (
                 <Typography key={`${v.visit_id}-${d}`} sx={{ fontSize: "0.8125rem" }}>
                   • {d}{" "}
                   <Box component="span" sx={{ color: meridian.textSecondary }}>
-                    ({v.visit_date})
+                    ({v.visit_date ? formatDateTime(v.visit_date) : v.visit_number})
                   </Box>
                 </Typography>
               )),

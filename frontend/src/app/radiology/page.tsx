@@ -487,7 +487,7 @@ function RadiologyPageContent() {
               {totalPages > 1 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
                   <span>
-                    {t("radiology.ui.showingRange", { from: showingFrom, to: showingTo, total })} · {t("common.pageOf", { page, total: totalPages })}
+                    {t("radiology.ui.showingRange", { from: showingFrom, to: showingTo, total })} · {t("common.pageOf", { page, pages: totalPages })}
                   </span>
                   <div className="flex items-center gap-2">
                     <button

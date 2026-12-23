@@ -630,6 +630,8 @@ export interface ResultWorklistItem {
   reported_at?: string;
   /** Status of this item's doctor_reviews row, absent until a review is opened. */
   review_status?: DoctorReviewStatus;
+  /** True only when a reported lab result or radiology report carries a critical finding. */
+  is_critical?: boolean;
 }
 
 export type OrderStatus = "placed" | "accepted" | "in_progress" | "completed" | "cancelled";
