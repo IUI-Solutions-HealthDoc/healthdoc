@@ -74,6 +74,11 @@ export function userFacingApiError(code, payload) {
     abdm_account_selection_required: "ABDM returned more than one account. Do not continue until the patient chooses one.",
     abdm_requester_required: "Ask your facility administrator to verify your name, registration number, identifier type and issuing registry URI before requesting ABDM records.",
     invalid_abdm_requester_profile: "Enter the real registration number, identifier type and issuing registry URI together, or clear all three registration fields.",
+    patient_already_enrolled: "This patient is already actively enrolled in the selected care programme.",
+    enrolment_not_active: "Follow-up visits can only be recorded for active enrolments.",
+    visit_date_in_future: "Follow-up visit date cannot be in the future.",
+    duplicate_immunization_dose: "This vaccine dose has already been recorded for this patient.",
+    reason_required: "Provide a reason for this status change.",
   };
   if (domainCode && Object.hasOwn(domainMessages, domainCode)) {
     return domainMessages[domainCode];

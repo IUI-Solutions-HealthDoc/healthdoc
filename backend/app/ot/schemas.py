@@ -54,6 +54,7 @@ class OtScheduleOut(BaseModel):
     theatre_number: str
     scheduled_start: datetime
     scheduled_end: datetime
+    actual_started_at: datetime | None = None
     procedure_name: str
     status: OtCaseStatus
     admission_id: uuid.UUID | None = None

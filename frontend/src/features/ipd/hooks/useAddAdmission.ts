@@ -13,11 +13,16 @@ import type { AddAdmissionSchema } from "@/features/ipd/components/AdmissionForm
  * or "already admitted" left the form sitting there silently, and a success
  * cleared it without a word (QA 16 Oct 2026).
  */
+export interface AdmissionSubmitResult {
+  ok: boolean;
+  error?: string;
+}
+
 export function useAddAdmission() {
   const { t } = useLocale();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const submitAdmission = async (data: AddAdmissionSchema) => {
+  const submitAdmission = async (data: AddAdmissionSchema): Promise<AdmissionSubmitResult> => {
     setIsSubmitting(true);
     try {
       const admission = await admitPatient(data);
@@ -28,10 +33,11 @@ export function useAddAdmission() {
           bed: admission.bed_number ?? "",
         }),
       );
-      return true;
+      return { ok: true };
     } catch (err) {
-      toast.error(getUserFacingError(err, t("ipd.errAdmit")));
-      return false;
+      const message = getUserFacingError(err, t("ipd.errAdmit"));
+      toast.error(message);
+      return { ok: false, error: message };
     } finally {
       setIsSubmitting(false);
     }

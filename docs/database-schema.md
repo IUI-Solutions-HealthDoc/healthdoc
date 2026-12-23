@@ -231,6 +231,7 @@ do not merge out of order.**
 | 0110 | backfill_outbox_facility_id | DATA outbox_events, outbox_dead_letter | Backfills NULL `facility_id` on pre-0109 `outbox_events` and `outbox_dead_letter` rows from `fhir_bundle_transactions` and `patients` so strict per-facility outbox isolation can hide NULL-facility rows across tenants. |
 | 0111 | seed_vaccines_and_medicine_ingredients | DATA vaccine_catalogue, inventory_items | Seeds the canonical Indian UIP national vaccine catalogue (`ON CONFLICT (code) DO NOTHING`) so staging and fresh facilities have active vaccines out of the box, and backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on imported brand-only medicines without overwriting manual entries. |
 | 0112 | backfill_expanded_medicine_formulary | DATA inventory_items | Backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on `inventory_items` (`item_type = 'medicine'`) using the expanded Indian hospital formulary and INN generic matcher without overwriting manually maintained values. |
+| 0113 | ot_actual_started_at_and_program_names | ALTER ot_schedules; DATA care_programs, program_enrolments | Adds nullable `actual_started_at timestamptz` to `ot_schedules` so starting surgery records the actual start time for completion prefill, and unifies British English `Care Programme` naming across `care_programs` and `program_enrolments`. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1235,7 +1236,7 @@ issued_to_patient_id UUID NULL → patients
 
 ### 0017 — OT stubs (B3, schema only)
 
-**ot_schedules** `[Blame]` — `facility_id UUID NOT NULL → facilities · department_id UUID NULL → departments · visit_id → visits · patient_id → patients · scheduled_start timestamptz · scheduled_end timestamptz · procedure_name text · status varchar(50) (scheduled|in_progress|completed|cancelled) · theatre_number varchar(50) · admission_id UUID NULL → admissions · pre_op_checklist jsonb NULL · cancel_reason text NULL · surgical_safety_confirmed boolean`
+**ot_schedules** `[Blame]` — `facility_id UUID NOT NULL → facilities · department_id UUID NULL → departments · visit_id → visits · patient_id → patients · scheduled_start timestamptz · scheduled_end timestamptz · actual_started_at timestamptz NULL · procedure_name text · status varchar(50) (scheduled|in_progress|completed|cancelled) · theatre_number varchar(50) · admission_id UUID NULL → admissions · pre_op_checklist jsonb NULL · cancel_reason text NULL · surgical_safety_confirmed boolean`
 **ot_records** — `ot_schedule_id → ot_schedules · started_at · ended_at · surgeon_user_id → users · anesthetist_user_id UUID NULL → users · notes text · pre_op_diagnosis text NULL · post_op_diagnosis text NULL · procedure_performed text NULL · anesthesia_type varchar(50) NULL · scrub_nurse text NULL · circulating_nurse text NULL · implants_used jsonb NULL · sponge_needle_count_correct boolean NULL · specimens_sent jsonb NULL · complications text NULL · recovery_status varchar(50) NULL`
 
 ### 0019 — files (B7)

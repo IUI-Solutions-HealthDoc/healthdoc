@@ -84,6 +84,12 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
     [departments, isHodDeptLocked, hodDeptId],
   );
 
+  const filteredMachines = useMemo(() => {
+    if (!departmentId) return machines;
+    const deptMachines = machines.filter((m) => m.department_id === departmentId);
+    return deptMachines.length > 0 ? deptMachines : machines;
+  }, [machines, departmentId]);
+
   // The register's machines, so a service record names one of them rather
   // than free text the Equipment page has never heard of (QA 17 Oct 2026).
   const reloadMachines = useCallback(() => {
@@ -213,13 +219,13 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
         <p className="mt-1 text-xs text-muted-foreground">{t("maintenance.registerHint")}</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <label htmlFor="maintenance-machine-id" className="text-sm">
-            <span className="block text-muted-foreground">{t("maintenance.machine")}</span>
-            <input
+            <span className="block text-muted-foreground">
+              {t("maintenance.machine")} <span className="text-danger">*</span>
+            </span>
+            <select
               id="maintenance-machine-id"
               name="machine_id"
-              className="mt-1 w-full rounded border border-gray-300 p-2"
-              placeholder={machines.length ? t("maintenance.chooseMachine") : "XR-01"}
-              list="maintenance-machines"
+              className="mt-1 w-full rounded border border-gray-300 bg-white p-2"
               aria-invalid={badFields.has("machine_id") ? true : undefined}
               value={machineId}
               onChange={(e) => {
@@ -234,15 +240,26 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
                   setDepartmentId(found.department_id);
                 }
               }}
-            />
-            <datalist id="maintenance-machines">
-              {machines.map((m) => (
-                <option key={m.id} value={m.asset_tag ?? m.name}>{m.name}{m.location ? ` · ${m.location}` : ""}</option>
-              ))}
-            </datalist>
+            >
+              <option value="">
+                {filteredMachines.length ? t("maintenance.chooseMachine") : t("maintenance.noRegisteredMachines")}
+              </option>
+              {filteredMachines.map((m) => {
+                const value = m.asset_tag ?? m.name;
+                return (
+                  <option key={m.id} value={value}>
+                    {m.name}
+                    {m.asset_tag ? ` (${m.asset_tag})` : ""}
+                    {m.location ? ` · ${m.location}` : ""}
+                  </option>
+                );
+              })}
+            </select>
           </label>
           <label htmlFor="maintenance-department" className="text-sm">
-            <span className="block text-muted-foreground">{t("maintenance.department")}</span>
+            <span className="block text-muted-foreground">
+              {t("maintenance.department")} <span className="text-danger">*</span>
+            </span>
             <select
               id="maintenance-department"
               name="department_id"
@@ -250,7 +267,17 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
               aria-invalid={badFields.has("department_id") ? true : undefined}
               value={departmentId}
               disabled={isHodDeptLocked}
-              onChange={(e) => setDepartmentId(e.target.value)}
+              onChange={(e) => {
+                const nextDept = e.target.value;
+                setDepartmentId(nextDept);
+                if (
+                  nextDept &&
+                  matchedMachine?.department_id &&
+                  matchedMachine.department_id !== nextDept
+                ) {
+                  setMachineId("");
+                }
+              }}
             >
               {!isHodDeptLocked ? <option value="">{t("common.selectEllipsis")}</option> : null}
               {selectableDepartments.map((d) => (
@@ -261,7 +288,9 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             </select>
           </label>
           <label htmlFor="maintenance-type" className="text-sm">
-            <span className="block text-muted-foreground">{t("maintenance.type")}</span>
+            <span className="block text-muted-foreground">
+              {t("maintenance.type")} <span className="text-danger">*</span>
+            </span>
             <select
               id="maintenance-type"
               name="maintenance_type"
@@ -277,7 +306,9 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             </select>
           </label>
           <label htmlFor="maintenance-performed-at" className="text-sm">
-            <span className="block text-muted-foreground">{t("maintenance.performedAt")}</span>
+            <span className="block text-muted-foreground">
+              {t("maintenance.performedAt")} <span className="text-danger">*</span>
+            </span>
             <input
               id="maintenance-performed-at"
               name="performed_at"
@@ -289,7 +320,9 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             />
           </label>
           <label htmlFor="maintenance-vendor" className="text-sm">
-            <span className="block text-muted-foreground">{t("maintenance.vendor")}</span>
+            <span className="block text-muted-foreground">
+              {t("maintenance.vendor")} <span className="text-danger">*</span>
+            </span>
             <input
               id="maintenance-vendor"
               name="performed_by_vendor"
@@ -301,7 +334,10 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             />
           </label>
           <label htmlFor="maintenance-downtime" className="text-sm">
-            <span className="block text-muted-foreground">{t("maintenance.downtimeMinutes")}</span>
+            <span className="block text-muted-foreground">
+              {t("maintenance.downtimeMinutes")}
+              {type === "breakdown" ? <span className="text-danger"> *</span> : null}
+            </span>
             <input
               id="maintenance-downtime"
               name="downtime_minutes"

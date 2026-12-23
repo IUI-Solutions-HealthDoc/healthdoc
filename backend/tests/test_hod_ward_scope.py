@@ -120,6 +120,13 @@ async def test_a_ward_cannot_be_given_another_facilitys_department(db, seed):
     assert cleared.department_id is None
 
 
+async def test_natural_bed_sort_key_orders_prefixed_beds_before_numeric_outliers():
+    from app.wards.scope import natural_bed_sort_key
+
+    beds = ["3", "F-10", "223", "F-01", "F-02", "F-20"]
+    assert sorted(beds, key=natural_bed_sort_key) == ["F-01", "F-02", "F-10", "F-20", "3", "223"]
+
+
 async def test_dual_role_doctor_hod_can_list_all_wards_for_clinical_disposition(db, seed):
     _admin, hod_doctor, (ward_a, *_), (ward_b, *_), _other = await _two_wards(db, seed)
 

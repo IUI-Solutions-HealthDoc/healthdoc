@@ -5,6 +5,10 @@ export interface Ward {
   department_id: string | null;
   facility_id: string;
   is_active: boolean;
+  ward_type?: string | null;
+  min_age_years?: number | null;
+  max_age_years?: number | null;
+  allowed_sex?: string | null;
 }
 
 export interface WardSelectorProps {

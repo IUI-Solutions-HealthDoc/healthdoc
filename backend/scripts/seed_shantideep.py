@@ -397,7 +397,9 @@ async def ensure_structure(db: AsyncSession, ctx: Context) -> None:
         await db.execute(text(
             "INSERT INTO wards (id, name, name_hi, department_id, facility_id, ward_type, min_age_years, max_age_years, allowed_sex)"
             " VALUES (:i,:n,:h,:d,:f,:wt,:mina,:maxa,:sex)"
-            " ON CONFLICT (id) DO UPDATE SET ward_type=COALESCE(wards.ward_type, EXCLUDED.ward_type),"
+            " ON CONFLICT (id) DO UPDATE SET"
+            " department_id=COALESCE(wards.department_id, EXCLUDED.department_id),"
+            " ward_type=COALESCE(wards.ward_type, EXCLUDED.ward_type),"
             " min_age_years=COALESCE(wards.min_age_years, EXCLUDED.min_age_years),"
             " max_age_years=COALESCE(wards.max_age_years, EXCLUDED.max_age_years),"
             " allowed_sex=COALESCE(wards.allowed_sex, EXCLUDED.allowed_sex)"),

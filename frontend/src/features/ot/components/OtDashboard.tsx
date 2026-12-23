@@ -113,9 +113,9 @@ function emptySchedule() {
 
 /** Nothing clinical is pre-filled: a draft diagnosis or a pre-ticked safety
  *  check is a record nobody made. */
-function emptyRecord(surgeonId: string) {
+function emptyRecord(surgeonId: string, startedAt = "") {
   return {
-    started_at: "",
+    started_at: startedAt,
     ended_at: localDateTimeNow(),
     surgeon_user_id: surgeonId,
     pre_op_diagnosis: "",
@@ -642,7 +642,9 @@ export function OtDashboard() {
                           startIcon={<StopIcon />}
                           onClick={() => {
                             setActiveSchedule(sch);
-                            setCompleteForm(emptyRecord(defaultSurgeonId));
+                            const startIso = sch.actual_started_at ?? sch.scheduled_start;
+                            const prefillStart = startIso ? localDateTimeNow(new Date(startIso)) : "";
+                            setCompleteForm(emptyRecord(defaultSurgeonId, prefillStart));
                             setCompleteError(null);
                             setCompleteModalOpen(true);
                           }}

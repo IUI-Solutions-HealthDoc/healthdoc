@@ -24,6 +24,7 @@ import {
 import { getUserFacingError } from "@/lib/api";
 import { localDateTimeNow } from "@/lib/dates";
 import { formatAgeSexShort } from "@/lib/format-age";
+import { sortWardsByEligibility } from "@/features/ipd/wardEligibility";
 import { useLocale } from "@/lib/i18n";
 
 /** Who is being admitted, shown instead of a visit UUID. */
@@ -59,6 +60,7 @@ export default function AdmissionForm({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<AdmittableVisit[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
 
   async function runSearch() {
@@ -103,6 +105,7 @@ export default function AdmissionForm({
     setSelectedPendingId(null);
     setChosen(null);
     setResults(null);
+    setSubmitError(null);
   };
 
   const handleSelectPending = (item: PendingAdmissionItem) => {
@@ -145,13 +148,22 @@ export default function AdmissionForm({
   }, [initialDispositionId]);
 
   const submitHandler = async (data: AddAdmissionSchema) => {
-    const success = await onSubmit(data);
-    if (success) {
+    setSubmitError(null);
+    const result = await onSubmit(data);
+    const ok = typeof result === "boolean" ? result : result.ok;
+    if (ok) {
       handleReset();
       // Refresh pending list
       getPendingAdmissions().then((data) => setPendingList(data || []));
+    } else if (typeof result !== "boolean" && result.error) {
+      setSubmitError(result.error);
     }
   };
+
+  const orderedWards = sortWardsByEligibility(wards, {
+    ageYears: chosen?.age ?? null,
+    sex: chosen?.sex ?? null,
+  });
 
   return (
     <FormSection title={t("ipd.admitFormTitle")} description={t("ipd.admitFormDescription")}>
@@ -216,6 +228,14 @@ export default function AdmissionForm({
       )}
 
       <form onSubmit={handleSubmit(submitHandler)} noValidate className="space-y-6">
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm font-medium text-danger"
+          >
+            {submitError}
+          </div>
+        )}
         <input type="hidden" {...register("visit_id")} />
         <div className="space-y-2">
           <p className="text-sm font-medium">{t("ipd.patientToAdmit")}</p>
@@ -311,18 +331,23 @@ export default function AdmissionForm({
 
           <SelectField
             label={t("ipd.ward")}
-            options={wards.map((ward) => ({
-              label: localizeField(ward.name, ward.name_hi),
+            options={orderedWards.map(({ ward, eligibility }) => ({
+              label: `${localizeField(ward.name, ward.name_hi)}${eligibility.reason ? ` — ${eligibility.reason}` : ""}`,
               value: ward.id,
+              disabled: !eligibility.eligible,
             }))}
             registration={register("ward_id", {
-              onChange: () => setValue("bed_id", ""),
+              onChange: () => {
+                setSubmitError(null);
+                setValue("bed_id", "");
+              },
             })}
             error={errors.ward_id}
           />
 
           <DateTimeField
             label={t("ipd.admittedAt")}
+            max={localDateTimeNow()}
             registration={register("admitted_at")}
             error={errors.admitted_at}
           />

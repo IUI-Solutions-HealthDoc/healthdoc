@@ -483,12 +483,12 @@ export default function IpdPage() {
           beds={beds}
           isSubmitting={isAdmitting}
           onSubmit={async (data) => {
-            const ok = await submitAdmission(data);
-            if (ok) {
+            const res = await submitAdmission(data);
+            if (res.ok) {
               setAdmitDispositionId(null);
               await loadData();
             }
-            return ok;
+            return res;
           }}
         />
       )}

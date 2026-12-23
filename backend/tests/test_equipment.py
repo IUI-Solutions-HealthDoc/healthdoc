@@ -54,8 +54,12 @@ async def test_a_nurse_reports_a_machine_down_with_a_reason_and_it_is_recorded(d
     assert refused.value.detail["code"] == "reason_required"
     down = await _status(db, nurse, machine.id, "down", "Oxygen sensor fault")
     assert (down.status, down.status_reason) == ("down", "Oxygen sensor fault")
-    back = await _status(db, nurse, machine.id, "working")
-    assert back.status == "working"
+    with pytest.raises(HTTPException) as missing_back_reason:
+        await _status(db, nurse, machine.id, "working")
+    assert missing_back_reason.value.status_code == 422
+    assert missing_back_reason.value.detail["code"] == "reason_required"
+    back = await _status(db, nurse, machine.id, "working", "Sensor replaced and calibrated")
+    assert (back.status, back.status_reason) == ("working", "Sensor replaced and calibrated")
     events = (await db.execute(select(EquipmentStatusEvent.to_status).where(
         EquipmentStatusEvent.equipment_id == machine.id).order_by(EquipmentStatusEvent.changed_at))).scalars().all()
     assert events == ["working", "down", "working"]
@@ -77,7 +81,7 @@ async def test_only_an_admin_retires_and_a_retired_machine_stays_retired(db):
     assert refused.value.status_code == 403
     await _status(db, admin, machine.id, "retired", "Condemned")
     with pytest.raises(HTTPException) as refused:
-        await _status(db, admin, machine.id, "working")
+        await _status(db, admin, machine.id, "working", "Attempted reactivation")
     assert refused.value.detail["code"] == "equipment_retired"
 
 

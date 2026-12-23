@@ -74,6 +74,7 @@ export function ProgramsDashboard() {
   const [patientResults, setPatientResults] = useState<CandidatePatient[] | null>(null);
   const [patientError, setPatientError] = useState<string | null>(null);
   const [enrolError, setEnrolError] = useState<string | null>(null);
+  const [visitError, setVisitError] = useState<string | null>(null);
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
   // Modals
@@ -166,15 +167,60 @@ export function ProgramsDashboard() {
 
   const handleRecordVisit = async () => {
     if (!activeEnrolment) return;
+    setVisitError(null);
+
+    const today = localToday();
+    if (!visitForm.scheduled_date) {
+      setVisitError(t("programs.errVisitDateRequired"));
+      return;
+    }
+    if (visitForm.scheduled_date > today) {
+      setVisitError(t("programs.errVisitDateFuture"));
+      return;
+    }
+
+    const hba1cRaw = visitForm.hba1c.trim();
+    if (hba1cRaw) {
+      const val = Number(hba1cRaw);
+      if (!Number.isFinite(val) || val < 2 || val > 25) {
+        setVisitError(t("programs.errInvalidHba1c"));
+        return;
+      }
+    }
+
+    const sysRaw = visitForm.bp_systolic.trim();
+    const diaRaw = visitForm.bp_diastolic.trim();
+    if (sysRaw || diaRaw) {
+      if (!sysRaw || !diaRaw) {
+        setVisitError(t("programs.errBpBothRequired"));
+        return;
+      }
+      const sys = Number(sysRaw);
+      const dia = Number(diaRaw);
+      if (!Number.isFinite(sys) || sys < 40 || sys > 300 || !Number.isFinite(dia) || dia < 20 || dia > 200 || sys <= dia) {
+        setVisitError(t("programs.errInvalidBp"));
+        return;
+      }
+    }
+
+    const weightRaw = visitForm.weight_kg.trim();
+    if (weightRaw) {
+      const w = Number(weightRaw);
+      if (!Number.isFinite(w) || w < 0.5 || w > 500) {
+        setVisitError(t("programs.errInvalidWeight"));
+        return;
+      }
+    }
+
     try {
       await recordProgramVisit(activeEnrolment.id, {
         scheduled_date: visitForm.scheduled_date,
         completed_date: visitForm.scheduled_date,
         metrics: Object.fromEntries(
           Object.entries({
-            hba1c: visitForm.hba1c.trim(),
-            bp: visitForm.bp_systolic.trim() && visitForm.bp_diastolic.trim() ? `${visitForm.bp_systolic.trim()}/${visitForm.bp_diastolic.trim()}` : "",
-            weight_kg: visitForm.weight_kg.trim(),
+            hba1c: hba1cRaw,
+            bp: sysRaw && diaRaw ? `${sysRaw}/${diaRaw}` : "",
+            weight_kg: weightRaw,
           }).filter(([, v]) => v),
         ),
         clinical_summary: visitForm.clinical_summary,
@@ -183,7 +229,9 @@ export function ProgramsDashboard() {
       setVisitModalOpen(false);
       void loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : t("programs.toast.visitFailed"));
+      const msg = getUserFacingError(e, t("programs.toast.visitFailed"));
+      setVisitError(msg);
+      toast.error(msg);
     }
   };
 
@@ -507,9 +555,18 @@ export function ProgramsDashboard() {
       </Dialog>
 
       {/* Record Follow-up Visit Modal */}
-      <Dialog open={visitModalOpen} onClose={() => setVisitModalOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog
+        open={visitModalOpen}
+        onClose={() => {
+          setVisitModalOpen(false);
+          setVisitError(null);
+        }}
+        maxWidth="sm"
+        fullWidth
+      >
         <DialogTitle sx={{ fontWeight: 800 }}>{t("programs.ui.recordLongitudinalFollowUpVisit")}</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 1 }}>
+          {visitError && <Alert severity="error">{visitError}</Alert>}
           <Typography variant="body2" color="text.secondary">{t("programs.ui.patient")}{" "}{activeEnrolment?.patient_name} — {activeEnrolment?.program_name}
           </Typography>
 
@@ -517,35 +574,59 @@ export function ProgramsDashboard() {
             label={t("receptionist.visitDate")}
             type="date"
             value={visitForm.scheduled_date}
-            onChange={(e) => setVisitForm({ ...visitForm, scheduled_date: e.target.value })}
+            onChange={(e) => {
+              setVisitError(null);
+              setVisitForm({ ...visitForm, scheduled_date: e.target.value });
+            }}
+            slotProps={{ htmlInput: { max: localToday() } }}
             fullWidth
           />
 
           <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 1.5 }}>
             <TextField
               label={t("programs.ui.hba1c")}
+              type="number"
+              slotProps={{ htmlInput: { min: 2, max: 25, step: "0.1" } }}
               value={visitForm.hba1c}
-              onChange={(e) => setVisitForm({ ...visitForm, hba1c: e.target.value })}
+              onChange={(e) => {
+                setVisitError(null);
+                setVisitForm({ ...visitForm, hba1c: e.target.value });
+              }}
               fullWidth
             />
             <TextField
               label={t("programs.ui.bpSystolic")}
+              type="number"
+              slotProps={{ htmlInput: { min: 40, max: 300, step: "1" } }}
               value={visitForm.bp_systolic}
-              onChange={(e) => setVisitForm({ ...visitForm, bp_systolic: e.target.value })}
+              onChange={(e) => {
+                setVisitError(null);
+                setVisitForm({ ...visitForm, bp_systolic: e.target.value });
+              }}
               fullWidth
             />
             <TextField
               label={t("programs.ui.bpDiastolic")}
+              type="number"
+              slotProps={{ htmlInput: { min: 20, max: 200, step: "1" } }}
               value={visitForm.bp_diastolic}
-              onChange={(e) => setVisitForm({ ...visitForm, bp_diastolic: e.target.value })}
+              onChange={(e) => {
+                setVisitError(null);
+                setVisitForm({ ...visitForm, bp_diastolic: e.target.value });
+              }}
               fullWidth
             />
           </Box>
 
           <TextField
             label={t("nurse.vitalsWeight")}
+            type="number"
+            slotProps={{ htmlInput: { min: 0.5, max: 500, step: "0.1" } }}
             value={visitForm.weight_kg}
-            onChange={(e) => setVisitForm({ ...visitForm, weight_kg: e.target.value })}
+            onChange={(e) => {
+              setVisitError(null);
+              setVisitForm({ ...visitForm, weight_kg: e.target.value });
+            }}
             fullWidth
           />
 

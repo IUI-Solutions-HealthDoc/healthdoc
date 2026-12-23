@@ -178,6 +178,18 @@ async def test_immunization_catalogue_and_patient_due_schedule(db):
     assert updated_schedule.administered[0].vaccine_code == "PENTAVALENT-1"
     assert not any(item.vaccine_code == "PENTAVALENT-1" for item in updated_schedule.due)
 
+    # 4b. R2B-6: Re-recording the exact same vaccine + dose is blocked with 409
+    with pytest.raises(HTTPException) as dup_dose:
+        await record_administration(db, record_payload, staff.id)
+    assert dup_dose.value.status_code == 409
+    assert dup_dose.value.detail["code"] == "duplicate_immunization_dose"
+
+    # 4c. R2A-7: Adult patient schedule omits paediatric vaccines past max_age_days (e.g. BCG, Pentavalent)
+    adult_schedule = await get_patient_schedule(db, adult.id)
+    adult_due_codes = {item.vaccine_code for item in adult_schedule.due}
+    assert "BCG" not in adult_due_codes
+    assert "PENTAVALENT-1" not in adult_due_codes
+
     # 5. Printable Certificate
     cert = await generate_certificate(db, child.id, facility.id)
     assert cert.patient_name == "Aarav Sharma"

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toast } from "@/components/ui/toast";
 import { useLocale, translate } from "@/lib/i18n";
 import { reportIncident } from "@/features/nurse/api/nursing";
 import { INCIDENT_TYPES, SEVERITIES } from "./constants";
@@ -25,12 +26,12 @@ export default function IncidentReportForm({
   const [immediateAction, setImmediateAction] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [reportedRef, setReportedRef] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(false);
+    setReportedRef(null);
 
     if (!incidentType || !severity || !occurredAt || !description.trim() || !immediateAction.trim()) {
       setError(translate("nurse.msg.pleaseFillAllRequiredFields"));
@@ -45,7 +46,7 @@ export default function IncidentReportForm({
 
     setSubmitting(true);
     try {
-      await reportIncident({
+      const created = await reportIncident({
         incident_type: incidentType,
         severity,
         occurred_at: new Date(occurredAt).toISOString(),
@@ -56,7 +57,13 @@ export default function IncidentReportForm({
         department_id: departmentId ?? null,
         ward_id: wardId ?? null,
       });
-      setSuccess(true);
+      const ref = created?.id ? `INC-${created.id.slice(0, 8).toUpperCase()}` : null;
+      setReportedRef(ref ?? "");
+      toast.success(
+        ref
+          ? t("nurse.ui.incidentReportedWithRef", { ref })
+          : t("nurse.ui.incidentReportedSuccessfully"),
+      );
       setIncidentType("");
       setSeverity("");
       setOccurredAt("");
@@ -75,8 +82,12 @@ export default function IncidentReportForm({
       <h2 className="text-lg font-semibold">{t("nurse.ui.reportAClinicalIncident")}</h2>
       <p className="text-sm text-muted-foreground">{t("nurse.ui.nabhDhsRegisterClinicalIncidentsPatient")}</p>
 
-      {success && (
-        <p className="rounded bg-green-50 p-2 text-sm text-green-700">{t("nurse.ui.incidentReportedSuccessfully")}</p>
+      {reportedRef !== null && (
+        <p role="status" className="rounded bg-green-50 p-2 text-sm text-green-700">
+          {reportedRef
+            ? t("nurse.ui.incidentReportedWithRef", { ref: reportedRef })
+            : t("nurse.ui.incidentReportedSuccessfully")}
+        </p>
       )}
       {error && (
         <p className="rounded bg-red-50 p-2 text-sm text-red-700">{error}</p>
