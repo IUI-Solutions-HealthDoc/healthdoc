@@ -9,6 +9,12 @@ the wire: an SSE comment line, which EventSource ignores.
 """
 from __future__ import annotations
 
+import uuid
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import aclosing, contextmanager
+
+from fastapi import HTTPException
+
 #: Seconds of silence before a keep-alive comment is sent. Below the shortest
 #: idle timeout of the edges we sit behind (Railway ~60 s, Cloudflare 100 s).
 HEARTBEAT_SECONDS = 15.0
@@ -22,3 +28,48 @@ SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",
     "X-Accel-Buffering": "no",
 }
+
+#: Live streams one signed-in account may hold open at once in this process. A
+#: clinician with several tabs stays well under it; a script does not, and each
+#: stream costs a socket and a Redis subscription for as long as it is open.
+MAX_STREAMS_PER_USER = 10
+
+_open_streams: dict[uuid.UUID, int] = {}
+
+
+@contextmanager
+def _counted(user_id: uuid.UUID) -> Iterator[None]:
+    _open_streams[user_id] = _open_streams.get(user_id, 0) + 1
+    try:
+        yield
+    finally:
+        remaining = _open_streams[user_id] - 1
+        if remaining:
+            _open_streams[user_id] = remaining
+        else:
+            del _open_streams[user_id]
+
+
+def refuse_too_many_streams(user_id: uuid.UUID) -> None:
+    if _open_streams.get(user_id, 0) >= MAX_STREAMS_PER_USER:
+        raise HTTPException(
+            429,
+            {
+                "code": "too_many_live_streams",
+                "message": "This account has too many live screens open. Close one and try again.",
+            },
+            headers={"Retry-After": "30"},
+        )
+
+
+async def counted_stream(user_id: uuid.UUID, frames: AsyncGenerator[str, None]) -> AsyncGenerator[str, None]:
+    """Pass `frames` through while counting the stream against its user.
+
+    Counted when the first frame is requested, not when the endpoint returns: a
+    client that vanishes in between never starts the body, and a slot taken
+    earlier would never be given back.
+    """
+    with _counted(user_id):
+        async with aclosing(frames):
+            async for frame in frames:
+                yield frame

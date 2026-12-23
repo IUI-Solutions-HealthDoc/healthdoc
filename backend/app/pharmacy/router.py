@@ -5,13 +5,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
+from app.common.sse import (
+    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS, counted_stream, refuse_too_many_streams,
+)
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
-from app.auth.deps import CurrentDbUser, require_roles
-from app.common.db import get_db
+from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_roles
+from app.common.db import SessionLocal, get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.common.modules import require_module
 from app.common.redis import stock_alert_channel, subscribe
@@ -225,18 +228,19 @@ async def expiry_tracker_endpoint(
     )
 
 
-@router.get(
-    "/stock-alerts",
-    dependencies=[
-        Depends(require_module("pharmacy")),
-        Depends(require_roles("pharmacist", "admin")),
-    ],
-)
+@router.get("/stock-alerts")
 async def stock_alerts_sse(
-    current_user: CurrentDbUser,
+    current_user: Annotated[AuthUser, Depends(require_roles("pharmacist", "admin"))],
 ):
+    # No CurrentDbUser and no require_module() dependency: both hold a database
+    # connection until the response ends, and this one ends when the tab closes.
+    async with SessionLocal() as db:
+        await _require_pharmacy(current_user, db)
+        caller = await get_current_db_user(current_user, db)
+    refuse_too_many_streams(caller.id)
+
     async def event_generator():
-        async with subscribe(stock_alert_channel(current_user.facility_id)) as pubsub:
+        async with subscribe(stock_alert_channel(caller.facility_id)) as pubsub:
             idle = 0.0
             while True:
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
@@ -251,7 +255,9 @@ async def stock_alerts_sse(
                     yield f"data: {message.get('data')}\n\n"
 
     return StreamingResponse(
-        event_generator(), media_type="text/event-stream", headers=SSE_HEADERS
+        counted_stream(caller.id, event_generator()),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
     )
 
 
@@ -364,6 +370,14 @@ _VERIFY_GRN_ENDPOINT = "POST /pharmacy/grn/{grn_id}/verify"
 _CREATE_INDENT_ENDPOINT = "POST /pharmacy/indents"
 _APPROVE_INDENT_ENDPOINT = "POST /pharmacy/indents/{indent_id}/approve"
 _ISSUE_INDENT_ENDPOINT = "POST /pharmacy/indents/{indent_id}/issue"
+
+
+class _IndentIssueFingerprint(BaseModel):
+    """Issuing takes no body, so the key is bound to the indent instead."""
+
+    indent_id: UUID
+
+
 _CREATE_ADJUSTMENT_ENDPOINT = "POST /pharmacy/adjustments"
 _APPROVE_ADJUSTMENT_ENDPOINT = "POST /pharmacy/adjustments/{adjustment_id}/approve"
 
@@ -576,7 +590,7 @@ async def issue_indent_endpoint(
 ) -> IndentOut:
     if not idempotency_key:
         raise HTTPException(400, "Idempotency-Key header is required")
-    request_hash = hash_request_body({"indent_id": str(indent_id)})
+    request_hash = hash_request_body(_IndentIssueFingerprint(indent_id=indent_id))
     existing = await check_idempotency(
         db, idempotency_key, _ISSUE_INDENT_ENDPOINT, request_hash, current_user.id
     )

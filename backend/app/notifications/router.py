@@ -2,14 +2,17 @@
 import json 
 import uuid
 from datetime import datetime, timezone
+from typing import Annotated
  
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
  
-from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
-from app.auth.deps import CurrentDbUser, require_roles
+from app.common.sse import (
+    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS, counted_stream, refuse_too_many_streams,
+)
+from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_roles
 from app.common.db import SessionLocal, get_db
 from app.common.redis import department_channel, facility_channel, subscribe
 from app.departments.models import Department
@@ -25,6 +28,12 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 _STAFF_ROLES = ("doctor", "nurse", "lab_tech", "pharmacist", "radiology_tech", "hod", "admin")
 _HISTORY_ROLES = ("hod", "admin")
+
+#: The stream routes take the token identity only. CurrentDbUser and
+#: Depends(get_db) both stay open until the response ends, and a stream ends
+#: when the browser goes away: fifteen open streams used every connection in
+#: the pool and the whole API stopped answering (23 Dec 2026).
+StreamUser = Annotated[AuthUser, Depends(require_roles(*_STAFF_ROLES))]
 
  
 # Module-liveness stub. Gated on `admin` for the same reason ot/, outbox/,
@@ -95,15 +104,11 @@ async def _event_visible(*, facility_id: uuid.UUID, roles: list[str], event_type
  
  
 # ---------------- STAFF ALERTS: DEPARTMENT-SCOPED SSE STREAM ----------------
-@router.get(
-    "/stream/department/{department_id}",
-    dependencies=[Depends(require_roles(*_STAFF_ROLES))],
-)
+@router.get("/stream/department/{department_id}")
 async def department_notification_stream(
     department_id: uuid.UUID,
-    current_db_user: CurrentDbUser,
+    current_user: StreamUser,
     request: Request,
-    db: AsyncSession = Depends(get_db),
     last_event_id: str | None = Header(None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
     """Live staff alerts for one department, with reconnect catch-up.
@@ -112,15 +117,18 @@ async def department_notification_stream(
     any disconnect -- we use that to replay anything missed from
     notification_history before switching to live Redis delivery.
     """
-    department = await db.get(Department, department_id)
-    if department is None or department.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, "Department not found")
+    async with SessionLocal() as db:
+        current_db_user = await get_current_db_user(current_user, db)
+        department = await db.get(Department, department_id)
+        if department is None or department.facility_id != current_db_user.facility_id:
+            raise HTTPException(404, "Department not found")
 
-    missed = await _catch_up_department_events(db, department_id, last_event_id)
-    # don't replay events silenced for every role the caller holds.
-    missed = await _filter_by_preferences(
-        db, facility_id=current_db_user.facility_id, roles=current_db_user.roles, rows=missed
-    )
+        missed = await _catch_up_department_events(db, department_id, last_event_id)
+        # don't replay events silenced for every role the caller holds.
+        missed = await _filter_by_preferences(
+            db, facility_id=current_db_user.facility_id, roles=current_db_user.roles, rows=missed
+        )
+    refuse_too_many_streams(current_db_user.id)
     channel = department_channel(department_id)
     facility_id = current_db_user.facility_id
     roles = current_db_user.roles
@@ -152,26 +160,25 @@ async def department_notification_stream(
                 yield _format_sse(event_id, event["event_type"], event["payload"])
  
     return StreamingResponse(
-        event_stream(),
+        counted_stream(current_db_user.id, event_stream()),
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
  
  
 # ---------------- STAFF ALERTS: FACILITY-WIDE SSE STREAM ----------------
-@router.get(
-    "/stream/facility/{facility_id}",
-    dependencies=[Depends(require_roles(*_STAFF_ROLES))],
-)
+@router.get("/stream/facility/{facility_id}")
 async def facility_notification_stream(
     facility_id: uuid.UUID,
-    current_db_user: CurrentDbUser, 
+    current_user: StreamUser,
     request: Request,
-    db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Live facility-wide staff alerts (e.g. blood bank supply issues)."""
+    async with SessionLocal() as db:
+        current_db_user = await get_current_db_user(current_user, db)
     if facility_id != current_db_user.facility_id:
         raise HTTPException(404, "Facility not found")
+    refuse_too_many_streams(current_db_user.id)
  
     channel = facility_channel(facility_id)
     roles = current_db_user.roles
@@ -198,7 +205,7 @@ async def facility_notification_stream(
                 yield f"data: {message['data']}\n\n"
  
     return StreamingResponse(
-        event_stream(),
+        counted_stream(current_db_user.id, event_stream()),
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )

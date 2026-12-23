@@ -40,7 +40,9 @@ from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_
 from app.common.accession import LAB, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import SessionLocal, get_db
-from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
+from app.common.sse import (
+    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS, counted_stream, refuse_too_many_streams,
+)
 from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
@@ -1022,8 +1024,8 @@ async def get_printable_lab_report(
     item_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
-    from app.facilities.models import Facility
     from app.patients.models import Patient
+    from app.users.models import Facility
 
     item = await _get_scoped_lab_item(db, item_id, current_db_user.facility_id)
     current = (
@@ -1458,6 +1460,7 @@ async def critical_alerts_stream(
     # before returning the stream instead.
     async with SessionLocal() as db:
         current_db_user = await get_current_db_user(current_user, db)
+    refuse_too_many_streams(current_db_user.id)
 
     subscriber_key = _critical_alert_subscriber_key(current_db_user)
     queue: asyncio.Queue = asyncio.Queue()
@@ -1485,5 +1488,7 @@ async def critical_alerts_stream(
                 _critical_alert_subscribers.pop(subscriber_key, None)
 
     return StreamingResponse(
-        event_generator(), media_type="text/event-stream", headers=SSE_HEADERS
+        counted_stream(current_db_user.id, event_generator()),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
     )
