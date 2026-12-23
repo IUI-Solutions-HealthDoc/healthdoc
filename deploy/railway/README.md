@@ -306,3 +306,10 @@ internal Keycloak address and `KEYCLOAK_ADMIN_PASSWORD`. `off` disables the
 OTP step of the sign-in flow and clears pending authenticator enrolment; it
 **keeps** every authenticator already set up, so `on` brings them back
 without anyone scanning a new QR code. `status` shows the current state.
+
+**Change password button.** A realm created before 24 December 2026 never
+registered Keycloak's change-password page, so the button in the header sends
+people straight back. Run
+[`scripts/deploy/keycloak_password_change.py`](../../scripts/deploy/keycloak_password_change.py)
+`on` once, the same way as above (it needs `keycloak_mfa.py` beside it). Nobody
+is made to change a password at sign-in.

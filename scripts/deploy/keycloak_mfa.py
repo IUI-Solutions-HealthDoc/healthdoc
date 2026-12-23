@@ -58,6 +58,9 @@ class Admin:
     def put(self, path: str, payload) -> None:
         self._call("PUT", path, json.dumps(payload).encode(), self.headers)
 
+    def post(self, path: str, payload) -> None:
+        self._call("POST", path, json.dumps(payload).encode(), self.headers)
+
 
 def _otp_steps(executions: list[dict]) -> list[dict]:
     """The executions that make sign-in ask for a code.
