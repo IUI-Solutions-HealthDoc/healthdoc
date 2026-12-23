@@ -232,6 +232,7 @@ do not merge out of order.**
 | 0111 | seed_vaccines_and_medicine_ingredients | DATA vaccine_catalogue, inventory_items | Seeds the canonical Indian UIP national vaccine catalogue (`ON CONFLICT (code) DO NOTHING`) so staging and fresh facilities have active vaccines out of the box, and backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on imported brand-only medicines without overwriting manual entries. |
 | 0112 | backfill_expanded_medicine_formulary | DATA inventory_items | Backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on `inventory_items` (`item_type = 'medicine'`) using the expanded Indian hospital formulary and INN generic matcher without overwriting manually maintained values. |
 | 0113 | ot_actual_started_at_and_program_names | ALTER ot_schedules; DATA care_programs, program_enrolments | Adds nullable `actual_started_at timestamptz` to `ot_schedules` so starting surgery records the actual start time for completion prefill, and unifies British English `Care Programme` naming across `care_programs` and `program_enrolments`. |
+| 0114 | radiology_attachment_scan_status | ALTER radiology_attachments ADD scan_status varchar(50) NOT NULL DEFAULT 'skipped' | The malware scan result for radiology images and reports, with the same values as `files.scan_status`. Existing rows are `skipped`: they were never scanned. `python -m scripts.scan_stored_files` settles them once a scanner is configured. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1971,6 +1972,7 @@ file_name varchar(255) NOT NULL
 mime_type varchar(100) NOT NULL
 file_size_bytes integer NOT NULL
 checksum_sha256 varchar(64) NOT NULL
+scan_status varchar(50) NOT NULL DEFAULT 'skipped'
 uploaded_by UUID NOT NULL REFERENCES users(id)
 uploaded_at timestamptz NOT NULL
 ```
