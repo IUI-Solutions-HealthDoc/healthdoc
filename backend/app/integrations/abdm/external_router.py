@@ -10,15 +10,18 @@ from __future__ import annotations
 import re
 import uuid
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.actions import AuditAction
+from app.audit.service import write_audit_log
 from app.common.db import get_db
 from app.integrations.abdm import callback_replies, jobs
+from app.integrations.abdm import profile_share as profile_share_rules
 from app.integrations.abdm.callback_auth import (
     GatewayCallback,
     hip_ack_callback,
@@ -42,6 +45,7 @@ from app.integrations.abdm.contracts_v3 import (
     LinkInitCallback,
     LinkTokenCallback,
     ProfileShareCallback,
+    SharedPatientProfile,
     raw_dict,
 )
 from app.integrations.abdm.facilities import Role, facility_for_service_id, served_ids
@@ -222,8 +226,6 @@ async def _bind_linked_identity(db: AsyncSession, link: AbdmCareContextLink) -> 
     )
     if not bound:
         return
-    from app.audit.actions import AuditAction
-    from app.audit.service import write_audit_log
     from app.outbox.service import enqueue as enqueue_event
 
     facility = await db.get(Facility, link.facility_id)
@@ -706,6 +708,85 @@ async def deep_link_sms_notify_ack(
     return _accepted()
 
 
+async def _register_shared_patient(
+    db: AsyncSession,
+    *,
+    facility: Facility,
+    actor: User,
+    shared: SharedPatientProfile,
+    abha_number: str | None,
+    birth_date: date | None,
+) -> Patient:
+    """SHARE_PATIENT_PROFILE_701: register from the shared profile, nothing typed."""
+    age_years = None
+    if birth_date is None:
+        try:
+            age_years = max(datetime.now(UTC).year - int(shared.year_of_birth or ""), 0)
+        except ValueError as exc:
+            raise HTTPException(
+                422,
+                {
+                    "code": "birth_date_missing",
+                    "message": "ABDM profile does not contain a usable birth year",
+                },
+            ) from exc
+    full_name = shared.name.strip()
+    if not full_name:
+        raise HTTPException(
+            422,
+            {
+                "code": "patient_name_missing",
+                "message": "ABDM profile does not contain a patient name",
+            },
+        )
+    await profile_share_rules.refuse_if_held_elsewhere(
+        db, patient_id=None, facility_id=facility.id,
+        abha_address=shared.abha_address, number=abha_number,
+    )
+    mobile = discovery.national_mobile(shared.phone_number)
+    gender = (shared.gender or "unknown").lower()
+    sex = {"m": "male", "f": "female", "o": "other", "u": "unknown"}.get(gender, gender)
+    patient = Patient(
+        id=uuid.uuid4(),
+        uhid=await patient_service.generate_uhid(
+            db, facility.state_code, facility.code, facility.timezone
+        ),
+        full_name=full_name,
+        sex=sex if sex in {"male", "female", "other", "unknown"} else "unknown",
+        dob=birth_date,
+        age_years=age_years,
+        mobile=f"+91{mobile}" if mobile else None,
+        **profile_share_rules.address_columns(_shared_address(shared.address)),
+        abha_number=abha_number,
+        abha_address=shared.abha_address,
+        identity_path="abdm",
+        identity_status="verified",
+        status="active",
+        facility_id=facility.id,
+        created_by=actor.id,
+        updated_by=actor.id,
+        abha_linked_at=datetime.now(UTC),
+    )
+    db.add(patient)
+    await db.flush()
+    await write_audit_log(
+        db,
+        facility_id=facility.id,
+        action=AuditAction.CREATE,
+        resource_type="patients",
+        resource_id=patient.id,
+        user_id=actor.id,
+        patient_id=patient.id,
+        # Identifiers only: audit rows cannot be erased, a patient's data must be.
+        new_value={
+            "uhid": patient.uhid,
+            "identity_path": patient.identity_path,
+            "identity_status": patient.identity_status,
+        },
+    )
+    return patient
+
+
 @router.post("/api/v3/hip/patient/share", status_code=202)
 async def profile_share(
     payload: ProfileShareCallback,
@@ -731,136 +812,30 @@ async def profile_share(
             503, {"code": "facility_not_found", "message": "Facility is unavailable"}
         )
     shared = payload.profile.patient
-    patient = await _patient_by_address(
-        db,
-        facility_id=facility_id,
-        abha_address=shared.abha_address,
+    abha_number = profile_share_rules.abha_number(shared)
+    birth_date = profile_share_rules.birth_date(shared)
+    await profile_share_rules.lock_facility_shares(db, facility_id)
+    patient, matched_by = await profile_share_rules.find_returning_patient(
+        db, facility_id=facility_id, shared=shared, number=abha_number
     )
-    if patient is None:
-        actor = await _abdm_service_user(db, facility)
-        birth_date = None
-        age_years = None
-        try:
-            if shared.year_of_birth and shared.month_of_birth and shared.day_of_birth:
-                birth_date = datetime(
-                    int(shared.year_of_birth),
-                    int(shared.month_of_birth),
-                    int(shared.day_of_birth),
-                ).date()
-            elif shared.year_of_birth:
-                age_years = max(datetime.now(UTC).year - int(shared.year_of_birth), 0)
-        except ValueError as exc:
-            raise HTTPException(
-                422,
-                {
-                    "code": "invalid_birth_date",
-                    "message": "ABDM profile contains an invalid date of birth",
-                },
-            ) from exc
-        if birth_date is None and age_years is None:
-            raise HTTPException(
-                422,
-                {
-                    "code": "birth_date_missing",
-                    "message": "ABDM profile does not contain a usable birth year",
-                },
-            )
-        abha_number = (
-            "".join(character for character in (shared.abha_number or "") if character.isdigit())
-            or None
+    actor = await _abdm_service_user(db, facility)
+    if patient is not None:
+        await profile_share_rules.adopt_shared_identity(
+            db, patient, shared=shared, number=abha_number,
+            matched_by=matched_by, actor_id=actor.id,
         )
-        if abha_number is not None and len(abha_number) != 14:
-            raise HTTPException(
-                422,
-                {
-                    "code": "invalid_abha_number",
-                    "message": "ABDM profile contains an invalid ABHA number",
-                },
-            )
-        mobile_digits = "".join(
-            character for character in (shared.phone_number or "") if character.isdigit()
+    else:
+        patient = await _register_shared_patient(
+            db, facility=facility, actor=actor, shared=shared,
+            abha_number=abha_number, birth_date=birth_date,
         )
-        if len(mobile_digits) >= 10:
-            mobile_digits = mobile_digits[-10:]
-        mobile = f"+91{mobile_digits}" if len(mobile_digits) == 10 else None
-        sex = {
-            "m": "male",
-            "f": "female",
-            "o": "other",
-            "u": "unknown",
-        }.get((shared.gender or "unknown").lower(), (shared.gender or "unknown").lower())
-        if sex not in {"male", "female", "other", "unknown"}:
-            sex = "unknown"
-        full_name = shared.name.strip()
-        if not full_name:
-            raise HTTPException(
-                422,
-                {
-                    "code": "patient_name_missing",
-                    "message": "ABDM profile does not contain a patient name",
-                },
-            )
-        if abha_number is not None:
-            duplicate_number = (
-                await db.execute(
-                    select(Patient.id).where(
-                        Patient.facility_id == facility_id,
-                        Patient.abha_number == abha_number,
-                        Patient.deleted_at.is_(None),
-                    )
-                )
-            ).scalar_one_or_none()
-            if duplicate_number is not None:
-                raise HTTPException(
-                    409,
-                    {
-                        "code": "abha_identity_conflict",
-                        "message": "This ABHA number is already linked to another patient",
-                    },
-                )
-        patient = Patient(
-            id=uuid.uuid4(),
-            uhid=await patient_service.generate_uhid(
-                db,
-                facility.state_code,
-                facility.code,
-                facility.timezone,
-            ),
-            full_name=full_name,
-            sex=sex,
-            dob=birth_date,
-            age_years=age_years,
-            mobile=mobile,
-            abha_number=abha_number,
-            abha_address=shared.abha_address,
-            identity_path="abdm",
-            identity_status="verified",
-            status="active",
-            facility_id=facility_id,
-            created_by=actor.id,
-            updated_by=actor.id,
-            abha_linked_at=datetime.now(UTC),
-        )
-        db.add(patient)
-        await db.flush()
 
-    identity = re.fullmatch(r"IN-[^-]+-[^-]+-\d{4}-(\d{6})-[0-9A-Z]", patient.uhid or "")
-    if identity is None:
-        raise HTTPException(
-            409,
-            {
-                "code": "profile_uhid_unavailable",
-                "message": "Patient UHID requires reconciliation before Scan-and-Share",
-            },
-        )
-    token_number = identity.group(1).lstrip("0") or "0"
-    from app.integrations.abdm.models import ScanShareTicket
-    ticket = ScanShareTicket(
-        id=uuid.uuid4(),
-        facility_id=facility_id,
-        token_number=token_number,
+    ticket = await profile_share_rules.queue_entry(
+        db,
+        patient=patient,
         abha_address=shared.abha_address,
-        profile_data={
+        context=payload.meta_data.context,
+        profile={
             "full_name": patient.full_name,
             "gender": patient.sex,
             "birth_date": str(patient.dob) if patient.dob else None,
@@ -869,13 +844,7 @@ async def profile_share(
             "abha_number": patient.abha_number,
             "address": _shared_address(shared.address),
         },
-        status="active",
-        counter=None,
-        patient_id=patient.id,
-        expires_at=datetime.now(UTC) + timedelta(seconds=1800),
     )
-    db.add(ticket)
-    await db.flush()
 
     await callback_replies.schedule(
         db,
@@ -890,8 +859,8 @@ async def profile_share(
             "wire": {
                 "abha_address": shared.abha_address,
                 "context": payload.meta_data.context,
-                "token_number": token_number,
-                "expiry_seconds": 1800,
+                "token_number": ticket.token_number,
+                "expiry_seconds": profile_share_rules.seconds_left(ticket),
             },
         },
     )
