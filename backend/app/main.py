@@ -191,6 +191,12 @@ async def health() -> dict:
     return {"status": "ok", "service": "healthdoc-api", "env": settings.environment}
 
 
+def _unhealthy(name: str, exc: Exception) -> str:
+    # Anyone can call the health check, and driver errors name hosts and users.
+    log.error("health check failed for %s: %s", name, exc)
+    return "error"
+
+
 @app.get(f"{settings.api_prefix}/health/deep")
 async def health_deep() -> dict:
     checks: dict[str, str] = {}
@@ -199,7 +205,7 @@ async def health_deep() -> dict:
             await s.execute(text("SELECT 1"))
         checks["postgres"] = "ok"
     except Exception as exc:  # noqa: BLE001
-        checks["postgres"] = f"error: {exc}"
+        checks["postgres"] = _unhealthy("postgres", exc)
     if settings.api_mode == "control_room":
         # The control-room server runs no Mongo or Redis: its API reads
         # PostgreSQL only, so those are not its health.
@@ -209,12 +215,12 @@ async def health_deep() -> dict:
         await get_mongo().command("ping")
         checks["mongo"] = "ok"
     except Exception as exc:  # noqa: BLE001
-        checks["mongo"] = f"error: {exc}"
+        checks["mongo"] = _unhealthy("mongo", exc)
     try:
         await get_redis().ping()
         checks["redis"] = "ok"
     except Exception as exc:  # noqa: BLE001
-        checks["redis"] = f"error: {exc}"
+        checks["redis"] = _unhealthy("redis", exc)
     status = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
     return {"status": status, "checks": checks}
 

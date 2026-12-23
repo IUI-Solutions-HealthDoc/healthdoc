@@ -46,6 +46,9 @@ class _Redis:
     async def delete(self, key):
         self.store.pop(key, None)
 
+    async def getdel(self, key):
+        return self.store.pop(key, None)
+
 
 class _Gateway:
     def __init__(self, responses):
