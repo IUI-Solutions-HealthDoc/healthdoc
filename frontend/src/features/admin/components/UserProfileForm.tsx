@@ -14,8 +14,9 @@ import {
   adminStickyActionsSx,
 } from "../panelSx";
 import type { User } from "../types";
-import type { FieldErrors } from "../validation";
+import { type FieldErrors, PROFILE_FIELD_LIMITS } from "../validation";
 import type { Department } from "../api/departments";
+import { PhoneInput } from "./PhoneInput";
 import { UserHeader } from "./UserHeader";
 import { useLocale, translate } from "@/lib/i18n";
 
@@ -86,19 +87,43 @@ export function UserProfileForm({
         <Typography sx={{ m: 0, mb: 2, fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("admin.ui.updateTheStaffMemberSEditable")}{" "}{t("admin.ui.forAbdmConsentRequestsVerifyThe")}</Typography>
 
         <Stack direction="row" useFlexGap spacing={1.5} sx={{ flexWrap: "wrap" }}>
-          {FIELDS.map(({ key, label }) => (
-            <TextField
-              key={key}
-              label={label}
-              size="small"
-              sx={{ width: { xs: "100%", sm: "calc(50% - 6px)" } }}
-              value={(draft[key] as string | null) ?? ""}
-              onChange={(e) => onChange(key, e.target.value)}
-              disabled={busy}
-              error={Boolean(errors[key])}
-              helperText={errors[key]}
-            />
-          ))}
+          {FIELDS.map(({ key, label }) => {
+            const halfWidth = { width: { xs: "100%", sm: "calc(50% - 6px)" } };
+            if (key === "mobile") {
+              return (
+                <PhoneInput
+                  key={key}
+                  label={label}
+                  value={(draft[key] as string | null) ?? ""}
+                  onChange={(nextVal) => onChange(key, nextVal)}
+                  disabled={busy}
+                  sx={halfWidth}
+                  error={Boolean(errors[key])}
+                  helperText={errors[key] ?? t("admin.ui.phoneFormatHint")}
+                />
+              );
+            }
+            const maxLength =
+              key in PROFILE_FIELD_LIMITS
+                ? PROFILE_FIELD_LIMITS[key as keyof typeof PROFILE_FIELD_LIMITS]
+                : undefined;
+            return (
+              <TextField
+                key={key}
+                label={label}
+                type={key === "email" ? "email" : "text"}
+                required={key === "full_name"}
+                size="small"
+                sx={halfWidth}
+                value={(draft[key] as string | null) ?? ""}
+                onChange={(e) => onChange(key, e.target.value)}
+                disabled={busy}
+                slotProps={maxLength ? { htmlInput: { maxLength } } : undefined}
+                error={Boolean(errors[key])}
+                helperText={errors[key]}
+              />
+            );
+          })}
           <TextField
             select
             label={t("monitor.department")}

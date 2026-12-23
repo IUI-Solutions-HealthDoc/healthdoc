@@ -49,12 +49,21 @@ export interface PortalDashboard {
   accessHistory: PortalAccessHistory;
 }
 
-export async function getPortalDashboard(): Promise<PortalDashboard> {
+export async function getPortalAccessHistory(includeSelf = false): Promise<PortalAccessHistory> {
+  if (includeSelf) {
+    return api<PortalAccessHistory>(
+      "/patient-portal/me/access-history?limit=50&offset=0&include_self=true",
+    );
+  }
+  return api<PortalAccessHistory>("/patient-portal/me/access-history?limit=50&offset=0");
+}
+
+export async function getPortalDashboard(includeSelf = false): Promise<PortalDashboard> {
   const [binding, abha, consents, accessHistory] = await Promise.all([
     api<PortalBinding>("/patient-portal/binding"),
     api<PortalAbha>("/patient-portal/me/abha"),
     api<PortalConsent[]>("/patient-portal/me/consents"),
-    api<PortalAccessHistory>("/patient-portal/me/access-history?limit=50&offset=0"),
+    getPortalAccessHistory(includeSelf),
   ]);
   return { binding, abha, consents, accessHistory };
 }

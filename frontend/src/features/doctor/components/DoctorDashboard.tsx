@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 import Link from "next/link";
 
 import { listEmergencyWorklist, type EmergencyWorklistItem } from "@/features/emergency/api";
+import { getMyProfile, type MyProfile } from "@/features/session/api";
 import { formatDateTime } from "@/lib/api";
 import { meridian } from "@/styles/theme";
 import { useLocale } from "@/lib/i18n";
@@ -26,6 +27,24 @@ export function DoctorDashboard() {
   const { t } = useLocale();
   const { patients, loading, error, selected, select } = useDoctorQueue();
   const [emergencyArrivals, setEmergencyArrivals] = useState<EmergencyWorklistItem[]>([]);
+  const [profile, setProfile] = useState<MyProfile | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadProfile = () => {
+      getMyProfile()
+        .then((data) => {
+          if (!cancelled) setProfile(data);
+        })
+        .catch(() => {});
+    };
+    loadProfile();
+    window.addEventListener("healthdoc:me-updated", loadProfile);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("healthdoc:me-updated", loadProfile);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +109,60 @@ export function DoctorDashboard() {
         >
           {t("doctor.dashboardSubtitle")}
         </Typography>
+        {profile ? (
+          <Box
+            sx={{
+              mt: 1.5,
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 1,
+              fontSize: "0.75rem",
+              color: meridian.textSecondary,
+            }}
+          >
+            <Box
+              component="span"
+              sx={{
+                px: 1.25,
+                py: 0.35,
+                borderRadius: "999px",
+                bgcolor: "rgba(0, 31, 84, 0.06)",
+                color: meridian.textPrimary,
+                fontWeight: 600,
+              }}
+            >
+              {profile.full_name}
+              {profile.designation ? ` · ${profile.designation}` : ""}
+            </Box>
+            {profile.department ? (
+              <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted }}>
+                {profile.department.name}
+              </Box>
+            ) : null}
+            {profile.employee_id ? (
+              <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted, fontFamily: "monospace" }}>
+                {t("admin.ui.employeeId2")}: {profile.employee_id}
+              </Box>
+            ) : null}
+            {profile.registration_number ? (
+              <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted, fontFamily: "monospace" }}>
+                {t("profile.regNoShort")}: {profile.registration_number}
+              </Box>
+            ) : null}
+            {profile.qualification ? (
+              <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted }}>
+                {profile.qualification}
+              </Box>
+            ) : null}
+            <Link
+              href="/profile"
+              className="ml-1 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
+            >
+              {t("profile.viewMyProfile")}
+            </Link>
+          </Box>
+        ) : null}
       </Box>
 
       {(() => {
@@ -157,8 +230,12 @@ export function DoctorDashboard() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) 340px",
-          gap: 3,
+          gridTemplateColumns: {
+            xs: "minmax(0, 1fr)",
+            lg: "minmax(0, 1fr) 300px",
+            xl: "minmax(0, 1fr) 320px",
+          },
+          gap: { xs: 2, xl: 2.5 },
           alignItems: "start",
         }}
       >

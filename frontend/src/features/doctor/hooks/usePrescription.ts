@@ -87,18 +87,34 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     };
   }, [encounter.id]);
 
-  // Re-check allergies whenever the item set changes. One call per item, on
-  // ingredient_code — matching a stock item would let a second brand of the same
-  // ingredient through for a patient who reacts to the first.
+  // Re-check allergies only when the set of medicines (or their ingredient codes)
+  // changes — typing dosage, frequency, duration, route, or instructions must not
+  // re-run allergy checks or cause the safety banner to flicker and jump cards.
+  const allergyTargetsKey = items
+    .map(
+      (i) =>
+        `${i.tempId}:${i.medicine_item_id ?? ""}:${i.medicine_name}:${i.ingredient_code ?? ""}`,
+    )
+    .join("|");
+  const allergyTargetsRef = useRef<
+    Array<{ medicine_name: string; ingredient_code: string | undefined }>
+  >([]);
+  allergyTargetsRef.current = items.map((i) => ({
+    medicine_name: i.medicine_name,
+    ingredient_code: i.ingredient_code,
+  }));
+
   useEffect(() => {
     let live = true;
-    if (items.length === 0) {
+    const targets = allergyTargetsRef.current;
+    if (!allergyTargetsKey || targets.length === 0) {
       setAlerts([]);
+      setChecking(false);
       return;
     }
     setChecking(true);
     void Promise.all(
-      items.map((i) => checkAllergies(context.patient_id, i.medicine_name, i.ingredient_code)),
+      targets.map((i) => checkAllergies(context.patient_id, i.medicine_name, i.ingredient_code)),
     )
       .then((results) => {
         if (live) setAlerts(results.filter((r): r is AllergyAlert => r !== null));
@@ -109,7 +125,7 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     return () => {
       live = false;
     };
-  }, [items, context.patient_id]);
+  }, [allergyTargetsKey, context.patient_id]);
 
   const addMedicine = useCallback(
     (m: Medicine) => {

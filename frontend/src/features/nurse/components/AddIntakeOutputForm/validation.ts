@@ -7,6 +7,9 @@ export const addIntakeOutputSchema = z.object({
     .string()
     .min(1, { error: () => translate("nurse.msg.recordedTimeIsRequired") })
     .refine((val) => !isNaN(Date.parse(val)), { error: () => translate("nurse.msg.enterAValidDateAndTime") })
+    .refine((val) => Date.parse(val) <= Date.now() + 5 * 60_000, {
+      error: () => translate("nurse.msg.recordedTimeCannotBeFuture"),
+    })
     .transform((val) => new Date(val).toISOString()),
 
   entry_type: z.enum([

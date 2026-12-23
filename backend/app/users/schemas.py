@@ -1,8 +1,27 @@
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+_E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
+_IN_E164_RE = re.compile(r"^\+91\d{10}$")
+
+
+def _validate_mobile(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("+91"):
+        if not _IN_E164_RE.fullmatch(cleaned):
+            raise ValueError("Indian mobile numbers must be +91 followed by 10 digits")
+        return cleaned
+    if not _E164_RE.fullmatch(cleaned):
+        raise ValueError("Enter a valid international phone number in E.164 format (e.g. +919876543210)")
+    return cleaned
 
 
 StaffUsername = Annotated[
@@ -32,15 +51,15 @@ FacilityStaffRole = Literal[
 
 class UserCreate(BaseModel):
     username: StaffUsername
-    full_name: str = Field(min_length=1)
+    full_name: str = Field(min_length=1, max_length=150)
     email: EmailStr | None = None
-    mobile: str | None = Field(default=None, pattern=r"^\+91\d{10}$")
-    designation: str | None = None
-    employee_id: str | None = None
-    registration_number: str | None = None
+    mobile: str | None = None
+    designation: str | None = Field(default=None, max_length=100)
+    employee_id: str | None = Field(default=None, max_length=30)
+    registration_number: str | None = Field(default=None, max_length=50)
     registration_identifier_type: str | None = Field(default=None, min_length=1, max_length=50)
     registration_identifier_system: str | None = Field(default=None, min_length=1, max_length=255)
-    qualification: str | None = None
+    qualification: str | None = Field(default=None, max_length=100)
     department_id: uuid.UUID | None = None
     #: Ignored — the account is created at the authenticated admin's facility.
     #: Optional rather than removed so existing callers keep validating; the
@@ -52,18 +71,46 @@ class UserCreate(BaseModel):
     )
     temporary_password: str = Field(min_length=8)
 
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank")
+        return cleaned
+
+    @field_validator("mobile")
+    @classmethod
+    def _check_mobile(cls, v: str | None) -> str | None:
+        return _validate_mobile(v)
+
 
 class UserUpdate(BaseModel):
-    full_name: Annotated[str, Field(min_length=1)] | None = None
+    full_name: Annotated[str, Field(min_length=1, max_length=150)] | None = None
     email: EmailStr | None = None
-    mobile: str | None = Field(default=None, pattern=r"^\+91\d{10}$")
-    designation: str | None = None
-    employee_id: str | None = None
-    registration_number: str | None = None
+    mobile: str | None = None
+    designation: str | None = Field(default=None, max_length=100)
+    employee_id: str | None = Field(default=None, max_length=30)
+    registration_number: str | None = Field(default=None, max_length=50)
     registration_identifier_type: str | None = Field(default=None, min_length=1, max_length=50)
     registration_identifier_system: str | None = Field(default=None, min_length=1, max_length=255)
-    qualification: str | None = None
+    qualification: str | None = Field(default=None, max_length=100)
     department_id: uuid.UUID | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank")
+        return cleaned
+
+    @field_validator("mobile")
+    @classmethod
+    def _check_mobile(cls, v: str | None) -> str | None:
+        return _validate_mobile(v)
 
 
 class UserOut(BaseModel):
@@ -93,23 +140,36 @@ class UserOut(BaseModel):
 class AccountRequestCreate(BaseModel):
     """Ask for a staff account. Creates nothing until an approver acts."""
 
-    requested_for_full_name: str = Field(min_length=1)
+    requested_for_full_name: str = Field(min_length=1, max_length=150)
     requested_username: StaffUsername
     requested_roles: list[FacilityStaffRole] = Field(
         min_length=1,
         description="One or more facility staff roles. Patient and platform-superadmin use separate flows.",
     )
-    designation: str | None = None
-    employee_id: str | None = None
-    registration_number: str | None = None
-    qualification: str | None = None
+    designation: str | None = Field(default=None, max_length=100)
+    employee_id: str | None = Field(default=None, max_length=30)
+    registration_number: str | None = Field(default=None, max_length=50)
+    qualification: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
-    mobile: str | None = Field(default=None, pattern=r"^\+91\d{10}$")
+    mobile: str | None = None
     justification: str = Field(
         min_length=10,
         description="Why this account is needed. Required, and required to say "
                     "something — an approver cannot exercise judgement on a blank.",
     )
+
+    @field_validator("requested_for_full_name")
+    @classmethod
+    def _clean_requested_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name cannot be blank")
+        return cleaned
+
+    @field_validator("mobile")
+    @classmethod
+    def _check_mobile(cls, v: str | None) -> str | None:
+        return _validate_mobile(v)
     #: No facility_id. The request is raised at the requester's own facility,
     #: from the token — same rule as UserCreate.
 

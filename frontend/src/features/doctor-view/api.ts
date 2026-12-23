@@ -23,6 +23,7 @@ export interface DayFigures {
 
 export interface PatientSeen {
   encounter_id: string;
+  visit_id: string;
   seen_at: string;
   visit_type: string;
   visit_number: string;

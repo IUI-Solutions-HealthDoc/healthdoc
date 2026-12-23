@@ -50,14 +50,17 @@ export function DoctorQueuePanel({
   ).length;
 
   const columns: DataTableColumn<QueueToken>[] = [
-    { key: "token_display", label: t("doctor.queueColToken"), sortable: true, width: 96 },
+    { key: "token_display", label: t("doctor.queueColToken"), sortable: true },
     {
       key: "full_name",
       label: t("doctor.queueColPatient"),
       sortable: true,
+      wrap: true,
       render: (row) => (
-        <Box>
-          <Typography sx={{ fontWeight: 600, fontSize: "0.875rem" }}>{row.full_name}</Typography>
+        <Box sx={{ minWidth: 140, maxWidth: 220 }}>
+          <Typography sx={{ fontWeight: 600, fontSize: "0.875rem", lineHeight: 1.3 }}>
+            {row.full_name}
+          </Typography>
           <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
             {row.uhid} · {formatAgeSexShort(row.age_years, row.sex)}
           </Typography>
@@ -83,6 +86,7 @@ export function DoctorQueuePanel({
     {
       key: "id",
       label: t("doctor.queueColAction"),
+      align: "right",
       // Every waiting row needs a way in; the row click only selected it for
       // the summary, and nothing said so (QA 10 Oct 2026).
       render: (row) =>
@@ -90,7 +94,7 @@ export function DoctorQueuePanel({
           <Link
             href={`/doctor/consultation?token=${row.id}`}
             onClick={(event) => event.stopPropagation()}
-            className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-white"
+            className="inline-flex items-center whitespace-nowrap rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90"
           >
             {row.status === "in_service" ? t("doctor.queueContinue") : t("doctor.queueStartConsultation")}
           </Link>
@@ -110,6 +114,7 @@ export function DoctorQueuePanel({
         columns={columns}
         rows={patients}
         loading={loading}
+        dense
         getRowId={(r) => r.id}
         selectedRowId={selectedId}
         onRowClick={onSelect}

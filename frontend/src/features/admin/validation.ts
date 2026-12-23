@@ -20,18 +20,42 @@ export const FACILITY_STAFF_ROLES: readonly RealmRole[] = [
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MOBILE_PATTERN = /^\+91\d{10}$/;
+const E164_MOBILE_PATTERN = /^\+[1-9]\d{6,14}$/;
+const INDIAN_MOBILE_PATTERN = /^\+91\d{10}$/;
 
-function optionalEmail(value: string): string | undefined {
+export const PROFILE_FIELD_LIMITS = {
+  full_name: 150,
+  designation: 100,
+  employee_id: 30,
+  registration_number: 50,
+  qualification: 100,
+} as const;
+
+export function optionalEmail(value: string): string | undefined {
   const next = value.trim();
   if (next && !EMAIL_PATTERN.test(next)) return translate("admin.msg.enterAValidEmailAddress");
   return undefined;
 }
 
-function optionalMobile(value: string): string | undefined {
+export function optionalMobile(value: string): string | undefined {
   const next = value.trim();
-  if (next && !MOBILE_PATTERN.test(next)) {
-    return translate("admin.msg.useIndianE164Format91");
+  if (!next) return undefined;
+  if (next.startsWith("+91")) {
+    if (!INDIAN_MOBILE_PATTERN.test(next)) {
+      return translate("admin.msg.useIndianE164Format91");
+    }
+    return undefined;
+  }
+  if (!E164_MOBILE_PATTERN.test(next)) {
+    return translate("admin.msg.enterValidPhoneNumber");
+  }
+  return undefined;
+}
+
+function optionalMaxLength(value: string | null | undefined, max: number, label: string): string | undefined {
+  const next = (value ?? "").trim();
+  if (next.length > max) {
+    return `${label} must be ${max} characters or fewer.`;
   }
   return undefined;
 }
@@ -66,12 +90,24 @@ export function validateCreateUser(values: {
   mobile: string;
   temporaryPassword: string;
   roles: RealmRole[];
+  designation?: string;
+  employeeId?: string;
+  registrationNumber?: string;
+  qualification?: string;
 }): FieldErrors {
+  const trimmedName = (values.fullName ?? "").trim();
   return compact({
     username: usernameError(values.username) ?? "",
-    fullName: values.fullName.trim() ? "" : translate("admin.msg.fullNameIsRequired"),
+    fullName: !trimmedName
+      ? translate("admin.msg.fullNameIsRequired")
+      : optionalMaxLength(trimmedName, PROFILE_FIELD_LIMITS.full_name, "Full name") ?? "",
     email: optionalEmail(values.email) ?? "",
     mobile: optionalMobile(values.mobile) ?? "",
+    designation: optionalMaxLength(values.designation, PROFILE_FIELD_LIMITS.designation, "Designation") ?? "",
+    employeeId: optionalMaxLength(values.employeeId, PROFILE_FIELD_LIMITS.employee_id, "Employee ID") ?? "",
+    registrationNumber:
+      optionalMaxLength(values.registrationNumber, PROFILE_FIELD_LIMITS.registration_number, "Registration number") ?? "",
+    qualification: optionalMaxLength(values.qualification, PROFILE_FIELD_LIMITS.qualification, "Qualification") ?? "",
     temporaryPassword:
       values.temporaryPassword.length >= 8
         ? ""
@@ -87,12 +123,24 @@ export function validateAccountRequest(values: {
   mobile: string;
   justification: string;
   roles: RealmRole[];
+  designation?: string;
+  employeeId?: string;
+  registrationNumber?: string;
+  qualification?: string;
 }): FieldErrors {
+  const trimmedName = (values.fullName ?? "").trim();
   return compact({
-    fullName: values.fullName.trim() ? "" : translate("admin.msg.fullNameIsRequired"),
+    fullName: !trimmedName
+      ? translate("admin.msg.fullNameIsRequired")
+      : optionalMaxLength(trimmedName, PROFILE_FIELD_LIMITS.full_name, "Full name") ?? "",
     username: usernameError(values.username) ?? "",
     email: optionalEmail(values.email) ?? "",
     mobile: optionalMobile(values.mobile) ?? "",
+    designation: optionalMaxLength(values.designation, PROFILE_FIELD_LIMITS.designation, "Designation") ?? "",
+    employeeId: optionalMaxLength(values.employeeId, PROFILE_FIELD_LIMITS.employee_id, "Employee ID") ?? "",
+    registrationNumber:
+      optionalMaxLength(values.registrationNumber, PROFILE_FIELD_LIMITS.registration_number, "Registration number") ?? "",
+    qualification: optionalMaxLength(values.qualification, PROFILE_FIELD_LIMITS.qualification, "Qualification") ?? "",
     justification:
       values.justification.trim().length >= 10
         ? ""
@@ -115,10 +163,20 @@ export function validateUserProfile(user: User): FieldErrors {
       registrationErrors.registration_identifier_system = translate("admin.msg.enterTheIssuingRegistrySHttp");
     }
   }
+  const trimmedName = (user.full_name ?? "").trim();
   return compact({
     ...registrationErrors,
-    full_name: user.full_name.trim() ? "" : translate("admin.msg.fullNameIsRequired"),
+    full_name: !trimmedName
+      ? translate("admin.msg.fullNameIsRequired")
+      : optionalMaxLength(trimmedName, PROFILE_FIELD_LIMITS.full_name, "Full name") ?? "",
     email: optionalEmail(user.email ?? "") ?? "",
     mobile: optionalMobile(user.mobile ?? "") ?? "",
+    designation: optionalMaxLength(user.designation, PROFILE_FIELD_LIMITS.designation, "Designation") ?? "",
+    employee_id: optionalMaxLength(user.employee_id, PROFILE_FIELD_LIMITS.employee_id, "Employee ID") ?? "",
+    registration_number:
+      registrationErrors.registration_number ??
+      optionalMaxLength(user.registration_number, PROFILE_FIELD_LIMITS.registration_number, "Registration number") ??
+      "",
+    qualification: optionalMaxLength(user.qualification, PROFILE_FIELD_LIMITS.qualification, "Qualification") ?? "",
   });
 }

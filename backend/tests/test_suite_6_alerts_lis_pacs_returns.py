@@ -344,7 +344,85 @@ async def test_pharmacy_return_resalable_vs_quarantine(db):
         stock_location_id=loc_id,
     )
     db.add(batch)
+
+    # Seed a dispense of 20 units to this patient so legitimate returns succeed
+    # while never-dispensed items are refused.
+    from app.orders.models import Prescription, PrescriptionItem
+    from app.pharmacy.models import PharmacyDispense, PharmacyDispenseItem
+
+    rx = Prescription(
+        id=uuid.uuid4(),
+        encounter_id=order.encounter_id,
+        facility_id=facility.id,
+        patient_id=patient_id,
+        created_by=doc_user.id,
+    )
+    rx_item = PrescriptionItem(
+        id=uuid.uuid4(),
+        prescription_id=rx.id,
+        medicine_item_id=item_id,
+        medicine_name="Amoxicillin 500mg",
+    )
+    dispense = PharmacyDispense(
+        id=uuid.uuid4(),
+        prescription_id=rx.id,
+        dispensed_by=tech_user.id,
+        status="dispensed",
+    )
+    dispense_item = PharmacyDispenseItem(
+        id=uuid.uuid4(),
+        dispense_id=dispense.id,
+        prescription_item_id=rx_item.id,
+        batch_id=batch_id,
+        quantity_prescribed=Decimal("20.00"),
+        quantity_dispensed=Decimal("20.00"),
+    )
+    db.add_all([rx, rx_item, dispense, dispense_item])
+
+    other_item_id = uuid.uuid4()
+    db.add(
+        InventoryItem(
+            id=other_item_id,
+            name="Never Dispensed Med",
+            item_type="medicine",
+            form="tablet",
+            strength="100mg",
+        )
+    )
     await db.flush()
+
+    # Never-dispensed item must be refused (both resalable and quarantine)
+    with pytest.raises(HTTPException) as never_disp_resalable:
+        await create_pharmacy_return(
+            db,
+            facility_id=facility.id,
+            user_id=tech_user.id,
+            payload=PharmacyReturnCreate(
+                patient_id=patient_id,
+                item_id=other_item_id,
+                batch_id=None,
+                quantity=Decimal("5.00"),
+                return_reason="Never dispensed",
+                disposition="resalable",
+            ),
+        )
+    assert never_disp_resalable.value.status_code == 422
+
+    with pytest.raises(HTTPException) as never_disp_quarantine:
+        await create_pharmacy_return(
+            db,
+            facility_id=facility.id,
+            user_id=tech_user.id,
+            payload=PharmacyReturnCreate(
+                patient_id=patient_id,
+                item_id=other_item_id,
+                batch_id=None,
+                quantity=Decimal("5.00"),
+                return_reason="Never dispensed quarantine",
+                disposition="quarantine",
+            ),
+        )
+    assert never_disp_quarantine.value.status_code == 422
 
     # Case A: Resalable Return -> increases batch stock from 50 to 60
     return_resalable = await create_pharmacy_return(
@@ -353,6 +431,7 @@ async def test_pharmacy_return_resalable_vs_quarantine(db):
         user_id=tech_user.id,
         payload=PharmacyReturnCreate(
             patient_id=patient_id,
+            dispense_id=dispense.id,
             item_id=item_id,
             batch_id=batch_id,
             quantity=Decimal("10.00"),
@@ -376,6 +455,7 @@ async def test_pharmacy_return_resalable_vs_quarantine(db):
         user_id=tech_user.id,
         payload=PharmacyReturnCreate(
             patient_id=patient_id,
+            dispense_id=dispense.id,
             item_id=item_id,
             batch_id=batch_id,
             quantity=Decimal("5.00"),

@@ -50,11 +50,14 @@ from app.pharmacy.schemas import (
     IndentCreate,
     IndentItemOut,
     IndentListItem,
+    IndentListLineItem,
     IndentListOut,
     IndentOut,
     MedicineAlternativeResult,
     MedicineAlternativesResponse,
     MedicineSearchResult,
+    PatientDispensedItemListOut,
+    PatientDispensedItemOut,
     PendingSubstitutionOut,
     PendingSubstitutionResponse,
     PrescriptionDispenseHistoryItem,
@@ -291,8 +294,9 @@ async def list_medicine_alternatives(
     """Return in-stock alternative medicines at this facility for a given medicine.
 
     Tier 1 (`same_ingredient`): exact same active ingredient_code or generic_name.
-    Tier 2 (`same_therapeutic_class`): same WHO ATC chemical subgroup (5-char prefix,
-    falling back to 4-char pharmacological subgroup if no closer matches exist).
+    Tier 2 (`same_therapeutic_class`): strict WHO ATC 5-char chemical subgroup
+    (e.g. `A10AE` long-acting insulins never cross-match `A10AB` fast-acting
+    insulins; `B01AC` antiplatelets never cross-match `B01AB` heparins).
     Only items with non-expired stock on hand (> 0) at `facility_id` are returned.
     """
     src = (
@@ -317,7 +321,6 @@ async def list_medicine_alternatives(
         src_ing = inferred_ing.strip().upper() if inferred_ing else None
         src_gen = inferred_gen.strip().lower() if inferred_gen else None
     atc5 = src_ing[:5] if src_ing and len(src_ing) >= 5 else None
-    atc4 = src_ing[:4] if src_ing and len(src_ing) >= 4 else None
     src_stem = extract_brand_stem(src["name"])
 
     if not src_ing and not src_gen and not src_stem:
@@ -397,8 +400,6 @@ async def list_medicine_alternatives(
         return [r for r in rows if extract_brand_stem(r["name"]) == src_stem]
 
     candidate_rows = await _query_candidates(atc5)
-    if not candidate_rows and atc4 and atc4 != atc5:
-        candidate_rows = await _query_candidates(atc4)
     matched_by_brand_stem = False
     if not candidate_rows and src_stem:
         candidate_rows = await _query_brand_stem_candidates()
@@ -661,6 +662,146 @@ async def create_dispense(
     if presc_row is None:
         raise HTTPException(status_code=404, detail="Prescription not found")
 
+    # Lock the prescription row upfront so concurrent dispenses are serialized
+    # before checking prior dispensed quantities and version numbers.
+    await db.execute(
+        text("SELECT id FROM prescriptions WHERE id = :id FOR UPDATE"),
+        {"id": str(payload.prescription_id)},
+    )
+
+    current_dispense_row = (
+        await db.execute(
+            text("""
+                SELECT status
+                FROM pharmacy_dispenses
+                WHERE prescription_id = :id AND is_current
+                LIMIT 1
+            """),
+            {"id": str(payload.prescription_id)},
+        )
+    ).mappings().first()
+    if current_dispense_row is not None and current_dispense_row["status"] in (
+        DispenseStatus.DISPENSED,
+        DispenseStatus.CANCELLED,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "prescription_already_dispensed",
+                "message": "This prescription has already been fully dispensed or cancelled.",
+            },
+        )
+
+    # Load all active dispensable items on the prescription and cumulative prior
+    # dispense state across all versions so partial dispenses stay open and
+    # already-fulfilled items cannot be double-dispensed.
+    active_presc_item_rows = (
+        await db.execute(
+            text("""
+                SELECT id
+                FROM prescription_items
+                WHERE prescription_id = :id
+                  AND status <> 'cancelled'
+                  AND medicine_item_id IS NOT NULL
+            """),
+            {"id": str(payload.prescription_id)},
+        )
+    ).mappings().all()
+    all_active_presc_item_ids: set[UUID] = {
+        r["id"] if isinstance(r["id"], UUID) else UUID(str(r["id"]))
+        for r in active_presc_item_rows
+    }
+
+    prior_rows = (
+        await db.execute(
+            text("""
+                SELECT pdi.prescription_item_id,
+                       pdi.quantity_prescribed,
+                       pdi.quantity_dispensed,
+                       pdi.approval_status
+                FROM pharmacy_dispense_items pdi
+                JOIN pharmacy_dispenses pd ON pd.id = pdi.dispense_id
+                WHERE pd.prescription_id = :id
+                  AND pd.status <> 'cancelled'
+            """),
+            {"id": str(payload.prescription_id)},
+        )
+    ).mappings().all()
+    prior_by_item: dict[UUID, dict[str, object]] = {}
+    for pr in prior_rows:
+        pid = (
+            pr["prescription_item_id"]
+            if isinstance(pr["prescription_item_id"], UUID)
+            else UUID(str(pr["prescription_item_id"]))
+        )
+        agg = prior_by_item.setdefault(
+            pid,
+            {
+                "prescribed": Decimal("0"),
+                "dispensed": Decimal("0"),
+                "pending_sub": False,
+            },
+        )
+        if pr["approval_status"] != "rejected":
+            agg["prescribed"] = max(
+                agg["prescribed"],  # type: ignore[type-var]
+                pr["quantity_prescribed"] or Decimal("0"),
+            )
+            agg["dispensed"] = agg["dispensed"] + (pr["quantity_dispensed"] or Decimal("0"))  # type: ignore[operator]
+        if pr["approval_status"] == "pending":
+            agg["pending_sub"] = True
+
+    seen_payload_item_ids: set[UUID] = set()
+    for item in payload.items:
+        if item.prescription_item_id in seen_payload_item_ids:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "duplicate_prescription_item",
+                    "prescription_item_id": str(item.prescription_item_id),
+                    "message": "Duplicate prescription item in the same dispense request.",
+                },
+            )
+        seen_payload_item_ids.add(item.prescription_item_id)
+        prior = prior_by_item.get(item.prescription_item_id)
+        if prior:
+            if prior["pending_sub"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "substitution_pending",
+                        "prescription_item_id": str(item.prescription_item_id),
+                        "message": "A substitution request is already pending doctor approval for this medicine.",
+                    },
+                )
+            prior_disp = prior["dispensed"]  # type: ignore[assignment]
+            prior_presc = prior["prescribed"]  # type: ignore[assignment]
+            if prior_disp > Decimal("0"):  # type: ignore[operator]
+                remaining = prior_presc - prior_disp  # type: ignore[operator]
+                if remaining <= Decimal("0"):
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "item_already_dispensed",
+                            "prescription_item_id": str(item.prescription_item_id),
+                            "message": "This medicine has already been dispensed for this prescription.",
+                        },
+                    )
+                if item.quantity_dispensed > remaining:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "code": "over_dispense",
+                            "prescription_item_id": str(item.prescription_item_id),
+                            "remaining": str(remaining),
+                            "requested": str(item.quantity_dispensed),
+                            "message": (
+                                f"Requested quantity ({item.quantity_dispensed}) exceeds "
+                                f"remaining undispensed balance ({remaining})."
+                            ),
+                        },
+                    )
+
     _checked_ingredient_codes: list[str] = []
     prescribed_item_ids: dict[UUID, UUID] = {}
     controlled_items_dispensed: list[str] = []
@@ -875,22 +1016,9 @@ async def create_dispense(
             ),
         })
 
-    # Lock the prescription row first so two concurrent dispenses for the same
-    # prescription can't both read the same MAX(version) and both try to
-    # insert it (uq_pharmacy_dispenses_prescription_id_version then rejects
-    # the second with a raw 500 instead of a clean, serialized version bump).
-    await db.execute(
-        text("SELECT id FROM prescriptions WHERE id = :id FOR UPDATE"),
-        {"id": str(payload.prescription_id)},
-    )
-    # pr-check: ignore - MAX()+1 is safe HERE and only here, because the
-    # SELECT ... FOR UPDATE above already serialises every concurrent dispense
-    # for this prescription. Two callers cannot both read the same MAX.
-    #
-    # Same exception as queue/service.py:202, and the same caveat: do NOT copy
-    # this pattern anywhere the parent row isn't already locked. Where no
-    # single row lock covers the scope - accession numbers, receipt numbers -
-    # use a counters row instead (app/common/accession.py, billing_counters).
+    # Prescription row was already locked with SELECT ... FOR UPDATE at the start
+    # of create_dispense(), serialising every concurrent dispense for this
+    # prescription. Two callers cannot both read the same MAX.
     next_version = (
         await db.execute(
             text("SELECT COALESCE(MAX(version), 0) + 1 FROM pharmacy_dispenses "  # pr-check: ignore — parent prescription row locked above
@@ -905,15 +1033,43 @@ async def create_dispense(
         {"id": str(payload.prescription_id)},
     )
 
-    has_pending_substitution = any(p["kind"] == "substitution" for p in plan)
-    non_substitution = [p for p in plan if p["kind"] != "substitution"]
-    any_partial_or_empty = any(p["fulfilled_qty"] < p["requested_qty"] for p in non_substitution)
+    # Compute prescription-wide cumulative status across all active prescription
+    # items (prior versions + current dispense) so dispensing only Med A of
+    # [Med A, Med B] keeps the prescription in `partially_dispensed` and visible
+    # in the pharmacy queue until every item is fulfilled.
+    cumulative_by_item: dict[UUID, dict[str, object]] = {
+        pid: {
+            "prescribed": prior_by_item.get(pid, {}).get("prescribed", Decimal("0")),
+            "dispensed": prior_by_item.get(pid, {}).get("dispensed", Decimal("0")),
+            "pending_sub": bool(prior_by_item.get(pid, {}).get("pending_sub", False)),
+        }
+        for pid in (all_active_presc_item_ids | {p["prescription_item_id"] for p in plan})
+    }
+    for p in plan:
+        pid = p["prescription_item_id"]
+        entry = cumulative_by_item[pid]
+        if p["kind"] == "substitution":
+            entry["pending_sub"] = True
+            entry["prescribed"] = max(entry["prescribed"], p["requested_qty"])  # type: ignore[type-var]
+        else:
+            entry["prescribed"] = max(entry["prescribed"], p["requested_qty"])  # type: ignore[type-var]
+            entry["dispensed"] = entry["dispensed"] + p["fulfilled_qty"]  # type: ignore[operator]
+
+    has_pending_substitution = any(bool(v["pending_sub"]) for v in cumulative_by_item.values())
+    total_dispensed_all = sum((v["dispensed"] for v in cumulative_by_item.values()), Decimal("0"))  # type: ignore[misc]
+    any_current_short = any(
+        p["kind"] != "substitution" and p["fulfilled_qty"] < p["requested_qty"] for p in plan
+    )
+    all_items_fulfilled = bool(cumulative_by_item) and all(
+        v["dispensed"] > Decimal("0") and v["dispensed"] >= v["prescribed"]  # type: ignore[operator]
+        for v in cumulative_by_item.values()
+    )
 
     if has_pending_substitution:
         overall_status = DispenseStatus.DOCTOR_APPROVAL_REQUIRED
-    elif non_substitution and all(p["fulfilled_qty"] == 0 for p in non_substitution):
+    elif total_dispensed_all == Decimal("0"):
         overall_status = DispenseStatus.OUT_OF_STOCK
-    elif any_partial_or_empty:
+    elif any_current_short or not all_items_fulfilled:
         overall_status = DispenseStatus.PARTIALLY_DISPENSED
     else:
         overall_status = DispenseStatus.DISPENSED
@@ -1431,39 +1587,69 @@ async def get_pending_substitutions(
 
 async def _recompute_dispense_status(db: AsyncSession, dispense_id: str) -> None:
     """After a substitution is approved/rejected, re-derive the parent
-    pharmacy_dispenses.status from all its items' current state.
+    pharmacy_dispenses.status from all active items on the prescription across
+    all non-cancelled dispense versions.
 
     Aggregated per prescription_item_id, not per row: a FEFO split across
     several batches produces multiple pharmacy_dispense_items rows for the
     same prescription item, each carrying the item's full quantity_prescribed.
-    Comparing quantity_dispensed >= quantity_prescribed row-by-row would flag
-    a fully-fulfilled split item as partial (e.g. 6+4 dispensed against 10
-    prescribed reads as two rows of "6 >= 10" and "4 >= 10", both false).
     """
-    rows = (
+    parent_row = (
+        await db.execute(
+            text("SELECT prescription_id FROM pharmacy_dispenses WHERE id = :id"),
+            {"id": str(dispense_id)},
+        )
+    ).mappings().first()
+    if parent_row is None:
+        return
+    prescription_id = parent_row["prescription_id"]
+
+    active_items = (
         await db.execute(
             text("""
-                SELECT approval_status, prescription_item_id,
-                       quantity_prescribed, quantity_dispensed
-                FROM pharmacy_dispense_items WHERE dispense_id = :id
+                SELECT id
+                FROM prescription_items
+                WHERE prescription_id = :pid
+                  AND status <> 'cancelled'
+                  AND medicine_item_id IS NOT NULL
             """),
-            {"id": str(dispense_id)},
+            {"pid": str(prescription_id)},
         )
     ).mappings().all()
 
-    by_item: dict = {}
-    for r in rows:
-        agg = by_item.setdefault(
-            r["prescription_item_id"], {"prescribed": Decimal("0"), "dispensed": Decimal("0")}
+    rows = (
+        await db.execute(
+            text("""
+                SELECT pdi.approval_status, pdi.prescription_item_id,
+                       pdi.quantity_prescribed, pdi.quantity_dispensed
+                FROM pharmacy_dispense_items pdi
+                JOIN pharmacy_dispenses pd ON pd.id = pdi.dispense_id
+                WHERE pd.prescription_id = :pid
+                  AND pd.status <> 'cancelled'
+            """),
+            {"pid": str(prescription_id)},
         )
-        agg["prescribed"] = max(agg["prescribed"], r["quantity_prescribed"] or Decimal("0"))
-        agg["dispensed"] += r["quantity_dispensed"] or Decimal("0")
+    ).mappings().all()
+
+    by_item: dict[str, dict[str, Decimal]] = {
+        str(r["id"]): {"prescribed": Decimal("0"), "dispensed": Decimal("0")}
+        for r in active_items
+    }
+    for r in rows:
+        key = str(r["prescription_item_id"])
+        agg = by_item.setdefault(key, {"prescribed": Decimal("0"), "dispensed": Decimal("0")})
+        if r["approval_status"] != "rejected":
+            agg["prescribed"] = max(agg["prescribed"], r["quantity_prescribed"] or Decimal("0"))
+            agg["dispensed"] += r["quantity_dispensed"] or Decimal("0")
 
     if any(r["approval_status"] == "pending" for r in rows):
         new_status = DispenseStatus.DOCTOR_APPROVAL_REQUIRED
-    elif all(agg["dispensed"] >= agg["prescribed"] for agg in by_item.values()):
+    elif by_item and all(
+        agg["dispensed"] > Decimal("0") and agg["dispensed"] >= agg["prescribed"]
+        for agg in by_item.values()
+    ):
         new_status = DispenseStatus.DISPENSED
-    elif any(agg["dispensed"] > 0 for agg in by_item.values()):
+    elif any(agg["dispensed"] > Decimal("0") for agg in by_item.values()):
         new_status = DispenseStatus.PARTIALLY_DISPENSED
     else:
         new_status = DispenseStatus.OUT_OF_STOCK
@@ -1987,7 +2173,8 @@ async def verify_grn(
     grn_row = (
         await db.execute(
             text("""
-                SELECT id, supplier_id, purchase_order_id, invoice_number, received_date, status
+                SELECT id, supplier_id, purchase_order_id, invoice_number,
+                       received_date, status, created_by
                 FROM grn WHERE id = :id AND facility_id = :facility_id FOR UPDATE
             """),
             {"id": str(grn_id), "facility_id": str(facility_id)},
@@ -1997,6 +2184,14 @@ async def verify_grn(
         raise HTTPException(status_code=404, detail="GRN not found")
     if grn_row["status"] not in ("draft", "received"):
         raise HTTPException(status_code=409, detail=f"Cannot verify GRN in status '{grn_row['status']}'")
+    if grn_row["created_by"] is not None and str(grn_row["created_by"]) == str(current_user_id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "self_verification_forbidden",
+                "message": "You recorded this goods receipt, so a different user must verify it into stock.",
+            },
+        )
 
     loc_row = (
         await db.execute(
@@ -2857,13 +3052,15 @@ async def list_grns(
             text("""
                 SELECT g.id, g.supplier_id, g.purchase_order_id, s.name AS supplier_name,
                        g.invoice_number, g.received_date, g.status,
+                       g.created_by, COALESCE(u.full_name, u.username) AS created_by_name,
                        COUNT(gi.id) AS line_count, g.created_at, g.updated_at
                 FROM grn g
                 JOIN suppliers s ON s.id = g.supplier_id
+                LEFT JOIN users u ON u.id = g.created_by
                 LEFT JOIN grn_items gi ON gi.grn_id = g.id
                 WHERE g.facility_id = :facility_id
                   AND (CAST(:status AS text) IS NULL OR g.status = CAST(:status AS text))
-                GROUP BY g.id, s.name
+                GROUP BY g.id, s.name, u.full_name, u.username
                 ORDER BY g.received_date DESC, g.created_at DESC
                 LIMIT 200
             """),
@@ -2908,7 +3105,39 @@ async def list_indents(
             },
         )
     ).mappings().all()
-    return IndentListOut(items=[IndentListItem(**dict(r)) for r in rows])
+    indent_ids = [str(r["id"]) for r in rows]
+    items_by_indent: dict[str, list[IndentListLineItem]] = {}
+    if indent_ids:
+        placeholders = ", ".join(f":id_{idx}" for idx in range(len(indent_ids)))
+        id_params = {f"id_{idx}": val for idx, val in enumerate(indent_ids)}
+        line_rows = (
+            await db.execute(
+                text(f"""
+                    SELECT ii.id, ii.indent_id, ii.item_id, inv.name AS item_name,
+                           ii.quantity_requested
+                    FROM indent_items ii
+                    JOIN inventory_items inv ON inv.id = ii.item_id
+                    WHERE ii.indent_id IN ({placeholders})
+                    ORDER BY inv.name ASC, ii.id ASC
+                """),
+                id_params,
+            )
+        ).mappings().all()
+        for lr in line_rows:
+            items_by_indent.setdefault(str(lr["indent_id"]), []).append(
+                IndentListLineItem(
+                    id=lr["id"],
+                    item_id=lr["item_id"],
+                    item_name=lr["item_name"],
+                    quantity_requested=lr["quantity_requested"],
+                )
+            )
+    return IndentListOut(
+        items=[
+            IndentListItem(**dict(r), items=items_by_indent.get(str(r["id"]), []))
+            for r in rows
+        ]
+    )
 
 
 async def list_adjustments(
@@ -2953,6 +3182,133 @@ async def list_adjustments(
 # ---------------- HD-24: PHARMACY STOCK RETURNS & QUARANTINE DISPOSITION ----------------
 
 
+async def list_patient_dispensed_items(
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    patient_id: UUID,
+) -> PatientDispensedItemListOut:
+    """Return medicines actually dispensed to a patient at this facility with
+    remaining returnable quantity so the Medicine Returns UI binds returns to
+    real dispense records rather than arbitrary catalogue items."""
+    await require_patient_scope(db, patient_id, facility_id)
+    from sqlalchemy import func as sa_func
+    from app.orders.models import PrescriptionItem
+    from app.pharmacy.models import PharmacyDispenseItem
+
+    disp_rows = (
+        await db.execute(
+            select(
+                PharmacyDispense.id.label("dispense_id"),
+                PharmacyDispense.created_at.label("dispensed_at"),
+                PharmacyDispenseItem.batch_id,
+                PharmacyDispenseItem.quantity_dispensed,
+                PharmacyDispenseItem.substitute_item_id,
+                PrescriptionItem.medicine_item_id,
+                InventoryBatch.item_id.label("batch_item_id"),
+                InventoryBatch.batch_number,
+                InventoryBatch.expiry_date,
+            )
+            .join(PharmacyDispense, PharmacyDispense.id == PharmacyDispenseItem.dispense_id)
+            .join(Prescription, Prescription.id == PharmacyDispense.prescription_id)
+            .outerjoin(PrescriptionItem, PrescriptionItem.id == PharmacyDispenseItem.prescription_item_id)
+            .outerjoin(InventoryBatch, InventoryBatch.id == PharmacyDispenseItem.batch_id)
+            .where(
+                Prescription.patient_id == patient_id,
+                Prescription.facility_id == facility_id,
+                PharmacyDispense.status != DispenseStatus.CANCELLED,
+                PharmacyDispenseItem.quantity_dispensed.is_not(None),
+                PharmacyDispenseItem.quantity_dispensed > Decimal("0"),
+            )
+            .order_by(PharmacyDispense.created_at.desc())
+        )
+    ).mappings().all()
+
+    grouped: dict[tuple[UUID, UUID, UUID | None], dict[str, object]] = {}
+    item_ids: set[UUID] = set()
+    for r in disp_rows:
+        resolved_item_id = r["batch_item_id"] or r["substitute_item_id"] or r["medicine_item_id"]
+        if resolved_item_id is None:
+            continue
+        item_ids.add(resolved_item_id)
+        key = (r["dispense_id"], resolved_item_id, r["batch_id"])
+        entry = grouped.setdefault(
+            key,
+            {
+                "dispense_id": r["dispense_id"],
+                "item_id": resolved_item_id,
+                "batch_id": r["batch_id"],
+                "batch_number": r["batch_number"],
+                "expiry_date": r["expiry_date"],
+                "dispensed_quantity": Decimal("0"),
+                "dispensed_at": r["dispensed_at"],
+            },
+        )
+        entry["dispensed_quantity"] = entry["dispensed_quantity"] + (r["quantity_dispensed"] or Decimal("0"))  # type: ignore[operator]
+
+    if not grouped:
+        return PatientDispensedItemListOut(items=[])
+
+    item_names = dict(
+        (
+            await db.execute(
+                select(InventoryItem.id, InventoryItem.name).where(InventoryItem.id.in_(item_ids))
+            )
+        ).all()
+    )
+    ret_rows = (
+        await db.execute(
+            select(
+                PharmacyReturn.dispense_id,
+                PharmacyReturn.item_id,
+                PharmacyReturn.batch_id,
+                sa_func.coalesce(sa_func.sum(PharmacyReturn.quantity), Decimal("0")).label("qty"),
+            )
+            .where(
+                PharmacyReturn.facility_id == facility_id,
+                PharmacyReturn.patient_id == patient_id,
+            )
+            .group_by(PharmacyReturn.dispense_id, PharmacyReturn.item_id, PharmacyReturn.batch_id)
+        )
+    ).mappings().all()
+    returned_by_disp_item: dict[tuple[UUID | None, UUID], Decimal] = {}
+    returned_by_item: dict[UUID, Decimal] = {}
+    for rr in ret_rows:
+        returned_by_disp_item[(rr["dispense_id"], rr["item_id"])] = (
+            returned_by_disp_item.get((rr["dispense_id"], rr["item_id"]), Decimal("0"))
+            + rr["qty"]
+        )
+        returned_by_item[rr["item_id"]] = (
+            returned_by_item.get(rr["item_id"], Decimal("0")) + rr["qty"]
+        )
+
+    out: list[PatientDispensedItemOut] = []
+    for entry in grouped.values():
+        disp_id = entry["dispense_id"]  # type: ignore[assignment]
+        item_id = entry["item_id"]  # type: ignore[assignment]
+        disp_qty = entry["dispensed_quantity"]  # type: ignore[assignment]
+        ret_qty = returned_by_disp_item.get((disp_id, item_id), Decimal("0")) + returned_by_disp_item.get((None, item_id), Decimal("0"))
+        ret_qty = min(ret_qty, disp_qty)
+        returnable = max(disp_qty - ret_qty, Decimal("0"))
+        if returnable <= Decimal("0"):
+            continue
+        out.append(
+            PatientDispensedItemOut(
+                dispense_id=disp_id,
+                item_id=item_id,
+                item_name=item_names.get(item_id, str(item_id)),
+                batch_id=entry["batch_id"],  # type: ignore[arg-type]
+                batch_number=entry["batch_number"],  # type: ignore[arg-type]
+                expiry_date=entry["expiry_date"],  # type: ignore[arg-type]
+                dispensed_quantity=disp_qty,
+                returned_quantity=ret_qty,
+                returnable_quantity=returnable,
+                dispensed_at=entry["dispensed_at"],  # type: ignore[arg-type]
+            )
+        )
+    return PatientDispensedItemListOut(items=out)
+
+
 async def create_pharmacy_return(
     db: AsyncSession,
     *,
@@ -2962,6 +3318,19 @@ async def create_pharmacy_return(
 ) -> PharmacyReturnOut:
     """Process a patient/ward medicine return with resalable vs quarantine/damaged disposition."""
     await require_patient_scope(db, payload.patient_id, facility_id)
+    if payload.disposition == "resalable" and payload.batch_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "batch_required_for_resalable",
+                "message": "Select a batch to restock a resalable return.",
+            },
+        )
+
+    from sqlalchemy import func as sa_func
+    from app.orders.models import PrescriptionItem
+    from app.pharmacy.models import PharmacyDispenseItem
+
     if payload.dispense_id:
         dispense = (await db.execute(select(PharmacyDispense.id)
             .join(Prescription, Prescription.id == PharmacyDispense.prescription_id)
@@ -2970,11 +3339,6 @@ async def create_pharmacy_return(
                    Prescription.facility_id == facility_id))).scalar_one_or_none()
         if dispense is None:
             raise HTTPException(404, "Dispense not found for this patient")
-        # Validate return quantity does not exceed dispensed quantity for this item
-        from sqlalchemy import func as sa_func
-        from app.orders.models import PrescriptionItem
-        from app.pharmacy.models import PharmacyDispenseItem
-
         dispensed_qty = (
             await db.execute(
                 select(sa_func.coalesce(sa_func.sum(PharmacyDispenseItem.quantity_dispensed), Decimal("0")))
@@ -2988,6 +3352,14 @@ async def create_pharmacy_return(
                 )
             )
         ).scalar_one()
+        if dispensed_qty <= Decimal("0"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "item_not_dispensed",
+                    "message": "This medicine was not dispensed on the selected dispense record.",
+                },
+            )
         already_returned = (
             await db.execute(
                 select(sa_func.coalesce(sa_func.sum(PharmacyReturn.quantity), Decimal("0")))
@@ -2997,7 +3369,7 @@ async def create_pharmacy_return(
                 )
             )
         ).scalar_one()
-        if dispensed_qty > 0 and (already_returned + payload.quantity) > dispensed_qty:
+        if (already_returned + payload.quantity) > dispensed_qty:
             raise HTTPException(
                 status_code=422,
                 detail={
@@ -3005,6 +3377,56 @@ async def create_pharmacy_return(
                     "message": (
                         f"Return quantity ({payload.quantity}) plus prior returns ({already_returned}) "
                         f"exceeds dispensed quantity ({dispensed_qty})."
+                    ),
+                },
+            )
+    else:
+        # Even without an explicit dispense_id, verify the patient actually
+        # received this medicine at this facility and that cumulative returns
+        # do not exceed cumulative dispensed quantity.
+        total_dispensed = (
+            await db.execute(
+                select(sa_func.coalesce(sa_func.sum(PharmacyDispenseItem.quantity_dispensed), Decimal("0")))
+                .join(PharmacyDispense, PharmacyDispense.id == PharmacyDispenseItem.dispense_id)
+                .join(Prescription, Prescription.id == PharmacyDispense.prescription_id)
+                .outerjoin(PrescriptionItem, PrescriptionItem.id == PharmacyDispenseItem.prescription_item_id)
+                .outerjoin(InventoryBatch, InventoryBatch.id == PharmacyDispenseItem.batch_id)
+                .where(
+                    Prescription.patient_id == payload.patient_id,
+                    Prescription.facility_id == facility_id,
+                    PharmacyDispense.status != DispenseStatus.CANCELLED,
+                    (InventoryBatch.item_id == payload.item_id)
+                    | (PrescriptionItem.medicine_item_id == payload.item_id)
+                    | (PharmacyDispenseItem.substitute_item_id == payload.item_id),
+                )
+            )
+        ).scalar_one()
+        if total_dispensed <= Decimal("0"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "item_never_dispensed",
+                    "message": "Cannot record a return because this medicine was never dispensed to this patient.",
+                },
+            )
+        total_returned = (
+            await db.execute(
+                select(sa_func.coalesce(sa_func.sum(PharmacyReturn.quantity), Decimal("0")))
+                .where(
+                    PharmacyReturn.facility_id == facility_id,
+                    PharmacyReturn.patient_id == payload.patient_id,
+                    PharmacyReturn.item_id == payload.item_id,
+                )
+            )
+        ).scalar_one()
+        if (total_returned + payload.quantity) > total_dispensed:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "return_exceeds_dispensed",
+                    "message": (
+                        f"Return quantity ({payload.quantity}) plus prior returns ({total_returned}) "
+                        f"exceeds total dispensed quantity ({total_dispensed})."
                     ),
                 },
             )

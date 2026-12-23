@@ -22,6 +22,8 @@ import { toast } from "@/components/ui/toast";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { BatchAvailability, MedicineSearchResult } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale } from "@/lib/i18n";
 
 import {
@@ -33,9 +35,9 @@ import {
   listStockTransfers,
   receiveStockTransfer,
 } from "./api";
-import type { StockLocation, StockTransfer, StockTransferStatus } from "./types";
+import type { StockLocation, StockLocationType, StockTransfer, StockTransferStatus } from "./types";
 
-const STORE_TYPES: StockLocation["location_type"][] = [
+const STORE_TYPES: StockLocationType[] = [
   "central",
   "pharmacy",
   "ward",
@@ -62,7 +64,7 @@ function statusTone(status: StockTransferStatus): string {
 }
 
 export function StockTransferWorkspace() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [locations, setLocations] = useState<StockLocation[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +78,7 @@ export function StockTransferWorkspace() {
   const [picking, setPicking] = useState<MedicineSearchResult | null>(null);
   const [addingStore, setAddingStore] = useState(false);
   const [newStoreName, setNewStoreName] = useState("");
-  const [newStoreType, setNewStoreType] = useState<StockLocation["location_type"]>("ward");
+  const [newStoreType, setNewStoreType] = useState<StockLocationType>("ward");
 
   const reload = useCallback(async () => {
     try {
@@ -263,7 +265,7 @@ export function StockTransferWorkspace() {
                 <select
                   value={newStoreType}
                   onChange={(e) =>
-                    setNewStoreType(e.target.value as StockLocation["location_type"])
+                    setNewStoreType(e.target.value as StockLocationType)
                   }
                   className="mt-1 rounded border border-gray-300 bg-white p-1.5 text-sm"
                 >
@@ -303,7 +305,7 @@ export function StockTransferWorkspace() {
               <option value="">{t("common.selectEllipsis")}</option>
               {locations.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name} ({l.location_type})
+                  {l.name}{l.location_type ? ` (${l.location_type})` : ""}
                 </option>
               ))}
             </select>
@@ -322,7 +324,7 @@ export function StockTransferWorkspace() {
                 .filter((l) => l.id !== fromId)
                 .map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.name} ({l.location_type})
+                    {l.name}{l.location_type ? ` (${l.location_type})` : ""}
                   </option>
                 ))}
             </select>
@@ -379,7 +381,7 @@ export function StockTransferWorkspace() {
                         type="button"
                         className="w-full px-1 py-1 text-left hover:bg-gray-100"
                         onClick={() => addBatch(picking, b)}
-                      >{t("inventory.ui.batchNumberExpiresExpiryDateQuantity", { batch_number: b.batch_number, expiry_date: b.expiry_date, quantity: b.quantity })}</button>
+                      >{t("inventory.ui.batchNumberExpiresExpiryDateQuantity", { batch_number: b.batch_number, expiry_date: formatDate(b.expiry_date, locale), quantity: formatQuantity(b.quantity) })}</button>
                     </li>
                   ))}
                 </ul>
@@ -428,7 +430,7 @@ export function StockTransferWorkspace() {
                   </div>
                   {over ? (
                     <p className="mt-1 text-xs text-red-700">
-                      {t("inventory.transfer.overdrawn", { available: line.available })}
+                      {t("inventory.transfer.overdrawn", { available: formatQuantity(line.available) })}
                     </p>
                   ) : null}
                 </li>
@@ -477,7 +479,7 @@ export function StockTransferWorkspace() {
 
                 <ul className="mt-1 text-gray-600">
                   {transfer.items.map((item) => (
-                    <li key={item.id}>{t("inventory.ui.itemNameBatchBatchNumberQuantity", { item_name: item.item_name, batch_number: item.batch_number, quantity: item.quantity })}</li>
+                    <li key={item.id}>{t("inventory.ui.itemNameBatchBatchNumberQuantity", { item_name: item.item_name, batch_number: item.batch_number, quantity: formatQuantity(item.quantity) })}</li>
                   ))}
                 </ul>
 

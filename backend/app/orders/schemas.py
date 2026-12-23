@@ -293,6 +293,7 @@ class ResultWorklistItemOut(BaseModel):
     result_status: str | None
     reported_at: datetime | None
     review_status: str | None
+    is_critical: bool = False
 
 
 class ResultWorklistOut(BaseModel):

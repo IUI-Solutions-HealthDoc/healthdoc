@@ -60,6 +60,10 @@ async def test_the_lab_worklist_names_the_patient(db):
         page=1, page_size=20, status=None, db=db)
     assert [(i.patient_name, i.patient_uhid, i.patient_age_years) for i in page.items] == [
         ("Child Kumar", patient.uhid, 3)]
+    assert page.items[0].order_number == order.order_number
+    assert page.items[0].priority == "routine"
+    assert page.items[0].ordered_at is not None
+    assert page.items[0].ordered_by_name == "Tech"
 
 
 async def test_the_radiology_worklist_names_the_patient(db):

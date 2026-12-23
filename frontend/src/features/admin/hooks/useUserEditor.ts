@@ -48,7 +48,7 @@ export function useUserEditor(user: User | null, onSaved?: (next: User) => void)
     setBusy(true);
     try {
       const next = await updateUser(draft.id, {
-        full_name: draft.full_name,
+        full_name: draft.full_name.trim(),
         email: draft.email,
         mobile: draft.mobile,
         designation: draft.designation,
@@ -61,6 +61,9 @@ export function useUserEditor(user: User | null, onSaved?: (next: User) => void)
       });
       setDraft(next);
       onSaved?.(next);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("healthdoc:me-updated", { detail: { userId: next.id } }));
+      }
       toast.success(translate("admin.msg.userUpdated"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : translate("admin.msg.updateFailed"));

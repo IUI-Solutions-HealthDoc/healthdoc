@@ -170,8 +170,20 @@ async def get_patient_schedule(db: AsyncSession, patient_id: uuid.UUID) -> Patie
     today = await facility_today(db, patient.facility_id)
     dob = patient.dob
     age_days = (today - dob).days if dob else None
+    effective_age_days = (
+        age_days
+        if age_days is not None
+        else (patient.age_years * 365 if patient.age_years is not None else None)
+    )
 
     for vac in cat:
+        # Exclude paediatric / age-capped vaccines once the patient is past max_age_days.
+        if (
+            vac.max_age_days is not None
+            and effective_age_days is not None
+            and effective_age_days > vac.max_age_days
+        ):
+            continue
         vcode = vac.code.upper()
         done_doses = administered_map.get(vcode, set())
         for d in range(1, vac.standard_doses + 1):
@@ -228,6 +240,26 @@ async def record_administration(
         raise ValueError("Administration cannot be in the future or after batch expiry")
     if not payload.batch_number.strip():
         raise ValueError("Batch number is required")
+
+    duplicate_dose = (
+        await db.execute(
+            select(ImmunizationRecord.id).where(
+                ImmunizationRecord.patient_id == payload.patient_id,
+                ImmunizationRecord.vaccine_code == vaccine.code,
+                ImmunizationRecord.dose_number == payload.dose_number,
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if duplicate_dose is not None:
+        from fastapi import HTTPException, status
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "duplicate_immunization_dose",
+                "message": f"{vaccine.name} (Dose {payload.dose_number}) has already been recorded for this patient.",
+            },
+        )
     rec = ImmunizationRecord(
         id=uuid.uuid4(),
         patient_id=payload.patient_id,

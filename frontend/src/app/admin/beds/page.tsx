@@ -405,8 +405,39 @@ export default function Page() {
             </label>
             <label className="text-sm">
               <span className="block text-muted-foreground">{t("admin.ui.newBedNumber")}</span>
-              <input value={number} maxLength={20} onChange={(e) => setNumber(e.target.value)}
-                placeholder={t("admin.ui.eG7OrA12")} className="mt-1 rounded-md border border-border px-2 py-2" />
+              {(() => {
+                const prefixCounts = new Map<string, number>();
+                let maxNum = 0;
+                for (const b of beds ?? []) {
+                  const m = /^([A-Za-z]+-)(\d+)$/.exec(b.bed_number.trim());
+                  if (m) {
+                    prefixCounts.set(m[1], (prefixCounts.get(m[1]) ?? 0) + 1);
+                    maxNum = Math.max(maxNum, Number(m[2]));
+                  }
+                }
+                const commonPrefix = [...prefixCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+                const suggested = commonPrefix ? `${commonPrefix}${String(maxNum + 1).padStart(2, "0")}` : null;
+                const trimmedNum = number.trim();
+                const prefixMismatch = Boolean(
+                  commonPrefix && trimmedNum && !trimmedNum.toUpperCase().startsWith(commonPrefix.toUpperCase()),
+                );
+                return (
+                  <>
+                    <input
+                      value={number}
+                      maxLength={20}
+                      onChange={(e) => setNumber(e.target.value)}
+                      placeholder={suggested ? `e.g. ${suggested}` : t("admin.ui.eG7OrA12")}
+                      className="mt-1 rounded-md border border-border px-2 py-2"
+                    />
+                    {prefixMismatch ? (
+                      <span className="mt-1 block text-xs text-amber-700">
+                        {t("admin.ui.bedPrefixHint", { prefix: commonPrefix ?? "", example: suggested ?? "" })}
+                      </span>
+                    ) : null}
+                  </>
+                );
+              })()}
             </label>
             <button type="button" disabled={busy || !wardId || !number.trim()}
               onClick={() => {

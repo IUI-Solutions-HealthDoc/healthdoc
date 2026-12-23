@@ -38,7 +38,7 @@ async def _get_visits(db: AsyncSession, patient_id: uuid.UUID) -> list[dict]:
         await db.execute(
             sa.select(Visit)
             .where(Visit.patient_id == patient_id)
-            .order_by(Visit.created_at.desc())
+            .order_by(Visit.visit_date.desc(), Visit.created_at.desc())
         )
     ).scalars().all()
     return [

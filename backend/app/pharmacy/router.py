@@ -51,9 +51,11 @@ from app.pharmacy.schemas import (
     PharmacyReturnCreate,
     PharmacyReturnListOut,
     PharmacyReturnOut,
+    PatientDispensedItemListOut,
 )
 from app.pharmacy.service import (
     create_pharmacy_return,
+    list_patient_dispensed_items,
     list_pharmacy_returns,
     list_adjustment_candidates,
     list_grns,
@@ -922,6 +924,27 @@ async def create_return_endpoint(
         facility_id=current_user.facility_id,
         user_id=current_user.id,
         payload=payload,
+    )
+
+
+@router.get(
+    "/patients/{patient_id}/dispensed-items",
+    response_model=PatientDispensedItemListOut,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin")),
+    ],
+)
+async def list_patient_dispensed_items_endpoint(
+    patient_id: UUID,
+    current_user: CurrentDbUser,
+    db: DbSession,
+) -> PatientDispensedItemListOut:
+    """List medicines dispensed to a patient with remaining returnable quantities."""
+    return await list_patient_dispensed_items(
+        db,
+        facility_id=current_user.facility_id,
+        patient_id=patient_id,
     )
 
 

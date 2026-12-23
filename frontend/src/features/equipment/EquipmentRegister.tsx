@@ -290,7 +290,7 @@ function EquipmentRow({
   const options: EquipmentStatus[] = (["working", "down", "maintenance", ...(isAdmin ? (["retired"] as const) : [])] as EquipmentStatus[]).filter(
     (status) => status !== item.status,
   );
-  const needsReason = next !== "" && next !== "working";
+  const needsReason = next !== "";
 
   async function submit() {
     if (!next || busy || (needsReason && !reason.trim())) return;

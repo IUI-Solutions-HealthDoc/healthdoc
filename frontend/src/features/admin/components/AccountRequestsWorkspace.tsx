@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -35,6 +39,7 @@ export function AccountRequestsWorkspace() {
    * because it created nothing — this field is new with the real endpoint.
    */
   const [temporaryPassword, setTemporaryPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<"approve" | "reject" | null>(null);
 
@@ -312,12 +317,28 @@ export function AccountRequestsWorkspace() {
                       autoComplete="new-password"
                       autoFocus
                       label={t("admin.accountRequests.temporaryPassword")}
-                      type="password"
+                      type={showPassword ? "text" : "password"}
                       size="small"
                       fullWidth
                       value={temporaryPassword}
                       onChange={(e) => setTemporaryPassword(e.target.value)}
                       helperText={t("admin.accountRequests.temporaryPasswordHint")}
+                      slotProps={{
+                        input: {
+                          endAdornment: (
+                            <InputAdornment position="end">
+                              <IconButton
+                                aria-label={showPassword ? t("common.hidePassword") : t("common.showPassword")}
+                                onClick={() => setShowPassword((prev) => !prev)}
+                                edge="end"
+                                size="small"
+                              >
+                                {showPassword ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                              </IconButton>
+                            </InputAdornment>
+                          ),
+                        },
+                      }}
                     />
                   ) : decision === "reject" ? (
                     <TextField

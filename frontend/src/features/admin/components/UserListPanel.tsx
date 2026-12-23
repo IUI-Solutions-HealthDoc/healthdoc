@@ -135,15 +135,19 @@ export function UserListPanel({
                   "&:hover": { backgroundColor: selected ? "#e8eef5" : meridian.muted },
                 }}
               >
-                <Stack direction="row" sx={{ justifyContent: "space-between", gap: 1 }}>
-                  <Box sx={{ minWidth: 0 }}>
+                <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography
                       sx={{
                         m: 0,
                         fontSize: "0.9375rem",
                         fontWeight: 600,
                         color: meridian.textPrimary,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
                       }}
+                      title={u.full_name}
                     >
                       {u.full_name}
                     </Typography>
@@ -154,6 +158,9 @@ export function UserListPanel({
                         fontSize: "0.75rem",
                         fontFamily: "var(--font-ibm-plex-mono), monospace",
                         color: meridian.brandPrimary,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
                       }}
                     >
                       {u.username}

@@ -33,6 +33,7 @@ export interface HousekeepingTask {
   cancel_reason: string | null;
   isolation_protocol?: boolean;
   verified_at?: string | null;
+  completed_by?: string | null;
   requested_by_name?: string | null;
   started_by_name?: string | null;
   completed_by_name?: string | null;

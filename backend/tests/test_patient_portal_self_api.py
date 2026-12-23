@@ -86,6 +86,14 @@ async def test_access_history_cannot_cross_the_bound_patient(db, seed) -> None:
 
     history = await get_my_access_history(binding, caller, db, limit=50, offset=0)
 
-    assert history.total == 2  # clinical read plus this self-review access
-    assert {item.resource_type for item in history.items} == {"lab_results", "data_access_log"}
+    # Default hides the patient's own self_review portal views so staff access isn't buried.
+    assert history.total == 1
+    assert {item.resource_type for item in history.items} == {"lab_results"}
     assert "prescriptions" not in {item.resource_type for item in history.items}
+
+    with_self = await get_my_access_history(
+        binding, caller, db, limit=50, offset=0, include_self=True
+    )
+    assert with_self.total >= 2
+    assert {"lab_results", "data_access_log"} <= {item.resource_type for item in with_self.items}
+    assert "prescriptions" not in {item.resource_type for item in with_self.items}

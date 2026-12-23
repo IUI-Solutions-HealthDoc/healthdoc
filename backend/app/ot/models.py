@@ -35,6 +35,7 @@ class OtSchedule(Base, UUIDPk, Timestamps, Blame):
     )
     scheduled_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     scheduled_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    actual_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     procedure_name: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="scheduled", nullable=False)
     theatre_number: Mapped[str] = mapped_column(String(50), default="OT-1", nullable=False)

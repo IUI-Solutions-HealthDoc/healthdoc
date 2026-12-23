@@ -402,7 +402,27 @@ export function LabWorklistPanel() {
   }
 
   function updateRow(updated: LabOrderItem) {
-    setRows((current) => current?.map((row) => (row.id === updated.id ? updated : row)) ?? []);
+    setRows(
+      (current) =>
+        current?.map((row) => {
+          if (row.id !== updated.id) return row;
+          // Write endpoints omit joined worklist metadata (patient identity and
+          // ordering clinician); preserve what was already loaded on the row.
+          return {
+            ...row,
+            ...updated,
+            patient_id: updated.patient_id ?? row.patient_id,
+            patient_name: updated.patient_name ?? row.patient_name,
+            patient_uhid: updated.patient_uhid ?? row.patient_uhid,
+            patient_age_years: updated.patient_age_years ?? row.patient_age_years,
+            patient_sex: updated.patient_sex ?? row.patient_sex,
+            order_number: updated.order_number ?? row.order_number,
+            priority: updated.priority ?? row.priority,
+            ordered_at: updated.ordered_at ?? row.ordered_at,
+            ordered_by_name: updated.ordered_by_name ?? row.ordered_by_name,
+          };
+        }) ?? [],
+    );
   }
 
   async function collectSample() {
@@ -727,8 +747,8 @@ export function LabWorklistPanel() {
             className="h-full w-full max-w-2xl overflow-y-auto bg-card px-6 pb-6 pt-0 shadow-2xl space-y-5 border-l border-border"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 -mx-6 flex flex-wrap items-start justify-between gap-3 border-b border-border bg-card px-6 py-4">
-              <div className="min-w-0">
+            <div className="sticky top-0 z-10 -mx-6 flex items-start justify-between gap-3 border-b border-border bg-card px-6 py-4">
+              <div className="min-w-0 flex-1">
                 <h2 className="text-lg font-semibold text-foreground">{selected.test_name}</h2>
                 <p className="text-sm text-muted-foreground">
                   {selected.accession_number} · {selected.sample_type}
@@ -789,6 +809,51 @@ export function LabWorklistPanel() {
           {!canManageResults && (
             <p className="text-sm text-muted-foreground">{t("lab.ui.readOnlyResultViewSampleCollection")}</p>
           )}
+
+          {/* Order metadata — visible before and after specimen collection */}
+          <div className="rounded-lg border border-border bg-muted/15 p-4">
+            <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("lab.ui.orderDetails")}
+            </h3>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
+              {selected.order_number ? (
+                <div>
+                  <dt className="text-muted-foreground">{t("lab.ui.orderNumber")}</dt>
+                  <dd className="font-mono font-medium text-foreground">{selected.order_number}</dd>
+                </div>
+              ) : null}
+              {selected.priority ? (
+                <div>
+                  <dt className="text-muted-foreground">{t("lab.ui.priority")}</dt>
+                  <dd className="font-medium uppercase text-foreground">{selected.priority}</dd>
+                </div>
+              ) : null}
+              {selected.ordered_by_name ? (
+                <div>
+                  <dt className="text-muted-foreground">{t("lab.ui.orderedBy")}</dt>
+                  <dd className="font-medium text-foreground">{selected.ordered_by_name}</dd>
+                </div>
+              ) : null}
+              <div>
+                <dt className="text-muted-foreground">{t("lab.ui.orderedAt")}</dt>
+                <dd className="font-medium text-foreground">
+                  {formatDateTime(selected.ordered_at ?? selected.created_at)}
+                </dd>
+              </div>
+              {selected.barcode ? (
+                <div>
+                  <dt className="text-muted-foreground">{t("lab.ui.sampleBarcode")}</dt>
+                  <dd className="font-mono font-medium text-foreground">{selected.barcode}</dd>
+                </div>
+              ) : null}
+              {selected.collected_at ? (
+                <div>
+                  <dt className="text-muted-foreground">{t("lab.ui.collectedAt")}</dt>
+                  <dd className="font-medium text-foreground">{formatDateTime(selected.collected_at)}</dd>
+                </div>
+              ) : null}
+            </dl>
+          </div>
 
           {/* Specimen Quality Control & Lifecycle */}
           <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">

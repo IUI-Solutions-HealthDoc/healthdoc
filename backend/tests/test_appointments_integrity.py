@@ -530,3 +530,50 @@ async def test_router_maps_state_and_validation_errors(db, world):
     assert invalid.status_code == 200  # booked -> booked is a no-op, not a transition
     assert no_reason.status_code == 422
     assert foreign.status_code == 404
+
+
+async def test_list_appointments_includes_token_display_and_doctor_name(db, world, fake_visit):
+    """R1-S5: Checked-in appointments expose the live token number and doctor name,
+    including when the token is issued later from the Queue desk."""
+    queue = await _open_queue(db, world, is_open=True)
+    appt = await _book(db, world)
+    checked = await _check_in(db, world, appt)
+    assert checked.token_status == "issued"
+
+    rows = await service.list_appointments(db, world["facility_id"], appointment_id=appt.id)
+    assert len(rows) == 1
+    assert rows[0]["token_display"] == checked.token_display
+    assert rows[0]["token_doctor_name"] == world["doctor"].full_name
+
+    # Even if token_id was NULL at check-in time and issued later against visit_id,
+    # list_appointments resolves it from queue_tokens.
+    appt.token_id = None
+    await db.flush()
+    rows_fallback = await service.list_appointments(db, world["facility_id"], appointment_id=appt.id)
+    assert rows_fallback[0]["token_display"] == checked.token_display
+    assert rows_fallback[0]["token_doctor_name"] == world["doctor"].full_name
+    assert queue.id is not None
+
+
+async def test_create_queue_auto_inherits_rostered_room_when_omitted(db, world):
+    """R1-S10: Opening a queue without an explicit room_id inherits the doctor's rostered room."""
+    db.add(Roster(
+        id=uuid.uuid4(),
+        staff_user_id=world["doctor"].id,
+        department_id=world["dept"].id,
+        room_id=world["room"].id,
+        shift="morning",
+        roster_date=_today(),
+        is_available=True,
+    ))
+    await db.flush()
+    queue = await queue_service.create_queue(
+        db,
+        department_id=world["dept"].id,
+        doctor_user_id=world["doctor"].id,
+        room_id=None,
+        display_label="Q-Auto",
+        service_date=_today(),
+        caller_facility_id=world["facility_id"],
+    )
+    assert queue.room_id == world["room"].id

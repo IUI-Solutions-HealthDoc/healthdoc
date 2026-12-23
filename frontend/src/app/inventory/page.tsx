@@ -12,6 +12,7 @@ import { IndentWorkspace, type DraftLine } from "@/features/inventory/IndentWork
 import { listReorderAlerts } from "@/features/pharmacy/api";
 import type { ReorderAlertItem } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
+import { formatQuantity, formatQuantityDiff } from "@/lib/format-quantity";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -20,13 +21,14 @@ type StockTab = "purchase-orders" | "grn" | "transfers" | "indents" | "adjustmen
 // Ordered as the goods move: ordered -> received -> moved between stores ->
 // requested by a ward -> corrected. A storekeeper reading left to right is
 // following the same path the stock takes.
-/** Quantities are decimal strings; whole-number shortfall when both are whole, else the reorder level. */
+/** Quantities are decimal strings; compute positive shortfall cleanly across whole or ".00" decimals. */
 function shortfall(reorderLevel: string, current: string): string {
-  if (/^\d+$/.test(reorderLevel) && /^\d+$/.test(current)) {
-    const gap = BigInt(reorderLevel) - BigInt(current);
-    return gap > BigInt(0) ? gap.toString() : reorderLevel;
+  const r = Number(reorderLevel);
+  const c = Number(current);
+  if (Number.isFinite(r) && Number.isFinite(c) && r > c) {
+    return formatQuantityDiff(reorderLevel, current);
   }
-  return reorderLevel;
+  return formatQuantity(reorderLevel);
 }
 
 const STOCK_TABS: Array<{ id: StockTab; labelKey: MessageKey }> = [
@@ -127,9 +129,11 @@ function Inventory() {
                   <tr key={item.item_id} className="border-b border-border last:border-none">
                     <td className="px-4 py-3 font-medium">{item.item_name}</td>
                     <td className="px-4 py-3 text-right tabular-nums text-danger">
-                      {item.current_stock}
+                      {formatQuantity(item.current_stock)}
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums">{item.reorder_level}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {formatQuantity(item.reorder_level)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

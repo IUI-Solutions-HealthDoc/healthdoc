@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Menu, LogOut, User, Languages, FlaskConical, KeyRound } from "lucide-react";
 import { changePasswordWithKeycloak, isKeycloakConfigured } from "@/lib/auth/keycloak";
+import { getMe, type CurrentUser } from "@/features/session/api";
 import { useAuth } from "@/providers/auth-provider";
 import { workspaceRoles } from "@/lib/auth";
 import { useLocale, type MessageKey } from "@/lib/i18n";
@@ -40,9 +42,36 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
   const { counter, setDeskCounter, availableCounters } = useDeskCounter();
   const [unackAlertCount, setUnackAlertCount] = useState(0);
   const [alertModalOpen, setAlertModalOpen] = useState(false);
+  const [me, setMe] = useState<CurrentUser | null>(null);
   const reachable = useServerReachable();
 
   const heldRoles = workspaceRoles(user);
+  const isFacilityStaff =
+    Boolean(user) &&
+    !["superadmin", "monitor", "patient"].includes(user?.role ?? "");
+
+  useEffect(() => {
+    if (!isFacilityStaff) {
+      setMe(null);
+      return;
+    }
+    let active = true;
+    const loadMe = () => {
+      getMe()
+        .then((data) => {
+          if (active) setMe(data);
+        })
+        .catch(() => {
+          // Non-intrusive: falls back to JWT display name
+        });
+    };
+    loadMe();
+    window.addEventListener("healthdoc:me-updated", loadMe);
+    return () => {
+      active = false;
+      window.removeEventListener("healthdoc:me-updated", loadMe);
+    };
+  }, [isFacilityStaff]);
   const canSeeAlerts = heldRoles.some(
     (r) => r === "doctor" || r === "nurse" || r === "lab_tech" || r === "admin",
   );
@@ -232,19 +261,42 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
           </button>
         )}
 
-        <div className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-border/80 bg-muted/40 pl-1 pr-2.5 sm:pr-3 transition-colors hover:bg-muted/70">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#001F54] text-white shadow-sm">
-            <User size={14} />
-          </div>
-          <div className="hidden min-w-0 max-w-[130px] text-left md:block">
-            <p className="truncate text-xs font-semibold leading-tight text-foreground">
-              {user?.name || roleLabel}
-            </p>
-            <p className="truncate text-[10px] font-medium leading-tight text-foreground/70">
-              {roleLabel}
-            </p>
-          </div>
-        </div>
+        {(() => {
+          const displayName = me?.full_name || user?.name || roleLabel;
+          const subtitle =
+            [me?.designation, me?.department?.name].filter(Boolean).join(" · ") || roleLabel;
+          const chipContent = (
+            <>
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#001F54] text-white shadow-sm">
+                <User size={14} />
+              </div>
+              <div className="hidden min-w-0 max-w-[160px] text-left md:block">
+                <p className="truncate text-xs font-semibold leading-tight text-foreground">
+                  {displayName}
+                </p>
+                <p className="truncate text-[10px] font-medium leading-tight text-foreground/70">
+                  {subtitle}
+                </p>
+              </div>
+            </>
+          );
+          if (isFacilityStaff) {
+            return (
+              <Link
+                href="/profile"
+                title={t("profile.viewMyProfile")}
+                className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-border/80 bg-muted/40 pl-1 pr-2.5 sm:pr-3 transition-colors hover:bg-muted/70"
+              >
+                {chipContent}
+              </Link>
+            );
+          }
+          return (
+            <div className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-border/80 bg-muted/40 pl-1 pr-2.5 sm:pr-3 transition-colors hover:bg-muted/70">
+              {chipContent}
+            </div>
+          );
+        })()}
 
         {/* Staff were handed temporary passwords with no way to change them
             (QA Dec 2026). Keycloak's own page takes the new password. */}

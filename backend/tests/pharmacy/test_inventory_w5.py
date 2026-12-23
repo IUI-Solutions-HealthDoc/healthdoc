@@ -53,10 +53,21 @@ async def test_grn_create_and_verify_writes_batch_and_ledger(db_session, invento
     )
     assert grn.status == "draft"
 
+    # Maker-checker: the user who recorded the GRN cannot also verify it into stock.
+    with pytest.raises(HTTPException) as self_verify:
+        await verify_grn(
+            db_session, grn.id,
+            GrnVerifyRequest(stock_location_id=inventory_seed["location_id"]),
+            current_user_id=inventory_seed["pharmacist_id"],
+            facility_id=inventory_seed["facility_id"],
+        )
+    assert self_verify.value.status_code == 403
+    assert self_verify.value.detail["code"] == "self_verification_forbidden"
+
     verified = await verify_grn(
         db_session, grn.id,
         GrnVerifyRequest(stock_location_id=inventory_seed["location_id"]),
-        current_user_id=inventory_seed["pharmacist_id"],
+        current_user_id=inventory_seed["second_pharmacist_id"],
         facility_id=inventory_seed["facility_id"],
     )
     assert verified.status == "verified"

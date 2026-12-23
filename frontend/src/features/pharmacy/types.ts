@@ -267,3 +267,20 @@ export interface PharmacyReturnCreateInput {
   disposition: "resalable" | "quarantine" | "damaged" | "expired";
 }
 
+export interface PatientDispensedItem {
+  dispense_id: string;
+  item_id: string;
+  item_name: string;
+  batch_id: string | null;
+  batch_number: string | null;
+  expiry_date: string | null;
+  dispensed_quantity: string;
+  returned_quantity: string;
+  returnable_quantity: string;
+  dispensed_at: string;
+}
+
+export interface PatientDispensedItemListResponse {
+  items: PatientDispensedItem[];
+}
+

@@ -22,7 +22,7 @@ interface ImmunizationScheduleViewProps {
   patientId: string;
   patientName?: string;
   uhid?: string;
-  onOpenRecordModal: () => void;
+  onOpenRecordModal: (prefill?: { vaccineCode: string; doseNumber: number }) => void;
   onOpenCertificateModal: () => void;
   refreshTrigger?: number;
 }
@@ -108,7 +108,7 @@ export function ImmunizationScheduleView({
           >
             <Award className="h-4 w-4 text-amber-500" />{t("immunization.ui.viewCertificate")}</button>
           <button
-            onClick={onOpenRecordModal}
+            onClick={() => onOpenRecordModal()}
             className="flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm"
           >
             <Plus className="h-4 w-4" />{t("immunization.ui.recordDose")}</button>
@@ -266,7 +266,7 @@ export function ImmunizationScheduleView({
               <div className="space-y-3">
                 {schedule?.due.filter((v) => v.status === "due").map((v) => (
                   <div
-                    key={v.vaccine_code}
+                    key={`${v.vaccine_code}-${v.dose_number}`}
                     className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-background hover:border-primary/40 transition-colors"
                   >
                     <div>
@@ -281,7 +281,9 @@ export function ImmunizationScheduleView({
                       </p>
                     </div>
                     <button
-                      onClick={onOpenRecordModal}
+                      onClick={() =>
+                        onOpenRecordModal({ vaccineCode: v.vaccine_code, doseNumber: v.dose_number })
+                      }
                       className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
                     >{t("immunization.ui.administer")}</button>
                   </div>
@@ -301,7 +303,7 @@ export function ImmunizationScheduleView({
               <div className="space-y-3">
                 {schedule?.due.filter((v) => v.status === "overdue").map((v) => (
                   <div
-                    key={v.vaccine_code}
+                    key={`${v.vaccine_code}-${v.dose_number}`}
                     className="flex items-center justify-between p-3.5 rounded-xl border border-destructive/30 bg-destructive/5 hover:border-destructive/60 transition-colors"
                   >
                     <div>
@@ -316,7 +318,9 @@ export function ImmunizationScheduleView({
                       </p>
                     </div>
                     <button
-                      onClick={onOpenRecordModal}
+                      onClick={() =>
+                        onOpenRecordModal({ vaccineCode: v.vaccine_code, doseNumber: v.dose_number })
+                      }
                       className="rounded-lg bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90 transition-colors"
                     >{t("immunization.ui.catchUpNow")}</button>
                   </div>

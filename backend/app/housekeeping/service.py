@@ -221,10 +221,22 @@ async def complete(
 
 
 async def verify(db: AsyncSession, task: HousekeepingTask, *, user_id: uuid.UUID) -> HousekeepingTask:
+    if not task.isolation_protocol:
+        raise HousekeepingError(
+            "isolation_protocol_required",
+            "Only isolation-protocol tasks require supervisor verification.",
+            422,
+        )
     if task.status != "done":
         raise HousekeepingError("task_not_completed", "Only completed tasks can be verified", 409)
     if task.verified_at is not None:
         raise HousekeepingError("task_already_verified", "This task is already verified", 409)
+    if task.completed_by is not None and task.completed_by == user_id:
+        raise HousekeepingError(
+            "self_verification_forbidden",
+            "The staff member who completed this task cannot verify it themselves.",
+            409,
+        )
     task.verified_by = user_id
     task.verified_at = datetime.now(UTC)
     await _free_bed(db, task)

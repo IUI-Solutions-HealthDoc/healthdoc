@@ -101,9 +101,10 @@ async def change_status(
         raise EquipmentError("equipment_retired", "A retired machine cannot change status")
     if to_status == equipment.status:
         raise EquipmentError("status_unchanged", f"Already {to_status}")
-    if to_status != "working" and reason is None:
-        # The reason is what the engineer and the control room act on.
-        raise EquipmentError("reason_required", "Say what is wrong or why", 422)
+    if reason is None:
+        # Every status transition (including returning to working) carries an
+        # audit reason so engineers and the control room can see what changed.
+        raise EquipmentError("reason_required", "Provide a reason for this status change", 422)
     now = datetime.now(UTC)
     db.add(EquipmentStatusEvent(
         id=uuid.uuid4(), equipment_id=equipment.id, facility_id=equipment.facility_id,

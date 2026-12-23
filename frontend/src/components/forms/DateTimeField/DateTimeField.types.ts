@@ -9,4 +9,6 @@ export interface DateTimeFieldProps {
   registration: UseFormRegisterReturn;
 
   error?: FieldError;
+
+  max?: string;
 }

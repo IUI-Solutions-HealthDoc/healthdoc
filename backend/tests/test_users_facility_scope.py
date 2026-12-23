@@ -248,3 +248,98 @@ async def test_a_blank_search_is_not_a_filter(db):
     for term in (None, "", "   "):
         result = await users_router.list_users(_Caller(ours.id), db=db, search=term)
         assert len(result["items"]) == 1, f"search={term!r} should not filter"
+
+
+# --------------------------------------------------- validation & Keycloak sync
+
+
+async def test_user_update_rejects_null_or_blank_full_name(db):
+    from pydantic import ValidationError
+
+    ours = await _facility(db)
+    colleague = await _user(db, ours.id)
+
+    with pytest.raises(ValidationError):
+        UserUpdate(full_name="   ")
+
+    with pytest.raises(HTTPException) as caught:
+        await users_router.update_user(
+            colleague.id, UserUpdate(full_name=None), _Caller(ours.id), db=db,
+        )
+    assert caught.value.status_code == 422
+    assert caught.value.detail["code"] == "full_name_required"
+
+
+async def test_phone_and_field_length_validation():
+    from pydantic import ValidationError
+    from app.users.schemas import AccountRequestCreate, UserCreate
+
+    # Valid international and Indian E.164 numbers pass
+    assert UserUpdate(mobile="+919876543210").mobile == "+919876543210"
+    assert UserUpdate(mobile="+447911123456").mobile == "+447911123456"
+    assert UserUpdate(mobile="+14155552671").mobile == "+14155552671"
+
+    # Bad Indian lengths and non-E.164 numbers are rejected
+    for bad in ("9876543210", "+91987654321", "+9198765432101", "+01234567", "abc"):
+        with pytest.raises(ValidationError):
+            UserUpdate(mobile=bad)
+
+    # Length caps prevent UI overflow and DB truncation
+    with pytest.raises(ValidationError):
+        UserUpdate(full_name="A" * 151)
+    with pytest.raises(ValidationError):
+        UserUpdate(designation="D" * 101)
+    with pytest.raises(ValidationError):
+        UserUpdate(employee_id="E" * 31)
+    with pytest.raises(ValidationError):
+        UserUpdate(qualification="Q" * 101)
+    with pytest.raises(ValidationError):
+        UserCreate(
+            username="validuser", full_name="   ",
+            roles=["nurse"], temporary_password="temp-password-1",
+        )
+    with pytest.raises(ValidationError):
+        AccountRequestCreate(
+            full_name="Valid Name", username="validreq",
+            roles=["nurse"], mobile="+91123",
+            justification="Need nursing access for ward B",
+        )
+
+
+async def test_update_user_syncs_name_and_email_to_keycloak(db, monkeypatch):
+    ours = await _facility(db)
+    colleague = await _user(db, ours.id)
+    calls: list[dict] = []
+
+    class _FakeKeycloak:
+        async def update_user(self, keycloak_sub, *, full_name=None, email=None, update_email=False):
+            calls.append({
+                "sub": keycloak_sub,
+                "full_name": full_name,
+                "email": email,
+                "update_email": update_email,
+            })
+
+    monkeypatch.setattr(users_router, "KeycloakAdmin", lambda: _FakeKeycloak())
+
+    # Updating only designation does NOT hit Keycloak
+    await users_router.update_user(
+        colleague.id, UserUpdate(designation="Senior Nurse"), _Caller(ours.id), db=db,
+    )
+    assert calls == []
+
+    # Updating full_name and email syncs to Keycloak and persists to DB
+    updated = await users_router.update_user(
+        colleague.id,
+        UserUpdate(full_name="  Dr. Aarti Rao  ", email="aarti@hospital.in"),
+        _Caller(ours.id),
+        db=db,
+    )
+    assert updated["full_name"] == "Dr. Aarti Rao"
+    assert updated["email"] == "aarti@hospital.in"
+    assert calls == [{
+        "sub": colleague.keycloak_sub,
+        "full_name": "Dr. Aarti Rao",
+        "email": "aarti@hospital.in",
+        "update_email": True,
+    }]

@@ -296,8 +296,14 @@ test("usePrescription.replaceMedicine swaps medicine, clears dosage on strength/
   });
   await step();
   const tempId = api.items[0].tempId;
+  const checksAfterAdd = allergyChecks.length;
   api.updateItem(tempId, { dosage: "1 cap", frequency: "BD", duration_days: 7 });
   await step();
+  assert.equal(
+    allergyChecks.length,
+    checksAfterAdd,
+    "editing dosage/frequency/duration must not re-run allergy checks",
+  );
 
   // Switch to a different strength & form (syrup 125mg/5ml) -> dosage must clear for safety
   const ok = api.replaceMedicine(tempId, {
