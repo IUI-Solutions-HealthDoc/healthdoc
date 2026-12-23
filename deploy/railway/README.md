@@ -42,6 +42,7 @@ checks pass.
 | `minio` | repo | `/` | `/deploy/railway/services/minio.json` | `/data` | **yes**, port 9000 (signed download links) |
 | `keycloak` | repo | `/` | `/deploy/railway/services/keycloak.json` | none | no |
 | `backend` | repo | `/backend` | `/deploy/railway/services/backend.json` | optional, see note | no |
+| `clamav` | repo | `/` | `/deploy/railway/services/clamav.json` | `/var/lib/clamav` | no |
 | `monitor-capture` | repo | `/backend` | `/deploy/railway/services/monitor-capture.json` | none | no |
 | `frontend` | repo | `/frontend` | `/deploy/railway/services/frontend.json` | none | no |
 | `edge` | repo | `/` | `/deploy/railway/services/edge.json` | optional `/var/log/healthdoc` | **yes**, port 8080, custom domain |
@@ -70,6 +71,12 @@ What each piece replaces from the local compose stack:
   command, which replaces the `migrate` and `minio-init` containers. A failed
   migration stops the deploy, and the old version keeps serving.
 - `minio` is the same pinned source build as `infra/minio/Dockerfile.source`.
+- `clamav` checks every upload for malware. It is optional: files are stored
+  unscanned, and marked `skipped`, until `CLAMAV_HOST` is set on `backend`.
+  Start the service first and wait for `clamd started` in its log. Once the
+  variable is set, uploads are refused whenever the scanner does not answer.
+  Then run `python -m scripts.scan_stored_files` once in `backend` to check
+  the files stored before it. An infected one can no longer be opened.
 - The command centre (control room) is served on the same address here:
   `backend` runs with `API_MODE=all`, and the edge does not block `/monitor`.
   Officers sign in through the `healthdoc` realm with the `monitor` role. This
@@ -269,6 +276,7 @@ memory figures, not measurements:
 | Postgres | ~0.3 GB | $3 |
 | MongoDB | ~0.3 GB | $3 |
 | minio | ~0.2 GB | $2 |
+| clamav (optional) | ~1.2 GB | $12 |
 | monitor-capture | ~0.2 GB | $2 |
 | abdm-runner ×2 | ~0.2 GB each | $4 |
 | KeycloakDB | ~0.15 GB | $1.5 |

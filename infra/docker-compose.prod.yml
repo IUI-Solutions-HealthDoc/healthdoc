@@ -168,6 +168,13 @@ services:
       timeout: 5s
       retries: 5
 
+  # Checks every upload (backend/app/files/scanner.py). Needs about 1.5 GB of
+  # memory, and up to a minute to load; uploads are refused until it has.
+  clamav:
+    <<: *restart
+    image: clamav/clamav-debian@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    volumes: [clamav-data:/var/lib/clamav]
+
   minio-init:
     image: ${HEALTHDOC_BACKEND_IMAGE:?required}
     environment:
@@ -206,6 +213,7 @@ services:
       JWT_JWKS_URL: http://keycloak:8080/auth/realms/healthdoc/protocol/openid-connect/certs
       KEYCLOAK_BASE_URL: http://keycloak:8080/auth
       MINIO_ENDPOINT: minio:9000
+      CLAMAV_HOST: clamav
       CORS_ORIGINS: https://${PUBLIC_HOST}
       DATA_ACCESS_LOG_FALLBACK_PATH: /var/log/healthdoc/data_access_log_fallback.jsonl
       ABDM_CALLBACK_EVIDENCE_ENABLED: ${ABDM_CALLBACK_EVIDENCE_ENABLED:-true}
@@ -320,6 +328,7 @@ volumes:
   keycloak-data:
   keycloak-import:
   minio-data:
+  clamav-data:
   audit-fallback-data:
   prometheus-data:
   grafana-data:
