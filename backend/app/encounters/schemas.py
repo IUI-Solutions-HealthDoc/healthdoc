@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+
+#: The codes ck_encounters_encounter_type accepts.
+EncounterTypeCode = Literal["consultation", "follow_up", "emergency", "ward_round"]
 
 
 class EncounterCreate(BaseModel):
@@ -18,7 +23,7 @@ class EncounterCreate(BaseModel):
     #: field; the value written is always the authenticated caller. It was
     #: REQUIRED and written straight through — see service.create_encounter.
     created_by: UUID | None = None
-    encounter_type: str | None = None
+    encounter_type: EncounterTypeCode | None = None
     chief_complaint: str | None = None
     started_at: datetime | None = None
 
@@ -27,7 +32,7 @@ class EncounterUpdate(BaseModel):
     #: Ignored — the token supplies it. Was required AND assigned
     #: unconditionally, so omitting it NULLed the last-editor of the note.
     updated_by: UUID | None = None
-    encounter_type: str | None = None
+    encounter_type: EncounterTypeCode | None = None
     chief_complaint: str | None = None
     ended_at: datetime | None = None
     subjective: str | None = None
@@ -68,7 +73,7 @@ class DiagnosisCreate(BaseModel):
     icd_uri: str | None = None
     post_coordinated_code: str | None = None
     diagnosis_text: str
-    diagnosis_type: str = Field(..., description="provisional | final | differential")
+    diagnosis_type: Literal["provisional", "final", "differential"]
     is_primary: bool = False
 
 
@@ -95,7 +100,7 @@ class DoctorReviewCreate(BaseModel):
 
 
 class DoctorReviewStatusUpdate(BaseModel):
-    status: str = Field(..., description="reviewed | signed_off")
+    status: Literal["reviewed", "signed_off"]
     notes: str | None = None
 
 

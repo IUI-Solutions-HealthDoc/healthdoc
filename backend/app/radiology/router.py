@@ -2,6 +2,7 @@
 radiology module router - issue #203: order receive + scheduling;
 radiologist draft + sign-off.
 """
+import logging
 import asyncio
 import hashlib
 import io
@@ -51,6 +52,8 @@ ALLOWED_RADIOLOGY_MIMES = frozenset({
     "application/pdf",
     "application/dicom",
 })
+
+log = logging.getLogger("healthdoc.radiology")
 
 router = APIRouter(prefix="/radiology", tags=["radiology"])
 
@@ -1083,8 +1086,10 @@ async def download_attachment(
         data = response.read()
         response.close()
         response.release_conn()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch object from storage: {e}")
+    except Exception as exc:
+        # The storage client's message names the bucket, key and internal host.
+        log.exception("radiology attachment %s could not be read", attachment.id)
+        raise HTTPException(status_code=502, detail="The file could not be read from storage") from exc
 
     safe_name = (attachment.file_name or "attachment").replace('"', "").replace("\n", "").replace("\r", "")
     return StreamingResponse(

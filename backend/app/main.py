@@ -16,6 +16,7 @@ from app.audit import (
 )
 from app.common.config import get_settings
 from app.common.db import SessionLocal
+from app.common.db_errors import install as install_db_error_handler
 from app.common.envelope import EnvelopeMiddleware
 from app.common.metrics import MetricsMiddleware
 from app.common.mongo import get_mongo
@@ -161,6 +162,7 @@ app = FastAPI(
     openapi_url=f"{settings.api_prefix}/openapi.json" if _docs_enabled else None,
     lifespan=_lifespan,
 )
+install_db_error_handler(app)
 app.add_middleware(EnvelopeMiddleware)
 app.add_middleware(MetricsMiddleware)
 
@@ -191,6 +193,12 @@ async def health() -> dict:
     return {"status": "ok", "service": "healthdoc-api", "env": settings.environment}
 
 
+def _failed_check(name: str) -> str:
+    """This route is public, and a driver's error names hosts, ports and users."""
+    log.exception("deep health check failed: %s", name)
+    return "error"
+
+
 @app.get(f"{settings.api_prefix}/health/deep")
 async def health_deep() -> dict:
     checks: dict[str, str] = {}
@@ -198,8 +206,8 @@ async def health_deep() -> dict:
         async with SessionLocal() as s:
             await s.execute(text("SELECT 1"))
         checks["postgres"] = "ok"
-    except Exception as exc:  # noqa: BLE001
-        checks["postgres"] = f"error: {exc}"
+    except Exception:  # noqa: BLE001
+        checks["postgres"] = _failed_check("postgres")
     if settings.api_mode == "control_room":
         # The control-room server runs no Mongo or Redis: its API reads
         # PostgreSQL only, so those are not its health.
@@ -208,13 +216,13 @@ async def health_deep() -> dict:
     try:
         await get_mongo().command("ping")
         checks["mongo"] = "ok"
-    except Exception as exc:  # noqa: BLE001
-        checks["mongo"] = f"error: {exc}"
+    except Exception:  # noqa: BLE001
+        checks["mongo"] = _failed_check("mongo")
     try:
         await get_redis().ping()
         checks["redis"] = "ok"
-    except Exception as exc:  # noqa: BLE001
-        checks["redis"] = f"error: {exc}"
+    except Exception:  # noqa: BLE001
+        checks["redis"] = _failed_check("redis")
     status = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
     return {"status": status, "checks": checks}
 
