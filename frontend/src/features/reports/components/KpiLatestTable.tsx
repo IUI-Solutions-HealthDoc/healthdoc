@@ -106,9 +106,6 @@ export function KpiLatestTable({ latest, codes = CORE_KPI_CODES, loading }: Prop
                       {kpiLabel(code)}
                     </Typography>
                   </Box>
-                  <Typography sx={{ m: 0, ml: 2.25, fontSize: "0.6875rem", color: meridian.textSecondary, fontFamily: "ui-monospace, monospace" }}>
-                    {code}
-                  </Typography>
                 </TableCell>
                 <TableCell sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
                   {loading ? "…" : row ? formatPeriodShort(row.period_start) : "—"}

@@ -16,6 +16,7 @@ import { RefreshButton } from "@/components/common/RefreshButton";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { formatDurationMinutes } from "@/lib/format-duration";
 import { useLocale } from "@/lib/i18n";
+import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useAuth } from "@/providers/auth-provider";
 import { getWardLocations, type WardLocation } from "@/lib/wardLocations";
 
@@ -54,6 +55,7 @@ const CLOSED_PAGE_SIZE = 20;
 
 export function HousekeepingBoard() {
   const { t } = useLocale();
+  const { user: currentUser } = useCurrentUser();
   const [state, setState] = useState<"open" | "closed">("open");
   const [wards, setWards] = useState<WardLocation[]>([]);
   const [wardFilterId, setWardFilterId] = useState<string>("");
@@ -89,6 +91,7 @@ export function HousekeepingBoard() {
     } catch (reason) {
       setTasks(null);
       setHasMoreClosed(false);
+      setNotice(null);
       setError(reason instanceof ApiError ? reason.message : t("housekeeping.errLoad"));
     }
   }, [state, wardFilterId, closedPage, t]);
@@ -104,14 +107,30 @@ export function HousekeepingBoard() {
       <PageHeader
         title={t("housekeeping.title")}
         subtitle={t("housekeeping.intro")}
-        actions={<RefreshButton onClick={() => void load()} loading={tasks === null && !error} />}
+        actions={
+          <RefreshButton
+            onClick={() => {
+              setNotice(null);
+              void load();
+            }}
+            loading={tasks === null && !error}
+          />
+        }
       />
-      <RaiseForm wards={wards} onSaved={() => void load()} />
+      <RaiseForm
+        wards={wards}
+        onStartAction={() => setNotice(null)}
+        onSaved={() => {
+          setError(null);
+          void load();
+        }}
+      />
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <div className="flex gap-2">
           <button
             type="button"
             onClick={() => {
+              setNotice(null);
               setState("open");
               setClosedPage(1);
             }}
@@ -122,6 +141,7 @@ export function HousekeepingBoard() {
           <button
             type="button"
             onClick={() => {
+              setNotice(null);
               setState("closed");
               setClosedPage(1);
             }}
@@ -159,7 +179,17 @@ export function HousekeepingBoard() {
       {tasks && tasks.length ? (
         <ul className="space-y-2">
           {tasks.map((task) => (
-            <TaskRow key={task.id} task={task} onChanged={(msg) => { setNotice(msg); void load(); }} />
+            <TaskRow
+              key={task.id}
+              task={task}
+              currentUserId={currentUser?.id ?? null}
+              onStartAction={() => setNotice(null)}
+              onChanged={(msg) => {
+                setError(null);
+                setNotice(msg);
+                void load();
+              }}
+            />
           ))}
         </ul>
       ) : null}
@@ -190,7 +220,15 @@ export function HousekeepingBoard() {
   );
 }
 
-function RaiseForm({ wards, onSaved }: { wards: WardLocation[]; onSaved: () => void }) {
+function RaiseForm({
+  wards,
+  onStartAction,
+  onSaved,
+}: {
+  wards: WardLocation[];
+  onStartAction: () => void;
+  onSaved: () => void;
+}) {
   const { t } = useLocale();
   const [wardId, setWardId] = useState("");
   const [bedId, setBedId] = useState("");
@@ -210,6 +248,7 @@ function RaiseForm({ wards, onSaved }: { wards: WardLocation[]; onSaved: () => v
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
+    onStartAction();
     setSaved(null);
     // Say what is missing rather than ignoring the click (QA Dec 2026).
     if (!wardId) {
@@ -330,11 +369,24 @@ function RaiseForm({ wards, onSaved }: { wards: WardLocation[]; onSaved: () => v
   );
 }
 
-function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (notice: string) => void }) {
+function TaskRow({
+  task,
+  currentUserId,
+  onStartAction,
+  onChanged,
+}: {
+  task: HousekeepingTask;
+  currentUserId: string | null;
+  onStartAction: () => void;
+  onChanged: (notice: string) => void;
+}) {
   const { t, locale } = useLocale();
   const { user } = useAuth();
   const userRoles = user?.roles ?? (user?.role ? [user.role] : []);
   const canCancel = userRoles.some((r) => ["nurse", "admin", "supervisor", "hod"].includes(r));
+  const canVerifyRole = userRoles.some((r) => ["supervisor", "admin", "hod"].includes(r));
+  const isSelfCompleter = Boolean(currentUserId && task.completed_by && currentUserId === task.completed_by);
+  const awaitingVerification = task.status === "done" && Boolean(task.isolation_protocol) && !task.verified_at;
   const isOpen = task.status === "pending" || task.status === "in_progress";
   const strict = task.task_type === "bed_turnover" || task.task_type === "terminal_clean";
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -367,6 +419,7 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (noti
 
   async function run(action: () => Promise<unknown>, done: string, needsCleaner = false) {
     if (busy) return;
+    onStartAction();
     if (needsCleaner && !cleaner.trim()) {
       // Cleaners have no login: without a name nobody can tell who cleaned the bed.
       setError(t("housekeeping.errCleanerRequired"));
@@ -401,11 +454,16 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (noti
             {task.ward_name}{task.bed_number ? ` · ${t("housekeeping.bedLabel", { bed: task.bed_number })}` : ""}
           </p>
           <p className="text-xs text-muted-foreground">
-            {t(`housekeeping.type.${task.task_type}` as "housekeeping.type.other")} · {t(`housekeeping.source.${task.source}` as "housekeeping.source.manual")}
-            {" · "}{t("housekeeping.requested", { when: formatDateTime(task.requested_at) })}
+            {t(`housekeeping.type.${task.task_type}` as "housekeeping.type.other")}
+            {" · "}
+            {task.source === "manual" && task.requested_by_name
+              ? t("housekeeping.raisedBy", { name: task.requested_by_name })
+              : t(`housekeeping.source.${task.source}` as "housekeeping.source.manual")}
+            {" · "}
+            {t("housekeeping.requested", { when: formatDateTime(task.requested_at) })}
           </p>
           {task.notes ? <p className="mt-1 whitespace-pre-line text-xs">{task.notes}</p> : null}
-          {task.requested_by_name ? (
+          {task.source !== "manual" && task.requested_by_name ? (
             <p className="text-xs text-muted-foreground">
               {t("housekeeping.raisedBy", { name: task.requested_by_name })}
             </p>
@@ -452,6 +510,11 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (noti
               {t("housekeeping.isolationBadge")}
             </span>
           ) : null}
+          {awaitingVerification ? (
+            <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
+              {t("housekeeping.awaitingVerificationBadge")}
+            </span>
+          ) : null}
           {slaBreached ? (
             <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
               {t("housekeeping.slaBreachFormatted", { duration: formatDurationMinutes(elapsedMin, locale) })}
@@ -464,16 +527,22 @@ function TaskRow({ task, onChanged }: { task: HousekeepingTask; onChanged: (noti
           {task.priority === "urgent" ? <span className="text-xs font-medium text-amber-800">{t("housekeeping.priority.urgent")}</span> : null}
         </div>
       </div>
-      {task.status === "done" && task.isolation_protocol && !task.verified_at && canCancel ? (
-        <div className="mt-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void run(() => verifyTask(task.id, key), t("housekeeping.verifiedNotice"))}
-            className="rounded-md bg-emerald-700 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
-          >
-            {t("housekeeping.verifyIsolationButton")}
-          </button>
+      {awaitingVerification ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {canVerifyRole && !isSelfCompleter ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void run(() => verifyTask(task.id, key), t("housekeeping.verifiedNotice"))}
+              className="rounded-md bg-emerald-700 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+            >
+              {t("housekeeping.verifyIsolationButton")}
+            </button>
+          ) : (
+            <span className="text-xs font-medium text-amber-800">
+              {t("housekeeping.selfVerifyBlockedHint")}
+            </span>
+          )}
         </div>
       ) : null}
       {isOpen ? (

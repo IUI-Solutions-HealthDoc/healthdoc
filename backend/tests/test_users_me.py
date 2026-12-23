@@ -202,3 +202,34 @@ async def test_the_department_payload_stays_narrow(db):
 
     assert set(result.department.model_dump()) == {"id", "code", "name", "name_hi"}
     assert result.department.name_hi is None
+
+
+async def test_me_includes_designation_and_profile_returns_own_credentials(db):
+    facility, user = await _facility_and_user(db, ["doctor"])
+    user.designation = "Senior Consultant"
+    user.email = "priya.nair@hospital.in"
+    user.mobile = "+919876543210"
+    user.employee_id = "DOC-102"
+    user.registration_number = "MCI-88412"
+    user.qualification = "MD Internal Medicine"
+    await db.flush()
+
+    me = await me_router.get_me(_Caller(user.id, facility.id, ["doctor"]), db=db)
+    assert me.designation == "Senior Consultant"
+
+    profile = await me_router.get_my_profile(_Caller(user.id, facility.id, ["doctor"]), db=db)
+    assert profile.designation == "Senior Consultant"
+    assert profile.email == "priya.nair@hospital.in"
+    assert profile.mobile == "+919876543210"
+    assert profile.employee_id == "DOC-102"
+    assert profile.registration_number == "MCI-88412"
+    assert profile.qualification == "MD Internal Medicine"
+    assert "keycloak_sub" not in profile.model_dump()
+
+
+async def test_users_me_profile_is_registered_before_user_id():
+    from app.main import app
+
+    paths = list(app.openapi()["paths"].keys())
+    assert "/api/v1/users/me/profile" in paths
+    assert paths.index("/api/v1/users/me/profile") < paths.index("/api/v1/users/{user_id}")

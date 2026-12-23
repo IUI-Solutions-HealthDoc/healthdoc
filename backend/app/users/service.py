@@ -148,6 +148,65 @@ class KeycloakAdmin:
                     raise HTTPException(502, "Keycloak role assignment failed")
             return sub
 
+    async def update_user(
+        self,
+        keycloak_sub: str,
+        *,
+        full_name: str | None = None,
+        email: str | None = None,
+        update_email: bool = False,
+    ) -> None:
+        """Sync edited profile name/email to Keycloak so tokens and login identity stay in step."""
+        encoded_sub = quote(keycloak_sub, safe="")
+        async with httpx.AsyncClient(timeout=10) as client:
+            try:
+                token = await self._token(client)
+                headers = {"Authorization": f"Bearer {token}"}
+                base = f"{self.base}/admin/realms/{self.realm}"
+
+                existing_resp = await client.get(f"{base}/users/{encoded_sub}", headers=headers)
+                if existing_resp.status_code == 404:
+                    return
+                if existing_resp.status_code != 200:
+                    raise HTTPException(502, "Keycloak user lookup failed")
+
+                body = existing_resp.json()
+                if not isinstance(body, dict):
+                    raise HTTPException(502, "Keycloak user lookup returned invalid payload")
+
+                if full_name is not None:
+                    first, _, last = full_name.strip().partition(" ")
+                    body["firstName"] = first
+                    body["lastName"] = last or "-"
+                if update_email:
+                    body["email"] = email
+
+                put_resp = await client.put(
+                    f"{base}/users/{encoded_sub}",
+                    headers=headers,
+                    json=body,
+                )
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    503, "Identity service is temporarily unreachable. Try again shortly."
+                ) from exc
+
+            if put_resp.status_code == 409:
+                raise HTTPException(
+                    409,
+                    {"code": "email_in_use", "message": "An account with this email already exists."},
+                )
+            if put_resp.status_code == 400:
+                raise HTTPException(
+                    422,
+                    {
+                        "code": "invalid_user_details",
+                        "message": "Profile update was rejected by the identity provider. Check name and email.",
+                    },
+                )
+            if put_resp.status_code not in (200, 204):
+                raise HTTPException(502, f"Keycloak user update failed: {put_resp.text[:200]}")
+
     async def list_users_with_role(self, role: str) -> list[KeycloakUser]:
         """Return every Keycloak user holding the given realm role (paginated)."""
         page_size = 200

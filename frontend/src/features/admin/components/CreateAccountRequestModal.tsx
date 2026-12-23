@@ -22,8 +22,12 @@ import type { RealmRole, UserAccountRequest } from "../types";
 import {
   FACILITY_STAFF_ROLES,
   type FieldErrors,
+  PROFILE_FIELD_LIMITS,
+  optionalEmail,
+  optionalMobile,
   validateAccountRequest,
 } from "../validation";
+import { PhoneInput } from "./PhoneInput";
 import { useLocale, translate } from "@/lib/i18n";
 
 type Props = {
@@ -53,6 +57,18 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
       const next = { ...current };
       delete next[field];
       return next;
+    });
+  };
+
+  const setFieldError = (field: string, message?: string) => {
+    setErrors((current) => {
+      if (!message) {
+        if (!current[field]) return current;
+        const next = { ...current };
+        delete next[field];
+        return next;
+      }
+      return { ...current, [field]: message };
     });
   };
 
@@ -89,6 +105,10 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
       username: requested_username,
       email,
       mobile,
+      designation,
+      employeeId: employee_id,
+      registrationNumber: registration_number,
+      qualification,
       justification,
       roles,
     });
@@ -159,6 +179,7 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
               setName(e.target.value);
               clearError("fullName");
             }}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.full_name } }}
             error={Boolean(errors.fullName)}
             helperText={errors.fullName}
           />
@@ -192,13 +213,25 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
             label={t("admin.ui.designation")}
             size="small"
             value={designation}
-            onChange={(e) => setDesignation(e.target.value)}
+            onChange={(e) => {
+              setDesignation(e.target.value);
+              clearError("designation");
+            }}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.designation } }}
+            error={Boolean(errors.designation)}
+            helperText={errors.designation}
           />
           <TextField
             label={t("admin.ui.employeeId")}
             size="small"
             value={employee_id}
-            onChange={(e) => setEmployeeId(e.target.value)}
+            onChange={(e) => {
+              setEmployeeId(e.target.value);
+              clearError("employeeId");
+            }}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.employee_id } }}
+            error={Boolean(errors.employeeId)}
+            helperText={errors.employeeId}
           />
           <TextField
             label={t("admin.ui.email")}
@@ -209,32 +242,44 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
               setEmail(e.target.value);
               clearError("email");
             }}
+            onBlur={() => setFieldError("email", optionalEmail(email))}
             error={Boolean(errors.email)}
             helperText={errors.email}
           />
-          <TextField
+          <PhoneInput
             label={t("field.mobile")}
-            type="tel"
-            size="small"
             value={mobile}
-            onChange={(e) => {
-              setMobile(e.target.value);
+            onChange={(nextVal) => {
+              setMobile(nextVal);
               clearError("mobile");
             }}
+            onBlur={() => setFieldError("mobile", optionalMobile(mobile))}
             error={Boolean(errors.mobile)}
-            helperText={errors.mobile ?? t("admin.ui.indianE164Format91xxxxxxxxxx")}
+            helperText={errors.mobile ?? t("admin.ui.phoneFormatHint")}
           />
           <TextField
             label={t("admin.ui.registrationNumber2")}
             size="small"
             value={registration_number}
-            onChange={(e) => setReg(e.target.value)}
+            onChange={(e) => {
+              setReg(e.target.value);
+              clearError("registrationNumber");
+            }}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.registration_number } }}
+            error={Boolean(errors.registrationNumber)}
+            helperText={errors.registrationNumber}
           />
           <TextField
             label={t("admin.ui.qualification")}
             size="small"
             value={qualification}
-            onChange={(e) => setQual(e.target.value)}
+            onChange={(e) => {
+              setQual(e.target.value);
+              clearError("qualification");
+            }}
+            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.qualification } }}
+            error={Boolean(errors.qualification)}
+            helperText={errors.qualification}
           />
           <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>{t("admin.ui.staffRoles")}</Typography>
           <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>{t("admin.ui.multipleRolesAreSupportedPatientAnd")}</Typography>

@@ -81,6 +81,8 @@ export function userFacingApiError(code, payload) {
     reason_required: "Provide a reason for this status change.",
     bad_range: "Start date must be on or before end date.",
     range_too_long: "Select a date range of 31 days or fewer.",
+    full_name_required: "Full name cannot be blank.",
+    isolation_protocol_required: "Only isolation-protocol tasks require supervisor verification.",
   };
   if (domainCode && Object.hasOwn(domainMessages, domainCode)) {
     return domainMessages[domainCode];

@@ -102,7 +102,7 @@ export function getDefaultRouteForRole(role: Role | null): string {
 
 export function canRoleAccessPath(role: Role | null, pathname: string): boolean {
   if (!role) return false;
-  if (pathname === "/") return true;
+  if (pathname === "/" || pathname === "/profile") return true;
   if (isPublicPath(pathname)) return true;
   // Defensive: the middleware reads the role from a cookie, which is not
   // typed at runtime. An unrecognised value must deny, not throw on an

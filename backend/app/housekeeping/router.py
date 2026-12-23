@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import case, select
+from sqlalchemy import and_, case, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Bed, Ward
@@ -106,6 +106,7 @@ class TaskOut(BaseModel):
     cancel_reason: str | None
     isolation_protocol: bool = False
     verified_at: datetime | None = None
+    completed_by: uuid.UUID | None = None
     #: Who raised, started, closed and verified it.
     requested_by_name: str | None = None
     started_by_name: str | None = None
@@ -164,13 +165,21 @@ async def list_tasks(
         base = base.where(HousekeepingTask.ward_id == ward_id)
     if (clause := ward_filter(current_db_user)) is not None:
         base = base.where(clause)
+    awaiting_verification = and_(
+        HousekeepingTask.status == "done",
+        HousekeepingTask.isolation_protocol.is_(True),
+        HousekeepingTask.verified_at.is_(None),
+    )
     if state == "open":
-        base = base.where(HousekeepingTask.status.in_(OPEN_STATUSES))
+        base = base.where(or_(HousekeepingTask.status.in_(OPEN_STATUSES), awaiting_verification))
         ordered = base.order_by(
             case((HousekeepingTask.priority == "urgent", 0), else_=1), HousekeepingTask.requested_at
         )
     else:
-        base = base.where(HousekeepingTask.status.not_in(OPEN_STATUSES))
+        base = base.where(
+            HousekeepingTask.status.not_in(OPEN_STATUSES),
+            not_(awaiting_verification),
+        )
         ordered = base.order_by(HousekeepingTask.completed_at.desc())
 
     effective_limit = limit if isinstance(limit, int) else (100 if state == "closed" else 200)
@@ -266,10 +275,14 @@ async def complete_task(
     return out
 
 
+class _TaskVerifyPayload(BaseModel):
+    task_id: uuid.UUID
+
+
 @router.post(
     "/tasks/{task_id}/verify",
     response_model=TaskOut,
-    dependencies=[Depends(require_roles("nurse", "admin", "supervisor", "hod"))],
+    dependencies=[Depends(require_roles("supervisor", "admin", "hod"))],
 )
 async def verify_task(
     task_id: uuid.UUID,
@@ -278,7 +291,11 @@ async def verify_task(
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     endpoint = f"POST /housekeeping/tasks/{task_id}/verify"
-    if (cached := await _replay_or_none(db, idempotency_key, endpoint, {"task_id": str(task_id)}, current_db_user.id)) is not None:
+    if (
+        cached := await _replay_or_none(
+            db, idempotency_key, endpoint, _TaskVerifyPayload(task_id=task_id), current_db_user.id
+        )
+    ) is not None:
         return cached
     try:
         task = await service.get_scoped(db, task_id, current_db_user.facility_id, lock=True)

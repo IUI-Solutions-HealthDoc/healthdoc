@@ -179,8 +179,11 @@ export function UsersWorkspace() {
             errors={editor.errors}
             departments={departments}
             onChange={(key, value) => {
+              if (key === "full_name") {
+                editor.patchField("full_name", value);
+                return;
+              }
               if (
-                key === "full_name" ||
                 key === "email" ||
                 key === "mobile" ||
                 key === "designation" ||
