@@ -26,6 +26,8 @@ import { getMe } from "@/features/session/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { ApiError } from "@/lib/api";
 import { api } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity, formatQuantityDiff } from "@/lib/format-quantity";
 import { useLocale } from "@/lib/i18n";
 
 import {
@@ -52,14 +54,13 @@ function statusTone(status: PurchaseOrderStatus): string {
 
 /** Ordered minus received, per line. Both are decimal strings from the server. */
 function outstanding(quantity: string, received: string): string {
-  const left = Number(quantity) - Number(received);
   // Displayed only. Never sent back — the server owns this arithmetic, and two
   // implementations of it would eventually disagree about what is owed.
-  return Number.isFinite(left) ? String(left) : "—";
+  return formatQuantityDiff(quantity, received);
 }
 
 export function PurchaseOrderWorkspace() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -321,7 +322,7 @@ export function PurchaseOrderWorkspace() {
                       {" "}
                       · {po.supplier_name}
                       {po.expected_date
-                        ? ` · ${t("inventory.expectedLabel", { date: po.expected_date })}`
+                        ? ` · ${t("inventory.expectedLabel", { date: formatDate(po.expected_date, locale) })}`
                         : ""}
                       {po.created_by_name ? ` · Raised by ${po.created_by_name}` : ""}
                     </span>
@@ -336,8 +337,8 @@ export function PurchaseOrderWorkspace() {
                     <li key={item.id}>
                       {t("inventory.po.lineSummary", {
                         name: item.item_name,
-                        ordered: item.quantity,
-                        received: item.received_quantity,
+                        ordered: formatQuantity(item.quantity),
+                        received: formatQuantity(item.received_quantity),
                         outstanding: outstanding(item.quantity, item.received_quantity),
                       })}
                     </li>

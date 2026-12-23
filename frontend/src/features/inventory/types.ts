@@ -29,17 +29,19 @@ export interface Supplier {
   is_active: boolean;
 }
 
+export type StockLocationType =
+  | "central"
+  | "pharmacy"
+  | "lab"
+  | "radiology"
+  | "ward"
+  | "emergency"
+  | "ot";
+
 export interface StockLocation {
   id: string;
   name: string;
-  location_type:
-    | "central"
-    | "pharmacy"
-    | "lab"
-    | "radiology"
-    | "ward"
-    | "emergency"
-    | "ot";
+  location_type: StockLocationType | null;
   department_id: string | null;
 }
 
@@ -155,9 +157,18 @@ export interface GrnListRow {
   invoice_number: string | null;
   received_date: string;
   status: GrnStatus;
+  created_by?: string | null;
+  created_by_name?: string | null;
   line_count: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface IndentListLineItem {
+  id: string;
+  item_id: string;
+  item_name: string;
+  quantity_requested: string;
 }
 
 export interface IndentListRow {
@@ -171,6 +182,7 @@ export interface IndentListRow {
   created_by?: string | null;
   created_by_name?: string | null;
   line_count: number;
+  items?: IndentListLineItem[];
   created_at: string;
 }
 

@@ -36,7 +36,7 @@ export function StockQrCard() {
       <PageShell>
         <PageHeader title={t("stock.qrTitle")} subtitle={t("stock.qrIntro")} />
         <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
-          {t("stock.qrOff")} The QR code and Print button appear once it is turned on.
+          {t("stock.qrOff")}
         </p>
       </PageShell>
     );

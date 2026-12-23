@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { ApiError } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale } from "@/lib/i18n";
 
 import { expiryTracker } from "./api";
@@ -30,7 +32,7 @@ const TONE: Record<ExpiryBucket, string> = {
  * boundary and could show a batch in two buckets at once.
  */
 export function ExpiryTracker() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [batches, setBatches] = useState<ExpiringBatch[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,37 +98,47 @@ export function ExpiryTracker() {
               </span>
             </div>
 
-            <table className="min-w-full border-collapse">
-              <thead className="bg-muted">
-                <tr>
-                  <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.medicine")}</th>
-                  <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.batch")}</th>
-                  <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.expires")}</th>
-                  <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.quantity")}</th>
-                  <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.location")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((batch) => (
-                  <tr key={batch.batch_id} className="border-b border-border last:border-none">
-                    <td className="px-4 py-3 font-medium">{batch.item_name}</td>
-                    <td className="px-4 py-3 font-mono text-sm">{batch.batch_number}</td>
-                    <td className="px-4 py-3 text-sm">
-                      {batch.expiry_date}
-                      <span className="ml-2 text-muted-foreground">
-                        {batch.days_to_expiry < 0
-                          ? t("pharmacy.expiry.daysAgo", { days: Math.abs(batch.days_to_expiry) })
-                          : t("pharmacy.expiry.daysIn", { days: batch.days_to_expiry })}
-                      </span>
-                    </td>
-                    {/* Quantity stays a string — it is a Decimal on the wire and
-                        parseFloat would lose fractional units on liquids. */}
-                    <td className="px-4 py-3 text-sm tabular-nums">{batch.quantity}</td>
-                    <td className="px-4 py-3 text-sm">{batch.stock_location_name}</td>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] table-fixed border-collapse">
+                <colgroup>
+                  <col className="w-[34%]" />
+                  <col className="w-[16%]" />
+                  <col className="w-[22%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[18%]" />
+                </colgroup>
+                <thead className="bg-muted">
+                  <tr>
+                    <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.medicine")}</th>
+                    <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.batch")}</th>
+                    <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.expires")}</th>
+                    <th className="px-4 py-3 text-right">{t("pharmacy.expiry.col.quantity")}</th>
+                    <th className="px-4 py-3 text-left">{t("pharmacy.expiry.col.location")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {rows.map((batch) => (
+                    <tr key={batch.batch_id} className="border-b border-border last:border-none">
+                      <td className="break-words px-4 py-3 font-medium">{batch.item_name}</td>
+                      <td className="break-words px-4 py-3 font-mono text-sm">{batch.batch_number}</td>
+                      <td className="px-4 py-3 text-sm">
+                        {formatDate(batch.expiry_date, locale)}
+                        <span className="ml-2 text-muted-foreground">
+                          {batch.days_to_expiry < 0
+                            ? t("pharmacy.expiry.daysAgo", { days: Math.abs(batch.days_to_expiry) })
+                            : t("pharmacy.expiry.daysIn", { days: batch.days_to_expiry })}
+                        </span>
+                      </td>
+                      {/* Quantity stays a string — trimmed without parseFloat. */}
+                      <td className="px-4 py-3 text-right text-sm tabular-nums">
+                        {formatQuantity(batch.quantity)}
+                      </td>
+                      <td className="break-words px-4 py-3 text-sm">{batch.stock_location_name}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         );
       })}

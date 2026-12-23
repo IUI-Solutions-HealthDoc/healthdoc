@@ -34,8 +34,15 @@ if [[ -n "${LAN_IP:-}" ]]; then
   echo "Including LAN address $LAN_IP in the certificate"
 fi
 
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-  -keyout "$DIR/dev.key" -out "$DIR/dev.crt" \
-  -subj "/CN=localhost/O=HealthDoc Dev" \
-  -addext "subjectAltName=$SAN"
+# Run inside $DIR with relative output filenames and scoped MSYS_NO_PATHCONV=1 so
+# native Win32/MinGW openssl.exe on Windows Git Bash neither fails to open POSIX
+# /c/... paths nor mangles the -subj "/CN=localhost/O=HealthDoc Dev" argument.
+(
+  cd "$DIR"
+  rm -f dev.key dev.crt
+  MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+    -keyout dev.key -out dev.crt \
+    -subj "/CN=localhost/O=HealthDoc Dev" \
+    -addext "subjectAltName=$SAN"
+)
 echo "Wrote $DIR/dev.crt and dev.key"

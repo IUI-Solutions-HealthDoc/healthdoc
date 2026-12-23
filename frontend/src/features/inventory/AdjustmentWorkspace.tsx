@@ -27,13 +27,15 @@ import { searchMedicines } from "@/features/pharmacy/api";
 import type { BatchAvailability, MedicineSearchResult } from "@/features/pharmacy/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale } from "@/lib/i18n";
 
 import { createAdjustment, decideAdjustment, listAdjustmentCandidates, listAdjustments } from "./api";
 import type { AdjustmentListRow, ApproverCandidate } from "./types";
 
 export function AdjustmentWorkspace() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const { user } = useCurrentUser();
   const [rows, setRows] = useState<AdjustmentListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -276,7 +278,7 @@ export function AdjustmentWorkspace() {
                 >
                   <option value="">{t("inventory.adjustment.selectBatch")}</option>
                   {item.batches.map((b) => (
-                    <option key={b.batch_id} value={b.batch_id}>{t("inventory.ui.batchNumberExpiresExpiryDateQuantity", { batch_number: b.batch_number, expiry_date: b.expiry_date, quantity: b.quantity })}</option>
+                    <option key={b.batch_id} value={b.batch_id}>{t("inventory.ui.batchNumberExpiresExpiryDateQuantity", { batch_number: b.batch_number, expiry_date: formatDate(b.expiry_date, locale), quantity: formatQuantity(b.quantity) })}</option>
                   ))}
                 </select>
               )}
@@ -310,8 +312,8 @@ export function AdjustmentWorkspace() {
               className={`text-sm ${wouldGoNegative ? "text-red-700" : "text-gray-700"}`}
             >
               {t("inventory.adjustment.resultPreview", {
-                onHand: batch.quantity,
-                after: String(resultingQuantity),
+                onHand: formatQuantity(batch.quantity),
+                after: formatQuantity(resultingQuantity),
               })}
               {wouldGoNegative ? <> {t("inventory.adjustment.wouldGoNegative")}</> : null}
             </p>
@@ -400,7 +402,7 @@ export function AdjustmentWorkspace() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-medium">{row.item_name}</span>
-                      <span className="text-gray-600">{" "}{t("inventory.ui.batchBatchNumberExpiresExpiryDate", { batch_number: row.batch_number, expiry_date: row.expiry_date })}</span>
+                      <span className="text-gray-600">{" "}{t("inventory.ui.batchBatchNumberExpiresExpiryDate", { batch_number: row.batch_number, expiry_date: formatDate(row.expiry_date, locale) })}</span>
                     </div>
                     <span
                       className={`rounded px-2 py-0.5 text-xs ${
@@ -417,8 +419,8 @@ export function AdjustmentWorkspace() {
 
                   <p className="mt-1">
                     {t("inventory.adjustment.summary", {
-                      change: `${isWriteDown ? "" : "+"}${row.quantity_change}`,
-                      onHand: row.quantity_on_hand,
+                      change: `${isWriteDown ? "" : "+"}${formatQuantity(row.quantity_change)}`,
+                      onHand: formatQuantity(row.quantity_on_hand),
                       reason: row.reason,
                     })}
                   </p>

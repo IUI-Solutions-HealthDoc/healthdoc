@@ -20,7 +20,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
+import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 import {
@@ -33,7 +35,14 @@ import {
   listSuppliers,
   verifyGrn,
 } from "./api";
-import type { GrnItemDraft, GrnListRow, PurchaseOrder, StockLocation, Supplier } from "./types";
+import type {
+  GrnItemDraft,
+  GrnListRow,
+  PurchaseOrder,
+  StockLocation,
+  StockLocationType,
+  Supplier,
+} from "./types";
 
 const EMPTY_LINE: GrnItemDraft = {
   item_id: "",
@@ -45,7 +54,7 @@ const EMPTY_LINE: GrnItemDraft = {
   issue_rate_mrp: "",
 };
 
-const STORE_TYPES: StockLocation["location_type"][] = [
+const STORE_TYPES: StockLocationType[] = [
   "central",
   "pharmacy",
   "ward",
@@ -63,7 +72,8 @@ function statusTone(status: string): string {
 }
 
 export function GrnWorkspace() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const { user: currentUser } = useCurrentUser();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [locations, setLocations] = useState<StockLocation[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
@@ -78,7 +88,7 @@ export function GrnWorkspace() {
   const [lines, setLines] = useState<GrnItemDraft[]>([{ ...EMPTY_LINE }]);
 
   const [newStore, setNewStore] = useState("");
-  const [newStoreType, setNewStoreType] = useState<StockLocation["location_type"]>("pharmacy");
+  const [newStoreType, setNewStoreType] = useState<StockLocationType>("pharmacy");
   const [storeManagerOpen, setStoreManagerOpen] = useState(false);
 
   const [search, setSearch] = useState("");
@@ -306,7 +316,7 @@ export function GrnWorkspace() {
               <select
                 value={newStoreType}
                 onChange={(e) =>
-                  setNewStoreType(e.target.value as StockLocation["location_type"])
+                  setNewStoreType(e.target.value as StockLocationType)
                 }
                 className="mt-1 rounded border border-gray-300 p-1.5 text-sm"
               >
@@ -334,7 +344,7 @@ export function GrnWorkspace() {
                 key={loc.id}
                 className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-700"
               >
-                {loc.name} ({loc.location_type})
+                {loc.name}{loc.location_type ? ` (${loc.location_type})` : ""}
               </span>
             ))}
           </div>
@@ -569,10 +579,13 @@ export function GrnWorkspace() {
                     ) : null}
                     <span className="text-gray-600">
                       {" "}
-                      · {row.received_date} ·{" "}
+                      · {formatDate(row.received_date, locale)} ·{" "}
                       {row.line_count === 1
                         ? t("inventory.grn.lines", { count: row.line_count })
                         : t("inventory.grn.linesPlural", { count: row.line_count })}
+                      {row.created_by_name
+                        ? ` · ${t("inventory.grn.recordedBy", { name: row.created_by_name })}`
+                        : ""}
                     </span>
                   </div>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(row.status)}`}>
@@ -589,21 +602,27 @@ export function GrnWorkspace() {
                       </p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <select
-                        className="rounded border border-gray-300 p-1 text-sm"
-                        defaultValue=""
-                        onChange={(event) => {
-                          if (event.target.value) void verify(row.id, event.target.value);
-                        }}
-                        disabled={busy || locations.length === 0}
-                      >
-                        <option value="">{t("inventory.grn.verifyIntoStore")}</option>
-                        {locations.map((location) => (
-                          <option key={location.id} value={location.id}>
-                            {location.name}{location.location_type ? ` (${location.location_type})` : ""}
-                          </option>
-                        ))}
-                      </select>
+                      {row.created_by && currentUser?.id && row.created_by === currentUser.id ? (
+                        <span className="text-xs text-gray-600">
+                          {t("inventory.grn.selfVerifyBlocked")}
+                        </span>
+                      ) : (
+                        <select
+                          className="rounded border border-gray-300 p-1 text-sm"
+                          defaultValue=""
+                          onChange={(event) => {
+                            if (event.target.value) void verify(row.id, event.target.value);
+                          }}
+                          disabled={busy || locations.length === 0}
+                        >
+                          <option value="">{t("inventory.grn.verifyIntoStore")}</option>
+                          {locations.map((location) => (
+                            <option key={location.id} value={location.id}>
+                              {location.name}{location.location_type ? ` (${location.location_type})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         disabled={busy}

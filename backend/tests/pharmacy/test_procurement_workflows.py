@@ -92,7 +92,7 @@ async def _receive_against_po(db_session, inventory_seed, po_id, quantity: str, 
         db_session,
         grn.id,
         GrnVerifyRequest(stock_location_id=inventory_seed["location_id"]),
-        current_user_id=inventory_seed["pharmacist_id"],
+        current_user_id=inventory_seed["second_pharmacist_id"],
         facility_id=inventory_seed["facility_id"],
     )
 

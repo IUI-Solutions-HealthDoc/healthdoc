@@ -5277,7 +5277,7 @@ export const en = {
   "stock.qrIntro": "Print this and put it at the counter. Anyone who scans it sees what is in stock now, with no login.",
   "stock.qrPrint": "Print",
   "stock.qrOpen": "Open the page",
-  "stock.qrOff": "Stock is not published for this hospital. The platform administrator can turn it on.",
+  "stock.qrOff": "Stock is not published for this hospital. The platform administrator can turn it on. The QR code and Print button appear once it is turned on.",
   "sidebar.stockQr": "Stock QR code",
   "platform.publishPharmacyStock": "Publish pharmacy stock (QR page)",
   // —— diagnostics, doctor view, admin roster (0106) ——
@@ -5889,6 +5889,19 @@ export const en = {
   "superadmin.onboardingNeedsSetup": "Needs setup",
   "superadmin.showingRangeFacilities": "Showing {from}–{to} of {total} facilities",
   "superadmin.showingRangeOfficers": "Showing {from}–{to} of {total} officers",
+  "inventory.grn.recordedBy": "Recorded by {name}",
+  "inventory.grn.selfVerifyBlocked": "You recorded this receipt. A different user must verify it into stock.",
+  "pharmacy.dispense.alreadyClosedNotice": "This prescription has already been fully dispensed.",
+  "pharmacy.returns.selectPatientFirst": "Select a patient first to view medicines dispensed to them.",
+  "pharmacy.returns.noDispensedItems": "No returnable dispensed medicines found for this patient.",
+  "pharmacy.returns.selectDispensedPlaceholder": "Select a dispensed medicine...",
+  "pharmacy.returns.returnableQty": "Returnable: {qty}",
+  "pharmacy.returns.dispensedSummary": "Dispensed {dispensed} on {date} · Returnable: {returnable}",
+  "pharmacy.returns.errBatchRequiredResalable": "A batch is required to restock a resalable return.",
+  "pharmacy.returns.errExceedsReturnable": "Return quantity cannot exceed the remaining returnable quantity ({max}).",
+  "patientPortal.accessHistory.includeSelf": "Include my own portal views",
+  "patientPortal.accessHistory.emptyStaff": "No staff or external access events have been recorded yet.",
+  "patientPortal.accessHistory.emptyAll": "No access events have been recorded yet.",
 } as const;
 
 export type MessageKey = keyof typeof en;
