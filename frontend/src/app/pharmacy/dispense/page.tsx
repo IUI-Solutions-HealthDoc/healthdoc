@@ -23,6 +23,8 @@ import type {
   PrescriptionItem,
 } from "@/features/pharmacy/types";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale, translate } from "@/lib/i18n";
 
 interface LineDraft {
@@ -61,7 +63,7 @@ function MedicineLabel({
       {medicine.name}
       {medicine.strength ? ` ${medicine.strength}` : ""}
       {medicine.form ? ` · ${medicine.form}` : ""}
-      {` (${medicine.total_available_quantity} ${availableLabel})`}
+      {` (${formatQuantity(medicine.total_available_quantity)} ${availableLabel})`}
     </>
   );
 }
@@ -70,16 +72,18 @@ function DispenseLine({
   item,
   draft,
   alreadyDispensed,
+  disabled,
   onControlledFlag,
   onChange,
 }: {
   item: PrescriptionItem;
   draft: LineDraft;
   alreadyDispensed?: string;
+  disabled?: boolean;
   onControlledFlag: (itemId: string, controlled: boolean) => void;
   onChange: (patch: Partial<LineDraft>) => void;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [prescribedStock, setPrescribedStock] = useState<MedicineSearchResult | null>(null);
   const [stockLoading, setStockLoading] = useState(false);
   const [substitutes, setSubstitutes] = useState<MedicineSearchResult[]>([]);
@@ -135,7 +139,7 @@ function DispenseLine({
   }, [draft.substitute, draft.substituteTerm, item.medicine_item_id]);
 
   return (
-    <fieldset className="surface-card space-y-4 p-5" disabled={!item.medicine_item_id}>
+    <fieldset className="surface-card space-y-4 p-5 disabled:opacity-70" disabled={!item.medicine_item_id || disabled}>
       <legend className="px-1 font-medium">
         {item.medicine_name}
         {item.dosage ? ` · ${item.dosage}` : ""}
@@ -146,7 +150,7 @@ function DispenseLine({
         ) : null}
         {alreadyDispensed && !isZero(alreadyDispensed) ? (
           <span className="ml-2 rounded-full bg-info-muted px-2 py-0.5 text-xs font-medium text-info">
-            {t("pharmacy.dispense.alreadyDispensedBadge", { quantity: alreadyDispensed })}
+            {t("pharmacy.dispense.alreadyDispensedBadge", { quantity: formatQuantity(alreadyDispensed) })}
           </span>
         ) : null}
       </legend>
@@ -231,7 +235,7 @@ function DispenseLine({
                   >
                     <option value="">{t("pharmacy.dispense.selectBatch")}</option>
                     {prescribedStock.batches.map((batch) => (
-                      <option key={batch.batch_id} value={batch.batch_id}>{t("pharmacy.ui.batchNumberExpExpiryDateQuantity", { batch_number: batch.batch_number, expiry_date: batch.expiry_date, quantity: batch.quantity })}</option>
+                      <option key={batch.batch_id} value={batch.batch_id}>{t("pharmacy.ui.batchNumberExpExpiryDateQuantity", { batch_number: batch.batch_number, expiry_date: formatDate(batch.expiry_date, locale), quantity: formatQuantity(batch.quantity) })}</option>
                     ))}
                   </select>
                 </label>
@@ -270,7 +274,7 @@ function DispenseLine({
                 <option value="">{t("pharmacy.dispense.selectMedicine")}</option>
                 {substitutes.map((medicine) => (
                   <option key={medicine.item_id} value={medicine.item_id}>
-                    {medicine.name} {medicine.strength ?? ""} · {medicine.total_available_quantity}{" "}
+                    {medicine.name} {medicine.strength ?? ""} · {formatQuantity(medicine.total_available_quantity)}{" "}
                     {t("pharmacy.dispense.availableSuffix")}
                   </option>
                 ))}
@@ -349,8 +353,8 @@ function ResultCard({ result }: { result: DispenseResult }) {
         {result.items.map((item) => (
           <li key={item.prescription_item_id} className="rounded-md border border-border p-3">
             {t("pharmacy.dispense.requestedDispensed", {
-              requested: item.quantity_prescribed ?? "—",
-              dispensed: item.quantity_dispensed,
+              requested: item.quantity_prescribed ? formatQuantity(item.quantity_prescribed) : "—",
+              dispensed: formatQuantity(item.quantity_dispensed),
             })}
             {item.approval_status === "pending" ? (
               <strong className="ml-2 text-warning">
@@ -360,7 +364,7 @@ function ResultCard({ result }: { result: DispenseResult }) {
             {item.batches.length > 0 ? (
               <span className="mt-1 block text-muted-foreground">
                 {item.batches
-                  .map((batch) => `${batch.batch_number}: ${batch.quantity_from_batch}`)
+                  .map((batch) => `${batch.batch_number}: ${formatQuantity(batch.quantity_from_batch)}`)
                   .join(" · ")}
               </span>
             ) : null}
@@ -423,6 +427,12 @@ function Dispense() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const latestHistoryStatus = history?.dispenses[0]?.status ?? null;
+  const isPrescriptionClosed =
+    latestHistoryStatus === "dispensed" ||
+    latestHistoryStatus === "cancelled" ||
+    result?.status === "dispensed";
 
   const selectedCount = useMemo(
     () => Object.values(drafts).filter((draft) => Number(draft.quantity) > 0).length,
@@ -592,17 +602,30 @@ function Dispense() {
             </section>
           ) : null}
 
+          {isPrescriptionClosed ? (
+            <p role="status" className="rounded-md border border-success/30 bg-success-muted/40 p-3 text-sm text-success">
+              {t("pharmacy.dispense.alreadyClosedNotice")}
+            </p>
+          ) : null}
+
           <div className="space-y-4">
-            {prescription.items.map((item) => (
-              <DispenseLine
-                key={item.id}
-                item={item}
-                draft={drafts[item.id] ?? emptyLine()}
-                alreadyDispensed={history?.dispensed_by_item[item.id]}
-                onControlledFlag={handleControlledFlag}
-                onChange={(patch) => updateDraft(item.id, patch)}
-              />
-            ))}
+            {prescription.items.map((item) => {
+              const priorQty = history?.dispensed_by_item[item.id];
+              const itemClosed =
+                isPrescriptionClosed ||
+                (Boolean(priorQty && !isZero(priorQty)) && latestHistoryStatus !== "partially_dispensed");
+              return (
+                <DispenseLine
+                  key={item.id}
+                  item={item}
+                  draft={drafts[item.id] ?? emptyLine()}
+                  alreadyDispensed={priorQty}
+                  disabled={itemClosed}
+                  onControlledFlag={handleControlledFlag}
+                  onChange={(patch) => updateDraft(item.id, patch)}
+                />
+              );
+            })}
           </div>
 
           <section className="surface-card space-y-4 p-5">
@@ -658,7 +681,7 @@ function Dispense() {
                 submitting ||
                 selectedCount === 0 ||
                 (hasSelectedControlled && !controlledVerified) ||
-                Boolean(result && result.status === "dispensed")
+                isPrescriptionClosed
               }
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >

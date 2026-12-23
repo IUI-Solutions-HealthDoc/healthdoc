@@ -14,6 +14,7 @@ import type {
   PharmacyReturn,
   PharmacyReturnListResponse,
   PharmacyReturnCreateInput,
+  PatientDispensedItemListResponse,
 } from "./types";
 
 export function listPrescriptionQueue(params: {
@@ -107,5 +108,13 @@ export function createPharmacyReturn(payload: PharmacyReturnCreateInput): Promis
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function listPatientDispensedItems(
+  patientId: string,
+): Promise<PatientDispensedItemListResponse> {
+  return api<PatientDispensedItemListResponse>(
+    `/pharmacy/patients/${patientId}/dispensed-items`,
+  );
 }
 

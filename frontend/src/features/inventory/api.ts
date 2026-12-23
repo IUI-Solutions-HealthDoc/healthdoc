@@ -33,6 +33,7 @@ import type {
   Grn,
   Indent,
   StockLocation,
+  StockLocationType,
   Supplier,
 } from "./types";
 
@@ -53,7 +54,7 @@ export async function listStockLocations(): Promise<StockLocation[]> {
 /** POST /pharmacy/stock-locations — add a store (idempotent by name). */
 export async function createStockLocation(
   name: string,
-  locationType: StockLocation["location_type"] = "pharmacy",
+  locationType: StockLocationType = "pharmacy",
 ): Promise<StockLocation> {
   return api<StockLocation>("/pharmacy/stock-locations", {
     method: "POST",

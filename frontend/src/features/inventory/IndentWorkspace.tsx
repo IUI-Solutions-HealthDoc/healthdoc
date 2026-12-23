@@ -21,6 +21,7 @@ import { searchMedicines } from "@/features/pharmacy/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale } from "@/lib/i18n";
 
 import { createIndent, decideIndent, issueIndent, listIndents } from "./api";
@@ -377,6 +378,16 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     {row.status}
                   </span>
                 </div>
+
+                {row.items && row.items.length > 0 ? (
+                  <ul className="mt-1.5 space-y-0.5 text-xs text-gray-700">
+                    {row.items.map((item) => (
+                      <li key={item.id}>
+                        {item.item_name} — {formatQuantity(item.quantity_requested)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
 
                 {row.created_by_name ? (
                   <p className="mt-1 text-xs text-gray-600">Raised by {row.created_by_name}</p>

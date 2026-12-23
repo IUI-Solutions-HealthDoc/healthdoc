@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  getPortalAccessHistory,
   getPortalDashboard,
   type PortalDashboard,
 } from "@/features/patientPortal/api";
@@ -83,6 +84,8 @@ export default function Page() {
     method === "abha_otp" ? t("patientPortal.verify.abhaOtp") : t("patientPortal.verify.inPerson");
   const [view, setView] = useState<ViewState>({ status: "loading" });
   const [activeTab, setActiveTab] = useState<"documents" | "appointments" | "permissions" | "identity">("documents");
+  const [includeSelfAccess, setIncludeSelfAccess] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [consentPage, setConsentPage] = useState(1);
   const HISTORY_PAGE_SIZE = 6;
@@ -91,7 +94,7 @@ export default function Page() {
   const load = useCallback(async () => {
     setView({ status: "loading" });
     try {
-      setView({ status: "ready", data: await getPortalDashboard() });
+      setView({ status: "ready", data: await getPortalDashboard(includeSelfAccess) });
       setHistoryPage(1);
       setConsentPage(1);
     } catch (error) {
@@ -107,6 +110,22 @@ export default function Page() {
         status: "error",
         message: error instanceof Error ? error.message : t("patientPortal.errLoad"),
       });
+    }
+  }, [includeSelfAccess]);
+
+  const toggleIncludeSelf = useCallback(async (next: boolean) => {
+    setIncludeSelfAccess(next);
+    setHistoryLoading(true);
+    try {
+      const nextHistory = await getPortalAccessHistory(next);
+      setView((prev) =>
+        prev.status === "ready"
+          ? { status: "ready", data: { ...prev.data, accessHistory: nextHistory } }
+          : prev,
+      );
+      setHistoryPage(1);
+    } finally {
+      setHistoryLoading(false);
     }
   }, []);
 
@@ -312,10 +331,28 @@ export default function Page() {
           </section>
 
           <section className="surface-card overflow-hidden">
-            <div className="border-b border-border p-5">
-              <h2 className="text-lg font-semibold">{t("patientPortal.accessHistoryTitle")}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{t("patientPortal.ui.totalRecordedAccessEventsNewestFirst", { total: view.data.accessHistory.total })}</p>
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-5">
+              <div>
+                <h2 className="text-lg font-semibold">{t("patientPortal.accessHistoryTitle")}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{t("patientPortal.ui.totalRecordedAccessEventsNewestFirst", { total: view.data.accessHistory.total })}</p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={includeSelfAccess}
+                  disabled={historyLoading}
+                  onChange={(e) => void toggleIncludeSelf(e.target.checked)}
+                />
+                <span>{t("patientPortal.accessHistory.includeSelf")}</span>
+              </label>
             </div>
+            {paginatedHistory.length === 0 ? (
+              <p className="p-5 text-sm text-muted-foreground">
+                {includeSelfAccess
+                  ? t("patientPortal.accessHistory.emptyAll")
+                  : t("patientPortal.accessHistory.emptyStaff")}
+              </p>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-muted/50 text-muted-foreground"><tr><th className="p-3">{t("patientPortal.col.when")}</th><th className="p-3">{t("patientPortal.col.accessedBy")}</th><th className="p-3">{t("patientPortal.col.data")}</th><th className="p-3">{t("field.purpose")}</th></tr></thead>
@@ -324,6 +361,7 @@ export default function Page() {
                 ))}</tbody>
               </table>
             </div>
+            )}
 
             {historyItems.length > HISTORY_PAGE_SIZE && (
               <div className="flex items-center justify-between border-t border-border px-4 py-2.5 bg-muted/20 text-xs">

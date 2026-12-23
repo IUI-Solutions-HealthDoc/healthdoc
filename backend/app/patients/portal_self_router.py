@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.appointments import requests as appointment_requests
@@ -143,9 +143,17 @@ async def get_my_access_history(
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    include_self: Annotated[bool, Query()] = False,
 ) -> MyAccessHistoryOut:
     await _record_self_access(db, caller=caller, binding=binding, resource_type="data_access_log")
-    base = DataAccessLog.patient_id == binding.patient_id
+    if include_self:
+        base = DataAccessLog.patient_id == binding.patient_id
+    else:
+        base = and_(
+            DataAccessLog.patient_id == binding.patient_id,
+            or_(DataAccessLog.purpose_code.is_(None), DataAccessLog.purpose_code != "self_review"),
+            or_(DataAccessLog.role.is_(None), DataAccessLog.role != "patient"),
+        )
     total = (
         await db.execute(select(func.count()).select_from(DataAccessLog).where(base))
     ).scalar_one()

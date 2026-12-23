@@ -18,17 +18,19 @@ import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
 import { PageHeading } from "@/components/common/PageHeading";
 import {
   createPharmacyReturn,
+  listPatientDispensedItems,
   listPharmacyReturns,
-  searchMedicines,
 } from "@/features/pharmacy/api";
 import type {
-  MedicineSearchResult,
+  PatientDispensedItem,
   PharmacyReturn,
   PharmacyReturnCreateInput,
 } from "@/features/pharmacy/types";
 import { searchPatients } from "@/features/receptionist/api";
 import type { PatientSearchResult } from "@/features/receptionist/types";
 import { ApiError, formatDateTime } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 
 function DispositionBadge({ disposition }: { disposition: string }) {
@@ -68,7 +70,7 @@ const DISPOSITION_FILTERS: { id: string; labelKey: MessageKey }[] = [
 ];
 
 function PharmacyReturnsContent() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [returns, setReturns] = useState<PharmacyReturn[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -85,14 +87,20 @@ function PharmacyReturnsContent() {
   const [patientMatches, setPatientMatches] = useState<PatientSearchResult[]>([]);
   const [selectedPatient, setSelectedPatient] = useState<PatientSearchResult | null>(null);
 
-  const [medicineSearch, setMedicineSearch] = useState("");
-  const [medicineMatches, setMedicineMatches] = useState<MedicineSearchResult[]>([]);
-  const [selectedMedicine, setSelectedMedicine] = useState<MedicineSearchResult | null>(null);
-
-  const [selectedBatchId, setSelectedBatchId] = useState<string>("");
+  const [dispensedItems, setDispensedItems] = useState<PatientDispensedItem[]>([]);
+  const [dispensedLoading, setDispensedLoading] = useState(false);
+  const [selectedDispensedKey, setSelectedDispensedKey] = useState<string>("");
   const [quantity, setQuantity] = useState<string>("1");
   const [reason, setReason] = useState<string>("");
   const [disposition, setDisposition] = useState<"resalable" | "quarantine" | "damaged" | "expired">("resalable");
+
+  const dispensedKey = (d: PatientDispensedItem) =>
+    `${d.dispense_id}:${d.item_id}:${d.batch_id ?? "none"}`;
+
+  const selectedDispensed = useMemo(
+    () => dispensedItems.find((d) => dispensedKey(d) === selectedDispensedKey) ?? null,
+    [dispensedItems, selectedDispensedKey],
+  );
 
   const loadReturns = useCallback(async () => {
     setLoading(true);
@@ -132,34 +140,35 @@ function PharmacyReturnsContent() {
     return () => clearTimeout(timer);
   }, [patientSearch, selectedPatient]);
 
-  // Medicine live search
+  // Load medicines actually dispensed to the selected patient
   useEffect(() => {
-    const term = medicineSearch.trim();
-    if (!term || selectedMedicine) {
-      setMedicineMatches([]);
+    if (!selectedPatient) {
+      setDispensedItems([]);
+      setSelectedDispensedKey("");
+      setDispensedLoading(false);
       return;
     }
-    const timer = setTimeout(async () => {
-      try {
-        const res = await searchMedicines(term);
-        setMedicineMatches(res.items);
-      } catch {
-        setMedicineMatches([]);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [medicineSearch, selectedMedicine]);
-
-  function handleSelectMedicine(med: MedicineSearchResult) {
-    setSelectedMedicine(med);
-    setMedicineSearch(med.name);
-    setMedicineMatches([]);
-    if (med.batches && med.batches.length > 0) {
-      setSelectedBatchId(med.batches[0].batch_id);
-    } else {
-      setSelectedBatchId("");
-    }
-  }
+    let cancelled = false;
+    setDispensedLoading(true);
+    setSelectedDispensedKey("");
+    listPatientDispensedItems(selectedPatient.id)
+      .then((res) => {
+        if (cancelled) return;
+        setDispensedItems(res.items);
+        if (res.items.length === 1) {
+          setSelectedDispensedKey(dispensedKey(res.items[0]));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDispensedItems([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDispensedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPatient]);
 
   function handleSelectPatient(pat: PatientSearchResult) {
     setSelectedPatient(pat);
@@ -171,10 +180,9 @@ function PharmacyReturnsContent() {
     setSelectedPatient(null);
     setPatientSearch("");
     setPatientMatches([]);
-    setSelectedMedicine(null);
-    setMedicineSearch("");
-    setMedicineMatches([]);
-    setSelectedBatchId("");
+    setDispensedItems([]);
+    setSelectedDispensedKey("");
+    setDispensedLoading(false);
     setQuantity("1");
     setReason("");
     setDisposition("resalable");
@@ -187,13 +195,25 @@ function PharmacyReturnsContent() {
       setFormError(translate("pharmacy.msg.pleaseSelectAPatient"));
       return;
     }
-    if (!selectedMedicine) {
+    if (!selectedDispensed) {
       setFormError(translate("pharmacy.msg.pleaseSelectAMedicine"));
+      return;
+    }
+    if (disposition === "resalable" && !selectedDispensed.batch_id) {
+      setFormError(t("pharmacy.returns.errBatchRequiredResalable"));
       return;
     }
     const qtyNum = parseFloat(quantity);
     if (isNaN(qtyNum) || qtyNum <= 0) {
       setFormError(translate("pharmacy.msg.quantityMustBeAPositiveNumber"));
+      return;
+    }
+    if (qtyNum > Number(selectedDispensed.returnable_quantity)) {
+      setFormError(
+        t("pharmacy.returns.errExceedsReturnable", {
+          max: formatQuantity(selectedDispensed.returnable_quantity),
+        }),
+      );
       return;
     }
     if (!reason.trim()) {
@@ -206,8 +226,9 @@ function PharmacyReturnsContent() {
     try {
       const payload: PharmacyReturnCreateInput = {
         patient_id: selectedPatient.id,
-        item_id: selectedMedicine.item_id,
-        batch_id: selectedBatchId || null,
+        dispense_id: selectedDispensed.dispense_id,
+        item_id: selectedDispensed.item_id,
+        batch_id: selectedDispensed.batch_id,
         quantity: qtyNum,
         return_reason: reason.trim(),
         disposition,
@@ -332,7 +353,7 @@ function PharmacyReturnsContent() {
         </div>
 
         <div className="relative w-full sm:w-72">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
             type="text"
             placeholder={t("pharmacy.returns.searchPlaceholder")}
@@ -382,8 +403,8 @@ function PharmacyReturnsContent() {
                     <td className="px-4 py-3 font-mono text-xs">
                       {item.batch_number ?? (item.batch_id ? item.batch_id.slice(0, 8) + "…" : "—")}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-foreground">
-                      {item.quantity}
+                    <td className="px-4 py-3 font-semibold text-foreground tabular-nums">
+                      {formatQuantity(item.quantity)}
                     </td>
                     <td className="px-4 py-3">
                       <DispositionBadge disposition={item.disposition} />
@@ -435,7 +456,7 @@ function PharmacyReturnsContent() {
                   {t("common.patient")} <span className="text-danger">*</span>
                 </label>
                 <div className="relative mt-1">
-                  <User className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <User className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <input
                     type="text"
                     placeholder={t("pharmacy.returns.modal.patientSearch")}
@@ -475,70 +496,54 @@ function PharmacyReturnsContent() {
                 )}
               </div>
 
-              {/* Medicine Selection */}
+              {/* Dispensed Medicine Selection */}
               <div>
                 <label className="block text-xs font-medium text-foreground">
                   {t("pharmacy.returns.col.medicine")} <span className="text-danger">*</span>
                 </label>
-                <div className="relative mt-1">
-                  <Package className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <input
-                    type="text"
-                    placeholder={t("pharmacy.returns.modal.medicineSearch")}
-                    value={medicineSearch}
-                    onChange={(e) => {
-                      setMedicineSearch(e.target.value);
-                      if (selectedMedicine) setSelectedMedicine(null);
-                    }}
-                    className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                    required
-                  />
-                  {medicineMatches.length > 0 && !selectedMedicine && (
-                    <div className="absolute z-10 mt-1 max-h-40 w-full overflow-auto rounded-md border border-border bg-popover p-1 shadow-lg text-xs">
-                      {medicineMatches.map((m) => (
-                        <button
-                          key={m.item_id}
-                          type="button"
-                          onClick={() => handleSelectMedicine(m)}
-                          className="w-full text-left px-2 py-1.5 hover:bg-muted rounded text-foreground flex flex-col"
-                        >
-                          <span className="font-medium">{m.name}</span>
-                          <span className="text-muted-foreground text-[10px]">
-                            {m.form ?? t("inventory.col.item")}{" "}{t("pharmacy.ui.avail")}{" "}{m.total_available_quantity}{" "}{t("pharmacy.ui.batches")}{" "}{m.batches?.length ?? 0}
-                          </span>
-                        </button>
+                {!selectedPatient ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("pharmacy.returns.selectPatientFirst")}
+                  </p>
+                ) : dispensedLoading ? (
+                  <p className="mt-1 text-xs text-muted-foreground">{t("common.loading")}</p>
+                ) : dispensedItems.length === 0 ? (
+                  <p className="mt-1 rounded-md border border-warning/30 bg-warning-muted/40 px-2.5 py-2 text-xs text-warning">
+                    {t("pharmacy.returns.noDispensedItems")}
+                  </p>
+                ) : (
+                  <div className="relative mt-1">
+                    <Package className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <select
+                      value={selectedDispensedKey}
+                      onChange={(e) => setSelectedDispensedKey(e.target.value)}
+                      className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                      required
+                    >
+                      <option value="">{t("pharmacy.returns.selectDispensedPlaceholder")}</option>
+                      {dispensedItems.map((d) => (
+                        <option key={dispensedKey(d)} value={dispensedKey(d)}>
+                          {d.item_name}
+                          {d.batch_number ? ` · ${d.batch_number}` : ""}
+                          {d.expiry_date ? ` (${formatDate(d.expiry_date, locale)})` : ""}
+                          {` · ${t("pharmacy.returns.returnableQty", {
+                            qty: formatQuantity(d.returnable_quantity),
+                          })}`}
+                        </option>
                       ))}
-                    </div>
-                  )}
-                </div>
-                {selectedMedicine && (
+                    </select>
+                  </div>
+                )}
+                {selectedDispensed && (
                   <p className="mt-1 text-[11px] text-success">
-                    {t("pharmacy.returns.modal.selectedMedicine", {
-                      name: selectedMedicine.name,
-                      form: selectedMedicine.form ?? translate("pharmacy.expiry.col.medicine"),
+                    {t("pharmacy.returns.dispensedSummary", {
+                      dispensed: formatQuantity(selectedDispensed.dispensed_quantity),
+                      returnable: formatQuantity(selectedDispensed.returnable_quantity),
+                      date: formatDateTime(selectedDispensed.dispensed_at),
                     })}
                   </p>
                 )}
               </div>
-
-              {/* Batch selection */}
-              {selectedMedicine && selectedMedicine.batches && selectedMedicine.batches.length > 0 && (
-                <div>
-                  <label className="block text-xs font-medium text-foreground">
-                    {t("pharmacy.returns.col.batch")}
-                  </label>
-                  <select
-                    value={selectedBatchId}
-                    onChange={(e) => setSelectedBatchId(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                  >
-                    <option value="">{t("pharmacy.returns.modal.noBatch")}</option>
-                    {selectedMedicine.batches.map((b) => (
-                      <option key={b.batch_id} value={b.batch_id}>{t("pharmacy.ui.batchBatchNumberExpExpiryDate", { batch_number: b.batch_number, expiry_date: b.expiry_date, quantity: b.quantity })}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               {/* Quantity */}
               <div>

@@ -446,3 +446,325 @@ async def test_list_medicine_alternatives_ranks_same_ingredient_then_same_class_
     assert [(a.item_id, a.match_reason) for a in fallback_resp.items] == [
         (uncoded_alt, "same_ingredient")
     ]
+
+
+@pytest.mark.asyncio
+async def test_insulin_alternatives_never_cross_acting_profiles(db_session, inventory_seed):
+    """R1-B1: Long-acting insulin (A10AE) must never suggest short-acting (A10AB)
+    or premixed (A10AD) insulin, and antiplatelets (B01AC) never match heparins (B01AB)."""
+    import uuid
+    from datetime import date, timedelta
+
+    from app.pharmacy.service import list_medicine_alternatives
+
+    future = date.today() + timedelta(days=365)
+    lantus_id = uuid.uuid4()
+    actrapid_id = uuid.uuid4()
+    mixtard_id = uuid.uuid4()
+    tresiba_id = uuid.uuid4()
+    aspirin_id = uuid.uuid4()
+    enoxaparin_id = uuid.uuid4()
+
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_items (id, name, generic_name, ingredient_code, form, item_type, reorder_level)
+            VALUES
+                (:lantus, 'INJ LANTUS', 'Insulin glargine', 'A10AE04', 'injection', 'medicine', 10),
+                (:actrapid, 'INJ HUMAN ACTRAPID 40 IU/ML', 'Insulin human (soluble)', 'A10AB01', 'injection', 'medicine', 10),
+                (:mixtard, 'INJ MIXTARD 30', 'Insulin human (biphasic 30/70)', 'A10AD01', 'injection', 'medicine', 10),
+                (:tresiba, 'INJ TRESIBA', 'Insulin degludec', 'A10AE06', 'injection', 'medicine', 10),
+                (:aspirin, 'TAB ECOSPRIN 75MG', 'Aspirin', 'B01AC06', 'tablet', 'medicine', 10),
+                (:enox, 'INJ CLEXANE 40MG', 'Enoxaparin', 'B01AB05', 'injection', 'medicine', 10)
+        """),
+        {
+            "lantus": lantus_id,
+            "actrapid": actrapid_id,
+            "mixtard": mixtard_id,
+            "tresiba": tresiba_id,
+            "aspirin": aspirin_id,
+            "enox": enoxaparin_id,
+        },
+    )
+    for item_id in (actrapid_id, mixtard_id, enoxaparin_id):
+        await db_session.execute(
+            text("""
+                INSERT INTO inventory_batches
+                    (id, item_id, batch_number, expiry_date, quantity, stock_location_id)
+                VALUES (:bid, :iid, :bno, :exp, 25, :loc)
+            """),
+            {"bid": uuid.uuid4(), "iid": item_id, "bno": f"B-{uuid.uuid4().hex[:6]}", "exp": future, "loc": inventory_seed["location_id"]},
+        )
+    await db_session.flush()
+
+    # With only Actrapid (A10AB01) and Mixtard (A10AD01) in stock, Lantus (A10AE04) must have NO alternatives.
+    none_resp = await list_medicine_alternatives(
+        db_session, item_id=lantus_id, facility_id=inventory_seed["facility_id"]
+    )
+    assert none_resp.items == []
+
+    # Aspirin (B01AC06) must never suggest Enoxaparin (B01AB05).
+    blood_resp = await list_medicine_alternatives(
+        db_session, item_id=aspirin_id, facility_id=inventory_seed["facility_id"]
+    )
+    assert blood_resp.items == []
+
+    # Once another long-acting basal insulin (Tresiba A10AE06) is stocked, it IS offered.
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_batches
+                (id, item_id, batch_number, expiry_date, quantity, stock_location_id)
+            VALUES (:bid, :iid, 'TRES-1', :exp, 15, :loc)
+        """),
+        {"bid": uuid.uuid4(), "iid": tresiba_id, "exp": future, "loc": inventory_seed["location_id"]},
+    )
+    await db_session.flush()
+    basal_resp = await list_medicine_alternatives(
+        db_session, item_id=lantus_id, facility_id=inventory_seed["facility_id"]
+    )
+    assert [(a.item_id, a.match_reason) for a in basal_resp.items] == [
+        (tresiba_id, "same_therapeutic_class")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_partial_prescription_stays_open_and_blocks_double_dispense_and_invalid_returns(
+    db_session, inventory_seed
+):
+    """R4-1, R4-2, R4-3, R4-4, R4-5, R4-6 against live PostgreSQL triggers."""
+    import uuid
+    from datetime import date, timedelta
+
+    from app.pharmacy.schemas import PharmacyReturnCreate
+    from app.pharmacy.service import (
+        create_pharmacy_return,
+        get_prescription_queue,
+        list_indents,
+        list_patient_dispensed_items,
+        list_stock_locations,
+    )
+
+    future = date.today() + timedelta(days=365)
+    med_b_id = uuid.uuid4()
+    med_b_rx_item_id = uuid.uuid4()
+    med_b_batch_id = uuid.uuid4()
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_items (id, name, generic_name, form, item_type, reorder_level)
+            VALUES (:id, 'Second Med B', 'Second Generic', 'tablet', 'medicine', 10)
+        """),
+        {"id": med_b_id},
+    )
+    await db_session.execute(
+        text("""
+            INSERT INTO inventory_batches
+                (id, item_id, batch_number, expiry_date, quantity, stock_location_id)
+            VALUES (:bid, :iid, 'MEDB-1', :exp, 100, :loc)
+        """),
+        {"bid": med_b_batch_id, "iid": med_b_id, "exp": future, "loc": inventory_seed["location_id"]},
+    )
+    await db_session.execute(
+        text("""
+            INSERT INTO prescription_items (id, prescription_id, medicine_item_id, medicine_name)
+            VALUES (:id, :pid, :mid, 'Second Med B')
+        """),
+        {"id": med_b_rx_item_id, "pid": inventory_seed["prescription_id"], "mid": med_b_id},
+    )
+    await db_session.flush()
+
+    # Step 1 (R4-1): Dispense only Med A (5 units); Med B untouched -> stays partially_dispensed & in queue.
+    v1 = await create_dispense(
+        db_session,
+        DispenseCreate(
+            prescription_id=inventory_seed["prescription_id"],
+            items=[
+                DispenseItemCreate(
+                    prescription_item_id=inventory_seed["prescription_item_id"],
+                    quantity_dispensed=Decimal("5"),
+                )
+            ],
+        ),
+        current_user_id=inventory_seed["pharmacist_id"],
+        facility_id=inventory_seed["facility_id"],
+    )
+    assert v1.status == "partially_dispensed"
+    queue = await get_prescription_queue(
+        db_session,
+        facility_id=inventory_seed["facility_id"],
+        department_id=None,
+        status=None,
+        page=1,
+        page_size=50,
+    )
+    assert any(q.prescription_id == inventory_seed["prescription_id"] for q in queue.items)
+
+    # Step 2 (R4-2): Re-dispensing Med A is blocked with 409 item_already_dispensed.
+    with pytest.raises(HTTPException) as dup:
+        await create_dispense(
+            db_session,
+            DispenseCreate(
+                prescription_id=inventory_seed["prescription_id"],
+                items=[
+                    DispenseItemCreate(
+                        prescription_item_id=inventory_seed["prescription_item_id"],
+                        quantity_dispensed=Decimal("5"),
+                    )
+                ],
+            ),
+            current_user_id=inventory_seed["pharmacist_id"],
+            facility_id=inventory_seed["facility_id"],
+        )
+    assert dup.value.status_code == 409
+    assert dup.value.detail["code"] == "item_already_dispensed"
+
+    # Step 3 (R4-5 & R4-6): Med B was NEVER dispensed -> both resalable and quarantine returns fail 422.
+    with pytest.raises(HTTPException) as ret_never_resalable:
+        await create_pharmacy_return(
+            db_session,
+            facility_id=inventory_seed["facility_id"],
+            user_id=inventory_seed["pharmacist_id"],
+            payload=PharmacyReturnCreate(
+                patient_id=inventory_seed["patient_id"],
+                item_id=med_b_id,
+                batch_id=med_b_batch_id,
+                quantity=Decimal("2"),
+                return_reason="Never dispensed",
+                disposition="resalable",
+            ),
+        )
+    assert ret_never_resalable.value.status_code == 422
+    assert ret_never_resalable.value.detail["code"] == "item_never_dispensed"
+
+    with pytest.raises(HTTPException) as ret_never_quarantine:
+        await create_pharmacy_return(
+            db_session,
+            facility_id=inventory_seed["facility_id"],
+            user_id=inventory_seed["pharmacist_id"],
+            payload=PharmacyReturnCreate(
+                patient_id=inventory_seed["patient_id"],
+                item_id=med_b_id,
+                batch_id=med_b_batch_id,
+                quantity=Decimal("2"),
+                return_reason="Never dispensed quarantine",
+                disposition="quarantine",
+            ),
+        )
+    assert ret_never_quarantine.value.status_code == 422
+    assert ret_never_quarantine.value.detail["code"] == "item_never_dispensed"
+
+    # Step 4 (R4-3 & R4-4 on real PG triggers): Resalable return of Med A restocks via trigger;
+    # quarantine return leaves usable stock unchanged.
+    dispensed_list = await list_patient_dispensed_items(
+        db_session,
+        facility_id=inventory_seed["facility_id"],
+        patient_id=inventory_seed["patient_id"],
+    )
+    assert len(dispensed_list.items) == 1
+    assert dispensed_list.items[0].item_id == inventory_seed["medicine_id"]
+    assert dispensed_list.items[0].returnable_quantity == Decimal("5")
+
+    early_qty_before = (
+        await db_session.execute(
+            text("SELECT quantity FROM inventory_batches WHERE id = :id"),
+            {"id": inventory_seed["early_batch_id"]},
+        )
+    ).scalar_one()
+    await create_pharmacy_return(
+        db_session,
+        facility_id=inventory_seed["facility_id"],
+        user_id=inventory_seed["pharmacist_id"],
+        payload=PharmacyReturnCreate(
+            patient_id=inventory_seed["patient_id"],
+            dispense_id=v1.id,
+            item_id=inventory_seed["medicine_id"],
+            batch_id=inventory_seed["early_batch_id"],
+            quantity=Decimal("2"),
+            return_reason="Unused blister returned",
+            disposition="resalable",
+        ),
+    )
+    early_qty_after_resale = (
+        await db_session.execute(
+            text("SELECT quantity FROM inventory_batches WHERE id = :id"),
+            {"id": inventory_seed["early_batch_id"]},
+        )
+    ).scalar_one()
+    assert early_qty_after_resale == early_qty_before + Decimal("2")
+
+    await create_pharmacy_return(
+        db_session,
+        facility_id=inventory_seed["facility_id"],
+        user_id=inventory_seed["pharmacist_id"],
+        payload=PharmacyReturnCreate(
+            patient_id=inventory_seed["patient_id"],
+            dispense_id=v1.id,
+            item_id=inventory_seed["medicine_id"],
+            batch_id=inventory_seed["early_batch_id"],
+            quantity=Decimal("1"),
+            return_reason="Damaged strip",
+            disposition="quarantine",
+        ),
+    )
+    early_qty_after_quarantine = (
+        await db_session.execute(
+            text("SELECT quantity FROM inventory_batches WHERE id = :id"),
+            {"id": inventory_seed["early_batch_id"]},
+        )
+    ).scalar_one()
+    assert early_qty_after_quarantine == early_qty_after_resale
+
+    # Step 5: Dispensing Med B now closes the prescription as dispensed & removes it from default queue.
+    v2 = await create_dispense(
+        db_session,
+        DispenseCreate(
+            prescription_id=inventory_seed["prescription_id"],
+            items=[
+                DispenseItemCreate(
+                    prescription_item_id=med_b_rx_item_id,
+                    quantity_dispensed=Decimal("4"),
+                )
+            ],
+        ),
+        current_user_id=inventory_seed["pharmacist_id"],
+        facility_id=inventory_seed["facility_id"],
+    )
+    assert v2.status == "dispensed"
+    queue_after = await get_prescription_queue(
+        db_session,
+        facility_id=inventory_seed["facility_id"],
+        department_id=None,
+        status=None,
+        page=1,
+        page_size=50,
+    )
+    assert not any(q.prescription_id == inventory_seed["prescription_id"] for q in queue_after.items)
+
+    # R4-13: NULL location_type on stock_locations never 500s list_stock_locations.
+    null_loc_id = uuid.uuid4()
+    await db_session.execute(
+        text("""
+            INSERT INTO stock_locations (id, name, location_type, facility_id)
+            VALUES (:id, 'Untyped Store', NULL, :fid)
+        """),
+        {"id": null_loc_id, "fid": inventory_seed["facility_id"]},
+    )
+    locs = await list_stock_locations(db_session, facility_id=inventory_seed["facility_id"])
+    assert any(l.id == null_loc_id and l.location_type is None for l in locs.items)
+
+    # R4-15: list_indents returns line items with item_name and quantity_requested.
+    from app.pharmacy.schemas import IndentCreate, IndentItemCreate
+    from app.pharmacy.service import create_indent
+
+    indent = await create_indent(
+        db_session,
+        IndentCreate(
+            department_id=inventory_seed["department_id"],
+            items=[IndentItemCreate(item_id=med_b_id, quantity_requested=Decimal("12"))],
+        ),
+        current_user_id=inventory_seed["pharmacist_id"],
+        facility_id=inventory_seed["facility_id"],
+    )
+    indents = await list_indents(db_session, facility_id=inventory_seed["facility_id"])
+    matched_indent = next(i for i in indents.items if i.id == indent.id)
+    assert len(matched_indent.items) == 1
+    assert matched_indent.items[0].item_name == "Second Med B"
+    assert matched_indent.items[0].quantity_requested == Decimal("12")

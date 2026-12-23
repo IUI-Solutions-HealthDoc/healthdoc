@@ -27,6 +27,7 @@ export interface MedicineSearchModalProps {
   onClose: () => void;
   onPick: (medicine: Medicine) => void;
   excludeIds?: string[];
+  savedIds?: string[];
 }
 
 export function MedicineSearchModal({
@@ -34,6 +35,7 @@ export function MedicineSearchModal({
   onClose,
   onPick,
   excludeIds = [],
+  savedIds = [],
 }: MedicineSearchModalProps) {
   const { locale, t } = useLocale();
   const [options, setOptions] = React.useState<Medicine[]>([]);
@@ -87,7 +89,13 @@ export function MedicineSearchModal({
   const selectedReorder = value?.reorder_level ?? 0;
   const selectedOut = Boolean(value) && selectedQty <= 0;
   const selectedLow = Boolean(value) && selectedQty > 0 && selectedReorder > 0 && selectedQty <= selectedReorder;
-  const selectedAlreadyPrescribed = Boolean(value && excludeIds.includes(value.id));
+  const selectedInDraft = Boolean(value && excludeIds.includes(value.id));
+  const selectedInSaved = Boolean(value && !selectedInDraft && savedIds.includes(value.id));
+  const selectedAlreadyPrescribed = selectedInDraft || selectedInSaved;
+  const allExcludedIds = React.useMemo(
+    () => Array.from(new Set([...excludeIds, ...savedIds])),
+    [excludeIds, savedIds],
+  );
 
   return (
     <Modal
@@ -158,7 +166,9 @@ export function MedicineSearchModal({
 
         {value && selectedAlreadyPrescribed ? (
           <Alert severity="warning">
-            {t("doctor.stock.alreadyOnPrescription", { name: value.name })}
+            {selectedInDraft
+              ? t("doctor.stock.alreadyOnPrescription", { name: value.name })
+              : t("doctor.stock.alreadyPrescribedInVisit", { name: value.name })}
           </Alert>
         ) : null}
 
@@ -222,7 +232,7 @@ export function MedicineSearchModal({
             </Alert>
             <AlternativeMedicinePanel
               source={value}
-              excludeIds={excludeIds}
+              excludeIds={allExcludedIds}
               onSelect={pickAndClose}
             />
           </>

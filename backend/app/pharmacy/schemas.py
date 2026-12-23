@@ -505,6 +505,8 @@ class GrnListItem(BaseModel):
     invoice_number: str | None
     received_date: date
     status: str
+    created_by: UUID | None = None
+    created_by_name: str | None = None
     line_count: int
     created_at: datetime
     #: There is no verified_at column — verification is visible only as
@@ -516,6 +518,13 @@ class GrnListItem(BaseModel):
 
 class GrnListOut(BaseModel):
     items: list[GrnListItem]
+
+
+class IndentListLineItem(BaseModel):
+    id: UUID
+    item_id: UUID
+    item_name: str
+    quantity_requested: Decimal
 
 
 class IndentListItem(BaseModel):
@@ -530,6 +539,7 @@ class IndentListItem(BaseModel):
     created_by: UUID | None = None
     created_by_name: str | None = None
     line_count: int
+    items: list[IndentListLineItem] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -595,3 +605,20 @@ class PharmacyReturnOut(BaseModel):
 class PharmacyReturnListOut(BaseModel):
     items: list[PharmacyReturnOut]
     total: int
+
+
+class PatientDispensedItemOut(BaseModel):
+    dispense_id: UUID
+    item_id: UUID
+    item_name: str
+    batch_id: UUID | None = None
+    batch_number: str | None = None
+    expiry_date: date | None = None
+    dispensed_quantity: Decimal
+    returned_quantity: Decimal
+    returnable_quantity: Decimal
+    dispensed_at: datetime
+
+
+class PatientDispensedItemListOut(BaseModel):
+    items: list[PatientDispensedItemOut]
