@@ -972,7 +972,7 @@ export const en = {
   "doctor.abdm.errDataQueue": "Data request could not be queued.",
   "doctor.abdm.shareTitle": "Share this facility’s finalized documents",
   "doctor.abdm.shareIntro":
-    "Each care context represents one document, not the whole visit. Linking makes the selected documents discoverable in the patient’s PHR; clinical transfer still requires a separate consent.",
+    "Each care context represents one document, not the whole visit. A document saved for a patient whose ABHA is verified is linked automatically; use this list for older documents or one that failed. Linking makes a document discoverable in the patient’s PHR; clinical transfer still requires a separate consent.",
   "doctor.abdm.verifyBeforeLinking": "Verify ABHA at reception before linking documents.",
   "doctor.abdm.notLinked": "Not linked",
   "doctor.abdm.noShareableDocuments":
@@ -983,7 +983,7 @@ export const en = {
   "doctor.abdm.releaseDocTitle": "Title",
   "doctor.abdm.releaseDocDate": "Date on the document",
   "doctor.abdm.releaseButton": "Release document",
-  "doctor.abdm.releaseDone": "Released. Select it below to link it to the patient's ABHA.",
+  "doctor.abdm.releaseDone": "Released. It is linked automatically if the patient's ABHA is verified; otherwise select it below after verification.",
   "doctor.abdm.releaseFailed": "The document could not be released.",
   "doctor.abdm.releaseNotPdf": "Choose a PDF of 1 MB or smaller.",
   "doctor.abdm.linkSelectedDocuments": "Link selected documents",

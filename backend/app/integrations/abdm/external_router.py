@@ -681,6 +681,14 @@ async def on_care_context(
         )
     ).scalar_one_or_none()
     if link is not None and link.status == "pending":
+        if payload.error is not None and payload.error.code:
+            from app.integrations.abdm.hip.linking import TOKEN_REFUSALS, replace_refused_token
+
+            # NHA sends some codes with a trailing ": ".
+            if payload.error.code.strip(" :") in TOKEN_REFUSALS and await replace_refused_token(
+                db, link
+            ):
+                return _accepted()
         link.status = "failed" if payload.error else "confirmed"
         link.failure_reason = payload.error.code if payload.error else None
         link.confirmed_at = None if payload.error else datetime.now(UTC)

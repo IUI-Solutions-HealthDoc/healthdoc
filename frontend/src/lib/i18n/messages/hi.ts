@@ -922,7 +922,7 @@ export const hi = {
   "doctor.abdm.errDataQueue": "डेटा अनुरोध कतार में नहीं लग सका।",
   "doctor.abdm.shareTitle": "इस सुविधा के अंतिम दस्तावेज़ साझा करें",
   "doctor.abdm.shareIntro":
-    "प्रत्येक देखभाल संदर्भ एक दस्तावेज़ है, पूरा विज़िट नहीं। लिंक करने से चयनित दस्तावेज़ मरीज़ के PHR में दिख सकते हैं; क्लिनिकल स्थानांतरण के लिए अलग सहमति चाहिए।",
+    "प्रत्येक देखभाल संदर्भ एक दस्तावेज़ है, पूरा विज़िट नहीं। सत्यापित ABHA वाले मरीज़ के लिए सहेजा गया दस्तावेज़ अपने आप लिंक होता है; पुराने या विफल दस्तावेज़ों के लिए यह सूची इस्तेमाल करें। लिंक करने से दस्तावेज़ मरीज़ के PHR में दिख सकता है; क्लिनिकल स्थानांतरण के लिए अलग सहमति चाहिए।",
   "doctor.abdm.verifyBeforeLinking": "दस्तावेज़ लिंक करने से पहले रिसेप्शन पर ABHA सत्यापित करें।",
   "doctor.abdm.notLinked": "लिंक नहीं",
   "doctor.abdm.noShareableDocuments":
@@ -933,7 +933,7 @@ export const hi = {
   "doctor.abdm.releaseDocTitle": "शीर्षक",
   "doctor.abdm.releaseDocDate": "दस्तावेज़ पर तारीख",
   "doctor.abdm.releaseButton": "दस्तावेज़ जारी करें",
-  "doctor.abdm.releaseDone": "जारी किया गया। मरीज़ के ABHA से लिंक करने के लिए इसे नीचे चुनें।",
+  "doctor.abdm.releaseDone": "जारी किया गया। मरीज़ का ABHA सत्यापित है तो यह अपने आप लिंक होगा; नहीं तो सत्यापन के बाद इसे नीचे चुनें।",
   "doctor.abdm.releaseFailed": "दस्तावेज़ जारी नहीं हो सका।",
   "doctor.abdm.releaseNotPdf": "1 MB या उससे छोटा PDF चुनें।",
   "doctor.abdm.linkSelectedDocuments": "चयनित दस्तावेज़ लिंक करें",
