@@ -50,6 +50,10 @@ export function ImmunizationPage() {
 
   // Modals state
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [recordPrefill, setRecordPrefill] = useState<{
+    vaccineCode: string;
+    doseNumber: number;
+  } | null>(null);
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
   const [certificateData, setCertificateData] = useState<ImmunizationCertificate | null>(null);
   const [certificateError, setCertificateError] = useState<string | null>(null);
@@ -240,7 +244,10 @@ export function ImmunizationPage() {
               patientId={activePatient.id}
               patientName={activePatient.full_name}
               uhid={activePatient.uhid}
-              onOpenRecordModal={() => setIsRecordModalOpen(true)}
+              onOpenRecordModal={(prefill) => {
+                setRecordPrefill(prefill ?? null);
+                setIsRecordModalOpen(true);
+              }}
               onOpenCertificateModal={handleOpenCertificate}
               refreshTrigger={refreshScheduleTrigger}
             />
@@ -307,11 +314,17 @@ export function ImmunizationPage() {
 
       {/* Record Immunization Modal */}
       {activePatient && (
-        <RecordImmunizationModal key={`${activePatient.id}:${isRecordModalOpen}`}
+        <RecordImmunizationModal
+          key={`${activePatient.id}:${isRecordModalOpen}:${recordPrefill?.vaccineCode ?? ""}:${recordPrefill?.doseNumber ?? ""}`}
           isOpen={isRecordModalOpen}
-          onClose={() => setIsRecordModalOpen(false)}
+          onClose={() => {
+            setIsRecordModalOpen(false);
+            setRecordPrefill(null);
+          }}
           patientId={activePatient.id}
           catalogue={catalogue}
+          initialVaccineCode={recordPrefill?.vaccineCode}
+          initialDoseNumber={recordPrefill?.doseNumber}
           onSuccess={() => {
             setRefreshScheduleTrigger((prev) => prev + 1);
           }}

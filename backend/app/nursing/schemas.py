@@ -183,6 +183,16 @@ class IntakeOutputCreate(BaseModel):
     def _valid_type(self) -> "IntakeOutputCreate":
         if self.entry_type not in IntakeOutputType.values():
             raise ValueError(f"entry_type must be one of: {_one_of(IntakeOutputType)}")
+        if self.recorded_at is not None:
+            from datetime import timedelta, timezone
+
+            recorded = (
+                self.recorded_at
+                if self.recorded_at.tzinfo is not None
+                else self.recorded_at.replace(tzinfo=timezone.utc)
+            )
+            if recorded > datetime.now(timezone.utc) + timedelta(minutes=5):
+                raise ValueError("Recorded time cannot be in the future")
         return self
 
 

@@ -81,7 +81,9 @@ export default function AddPatientMovementForm({
             error={errors.to_ward_id}
           />
 
-          {destinationBeds.length === 0 ? (
+          {!toWardId ? (
+            <p className="self-end text-sm text-muted-foreground">{t("ipd.selectWardFirst")}</p>
+          ) : destinationBeds.length === 0 ? (
             <p className="self-end text-sm text-muted-foreground">{t("common.ui.noVacantBedsInThisWard")}</p>
           ) : (
             <SelectField

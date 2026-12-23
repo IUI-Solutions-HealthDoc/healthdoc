@@ -20,6 +20,7 @@ import {
   addIntakeOutputSchema,
   type AddIntakeOutputSchema,
 } from "./validation";
+import { localDateTimeNow } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 export default function AddIntakeOutputForm({
@@ -99,6 +100,7 @@ export default function AddIntakeOutputForm({
 
           <DateTimeField
             label={t("nurse.ui.recordedAt")}
+            max={localDateTimeNow()}
             registration={register("recorded_at")}
             error={errors.recorded_at}
           />

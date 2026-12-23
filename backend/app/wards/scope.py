@@ -29,11 +29,14 @@ FACILITY_WIDE_ROLES = frozenset({"admin", "nurse", "supervisor", "superadmin"})
 _BED_SORT_TOKEN_RE = re.compile(r"(\d+)")
 
 
-def natural_bed_sort_key(bed_number: str) -> tuple[tuple[int, int | str], ...]:
+def natural_bed_sort_key(bed_number: str) -> tuple[int, tuple[tuple[int, int | str], ...]]:
     """Natural alphanumeric bed sort so F-01, F-02, ..., F-10 sort in order
-    and numeric outliers (3, 223) sort after standard prefixed beds cleanly."""
-    tokens = _BED_SORT_TOKEN_RE.split((bed_number or "").strip())
-    return tuple((0, int(tok)) if tok.isdigit() else (1, tok.lower()) for tok in tokens if tok)
+    and bare-numeric outliers (3, 223) sort after letter-prefixed beds."""
+    cleaned = (bed_number or "").strip()
+    starts_with_digit = 1 if (not cleaned or cleaned[0].isdigit()) else 0
+    tokens = _BED_SORT_TOKEN_RE.split(cleaned)
+    parts = tuple((0, int(tok)) if tok.isdigit() else (1, tok.lower()) for tok in tokens if tok)
+    return (starts_with_digit, parts)
 
 
 def is_department_scoped(user: DbUser) -> bool:

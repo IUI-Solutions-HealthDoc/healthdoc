@@ -22,6 +22,7 @@ export type OtSchedule = {
   theatre_number: string;
   scheduled_start: string;
   scheduled_end: string;
+  actual_started_at?: string | null;
   procedure_name: string;
   status: OtCaseStatus;
   admission_id?: string | null;

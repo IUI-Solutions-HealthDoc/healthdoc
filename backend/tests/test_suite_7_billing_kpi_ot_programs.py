@@ -958,7 +958,8 @@ async def test_hd28_care_program_catalogue_and_enrolment(db):
             actor_user_id=supervisor_user.id,
         )
     assert exc_dup.value.status_code == 409
-    assert "already actively enrolled" in exc_dup.value.detail
+    assert exc_dup.value.detail["code"] == "patient_already_enrolled"
+    assert "already actively enrolled" in exc_dup.value.detail["message"]
 
     # 4. Enrolment into a different program (Hypertension) is allowed
     htn_enrolment = await enrol_patient(
@@ -1042,6 +1043,73 @@ async def test_hd28_record_program_encounters_trajectory_and_exit(db):
     )
     assert exited.status == "exited"
     assert "graduated to routine primary care" in exited.exit_reason
+
+    # 5. R2A-6: Recording a visit on an exited enrolment is blocked (409),
+    # and future dates / out-of-range clinical metrics are rejected (422).
+    with pytest.raises(HTTPException) as exited_visit_err:
+        await record_program_visit(
+            db,
+            enrolment_id=enrolment.id,
+            facility_id=facility.id,
+            body=ProgramVisitCreate(scheduled_date=today, completed_date=today),
+            actor_user_id=surgeon_user.id,
+        )
+    assert exited_visit_err.value.status_code == 409
+    assert exited_visit_err.value.detail["code"] == "enrolment_not_active"
+
+    # Re-enrol into active programme and verify duplicate + future date + metric guards
+    await list_care_programs(db)
+    active_enr = await enrol_patient(
+        db,
+        facility_id=facility.id,
+        body=ProgramEnrolmentCreate(patient_id=patient.id, program_code="HYPERTENSION"),
+        actor_user_id=supervisor_user.id,
+    )
+    assert "Care Programme" in active_enr.program_name
+
+    with pytest.raises(HTTPException) as dup_enr:
+        await enrol_patient(
+            db,
+            facility_id=facility.id,
+            body=ProgramEnrolmentCreate(patient_id=patient.id, program_code="HYPERTENSION"),
+            actor_user_id=supervisor_user.id,
+        )
+    assert dup_enr.value.status_code == 409
+    assert dup_enr.value.detail["code"] == "patient_already_enrolled"
+
+    with pytest.raises(HTTPException) as future_visit:
+        await record_program_visit(
+            db,
+            enrolment_id=active_enr.id,
+            facility_id=facility.id,
+            body=ProgramVisitCreate(
+                scheduled_date=today + timedelta(days=5),
+                completed_date=today + timedelta(days=5),
+            ),
+            actor_user_id=surgeon_user.id,
+        )
+    assert future_visit.value.status_code == 422
+    assert future_visit.value.detail["code"] == "visit_date_in_future"
+
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ProgramVisitCreate(scheduled_date=today, metrics={"hba1c": "99"})
+    with pytest.raises(ValidationError):
+        ProgramVisitCreate(scheduled_date=today, metrics={"bp": "80/120"})
+    with pytest.raises(ValidationError):
+        ProgramVisitCreate(scheduled_date=today, metrics={"weight_kg": "-5"})
+
+    # R2B-8: IntakeOutputCreate rejects future recorded_at timestamps.
+    from app.nursing.schemas import IntakeOutputCreate
+
+    with pytest.raises(ValidationError):
+        IntakeOutputCreate(
+            admission_id=uuid.uuid4(),
+            entry_type="intake_oral",
+            volume_ml=250,
+            recorded_at=datetime.now(timezone.utc) + timedelta(hours=2),
+        )
 
     # 5. After exit, patient CAN be re-enrolled into DIABETES_T2 if clinically necessary
     re_enrol = await enrol_patient(

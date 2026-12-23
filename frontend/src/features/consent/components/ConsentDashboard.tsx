@@ -108,6 +108,7 @@ export function ConsentDashboard() {
           <ConsentGrantForm
             key={patient.id}
             patientId={patient.id}
+            existingRecords={list.rows}
             onCreated={(record) => {
               if (patientRef.current !== patient || record.patient_id !== patient.id) return;
               setSelectedId(record.id);

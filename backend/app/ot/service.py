@@ -51,6 +51,7 @@ def _to_schedule_out(schedule: OtSchedule, patient_name: str | None, patient_uhi
         theatre_number=schedule.theatre_number,
         scheduled_start=schedule.scheduled_start,
         scheduled_end=schedule.scheduled_end,
+        actual_started_at=schedule.actual_started_at,
         procedure_name=schedule.procedure_name,
         status=schedule.status,
         admission_id=schedule.admission_id,
@@ -357,6 +358,7 @@ async def start_ot_case(
         )
 
     schedule.status = "in_progress"
+    schedule.actual_started_at = datetime.now(timezone.utc)
     schedule.updated_by = actor_user_id
     await db.flush()
 

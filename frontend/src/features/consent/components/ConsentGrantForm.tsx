@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
@@ -15,6 +15,7 @@ import type {
 
 type Props = {
   patientId: string;
+  existingRecords?: ConsentRecord[];
   onCreated: (record: ConsentRecord) => void;
 };
 
@@ -44,7 +45,7 @@ function localDate(value = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-export function ConsentGrantForm({ patientId, onCreated }: Props) {
+export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }: Props) {
   const { t } = useLocale();
   const [purposes, setPurposes] = useState<ConsentPurpose[] | null>(null);
   const [purposeId, setPurposeId] = useState("");
@@ -61,6 +62,23 @@ export function ConsentGrantForm({ patientId, onCreated }: Props) {
   // saved for a 4-year-old (QA 16 Oct 2026); the server now refuses it, and
   // the form starts on Guardian with the guardian from registration.
   const [minorAge, setMinorAge] = useState<number | null>(null);
+
+  const [mountedAt] = useState(() => Date.now());
+
+  const activeGrantedPurposeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const rec of existingRecords) {
+      if (rec.status !== "granted") continue;
+      if (rec.expires_at && Date.parse(rec.expires_at) <= mountedAt) continue;
+      ids.add(rec.purpose_id);
+    }
+    return ids;
+  }, [existingRecords, mountedAt]);
+
+  const activeGrantedRef = useRef(activeGrantedPurposeIds);
+  activeGrantedRef.current = activeGrantedPurposeIds;
+
+  const selectedAlreadyActive = Boolean(purposeId && activeGrantedPurposeIds.has(purposeId));
 
   useEffect(() => {
     let cancelled = false;
@@ -89,7 +107,12 @@ export function ConsentGrantForm({ patientId, onCreated }: Props) {
         if (cancelled) return;
         const active = rows.filter((row) => row.is_active);
         setPurposes(active);
-        const preferred = active.find((row) => row.purpose_code === "clinical_review") ?? active[0];
+        const alreadyActive = activeGrantedRef.current;
+        const preferred =
+          active.find((row) => row.purpose_code === "clinical_review" && !alreadyActive.has(row.id)) ??
+          active.find((row) => !alreadyActive.has(row.id)) ??
+          active.find((row) => row.purpose_code === "clinical_review") ??
+          active[0];
         if (preferred) {
           setPurposeId(preferred.id);
           setExpiresOn(defaultExpiry(preferred.default_expiry_days));
@@ -110,9 +133,10 @@ export function ConsentGrantForm({ patientId, onCreated }: Props) {
   const canSubmit = useMemo(
     () =>
       Boolean(purposeId) &&
+      !selectedAlreadyActive &&
       (!needsRepresentative || Boolean(representativeName.trim() && relationship.trim())) &&
       !busy,
-    [busy, needsRepresentative, purposeId, relationship, representativeName],
+    [busy, needsRepresentative, purposeId, relationship, representativeName, selectedAlreadyActive],
   );
 
   function changePurpose(nextId: string) {
@@ -192,12 +216,21 @@ export function ConsentGrantForm({ patientId, onCreated }: Props) {
               onChange={(event) => changePurpose(event.target.value)}
               className="w-full rounded-md border border-border bg-background px-3 py-2"
             >
-              {purposes.map((purpose) => (
-                <option key={purpose.id} value={purpose.id}>
-                  {humanise(purpose.purpose_code)}
-                </option>
-              ))}
+              {purposes.map((purpose) => {
+                const alreadyActive = activeGrantedPurposeIds.has(purpose.id);
+                return (
+                  <option key={purpose.id} value={purpose.id}>
+                    {humanise(purpose.purpose_code)}
+                    {alreadyActive ? ` (${t("consent.ui.alreadyActiveBadge")})` : ""}
+                  </option>
+                );
+              })}
             </select>
+            {selectedAlreadyActive ? (
+              <p role="status" className="text-xs font-medium text-amber-700">
+                {t("consent.ui.purposeAlreadyActiveHint")}
+              </p>
+            ) : null}
           </label>
 
           <label className="space-y-1 text-sm">

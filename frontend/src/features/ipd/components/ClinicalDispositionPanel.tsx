@@ -19,6 +19,7 @@ import {
   type ClinicalDisposition,
 } from "@/features/ipd/api/ipd";
 import type { Ward } from "@/features/nurse/components/WardSelector/WardSelector.types";
+import { sortWardsByEligibility } from "@/features/ipd/wardEligibility";
 import { useLocale, translate } from "@/lib/i18n";
 
 export interface ClinicalDispositionPanelProps {
@@ -64,6 +65,15 @@ export function ClinicalDispositionPanel({
       active = false;
     };
   }, []);
+
+  const orderedWards = React.useMemo(
+    () =>
+      sortWardsByEligibility(wards, {
+        ageYears: context.age_years,
+        sex: context.sex,
+      }),
+    [wards, context.age_years, context.sex],
+  );
 
   const handleSubmit = async () => {
     setErrorMessage(null);
@@ -231,9 +241,10 @@ export function ClinicalDispositionPanel({
             <MenuItem value="" disabled>
               <em>{t("ipd.selectWardPlaceholder")}</em>
             </MenuItem>
-            {wards.map((ward) => (
-              <MenuItem key={ward.id} value={ward.id}>
+            {orderedWards.map(({ ward, eligibility }) => (
+              <MenuItem key={ward.id} value={ward.id} disabled={!eligibility.eligible}>
                 {localizeField(ward.name, ward.name_hi)}
+                {eligibility.reason ? ` — ${eligibility.reason}` : ""}
               </MenuItem>
             ))}
           </TextField>

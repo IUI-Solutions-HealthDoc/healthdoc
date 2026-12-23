@@ -4,6 +4,7 @@ export default function DateTimeField({
   label,
   registration,
   error,
+  max,
 }: DateTimeFieldProps) {
 
   const fieldId = `field-${registration.name}`;
@@ -18,6 +19,7 @@ export default function DateTimeField({
       <input
         id={fieldId}
         type="datetime-local"
+        max={max}
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className="

@@ -12,6 +12,8 @@ interface RecordImmunizationModalProps {
   onClose: () => void;
   patientId: string;
   catalogue: Vaccine[];
+  initialVaccineCode?: string;
+  initialDoseNumber?: number;
   onSuccess: () => void;
 }
 
@@ -20,21 +22,27 @@ export function RecordImmunizationModal({
   onClose,
   patientId,
   catalogue,
+  initialVaccineCode,
+  initialDoseNumber,
   onSuccess,
 }: RecordImmunizationModalProps) {
   const { t } = useLocale();
+  const initialVaccine =
+    (initialVaccineCode
+      ? catalogue.find((v) => v.code.toUpperCase() === initialVaccineCode.toUpperCase())
+      : undefined) ?? catalogue[0];
   const [selectedVaccineId, setSelectedVaccineId] = useState<string>(
-    catalogue[0]?.id || ""
+    initialVaccine?.id || ""
   );
-  const [doseNumber, setDoseNumber] = useState<number>(1);
+  const [doseNumber, setDoseNumber] = useState<number>(initialDoseNumber ?? 1);
   const [administeredDate, setAdministeredDate] = useState<string>(
     () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   );
   const [batchNumber, setBatchNumber] = useState<string>("");
   const [expiryDate, setExpiryDate] = useState<string>("");
   const [manufacturer, setManufacturer] = useState<string>("");
-  const [site, setSite] = useState<string>(catalogue[0]?.site || "");
-  const [route, setRoute] = useState<string>(catalogue[0]?.route || "");
+  const [site, setSite] = useState<string>(initialVaccine?.site || "");
+  const [route, setRoute] = useState<string>(initialVaccine?.route || "");
   const [adverseReaction, setAdverseReaction] = useState<string>("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);

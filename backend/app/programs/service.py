@@ -26,13 +26,13 @@ from app.programs.schemas import (
 DEFAULT_PROGRAMS = [
     {
         "program_code": "DIABETES_T2",
-        "program_name": "Type 2 Diabetes Mellitus Care Program",
+        "program_name": "Type 2 Diabetes Mellitus Care Programme",
         "category": "chronic",
         "description": "Comprehensive glycaemic monitoring, HbA1c tracking, renal and retinopathy surveillance.",
     },
     {
         "program_code": "HYPERTENSION",
-        "program_name": "Essential Hypertension Care Program",
+        "program_name": "Essential Hypertension Care Programme",
         "category": "chronic",
         "description": "Cardiovascular risk stratification, BP tracking, and end-organ protection surveillance.",
     },
@@ -44,7 +44,7 @@ DEFAULT_PROGRAMS = [
     },
     {
         "program_code": "CKD_RENAL",
-        "program_name": "Chronic Kidney Disease Care Program",
+        "program_name": "Chronic Kidney Disease Care Programme",
         "category": "chronic",
         "description": "eGFR progression monitoring, proteinuria tracking, and mineral metabolism surveillance.",
     },
@@ -98,6 +98,14 @@ async def enrol_patient(
             detail=f"Patient {body.patient_id} not found.",
         )
 
+    # Resolve program title before duplicate check so the conflict copy names the programme cleanly.
+    prog = (
+        await db.execute(
+            select(CareProgram).where(CareProgram.program_code == body.program_code)
+        )
+    ).scalar_one_or_none()
+    program_name = prog.program_name if prog else body.program_code
+
     # Invariant: Prevent duplicate active enrolments for the same patient & program
     active_enrolment = (
         await db.execute(
@@ -112,19 +120,11 @@ async def enrol_patient(
     if active_enrolment is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Patient {patient.full_name} is already actively enrolled in program "
-                f"'{body.program_code}' (Enrolment ID: {active_enrolment.id})."
-            ),
+            detail={
+                "code": "patient_already_enrolled",
+                "message": f"{patient.full_name} is already actively enrolled in {program_name}.",
+            },
         )
-
-    # Resolve program title
-    prog = (
-        await db.execute(
-            select(CareProgram).where(CareProgram.program_code == body.program_code)
-        )
-    ).scalar_one_or_none()
-    program_name = prog.program_name if prog else body.program_code
 
     enrolment_date = body.enrolment_date or await facility_today(db, facility_id)
 
@@ -295,7 +295,25 @@ async def record_program_visit(
             detail=f"Program enrolment {enrolment_id} not found.",
         )
 
-    completed_date = body.completed_date or await facility_today(db, facility_id)
+    if enrolment.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "enrolment_not_active",
+                "message": "Follow-up visits can only be recorded for active enrolments.",
+            },
+        )
+
+    today = await facility_today(db, facility_id)
+    completed_date = body.completed_date or today
+    if completed_date > today or body.scheduled_date > today:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "visit_date_in_future",
+                "message": "Follow-up visit date cannot be in the future.",
+            },
+        )
 
     visit = ProgramVisit(
         id=uuid.uuid4(),
