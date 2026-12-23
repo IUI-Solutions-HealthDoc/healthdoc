@@ -101,6 +101,7 @@ export interface DispenseItemInput {
   substitute_reason?: string;
   allergy_override_reason?: string;
   interaction_override_reason?: string;
+  quantity_override_reason?: string;
 }
 
 export interface DispenseInput {
@@ -108,7 +109,7 @@ export interface DispenseInput {
   items: DispenseItemInput[];
   allow_partial: boolean;
   controlled_drug_verified?: boolean;
-  controlled_drug_witness?: string | null;
+  controlled_drug_witness_id?: string;
 }
 
 export interface BatchAllocation {
@@ -155,6 +156,8 @@ export interface PrescriptionDispenseHistoryItem {
 export interface PrescriptionDispenseHistory {
   prescription_id: string;
   dispensed_by_item: Record<string, string>;
+  /** Units in the full course; a line that does not add up to a number is absent. */
+  course_by_item?: Record<string, string>;
   dispenses: PrescriptionDispenseHistoryItem[];
 }
 
