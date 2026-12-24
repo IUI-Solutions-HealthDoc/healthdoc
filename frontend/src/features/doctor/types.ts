@@ -677,6 +677,8 @@ export type RecordAccessBlockedReason = "consent_absent" | "consent_expired" | "
 export interface RecordAccess {
   patient_id: string;
   allowed: boolean;
+  /** Whether emergency access needs an authenticator code on this server. */
+  mfa_required: boolean;
   /** Present only when allowed is false. */
   blocked_reason?: RecordAccessBlockedReason;
   /** The caller's own active grant, when one is open. Access is then via break-glass. */

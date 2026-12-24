@@ -16,6 +16,13 @@
   "maxDeltaTimeSeconds": 43200,
   "accessTokenLifespan": 900,
   "ssoSessionIdleTimeout": 1800,
+  "eventsEnabled": true,
+  "eventsExpiration": 31536000,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "attributes": {
+    "adminEventsExpiration": "31536000"
+  },
   "roles": {
     "realm": [
       {
