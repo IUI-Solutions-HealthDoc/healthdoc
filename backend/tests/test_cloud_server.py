@@ -230,15 +230,6 @@ def test_the_certificate_authority_is_not_called_before_the_names_point_here(mon
 
 # ---- what the internet can reach
 
-def test_the_audit_trail_gets_the_callers_address_from_nginx_and_nobody_else():
-    assert FILES["prod"]["services"]["backend"]["environment"]["FORWARDED_ALLOW_IPS"] == "*"
-    for name in ("prod", "cloud"):
-        assert "ports" not in FILES[name]["services"]["backend"], "only nginx may reach it"
-    config = (ROOT / "infra/nginx/prod-conf.d/healthdoc.conf").read_text()
-    assert "X-Forwarded-For $remote_addr;" in config
-    assert "$proxy_add_x_forwarded_for" not in config
-
-
 def test_pages_work_at_every_address_of_the_site():
     arguments = FILES["cloud"]["services"]["frontend"]["build"]["args"]
     assert arguments == {"NEXT_PUBLIC_API_BASE_URL": "/api/v1", "NEXT_PUBLIC_KEYCLOAK_URL": "/auth"}

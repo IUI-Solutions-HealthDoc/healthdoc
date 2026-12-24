@@ -76,6 +76,6 @@ def test_the_edge_adds_no_fixed_script_policy_and_no_address_the_caller_typed(na
     config = re.sub(r"(?m)^\s*#.*$", "", EDGES[name])
     server_level = re.sub(r"location [^{]+\{.*?\}", "", config, flags=re.S)
     assert "Content-Security-Policy" not in server_level, "frontend/src/proxy.ts sends one with a nonce"
-    # The audit trail records the first entry of this header.
+    # The audit trail records an address from this header.
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in config
     assert "$proxy_add_x_forwarded_for" not in config

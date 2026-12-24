@@ -169,10 +169,6 @@ services:
       # MFA is off while HealthDoc is being tested; true brings back the OTP
       # check on break-glass and admin_override (pair it with KEYCLOAK_MFA=on).
       MFA_REQUIRED: ${MFA_REQUIRED:-false}
-      # Take the caller's address from nginx, so that the sign-in log records
-      # the person's address and not nginx's own. Safe because only nginx can
-      # reach this port, and it overwrites whatever the caller sent.
-      FORWARDED_ALLOW_IPS: "*"
     volumes: [audit-fallback-data:/var/log/healthdoc]
     depends_on:
       migrate: {condition: service_completed_successfully}
