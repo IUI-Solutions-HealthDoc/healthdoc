@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
+from app.common.client_address import client_address
 from app.common.db import get_db
 from app.files import service
 from app.files.schemas import FileDownloadUrlOut, FileEraseRequest, FileOut
@@ -22,13 +23,6 @@ _FILE_ROLES = ("receptionist", "nurse", "doctor", "lab_tech", "radiology_tech", 
 #: would let a client choose the storage path. Only modules that actually
 #: attach files through this route are accepted.
 _OWNER_MODULES = frozenset({"patients", "orders", "consent"})
-
-
-def _extract_ip(request: Request) -> str | None:
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    return request.client.host if request.client else None
 
 
 # Module-liveness stub. Gated on `admin` for the same reason ot/, outbox/,
@@ -96,7 +90,7 @@ async def upload_file(
         owner_module=owner_module,
         patient_id=patient_id,
         sensitivity=sensitivity,
-        ip_address=_extract_ip(request),
+        ip_address=client_address(request),
     )
     return FileOut.model_validate(record)
 
@@ -112,7 +106,7 @@ async def get_file(
     record = await service.get_file_record(
         db, file_id, facility_id=user.facility_id, reader_roles=user.roles
     )
-    await service.record_view_access(db, file_id, user_id=user.id, ip_address=_extract_ip(request))
+    await service.record_view_access(db, file_id, user_id=user.id, ip_address=client_address(request))
     return FileOut.model_validate(record)
 
 
@@ -129,7 +123,7 @@ async def get_file_download_url(
         file_id,
         facility_id=user.facility_id,
         user_id=user.id,
-        ip_address=_extract_ip(request),
+        ip_address=client_address(request),
         reader_roles=user.roles,
     )
     return FileDownloadUrlOut(url=url, expires_in_seconds=service.PRESIGNED_URL_EXPIRY_SECONDS)
@@ -166,7 +160,7 @@ async def erase_file(
             facility_id=user.facility_id,
             user_id=user.id,
             reason=payload.reason,
-            ip_address=_extract_ip(request),
+            ip_address=client_address(request),
         )
     except service.FileAlreadyErased:
         raise HTTPException(409, "File has already been erased") from None

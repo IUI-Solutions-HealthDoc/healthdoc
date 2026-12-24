@@ -657,7 +657,7 @@ from types import SimpleNamespace  # noqa: E402
 
 from app.audit import session_router as audit_router  # noqa: E402
 
-_REQUEST = SimpleNamespace(client=SimpleNamespace(host="203.0.113.7"))
+_REQUEST = SimpleNamespace(client=SimpleNamespace(host="203.0.113.7"), headers={})
 
 
 async def test_an_officer_login_is_logged_without_a_facility_audit_row(db):
