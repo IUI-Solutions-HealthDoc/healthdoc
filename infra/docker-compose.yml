@@ -187,7 +187,14 @@ services:
     restart: unless-stopped
     build:
       context: ../frontend
-      target: dev
+      # "prod" serves the built application, as CI's browser tests do. The
+      # arguments matter only there: Next writes them into the build.
+      target: ${FRONTEND_TARGET:-dev}
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-/api/v1}
+        NEXT_PUBLIC_KEYCLOAK_URL: ${NEXT_PUBLIC_KEYCLOAK_URL:-/auth}
+        NEXT_PUBLIC_KEYCLOAK_REALM: ${NEXT_PUBLIC_KEYCLOAK_REALM:-healthdoc}
+        NEXT_PUBLIC_OIDC_CLIENT_ID: ${NEXT_PUBLIC_OIDC_CLIENT_ID:-healthdoc-frontend}
     env_file: ${HEALTHDOC_RUNTIME_ENV_FILE:-../.env}
     volumes:
       # Keep the image's Linux dependencies and manifests isolated from the
