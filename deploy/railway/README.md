@@ -46,7 +46,7 @@ checks pass.
 | `monitor-capture` | repo | `/backend` | `/deploy/railway/services/monitor-capture.json` | none | no |
 | `background-workers` | repo | `/backend` | `/deploy/railway/services/background-workers.json` | none | no |
 | `frontend` | repo | `/frontend` | `/deploy/railway/services/frontend.json` | none | no |
-| `edge` | repo | `/` | `/deploy/railway/services/edge.json` | optional `/var/log/healthdoc` | **yes**, port 8080, custom domain |
+| `edge` | repo | `/` | `/deploy/railway/services/edge.json` | `/var/log/healthdoc` | **yes**, port 8080, custom domain |
 | `abdm-runner-dev001` | repo | `/backend` | `/deploy/railway/services/abdm-runner.json` | none | no |
 | `abdm-runner-dev002` | repo | `/backend` | `/deploy/railway/services/abdm-runner.json` | none | no |
 
@@ -56,8 +56,7 @@ The service names matter: other services reach them as
 
 What each piece replaces from the local compose stack:
 
-- `edge` is the same nginx: the same `nginx.conf` (rate limits, log format,
-  7-day log pruning) and the same locations as `prod-conf.d/healthdoc.conf`.
+- `edge` is the same nginx: the same `nginx.conf` (rate limits, log format) and the same locations as `prod-conf.d/healthdoc.conf`.
   Railway's edge terminates TLS, so this listens on plain `$PORT`, resolves
   upstreams through Railway's private DNS, and takes the client address from
   the last `X-Forwarded-For` entry so rate limits stay per client. It also
@@ -91,6 +90,11 @@ What each piece replaces from the local compose stack:
   backlog. A chain that no longer verifies is logged as
   `audit chain does not verify`.
 - Prometheus and Grafana are not part of this setup.
+
+**Web logs on `edge`.** They are kept for a year, but only on the volume at
+`/var/log/healthdoc`. Without it every deploy deletes them, and Railway's own
+log view goes back only days. CERT-In can ask for 180 days. A year of light use
+fits in 1 GB (about US$0.15 a month).
 
 Note on the `backend` volume: the prod image runs as uid 10001, and Railway
 volumes mount as root. To keep the audit fallback log across redeploys, attach
@@ -330,3 +334,8 @@ people straight back. Run
 [`scripts/deploy/keycloak_password_change.py`](../../scripts/deploy/keycloak_password_change.py)
 `on` once, the same way as above (it needs `keycloak_mfa.py` beside it). Nobody
 is made to change a password at sign-in.
+
+**Sign-in history.** A realm created before 24 December 2026 keeps no record of
+failed sign-ins. Run
+[`scripts/deploy/keycloak_event_log.py`](../../scripts/deploy/keycloak_event_log.py)
+`on` once, the same way. It then keeps a year. `status` only reports.
