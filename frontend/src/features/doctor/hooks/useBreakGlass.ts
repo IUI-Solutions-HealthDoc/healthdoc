@@ -24,6 +24,9 @@ export function useBreakGlass(patientId: string | null) {
   const [stepUpError, setStepUpError] = useState<string | null>(null);
 
   const grant = access?.grant ?? null;
+  // The server decides whether a code is needed. Until it has answered, assume so.
+  const mfaRequired = access?.mfa_required ?? true;
+  const mfaSatisfied = mfaVerified || !mfaRequired;
 
   const load = useCallback(async () => {
     if (!patientId) {
@@ -90,14 +93,14 @@ export function useBreakGlass(patientId: string | null) {
   const requestAccess = useCallback(
     async (justification: string): Promise<string | null> => {
       if (!patientId) return t("doctor.toast.noPatientSelected");
-      if (!mfaVerified) return t("doctor.toast.verifyKeycloakFirst");
+      if (!mfaSatisfied) return t("doctor.toast.verifyKeycloakFirst");
       setSubmitting(true);
       try {
         const created = await requestBreakGlassGrant({
           patient_id: patientId,
           justification,
         });
-        setAccess({ patient_id: patientId, allowed: true, grant: created });
+        setAccess({ patient_id: patientId, allowed: true, mfa_required: mfaRequired, grant: created });
         toast.success(t("doctor.toast.emergencyAccessGranted"));
         return null;
       } catch (error) {
@@ -114,7 +117,7 @@ export function useBreakGlass(patientId: string | null) {
         setSubmitting(false);
       }
     },
-    [mfaVerified, patientId, t],
+    [mfaRequired, mfaSatisfied, patientId, t],
   );
 
   const revoke = useCallback(async () => {
@@ -138,7 +141,8 @@ export function useBreakGlass(patientId: string | null) {
     blockedReason: access?.blocked_reason ?? null,
     grant,
     msRemaining,
-    mfaVerified,
+    mfaRequired,
+    mfaSatisfied,
     stepUpError,
     beginStepUp,
     requestAccess,

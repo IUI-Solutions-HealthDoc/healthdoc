@@ -39,14 +39,15 @@ checks pass.
 | `KeycloakDB` | Railway PostgreSQL template | | | template's | no |
 | `MongoDB` | Railway MongoDB template | | | template's | no (TCP proxy only while migrating) |
 | `Redis` | Railway Redis template | | | template's | no |
-| `minio` | repo | `/` | `/deploy/railway/services/minio.json` | `/data` | **yes**, port 9000 (signed download links) |
+| `minio` | repo | `/` | `/deploy/railway/services/minio.json` | `/data` | **no** |
+| `files` | repo | `/` | `/deploy/railway/services/files.json` | none | **yes**, port 8080 (signed download links) |
 | `keycloak` | repo | `/` | `/deploy/railway/services/keycloak.json` | none | no |
 | `backend` | repo | `/backend` | `/deploy/railway/services/backend.json` | optional, see note | no |
 | `clamav` | repo | `/` | `/deploy/railway/services/clamav.json` | `/var/lib/clamav` | no |
 | `monitor-capture` | repo | `/backend` | `/deploy/railway/services/monitor-capture.json` | none | no |
 | `background-workers` | repo | `/backend` | `/deploy/railway/services/background-workers.json` | none | no |
 | `frontend` | repo | `/frontend` | `/deploy/railway/services/frontend.json` | none | no |
-| `edge` | repo | `/` | `/deploy/railway/services/edge.json` | optional `/var/log/healthdoc` | **yes**, port 8080, custom domain |
+| `edge` | repo | `/` | `/deploy/railway/services/edge.json` | `/var/log/healthdoc` | **yes**, port 8080, custom domain |
 | `abdm-runner-dev001` | repo | `/backend` | `/deploy/railway/services/abdm-runner.json` | none | no |
 | `abdm-runner-dev002` | repo | `/backend` | `/deploy/railway/services/abdm-runner.json` | none | no |
 
@@ -56,8 +57,7 @@ The service names matter: other services reach them as
 
 What each piece replaces from the local compose stack:
 
-- `edge` is the same nginx: the same `nginx.conf` (rate limits, log format,
-  7-day log pruning) and the same locations as `prod-conf.d/healthdoc.conf`.
+- `edge` is the same nginx: the same `nginx.conf` (rate limits, log format) and the same locations as `prod-conf.d/healthdoc.conf`.
   Railway's edge terminates TLS, so this listens on plain `$PORT`, resolves
   upstreams through Railway's private DNS, and takes the client address from
   the last `X-Forwarded-For` entry so rate limits stay per client. It also
@@ -72,6 +72,9 @@ What each piece replaces from the local compose stack:
   command, which replaces the `migrate` and `minio-init` containers. A failed
   migration stops the deploy, and the old version keeps serving.
 - `minio` is the same pinned source build as `infra/minio/Dockerfile.source`.
+  Its makers no longer publish free security fixes, so it must stay private.
+- `files` is the only public way to a stored file. It passes a signed download
+  link and refuses everything else: no upload, no listing, no other address.
 - `clamav` checks every upload for malware. It is optional: files are stored
   unscanned, and marked `skipped`, until `CLAMAV_HOST` is set on `backend`.
   Start the service first and wait for `clamd started` in its log. Once the
@@ -91,6 +94,11 @@ What each piece replaces from the local compose stack:
   backlog. A chain that no longer verifies is logged as
   `audit chain does not verify`.
 - Prometheus and Grafana are not part of this setup.
+
+**Web logs on `edge`.** They are kept for a year, but only on the volume at
+`/var/log/healthdoc`. Without it every deploy deletes them, and Railway's own
+log view goes back only days. CERT-In can ask for 180 days. A year of light use
+fits in 1 GB (about US$0.15 a month).
 
 Note on the `backend` volume: the prod image runs as uid 10001, and Railway
 volumes mount as root. To keep the audit fallback log across redeploys, attach
@@ -169,9 +177,10 @@ pg_restore --no-owner --no-acl --clean --if-exists -d "<Postgres DATABASE_PUBLIC
 docker exec healthdoc-mongo-1 mongodump --archive --gzip -u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationDatabase admin > mongo.archive.gz
 mongorestore --archive=mongo.archive.gz --gzip --drop --uri "<MongoDB MONGO_PUBLIC_URL>"
 
-# MinIO files (uploads, reports)
+# MinIO files (uploads, reports). Give `minio` a temporary public domain on
+# port 9000 for this copy, and delete it straight afterwards.
 mc alias set local  http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
-mc alias set railway https://<minio public domain> <railway MINIO_ROOT_USER> <railway MINIO_ROOT_PASSWORD>
+mc alias set railway https://<temporary minio domain> <railway MINIO_ROOT_USER> <railway MINIO_ROOT_PASSWORD>
 mc mirror --preserve local/hd-files   railway/hd-files
 mc mirror --preserve local/hd-reports railway/hd-reports
 ```
@@ -185,7 +194,7 @@ Check the counts match before going on. For example, compare
 `SELECT count(*) FROM patients` and `SELECT version_num FROM alembic_version`
 on both sides.
 
-Turn the TCP proxies off when done.
+Turn the TCP proxies off and delete the `minio` domain when done.
 
 ### 5. Copy the staff logins
 
@@ -225,13 +234,26 @@ privately, then delete both files.
 
 ### 6. Deploy and check
 
-Deploy in this order: `minio` → `keycloak` (already up from step 5) → `backend` (runs migrations) →
+Deploy in this order: `minio` → `files` → `keycloak` (already up from step 5) → `backend` (runs migrations) →
 `monitor-capture` → `background-workers` → `frontend` → `edge`. Then:
 
 - `https://app.healthdoc.world/api/v1/health` → `{"status":"ok",…}`
 - `/api/v1/health/deep` reports Postgres OK
 - `https://app.healthdoc.world/auth/admin/` → 404 (W1)
-- sign in as one role, open a patient, download a stored file (MinIO link)
+- sign in as one role, open a patient, download a stored file. The link starts
+  with the `files` address
+- `minio` has no domain under Settings → Networking
+
+### Adding `files` to a site that is already running
+
+No downloads are interrupted if it is done in this order:
+
+1. Create `files` from the table above, give it a Railway domain on port 8080,
+   and check that `https://<files domain>/healthz` answers `ok`.
+2. Set `MINIO_PUBLIC_ENDPOINT=${{files.RAILWAY_PUBLIC_DOMAIN}}` on `backend` and
+   let it redeploy.
+3. Open a stored file in the app. The link must start with the `files` address.
+4. Delete the public domain of `minio`.
 
 ### Upgrading `keycloak`
 
@@ -306,7 +328,7 @@ memory figures, not measurements:
 | background-workers | ~0.2 GB | $2 |
 | abdm-runner ×2 | ~0.2 GB each | $4 |
 | KeycloakDB | ~0.15 GB | $1.5 |
-| Redis, edge | <0.1 GB | $1 |
+| Redis, edge, files | <0.1 GB | $1 |
 | **RAM total** | **~3.3 GB** | **~$33** |
 
 Add about $10 of CPU (roughly 0.5 vCPU used on average across all services
@@ -341,9 +363,21 @@ OTP step of the sign-in flow and clears pending authenticator enrolment; it
 **keeps** every authenticator already set up, so `on` brings them back
 without anyone scanning a new QR code. `status` shows the current state.
 
+**New installation with MFA on.** Run `python keycloak_mfa.py on` once there
+too. A fresh realm asks for the code but does not write that into the sign-in
+token, and with `MFA_REQUIRED=true` the API then refuses emergency access and
+the HOD priority override to everyone. `on` sets the missing part. Someone who
+has just set up an authenticator is asked for one more code before emergency
+access opens.
+
 **Change password button.** A realm created before 24 December 2026 never
 registered Keycloak's change-password page, so the button in the header sends
 people straight back. Run
 [`scripts/deploy/keycloak_password_change.py`](../../scripts/deploy/keycloak_password_change.py)
 `on` once, the same way as above (it needs `keycloak_mfa.py` beside it). Nobody
 is made to change a password at sign-in.
+
+**Sign-in history.** A realm created before 24 December 2026 keeps no record of
+failed sign-ins. Run
+[`scripts/deploy/keycloak_event_log.py`](../../scripts/deploy/keycloak_event_log.py)
+`on` once, the same way. It then keeps a year. `status` only reports.

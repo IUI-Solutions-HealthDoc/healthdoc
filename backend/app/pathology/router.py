@@ -40,6 +40,7 @@ from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_
 from app.common.accession import LAB, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import SessionLocal, get_db
+from app.common.shared_catalogue import require_sole_facility
 from app.common.sse import (
     HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream, counted_stream, refuse_too_many_streams,
 )
@@ -595,6 +596,8 @@ async def create_lab_analyte(
     payload: LabAnalyteCreate,
     db: AsyncSession = Depends(get_db),
 ) -> LabAnalyteOut:
+    # The highest version wins for a test, so a new range replaces the one others use.
+    await require_sole_facility(db, current_db_user.facility_id)
     latest_ver = (
         await db.execute(
             select(func.max(LabAnalyte.version)).where(
@@ -650,16 +653,24 @@ async def update_lab_analyte(
     analyte = await db.get(LabAnalyte, analyte_id)
     if analyte is None:
         raise HTTPException(status_code=404, detail="Lab analyte not found")
+    await require_sole_facility(db, current_db_user.facility_id)
+    before, after = {}, {}
     for field_name, val in payload.model_dump(exclude_unset=True).items():
+        old = getattr(analyte, field_name)
+        before[field_name] = None if old is None else str(old)
+        after[field_name] = None if val is None else str(val)
         setattr(analyte, field_name, val)
     await db.flush()
-    await _write_audit_log(
+    # The limits decide who gets a critical alert, so the trail holds the numbers.
+    await write_audit_log(
         db,
-        table_name="lab_analytes",
-        row_id=analyte.id,
-        action="update",
-        actor_id=current_db_user.id,
         facility_id=current_db_user.facility_id,
+        user_id=current_db_user.id,
+        action="update",
+        resource_type="lab_analytes",
+        resource_id=analyte.id,
+        old_value=before,
+        new_value=after,
     )
     await db.refresh(analyte)
     return LabAnalyteOut.model_validate(analyte)
@@ -761,6 +772,7 @@ async def enter_result(
         )
 
     result = LabResult(
+        id=uuid.uuid4(),
         lab_order_item_id=item_id,
         version=1,
         is_current=True,
@@ -988,6 +1000,7 @@ async def ingest_lis_result(
 
     remark = payload.remarks or (f"LIS ingest ({payload.analyzer_id})" if payload.analyzer_id else "LIS analyzer ingest")
     result = LabResult(
+        id=uuid.uuid4(),
         lab_order_item_id=item.id,
         version=1,
         is_current=True,

@@ -39,10 +39,13 @@ class FakeAdmin:
         self.users = users
         self.otp_users = otp_users
         self.puts: list[tuple[str, dict]] = []
+        self.config: dict | None = None
 
     def get(self, path: str):
         if path == "/admin/realms/healthdoc":
-            return {"realm": "healthdoc", "browserFlow": "browser"}
+            return {"realm": "healthdoc", "browserFlow": "browser", "ssoSessionMaxLifespan": 28800}
+        if path.endswith("/authentication/config/otp-config"):
+            return dict(self.config)
         if path.endswith("/flows/browser/executions"):
             return [dict(e) for e in self.flow]
         if path.endswith("/required-actions/CONFIGURE_TOTP"):
@@ -54,9 +57,16 @@ class FakeAdmin:
             return [{"type": "password"}] + ([{"type": "otp"}] if user_id in self.otp_users else [])
         raise AssertionError(path)
 
+    def post(self, path: str, payload: dict) -> None:
+        assert path.endswith("/authentication/executions/otp/config")
+        self.config = payload
+        self.flow[-1]["authenticationConfig"] = "otp-config"
+
     def put(self, path: str, payload: dict) -> None:
         self.puts.append((path, payload))
-        if path.endswith("/flows/browser/executions"):
+        if path.endswith("/authentication/config/otp-config"):
+            self.config = payload
+        elif path.endswith("/flows/browser/executions"):
             for execution in self.flow:
                 if execution["id"] == payload["id"]:
                     execution["requirement"] = payload["requirement"]
@@ -105,7 +115,22 @@ def test_on_after_off_restores_the_conditional_otp_and_forces_enrolment() -> Non
     assert "CONFIGURE_TOTP" in actions["pending"]
 
 
+def test_on_records_the_code_in_the_token_for_a_whole_session() -> None:
+    """The API opens emergency access only for a token that says "otp"."""
+    admin = FakeAdmin(_users(), otp_users=set())
+    mfa.apply(admin, "healthdoc", "on")
+    wanted = {"default.reference.value": "otp", "default.reference.maxAge": "28800"}
+    assert admin.config["config"] == wanted
+
+    admin.config = {"alias": "x", "config": {"default.reference.value": "old", "kept": "1"}}
+    mfa.apply(admin, "healthdoc", "on")
+    assert admin.config == {"alias": "x", "config": {**wanted, "kept": "1"}}
+    admin.puts.clear()
+    mfa.apply(admin, "healthdoc", "on")
+    assert admin.puts == []
+
+
 def test_status_changes_nothing() -> None:
     admin = FakeAdmin(_users(), otp_users=set())
     mfa.apply(admin, "healthdoc", "status")
-    assert admin.puts == []
+    assert admin.puts == [] and admin.config is None

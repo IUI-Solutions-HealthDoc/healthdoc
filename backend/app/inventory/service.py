@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
 from app.common.patient_scope import facility_today
+from app.common.shared_catalogue import require_sole_facility
 from app.departments.models import Department
 from app.inventory.models import InventoryItem
 from app.inventory.schemas import (
@@ -755,6 +756,8 @@ async def update_inventory_item_metadata(
 
     if not updates:
         return InventoryItemOut.model_validate(item, from_attributes=True)
+    if item.owning_department_id is None:
+        await require_sole_facility(db, facility_id)
 
     for key, val in updates.items():
         old_raw = getattr(item, key)
