@@ -453,7 +453,7 @@ async def test_profile_share_ack_uses_duration_not_timestamp(stub):
     assert call["json"]["acknowledgement"]["profile"] == {
         "context": "5",
         "tokenNumber": "15",
-        "expiry": "1800",
+        "expiry": "3600",
     }
 
 
