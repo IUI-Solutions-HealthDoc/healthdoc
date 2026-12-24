@@ -1,0 +1,95 @@
+# Signed downloads only. See Dockerfile.
+#
+# The storage server answers its whole API on one port. Everything a browser
+# does not need for a download is refused here, before it gets there.
+
+# The address behind this name changes on every redeploy, so look it up again.
+resolver ${RAILWAY_DNS_RESOLVER} valid=10s ipv6=on;
+
+# The caller's address is the last entry Railway adds. See nginx/healthdoc.conf.template.
+set_real_ip_from 0.0.0.0/0;
+set_real_ip_from ::/0;
+real_ip_header X-Forwarded-For;
+real_ip_recursive off;
+
+map $args $healthdoc_signed {
+    default 0;
+    "~(?:^|&)X-Amz-Signature=[0-9a-f]+(?:&|$)" 1;
+}
+
+# $uri, never $request: the query is the key to the file until it expires.
+log_format files '$remote_addr [$time_iso8601] "$request_method $uri" $status '
+                 '$body_bytes_sent rt=$request_time "$http_user_agent"';
+limit_req_zone $binary_remote_addr zone=files:10m rate=10r/s;
+limit_req_status 429;
+
+server {
+    listen ${PORT} default_server;
+    server_name _;
+    server_tokens off;
+    access_log /dev/stdout files;
+    # An error line quotes the whole link. The access log already has the status.
+    error_log /dev/stderr crit;
+    client_max_body_size 1k;
+    default_type text/plain;
+    charset utf-8;
+
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    # Shared ward computers: the browser must not keep a patient's file.
+    add_header Cache-Control "no-store" always;
+
+    location = /healthz {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    location ~ ^/(?:${MINIO_BUCKET_FILES}|${MINIO_BUCKET_REPORTS})/. {
+        limit_req zone=files burst=40 nodelay;
+        if ($request_method != GET) { return 405; }
+        if ($healthdoc_signed = 0) { return 403; }
+
+        # No request body and no header from the caller reaches storage, apart
+        # from the few a download needs. The signature covers Host, the path
+        # and the query, so those three go through exactly as they came.
+        set $healthdoc_storage http://${MINIO_HOST}:9000;
+        proxy_pass $healthdoc_storage;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 5s;
+        # A patient's file is passed on, never written to this container's disk.
+        proxy_max_temp_file_size 0;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host $http_host;
+        proxy_set_header Content-Length "";
+        proxy_set_header Connection "";
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+
+        proxy_hide_header X-Amz-Request-Id;
+        proxy_hide_header X-Amz-Id-2;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Strict-Transport-Security;
+        proxy_hide_header Cache-Control;
+
+        # Storage explains a refusal in XML that names the account and path.
+        proxy_intercept_errors on;
+        error_page 400 401 403 404 = @link_not_valid;
+        error_page 500 502 503 504 = @storage_down;
+    }
+
+    location @link_not_valid {
+        return 403 "This download link is not valid any more. Go back to HealthDoc and open the file again.\n";
+    }
+
+    location @storage_down {
+        return 503 "The file cannot be opened right now. Try again in a few minutes.\n";
+    }
+
+    location / {
+        return 404;
+    }
+}
