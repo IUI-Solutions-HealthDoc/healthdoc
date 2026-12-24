@@ -412,7 +412,7 @@ device_id       text
 chain_seq       bigint NOT NULL                  -- per-facility monotonic order (seq_audit_<facility>)
 prev_hash       char(64) NULL                    -- NULL until sealed
 entry_hash      char(64) NULL                    -- sha256(prev_hash + canonical payload), sealer-computed
-signature       text NULL                        -- Ed25519, sealer-signed
+signature       text NULL                        -- HMAC-SHA256 with AUDIT_SIGNING_KEY, sealer-signed
 signer_key_id   text NULL
 sealed_at       timestamptz NULL                 -- NULL = not yet chained (alert if > 15 min old)
 UNIQUE (facility_id, chain_seq)
@@ -3240,7 +3240,7 @@ requirements. (Not HIPAA — that is US law; reviewers sometimes suggest it by h
 | Patient photo, ID-proof scans | MinIO via `files` | Private buckets; DB stores object references only; served via short-lived presigned URLs; every access row in `file_access_log`. |
 | Clinical data (encounters, diagnoses, results, notes) | 0007–0011 tables + Mongo `clinical_notes` | Role-gated (`require_roles`), consent-gated via `consent_records`; every read logged to `data_access_log` including denials and break-glass emergency access. |
 | Financial data (invoices, payments, refunds) | 0014 tables | Immutability trigger, gapless numbering, CRITICAL sync sensitivity (never auto-resolved), reversal-only corrections. |
-| Every mutation | all modules | `audit_logs`: append-only, hash-chained (sha256 prev+payload), Ed25519-signed, monthly partitions, integrity-check job (`audit_integrity_checks`). |
+| Every mutation | all modules | `audit_logs`: append-only, hash-chained (sha256 prev+payload), HMAC-SHA256-signed, monthly partitions, integrity-check job (`audit_integrity_checks`). |
 | Credentials | Keycloak only | No password columns anywhere in this schema. JWT `sub` ↔ `users.keycloak_sub`. |
 | Blood-donor contact data | `blood_donors` | Same handling as patient contact data: never on public displays, masked in lists, exports audited. |
 | Backups & retention | ops | DB backups encrypted at rest; audit partitions archived to MinIO with hashes and retained per CERT-In (≥180 days) / DPDP purpose limits; queue-token cleanup is the only scheduled hard delete. |

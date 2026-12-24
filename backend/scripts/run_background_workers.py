@@ -27,6 +27,7 @@ from sqlalchemy import select
 from app.audit.sealer import (
     ensure_audit_partitions,
     seal_unsealed_logs,
+    signing_key,
     verify_facility_chains,
 )
 from app.common.config import get_settings
@@ -137,6 +138,10 @@ async def one_round(*, run_kpis: bool = True, verify_integrity: bool = True, ens
 
 
 async def main(once: bool) -> None:
+    # Stop here rather than fail every round: the audit step runs first, so the
+    # KPI and outbox steps would silently never run.
+    signing_key()
+
     last_kpi_run: datetime | None = None
     last_daily_day: date | None = None
 
