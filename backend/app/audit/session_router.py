@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import events
 from app.auth.deps import AuthUser, CurrentUser, DbUser, get_current_db_user
+from app.auth.signed_out import sign_out
 from app.common.db import get_db
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -90,7 +91,8 @@ async def record_logout(
     jwt_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Record that this user signed out. Same reasoning as the login route."""
+    """Record that this user signed out, and stop accepting their access tokens."""
+    await sign_out(jwt_user.session_id)
     user = await _session_actor(jwt_user, db, "logout", request)
     if user is None:
         return {"recorded": "logout", "where": "application_log"}
