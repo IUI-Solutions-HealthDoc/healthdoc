@@ -7,27 +7,37 @@ export const HI_TYPES = [
   "ImmunizationRecord", "HealthDocumentRecord", "WellnessRecord", "Invoice",
 ] as const;
 export type HiType = (typeof HI_TYPES)[number];
+/** Mirrors PURPOSES in the backend's hiu/gateway.py. */
+export const PURPOSES = ["CAREMGT", "PATRQT", "BTG"] as const;
+export type Purpose = (typeof PURPOSES)[number];
 export interface ExternalRecord {
   id: string; hi_type: string | null; source_hip_id: string | null;
   document_at: string | null; status: string; available: boolean;
 }
 export interface Artefact {
-  id: string; status: string; hi_types: string[]; expires_at: string | null;
+  id: string; status: string; source_name: string | null;
+  /** What the patient granted, which may differ from what was asked. */
+  hi_types: string[]; date_range_from: string | null; date_range_to: string | null;
+  expires_at: string | null;
 }
 export interface ConsentRequest {
   id: string; status: string; delivery_status: string | null;
+  abha_address: string; purpose_code: string;
+  requested_at: string; granted_at: string | null;
+  /** When `status` took effect; null where nothing recorded it. */
+  status_at: string | null;
   hi_types: string[]; date_range_from: string; date_range_to: string; requested_expiry: string;
   artefacts: Artefact[];
   transfers: { id: string; status: string; delivery_status: string | null;
     received_pages: number; expected_pages: number | null; records: ExternalRecord[] }[];
 }
 export interface Workspace {
-  patient_id: string; patient_name: string; abha_address: string | null;
+  patient_id: string; patient_name: string; abha_address: string | null; abha_number: string | null;
   identity_verified: boolean; requester_ready: boolean; sandbox_test_requester?: boolean;
   requests: ConsentRequest[]; next_offset: number | null;
 }
 export interface ConsentInput {
-  patient_id: string; abha_address: string; purpose_code: "CAREMGT";
+  patient_id: string; abha_address: string; purpose_code: Purpose;
   hi_types: HiType[]; date_range_from: string; date_range_to: string; requested_expiry: string;
 }
 export const loadWorkspace = (id: string, offset = 0, signal?: AbortSignal) =>
