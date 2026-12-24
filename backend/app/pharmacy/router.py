@@ -480,7 +480,7 @@ async def verify_grn_endpoint(
 ) -> GrnOut:
     if not idempotency_key:
         raise HTTPException(400, "Idempotency-Key header is required")
-    request_hash = hash_request_body(payload)
+    request_hash = hash_request_body(payload, grn_id)
     existing = await check_idempotency(
         db, idempotency_key, _VERIFY_GRN_ENDPOINT, request_hash, current_user.id
     )
@@ -553,7 +553,7 @@ async def approve_indent_endpoint(
 ) -> IndentOut:
     if not idempotency_key:
         raise HTTPException(400, "Idempotency-Key header is required")
-    request_hash = hash_request_body(payload)
+    request_hash = hash_request_body(payload, indent_id)
     existing = await check_idempotency(
         db, idempotency_key, _APPROVE_INDENT_ENDPOINT, request_hash, current_user.id
     )
@@ -666,7 +666,7 @@ async def approve_adjustment_endpoint(
 ) -> AdjustmentOut:
     if not idempotency_key:
         raise HTTPException(400, "Idempotency-Key header is required")
-    request_hash = hash_request_body(payload)
+    request_hash = hash_request_body(payload, adjustment_id)
     existing = await check_idempotency(
         db, idempotency_key, _APPROVE_ADJUSTMENT_ENDPOINT, request_hash, current_user.id
     )
