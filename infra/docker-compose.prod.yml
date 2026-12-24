@@ -1,6 +1,11 @@
 name: healthdoc-prod
 
-x-restart: &restart {restart: unless-stopped}
+# Docker keeps a container's own output for ever unless told otherwise, which
+# fills the disk. 20 files of 50 MB per service, the finished ones compressed.
+# The security logs that must be kept are not in here: docs/production-observability.md.
+x-restart: &restart
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 50m, max-file: "20", compress: "true"}}
 
 services:
   # The private-link certificate (control-room/make-private-certs.sh), copied
@@ -124,7 +129,7 @@ services:
 
   keycloak:
     <<: *restart
-    image: quay.io/keycloak/keycloak:25.0
+    image: quay.io/keycloak/keycloak:26.8.4
     command: ["start", "--import-realm", "--http-enabled=true", "--http-relative-path=/auth"]
     environment:
       KC_DB: postgres
@@ -168,6 +173,13 @@ services:
       timeout: 5s
       retries: 5
 
+  # Checks every upload (backend/app/files/scanner.py). Needs about 1.5 GB of
+  # memory, and up to a minute to load; uploads are refused until it has.
+  clamav:
+    <<: *restart
+    image: clamav/clamav-debian@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    volumes: [clamav-data:/var/lib/clamav]
+
   minio-init:
     image: ${HEALTHDOC_BACKEND_IMAGE:?required}
     environment:
@@ -206,9 +218,11 @@ services:
       JWT_JWKS_URL: http://keycloak:8080/auth/realms/healthdoc/protocol/openid-connect/certs
       KEYCLOAK_BASE_URL: http://keycloak:8080/auth
       MINIO_ENDPOINT: minio:9000
+      CLAMAV_HOST: clamav
       CORS_ORIGINS: https://${PUBLIC_HOST}
       DATA_ACCESS_LOG_FALLBACK_PATH: /var/log/healthdoc/data_access_log_fallback.jsonl
       ABDM_CALLBACK_EVIDENCE_ENABLED: ${ABDM_CALLBACK_EVIDENCE_ENABLED:-true}
+      ABDM_AUTO_LINK: ${ABDM_AUTO_LINK:-true}
       # MFA is off while HealthDoc is being tested; true brings back the OTP
       # check on break-glass and admin_override (pair it with KEYCLOAK_MFA=on).
       MFA_REQUIRED: ${MFA_REQUIRED:-false}
@@ -298,7 +312,8 @@ services:
 
   nginx:
     <<: *restart
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
+    environment: {WEB_LOG_RETENTION_DAYS: "${WEB_LOG_RETENTION_DAYS:-365}"}
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/prod-conf.d:/etc/nginx/conf.d:ro
@@ -320,6 +335,7 @@ volumes:
   keycloak-data:
   keycloak-import:
   minio-data:
+  clamav-data:
   audit-fallback-data:
   prometheus-data:
   grafana-data:

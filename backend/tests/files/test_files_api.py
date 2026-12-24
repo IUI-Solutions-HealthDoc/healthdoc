@@ -455,3 +455,30 @@ class TestFilesRouterHTTP:
         assert fetched.content == _JPEG_BYTES
 
         assert await _access_log_rows(engine, file_id=record.id) == ["upload", "download"]
+
+    async def test_erase_endpoint_returns_and_keeps_the_tombstone(
+        self, session_factory, engine: AsyncEngine, user_id
+    ):
+        """Erasing removed the object, then answered 500 and rolled the row back:
+        the bytes were gone and nothing recorded that anyone had asked."""
+        sub = await _keycloak_sub_for(engine, user_id)
+        async with _client_for(sub, ["admin"], session_factory) as client:
+            uploaded = await client.post(
+                "/files/upload",
+                files={"upload": ("test.jpg", _JPEG_BYTES, "image/jpeg")},
+                data={"owner_module": "patients"},
+            )
+            file_id = uploaded.json()["id"]
+
+            erased = await client.post(f"/files/{file_id}/erase", json={"reason": "DPDP request GRV-41"})
+            assert erased.status_code == 200, erased.text
+            assert erased.json()["erased_at"] is not None
+            assert erased.json()["erasure_reason"] == "DPDP request GRV-41"
+
+            assert (await client.get(f"/files/{file_id}")).json()["erased_at"] is not None
+            assert (await client.get(f"/files/{file_id}/download-url")).status_code == 410
+            again = await client.post(f"/files/{file_id}/erase", json={"reason": "again"})
+            assert again.status_code == 409
+
+        assert "erase" in await _access_log_rows(engine, file_id=uuid.UUID(file_id))
+        assert (await _audit_row_for(engine, resource_id=uuid.UUID(file_id))).action == "erase"

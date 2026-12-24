@@ -125,8 +125,8 @@ async def check(captcha_id: str | None, answer: str | None) -> bool:
     if not captcha_id or not answer or len(captcha_id) > 64 or len(answer) > 16:
         return False
     redis = get_redis()
-    stored = await redis.get(_key(captcha_id))
-    await redis.delete(_key(captcha_id))
+    # In one step: with a read and then a delete, answers sent together all counted.
+    stored = await redis.getdel(_key(captcha_id))
     if stored is None:
         return False
     stored = stored.decode() if isinstance(stored, bytes) else str(stored)

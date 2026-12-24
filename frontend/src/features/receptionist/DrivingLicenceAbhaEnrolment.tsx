@@ -15,6 +15,7 @@ import {
   type LgdOption,
 } from "./api";
 import { prepareLicencePhoto } from "./licencePhoto";
+import { OtpResend, RESEND_COOLDOWN_SECONDS, resendRefusal } from "./OtpResend";
 import { digitsOnly } from "./patientValidation";
 import type { AbhaDeclaration, ConsentLanguage, DrivingLicenceEnrolmentResult } from "./types";
 import { useLocale, translate } from "@/lib/i18n";
@@ -71,6 +72,7 @@ export function DrivingLicenceAbhaEnrolment({ patient }: { patient: Patient }) {
   const [mobile, setMobile] = useState(nationalMobile(patient.mobile));
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [resend, setResend] = useState<{ remaining: number; availableAt: number } | null>(null);
   const [otp, setOtp] = useState("");
   const [states, setStates] = useState<LgdOption[] | null>(null);
   const [districts, setDistricts] = useState<LgdOption[] | null>(null);
@@ -157,6 +159,10 @@ export function DrivingLicenceAbhaEnrolment({ patient }: { patient: Patient }) {
     }
   }
 
+  function startCountdown(remaining: number | undefined, seconds = RESEND_COOLDOWN_SECONDS) {
+    setResend({ remaining: remaining ?? 0, availableAt: Date.now() + seconds * 1000 });
+  }
+
   async function sendOtp() {
     if (!declaration || !declarationAccepted(declaration, ticks) || !/^[6-9]\d{9}$/.test(mobile)) return;
     setBusy(true);
@@ -168,6 +174,7 @@ export function DrivingLicenceAbhaEnrolment({ patient }: { patient: Patient }) {
       }, newIdempotencyKey());
       setSessionId(requested.session_id);
       setSentTo(requested.masked_mobile ?? null);
+      startCountdown(requested.resends_remaining);
       setStep("otp");
     } catch (reason) {
       setError(failure(reason, translate("receptionist.msg.abdmCouldNotSendTheOtp")));
@@ -183,8 +190,11 @@ export function DrivingLicenceAbhaEnrolment({ patient }: { patient: Patient }) {
     try {
       const requested = await resendLicenceEnrolmentOtp(patient.id, sessionId, mobile, newIdempotencyKey());
       setSentTo(requested.masked_mobile ?? null);
+      startCountdown(requested.resends_remaining);
       setNotice(translate("receptionist.msg.aNewOtpWasSentResends", undefined, { resends_remaining: requested.resends_remaining ?? 0 }));
     } catch (reason) {
+      const refusal = resendRefusal(reason);
+      if (refusal) startCountdown(refusal.exhausted ? 0 : resend?.remaining, refusal.waitSeconds);
       setError(failure(reason, translate("receptionist.msg.abdmCouldNotSendAnotherOtp")));
     } finally {
       setBusy(false);
@@ -291,8 +301,8 @@ export function DrivingLicenceAbhaEnrolment({ patient }: { patient: Patient }) {
           </label>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy || !/^\d{6}$/.test(otp)} onClick={() => void verifyOtp()} className={primary}>{t("admin.ui.verifyOtp")}</button>
-            <button type="button" disabled={busy} onClick={() => void resendOtp()} className="rounded-md border border-border px-3 py-2 text-sm">{t("admin.ui.sendAgain")}</button>
           </div>
+          {resend ? <OtpResend key={resend.availableAt} remaining={resend.remaining} availableAt={resend.availableAt} busy={busy} onResend={() => void resendOtp()} /> : null}
         </>
       ) : null}
 

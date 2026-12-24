@@ -30,7 +30,8 @@ class ProgramEnrolmentCreate(BaseModel):
 
 
 class ProgramEnrolmentExitRequest(BaseModel):
-    exit_date: date = Field(default_factory=date.today)
+    #: Today at the hospital when left out. The server's own clock may be on UTC.
+    exit_date: date | None = None
     exit_reason: str = Field(..., min_length=1, description="Clinical reason for discharge or program exit.")
 
 

@@ -25,6 +25,7 @@ from app.billing.router import get_invoice, list_invoices
 from app.billing.schemas import RefundCreate
 from app.billing.service import check_pmjay_eligibility, create_refund
 from app.common.enums import PaymentMode, PaymentStatus
+from app.common.patient_scope import facility_today
 from app.opd.models import Visit
 from app.ot.models import OtSchedule
 from app.ot.schemas import (
@@ -1124,3 +1125,48 @@ async def test_hd28_record_program_encounters_trajectory_and_exit(db):
     )
     assert re_enrol.id is not None
     assert re_enrol.status == "active"
+
+
+@pytest.mark.parametrize("sex, allowed", [("male", False), ("female", True), ("other", True), ("unknown", True)])
+async def test_the_antenatal_programme_refuses_only_a_patient_registered_as_male(db, sex, allowed):
+    facility, _, supervisor_user, _, patient = await _setup_suite_7_env(db)
+    await list_care_programs(db)
+    patient.sex = sex
+    await db.flush()
+    enrol = enrol_patient(
+        db, facility_id=facility.id, actor_user_id=supervisor_user.id,
+        body=ProgramEnrolmentCreate(patient_id=patient.id, program_code="ANC_MATERNAL"),
+    )
+    if allowed:
+        assert (await enrol).status == "active"
+        return
+    with pytest.raises(HTTPException) as refused:
+        await enrol
+    assert (refused.value.status_code, refused.value.detail["code"]) == (422, "programme_not_for_patient")
+
+
+async def test_programme_dates_stay_between_enrolment_and_today(db):
+    facility, _, supervisor_user, _, patient = await _setup_suite_7_env(db)
+    today = await facility_today(db, facility.id)
+
+    async def enrol(on):
+        return await enrol_patient(
+            db, facility_id=facility.id, actor_user_id=supervisor_user.id,
+            body=ProgramEnrolmentCreate(patient_id=patient.id, program_code="HYPERTENSION", enrolment_date=on),
+        )
+
+    async def leave(on):
+        return await exit_enrolment(
+            db, enrolment_id=enrolment.id, facility_id=facility.id, actor_user_id=supervisor_user.id,
+            body=ProgramEnrolmentExitRequest(exit_date=on, exit_reason="Moved away"),
+        )
+
+    with pytest.raises(HTTPException) as ahead:
+        await enrol(today + timedelta(days=1))
+    assert (ahead.value.status_code, ahead.value.detail["code"]) == (422, "enrolment_date_in_future")
+    enrolment = await enrol(today - timedelta(days=30))
+    for wrong in (today + timedelta(days=1), today - timedelta(days=31)):
+        with pytest.raises(HTTPException) as refused:
+            await leave(wrong)
+        assert refused.value.detail["code"] == "exit_date_invalid"
+    assert (await leave(None)).exit_date == today

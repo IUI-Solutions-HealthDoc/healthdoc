@@ -21,6 +21,11 @@ cleanup() {
 trap cleanup EXIT
 chmod 600 "$AUTH_HEADER_FILE"
 mkdir -p "$ARTIFACT_DIR/pre-scan-backup"
+# ZAP writes its reports as its own user, not ours. On a Linux runner that was
+# refused, so every weekly scan since August ended without a report. The
+# database dump beside the reports stays private.
+chmod 700 "$ARTIFACT_DIR/pre-scan-backup"
+chmod 777 "$ARTIFACT_DIR"
 
 NGINX_CONTAINER="$("${COMPOSE[@]}" ps -q nginx)"
 BACKEND_CONTAINER="$("${COMPOSE[@]}" ps -q backend)"
@@ -86,7 +91,10 @@ docker run --rm \
   -r zap-report.html \
   -w zap-report.md
 
-"$REPO_ROOT/.venv/bin/python" "$SCRIPT_DIR/check_zap_report.py" \
+# The report check needs only the standard library, and a runner has no .venv.
+PYTHON="$REPO_ROOT/.venv/bin/python"
+[ -x "$PYTHON" ] || PYTHON=python3
+"$PYTHON" "$SCRIPT_DIR/check_zap_report.py" \
   "$ARTIFACT_DIR/zap-report.json" | tee "$ARTIFACT_DIR/high-critical-summary.txt"
 
 echo "ZAP artifacts: $ARTIFACT_DIR"

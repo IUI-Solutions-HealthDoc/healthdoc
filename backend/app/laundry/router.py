@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,7 @@ from app.users.models import User
 from app.wards.scope import ensure_ward_in_scope, ward_filter
 
 _STAFF = ("nurse", "admin", "hod", "supervisor")
+_SETS_LEVELS = ("admin", "hod", "supervisor")
 
 router = APIRouter(prefix="/laundry", tags=["laundry"], dependencies=[Depends(require_roles(*_STAFF))])
 
@@ -153,6 +154,38 @@ class LaundrySummaryOut(BaseModel):
     by_ward: list[WardSummaryOut]
 
 
+class ParLine(BaseModel):
+    item_type: ItemType
+    par_quantity: int = Field(ge=0, le=5000)
+
+
+class ParsSave(BaseModel):
+    levels: list[ParLine] = Field(min_length=1, max_length=len(LINEN_ITEM_TYPES))
+
+    @model_validator(mode="after")
+    def _one_line_per_item(self) -> ParsSave:
+        if len({line.item_type for line in self.levels}) != len(self.levels):
+            raise ValueError("Give each item type once")
+        return self
+
+
+class StockLineOut(BaseModel):
+    item_type: str
+    #: None when no level is set for the item.
+    par_quantity: int | None
+    set_at: datetime | None
+    at_laundry: int
+    #: Condemned or missing since the level was set.
+    lost: int
+    in_ward: int | None
+
+
+class WardStockOut(BaseModel):
+    ward_id: uuid.UUID
+    ward_name: str
+    items: list[StockLineOut]
+
+
 async def _out_many(db: AsyncSession, batches: list[LinenBatch]) -> list[BatchOut]:
     if not batches:
         return []
@@ -241,6 +274,53 @@ async def laundry_summary(
         ward_clause=ward_filter(current_db_user),
     )
     return LaundrySummaryOut.model_validate(data)
+
+
+async def _stock(db: AsyncSession, ward_id: uuid.UUID, facility_id: uuid.UUID) -> WardStockOut:
+    ward = await db.get(Ward, ward_id)
+    if ward is None or ward.facility_id != facility_id:
+        raise HTTPException(404, {"code": "ward_not_found", "message": "Ward not found"})
+    return WardStockOut(
+        ward_id=ward.id, ward_name=ward.name,
+        items=await service.ward_stock(db, facility_id=facility_id, ward_id=ward_id),
+    )
+
+
+@router.get("/wards/{ward_id}/stock", response_model=WardStockOut)
+async def ward_stock(
+    ward_id: uuid.UUID, current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db),
+) -> WardStockOut:
+    await ensure_ward_in_scope(db, current_db_user, ward_id)
+    return await _stock(db, ward_id, current_db_user.facility_id)
+
+
+@router.post(
+    "/wards/{ward_id}/stock", response_model=WardStockOut, dependencies=[Depends(require_roles(*_SETS_LEVELS))],
+)
+async def set_ward_stock(
+    ward_id: uuid.UUID,
+    payload: ParsSave,
+    current_db_user: CurrentDbUser,
+    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    db: AsyncSession = Depends(get_db),
+) -> WardStockOut:
+    """Set how much of each listed item the ward should have. Saving the same
+    number again says that what was lost has been replaced."""
+    endpoint, request_hash = f"POST /laundry/wards/{ward_id}/stock", hash_request_body(payload)
+    cached = await check_idempotency(db, idempotency_key, endpoint, request_hash, current_db_user.id)
+    if cached is not None:
+        return WardStockOut.model_validate(cached.response_body)
+    await ensure_ward_in_scope(db, current_db_user, ward_id)
+    try:
+        await service.set_pars(
+            db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, ward_id=ward_id,
+            levels={line.item_type: line.par_quantity for line in payload.levels},
+        )
+    except service.LaundryError as exc:
+        raise _refused(exc) from None
+    out = await _stock(db, ward_id, current_db_user.facility_id)
+    await record_idempotent_response(db, idempotency_key, endpoint, 200, out.model_dump(mode="json"), current_db_user.id)
+    return out
 
 
 @router.get("/batches", response_model=list[BatchOut])

@@ -238,8 +238,10 @@ async def test_late_grant_does_not_reopen_consent(hiu_db, callback_case, state):
     assert (await hiu_db.execute(select(jobs.AbdmCallbackReply))).scalar_one().kind == "hiu_consent"
 
 
-@pytest.mark.parametrize("change", ["patient", "hiu", "no_hiu", "type", "from", "to", "expiry"])
-async def test_fetched_grant_cannot_change_patient_or_widen_request(hiu_db, callback_case, change):
+@pytest.mark.parametrize("change", ["patient", "hiu", "no_hiu", "no_type", "unknown_type", "period"])
+async def test_fetched_grant_cannot_change_whose_records_or_who_reads_them(
+    hiu_db, callback_case, change
+):
     request, artefact, _, callback = callback_case
     payload = fetch_payload(request, artefact)
     detail = payload.consent.consent_detail
@@ -251,19 +253,37 @@ async def test_fetched_grant_cannot_change_patient_or_widen_request(hiu_db, call
         # Optional on the wire since NHA's HIP notification omits it; an HIU
         # grant without one is still not ours to accept.
         detail.hiu = None
-    elif change == "type":
-        detail.hi_types = ["Prescription"]
-    elif change == "from":
-        detail.permission.date_range.from_ -= timedelta(days=1)
-    elif change == "to":
-        detail.permission.date_range.to += timedelta(days=1)
+    elif change == "no_type":
+        detail.hi_types = []
+    elif change == "unknown_type":
+        detail.hi_types = ["OPConsultation", "NotARealType"]
     else:
-        detail.permission.data_erase_at += timedelta(days=1)
+        detail.permission.date_range.to = detail.permission.date_range.from_ - timedelta(days=1)
     original = artefact.raw_artefact
     with pytest.raises(HTTPException) as caught:
         await routes.consent_on_fetch(payload, callback, hiu_db)
     assert caught.value.status_code == 422
     assert artefact.raw_artefact == original
+
+
+@pytest.mark.parametrize("days", [-1, 1])
+async def test_the_consent_the_patient_edited_is_the_one_that_binds(hiu_db, callback_case, days):
+    """HIU_FLOW_103 and HIU_FLOW_106: the patient may change the record types
+    and dates before granting, and the HIU shows and uses what they granted."""
+    request, artefact, _, callback = callback_case
+    payload = fetch_payload(request, artefact)
+    detail = payload.consent.consent_detail
+    detail.hi_types = ["Prescription", "WellnessRecord"]
+    detail.permission.date_range.from_ -= timedelta(days=days)
+    detail.permission.date_range.to += timedelta(days=days)
+    detail.permission.data_erase_at += timedelta(days=days)
+    await routes.consent_on_fetch(payload, callback, hiu_db)
+    assert artefact.hi_types == ["Prescription", "WellnessRecord"]
+    assert artefact.date_range_from == detail.permission.date_range.from_
+    assert artefact.date_range_to == detail.permission.date_range.to
+    assert artefact.expires_at == detail.permission.data_erase_at
+    # What we asked for stays on record beside it.
+    assert request.hi_types == ["OPConsultation"]
 
 
 async def test_duplicate_announcement_keeps_fetched_scope(hiu_db, callback_case):

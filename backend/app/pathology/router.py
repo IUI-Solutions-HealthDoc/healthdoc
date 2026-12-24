@@ -30,7 +30,7 @@ from statistics import mean, median
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse
 from html import escape as html_escape
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,7 +40,10 @@ from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_
 from app.common.accession import LAB, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import SessionLocal, get_db
-from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
+from app.common.shared_catalogue import require_sole_facility
+from app.common.sse import (
+    HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream, counted_stream, refuse_too_many_streams,
+)
 from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
@@ -593,6 +596,8 @@ async def create_lab_analyte(
     payload: LabAnalyteCreate,
     db: AsyncSession = Depends(get_db),
 ) -> LabAnalyteOut:
+    # The highest version wins for a test, so a new range replaces the one others use.
+    await require_sole_facility(db, current_db_user.facility_id)
     latest_ver = (
         await db.execute(
             select(func.max(LabAnalyte.version)).where(
@@ -648,16 +653,24 @@ async def update_lab_analyte(
     analyte = await db.get(LabAnalyte, analyte_id)
     if analyte is None:
         raise HTTPException(status_code=404, detail="Lab analyte not found")
+    await require_sole_facility(db, current_db_user.facility_id)
+    before, after = {}, {}
     for field_name, val in payload.model_dump(exclude_unset=True).items():
+        old = getattr(analyte, field_name)
+        before[field_name] = None if old is None else str(old)
+        after[field_name] = None if val is None else str(val)
         setattr(analyte, field_name, val)
     await db.flush()
-    await _write_audit_log(
+    # The limits decide who gets a critical alert, so the trail holds the numbers.
+    await write_audit_log(
         db,
-        table_name="lab_analytes",
-        row_id=analyte.id,
-        action="update",
-        actor_id=current_db_user.id,
         facility_id=current_db_user.facility_id,
+        user_id=current_db_user.id,
+        action="update",
+        resource_type="lab_analytes",
+        resource_id=analyte.id,
+        old_value=before,
+        new_value=after,
     )
     await db.refresh(analyte)
     return LabAnalyteOut.model_validate(analyte)
@@ -759,6 +772,7 @@ async def enter_result(
         )
 
     result = LabResult(
+        id=uuid.uuid4(),
         lab_order_item_id=item_id,
         version=1,
         is_current=True,
@@ -986,6 +1000,7 @@ async def ingest_lis_result(
 
     remark = payload.remarks or (f"LIS ingest ({payload.analyzer_id})" if payload.analyzer_id else "LIS analyzer ingest")
     result = LabResult(
+        id=uuid.uuid4(),
         lab_order_item_id=item.id,
         version=1,
         is_current=True,
@@ -1022,8 +1037,8 @@ async def get_printable_lab_report(
     item_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
-    from app.facilities.models import Facility
     from app.patients.models import Patient
+    from app.users.models import Facility
 
     item = await _get_scoped_lab_item(db, item_id, current_db_user.facility_id)
     current = (
@@ -1451,19 +1466,22 @@ async def critical_alerts_stream(
     current_user: CriticalAlertUser,
 ):
     # Do not inject CurrentDbUser here. It depends on get_db(), and a yielded
-    # FastAPI dependency stays alive for the lifetime of a StreamingResponse.
+    # FastAPI dependency stays alive for the lifetime of a stream.
     # Every open doctor tab therefore held one SQLAlchemy connection forever;
     # after five tabs the pool was exhausted and even /health stopped
     # responding. Resolve the app user in a short, explicitly closed session
     # before returning the stream instead.
     async with SessionLocal() as db:
         current_db_user = await get_current_db_user(current_user, db)
+    refuse_too_many_streams(current_db_user.id)
 
     subscriber_key = _critical_alert_subscriber_key(current_db_user)
-    queue: asyncio.Queue = asyncio.Queue()
-    _critical_alert_subscribers.setdefault(subscriber_key, []).append(queue)
 
     async def event_generator():
+        # Subscribed in here, not before: a client that leaves before the first
+        # frame never starts this body, and its queue would never be removed.
+        queue: asyncio.Queue = asyncio.Queue()
+        _critical_alert_subscribers.setdefault(subscriber_key, []).append(queue)
         try:
             # Flush the response headers immediately. Without an initial frame,
             # browsers and reverse proxies can leave fetch() pending until the
@@ -1484,6 +1502,4 @@ async def critical_alerts_stream(
             if not subscribers:
                 _critical_alert_subscribers.pop(subscriber_key, None)
 
-    return StreamingResponse(
-        event_generator(), media_type="text/event-stream", headers=SSE_HEADERS
-    )
+    return LiveStream(counted_stream(current_db_user.id, event_generator()))

@@ -7,8 +7,12 @@
 # privileged role in infra/control-room/db-role.sql, which cannot read
 # patients) and the central Keycloak (healthdoc-control realm only). It serves
 # no hospital route. The 15-minute capture runs on the hospital server.
+# Docker keeps a container's own output for ever unless told otherwise, which
+# fills the disk. 20 files of 50 MB per service, the finished ones compressed.
+# The security logs that must be kept are not in here: docs/production-observability.md.
 x-restart: &restart
   restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 50m, max-file: "20", compress: "true"}}
 
 services:
   control-room-api:
@@ -49,18 +53,24 @@ services:
 
   nginx:
     <<: *restart
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     environment:
       # Where this host reaches the central Keycloak over HTTPS, e.g. https://10.0.0.5:8443
       KEYCLOAK_UPSTREAM: ${KEYCLOAK_UPSTREAM:?required}
       # The DNS name in the hospital's private certificate (nginx verifies names).
       PRIVATE_TLS_NAME: ${PRIVATE_TLS_NAME:-healthdoc-private}
+      WEB_LOG_RETENTION_DAYS: ${WEB_LOG_RETENTION_DAYS:-365}
       NGINX_ENVSUBST_FILTER: "^(KEYCLOAK_UPSTREAM|PRIVATE_TLS_NAME)$"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/10-persistent-logs.sh:/docker-entrypoint.d/10-persistent-logs.sh:ro
+      - nginx-logs:/var/log/healthdoc
       - ./control-room/nginx/control-room.conf:/etc/nginx/templates/default.conf.template:ro
       - ${CONTROL_ROOM_TLS_CERT_PATH:?required}:/etc/nginx/certs/tls.crt:ro
       - ${CONTROL_ROOM_TLS_KEY_PATH:?required}:/etc/nginx/certs/tls.key:ro
       - ${PRIVATE_CA_PATH:?required}:/etc/nginx/certs/private-ca.crt:ro
     ports: ["80:80", "443:443"]
     depends_on: {control-room-frontend: {condition: service_started}}
+
+volumes:
+  nginx-logs:

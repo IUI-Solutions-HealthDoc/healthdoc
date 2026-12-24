@@ -94,13 +94,13 @@ __all__ = [
 
 _PLACEHOLDER = "change-me"
 
-#: ABDM's purpose vocabulary. CAREMGT is the one a hospital pulling records for
-#: treatment uses; the others exist and are not offered here because using the
-#: wrong purpose code on a consent request is a compliance problem, not a bug.
-PURPOSE_CARE_MANAGEMENT = {
-    "code": "CAREMGT",
-    "text": "Care Management",
-    "refUri": "www.abdm.gov.in",
+#: The purposes a treating doctor may state, in ABDM's own words. Its other
+#: three (public health, payment, research) are not offered: the patient reads
+#: this in their app, and no doctor's request here is made for those reasons.
+PURPOSES = {
+    "CAREMGT": "Care Management",
+    "PATRQT": "Self Requested",
+    "BTG": "Break the Glass",
 }
 
 
@@ -193,7 +193,7 @@ async def request_consent(
     date_to: datetime,
     expiry: datetime,
     requester: Mapping[str, Any],
-    purpose: Mapping[str, str] | None = None,
+    purpose_code: str,
     hip_id: str | None = None,
     request_id: str | None = None,
 ) -> tuple[str, AbdmResponse]:
@@ -221,7 +221,11 @@ async def request_consent(
                 "requester": verified_requester,
                 "hiTypes": list(hi_types),
                 "patient": {"id": abha_address},
-                "purpose": dict(purpose or PURPOSE_CARE_MANAGEMENT),
+                "purpose": {
+                    "code": purpose_code,
+                    "text": PURPOSES[purpose_code],
+                    "refUri": "www.abdm.gov.in",
+                },
                 "permission": {
                     "accessMode": "VIEW",
                     "dateRange": {"from": _iso(date_from), "to": _iso(date_to)},

@@ -7,6 +7,11 @@ logic match on matched records." This is also how a patient reached by the
 deep-link SMS (HIP_INIT_NOTIFY_HIECM) finds the record: they registered here
 with name, date of birth, gender and mobile, and no ABHA address.
 
+USER_INIT_LINK_606 has the HIP match "Mobile, Name, Gender and Age(+5 or -5
+year)". Families share one mobile, so a chart whose birth year differs answers
+only when the name is the same name, not merely a similar one, and only when no
+chart has the declared birth year.
+
 Only an unambiguous match is returned. Discovery answers with care-context
 labels, and the link that follows sends its OTP to the mobile HealthDoc holds,
 but a near miss still must not show one person's record list to another.
@@ -34,6 +39,8 @@ _RECORD_NUMBER_TYPES = {"MR"}
 #: below this they are treated as different people. A subset of name tokens
 #: ("Ram Kumar" vs "Ram Kumar Sharma") also matches.
 _NAME_SIMILARITY = 0.85
+#: USER_INIT_LINK_606.
+_AGE_TOLERANCE_YEARS = 5
 
 
 def national_mobile(value: str | None) -> str | None:
@@ -61,17 +68,25 @@ def names_match(declared: str | None, held: str | None) -> bool:
     return SequenceMatcher(None, " ".join(a), " ".join(b)).ratio() >= _NAME_SIMILARITY
 
 
-def _year_matches(declared: str | None, patient: Patient, today: date) -> bool:
+def _same_name(declared: str | None, held: str | None) -> bool:
+    """The same words, or one name with a part left out ("Ravi Kumar" for
+    "Ravi Kumar Sharma"). Brothers' names are similar; they are not the same."""
+    a, b = set(_name_tokens(declared or "")), set(_name_tokens(held or ""))
+    return bool(a) and (a == b or (min(len(a), len(b)) >= 2 and (a <= b or b <= a)))
+
+
+def _years_apart(declared: str | None, patient: Patient, today: date) -> int | None:
+    """Whole years between the declared and held birth years; None if unknown."""
     try:
         year = int(declared or "")
     except ValueError:
-        return False
+        return None
     if patient.dob is not None:
-        return patient.dob.year == year
+        return abs(patient.dob.year - year)
     # Age-only registration: the birth year is known to within one year.
     if patient.age_years is not None:
-        return abs((today.year - patient.age_years) - year) <= 1
-    return False
+        return max(0, abs((today.year - patient.age_years) - year) - 1)
+    return None
 
 
 def _identifiers(patient: DiscoveryPatient, types: set[str], verified: bool) -> list[str]:
@@ -108,15 +123,23 @@ async def match_by_demographics(
             )
         )
     ).scalars().all()
-    candidates = [
-        patient
+    possible = [
+        (patient, apart)
         for patient in rows
         if national_mobile(patient.mobile) == mobile
         and patient.sex == gender
-        and _year_matches(wire.year_of_birth, patient, today)
-        and names_match(wire.name, patient.full_name)
+        and (apart := _years_apart(wire.year_of_birth, patient, today)) is not None
         # A chart that already holds an ABHA number must hold this one.
         and (patient.abha_number is None or patient.abha_number in abha_numbers)
+    ]
+    candidates = [
+        patient
+        for patient, apart in possible
+        if apart == 0 and names_match(wire.name, patient.full_name)
+    ] or [
+        patient
+        for patient, apart in possible
+        if 0 < apart <= _AGE_TOLERANCE_YEARS and _same_name(wire.name, patient.full_name)
     ]
     if len(candidates) > 1:
         # A record number the user declared (unverified) may only narrow a

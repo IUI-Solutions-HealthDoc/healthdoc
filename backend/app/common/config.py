@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     minio_bucket_files: str = "hd-files"
     minio_bucket_reports: str = "hd-reports"
 
+    # ClamAV (clamd) that checks every upload. Empty means no scan happens and
+    # files are recorded as `skipped`; see app/files/scanner.py.
+    clamav_host: str = ""
+    clamav_port: int = 3310
+
     # ABDM v3 OpenAPI paths already include /api/hiecm/gateway/v3. Keep the
     # origin here so joining a path cannot silently produce /gateway/v3/*.
     abdm_gateway_base_url: str = "https://dev.abdm.gov.in"
@@ -174,6 +179,9 @@ class Settings(BaseSettings):
     abdm_path_login_request_otp: str = "/v3/profile/login/request/otp"
     abdm_path_login_verify: str = "/v3/profile/login/verify"
     abdm_path_login_verify_user: str = "/v3/profile/login/verify/user"
+    #: "Find ABHA": the masked profiles on a mobile number, before any OTP
+    #: (M1 VRFY_ABHA_302).
+    abdm_path_abha_search: str = "/v3/profile/account/abha/search"
     #: ABHA-address (PHR) login is a separate family with its own scope and
     #: token (M1 collection, "ABHA Address Verification via Mobile OTP").
     abdm_path_phr_login_request_otp: str = "/v3/phr/web/login/abha/request/otp"
@@ -328,6 +336,9 @@ class Settings(BaseSettings):
     #: Placeholder means HIU data-transfer requests are refused rather than
     #: sent with an address nobody can reach.
     abdm_hiu_callback_base_url: str = "change-me"
+    #: Link a record to the patient's verified ABHA as soon as it is saved
+    #: (HIP_INTI_LINK_505). False leaves linking to the doctor's own selection.
+    abdm_auto_link: bool = True
     #: HTTPS relay owned by the deployment for delivering the HIP's mediated
     #: user-linking OTP. It receives the documented JSON contract from
     #: integrations/abdm/hip/link_otp.py. Unset means the linking callback
@@ -373,10 +384,10 @@ class Settings(BaseSettings):
     # inside an ephemeral container filesystem doesn't.
     data_access_log_fallback_path: str = "/var/log/healthdoc/data_access_log_fallback.jsonl"
 
-    # Audit hash-chain signing (app/audit/sealer.py). Falls back to pii_encryption_key
-    # when unset so local/staging sealers run out of the box without silent unsigned rows.
+    # Signs the audit hash chain (app/audit/sealer.py). Required in production:
+    # sealing refuses without it. Change the id whenever the key changes.
     audit_signing_key: str | None = Field(default=None, repr=False)
-    audit_signer_key_id: str = "hmac-sha256-v1"
+    audit_signer_key_id: str = "hmac-sha256-v2"
 
     # Optional cloud sink for the transactional outbox shipper (scripts/run_background_workers.py).
     # Unset on standalone hospital installations (worker reaps stranded rows without dead-lettering).

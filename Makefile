@@ -93,11 +93,24 @@ test-pg: test-db  ## Run the tests that need real PostgreSQL: make test-pg k=lat
 
 audit-deps:       ## CVE scan of backend + frontend dependencies (WASA gate)
 	@echo "== backend (pip-audit) =="
-	@cd backend && ../.venv/bin/pip-audit -r requirements.txt --progress-spinner off
+	@cd backend && ../.venv/bin/pip-audit -r requirements.lock --require-hashes --disable-pip --progress-spinner off
 	@echo "== frontend (npm audit) =="
 	@cd frontend && npm audit --omit=dev
 	@.venv/bin/python backend/crypto/build.py --audit
 	@echo "OK: no known vulnerabilities"
+
+# Pinned so that everybody writes the same file. An existing lock keeps its
+# versions unless UPGRADE=1 is given.
+UV_VERSION := 0.12.11
+UV_LOCK = uvx --from uv==$(UV_VERSION) uv pip compile --quiet --universal --python-version 3.12 \
+	--generate-hashes --custom-compile-command "make lock" $(if $(UPGRADE),--upgrade,)
+.PHONY: lock sbom
+lock:             ## Rewrite the backend lock files (UPGRADE=1 for newest allowed)
+	@cd backend && $(UV_LOCK) requirements.txt -o requirements.lock
+	@cd backend && $(UV_LOCK) requirements-dev.txt -c requirements.lock -o requirements-dev.lock
+
+sbom:             ## Build the images, list their contents (CycloneDX) and check them
+	@./scripts/security/image_sbom.sh
 
 .PHONY: abdm-crypto
 abdm-crypto:      ## Host tests: requires JDK 17+ (CI/Docker use 21)

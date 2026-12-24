@@ -49,7 +49,9 @@ services:
 
   keycloak:
     restart: unless-stopped
-    image: quay.io/keycloak/keycloak:25.0
+    # Accounts live inside this container, so a new version starts with none:
+    # run `make setup` again, or set KEYCLOAK_VERSION in .env to stay on the old one.
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:-26.8.4}
     command: ["start-dev", "--import-realm", "--http-relative-path=/auth"]
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
@@ -85,6 +87,13 @@ services:
     ports:
       - "127.0.0.1:${MINIO_PORT:-9000}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+
+  # Off by default: it needs about 1.5 GB of memory. To try it, set
+  # CLAMAV_HOST=clamav in .env and start with `--profile scan`.
+  clamav:
+    profiles: [scan]
+    image: clamav/clamav-debian@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    volumes: [clamav-data:/var/lib/clamav]
 
   minio-init:
     # Reuse the already-built backend image and its MinIO SDK. The old mc
@@ -178,7 +187,14 @@ services:
     restart: unless-stopped
     build:
       context: ../frontend
-      target: dev
+      # "prod" serves the built application, as CI's browser tests do. The
+      # arguments matter only there: Next writes them into the build.
+      target: ${FRONTEND_TARGET:-dev}
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-/api/v1}
+        NEXT_PUBLIC_KEYCLOAK_URL: ${NEXT_PUBLIC_KEYCLOAK_URL:-/auth}
+        NEXT_PUBLIC_KEYCLOAK_REALM: ${NEXT_PUBLIC_KEYCLOAK_REALM:-healthdoc}
+        NEXT_PUBLIC_OIDC_CLIENT_ID: ${NEXT_PUBLIC_OIDC_CLIENT_ID:-healthdoc-frontend}
     env_file: ${HEALTHDOC_RUNTIME_ENV_FILE:-../.env}
     volumes:
       # Keep the image's Linux dependencies and manifests isolated from the
@@ -191,7 +207,7 @@ services:
 
   nginx:
     restart: unless-stopped
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     depends_on:
       - backend
       - frontend
@@ -203,13 +219,15 @@ services:
       - ../infra/nginx/10-persistent-logs.sh:/docker-entrypoint.d/10-persistent-logs.sh:ro
       - nginx-logs:/var/log/healthdoc
     ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
+      # WEB_BIND="127.0.0.1:" (with the colon) opens these on one address only.
+      - "${WEB_BIND:-}${HTTP_PORT:-80}:80"
+      - "${WEB_BIND:-}${HTTPS_PORT:-443}:443"
 
 volumes:
   postgres-data:
   mongo-data:
   redis-data:
   minio-data:
+  clamav-data:
   orthanc-data:
   nginx-logs:

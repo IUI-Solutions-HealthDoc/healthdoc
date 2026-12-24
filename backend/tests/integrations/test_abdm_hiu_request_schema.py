@@ -1,9 +1,11 @@
 """The purpose we accept must be the purpose shown by the consent manager."""
 from datetime import UTC, datetime, timedelta
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
+from app.integrations.abdm.hiu.gateway import PURPOSES
 from app.integrations.abdm.hiu.router import ConsentRequestIn
 
 
@@ -16,14 +18,14 @@ def _payload(purpose):
     )
 
 
-@pytest.mark.parametrize("purpose", ["BTG", "PUBHLTH", "HPAYMT", "DSRCH", "PATRQT"])
-def test_unmapped_purposes_are_refused_before_recording_or_dispatch(purpose):
-    # The service recognizes these codes, but the outbound product workflow
-    # currently implements only care management. Silently sending CAREMGT for
-    # one of these is a different request from the one the staff member made.
+@pytest.mark.parametrize("purpose", ["PUBHLTH", "HPAYMT", "DSRCH", "anything"])
+def test_a_purpose_no_treating_doctor_has_is_refused_before_recording(purpose):
     with pytest.raises(ValidationError):
         ConsentRequestIn.model_validate(_payload(purpose))
 
 
-def test_care_management_remains_supported():
-    assert ConsentRequestIn.model_validate(_payload("CAREMGT")).purpose_code == "CAREMGT"
+def test_every_purpose_a_doctor_may_choose_has_the_words_the_patient_reads():
+    offered = get_args(ConsentRequestIn.model_fields["purpose_code"].annotation)
+    assert set(offered) == set(PURPOSES)
+    for purpose in offered:
+        assert ConsentRequestIn.model_validate(_payload(purpose)).purpose_code == purpose

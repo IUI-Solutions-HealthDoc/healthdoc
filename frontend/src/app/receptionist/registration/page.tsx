@@ -7,7 +7,7 @@ import { PatientSearch } from "@/features/receptionist/PatientSearch";
 import { AbhaIdentityPanel } from "@/features/receptionist/AbhaIdentityPanel";
 import { RegistrationForm } from "@/features/receptionist/RegistrationForm";
 import { StartVisit } from "@/features/receptionist/StartVisit";
-import type { PatientSearchResult } from "@/features/receptionist/types";
+import type { AbhaIdentityLinked, PatientSearchResult } from "@/features/receptionist/types";
 import { useLocale } from "@/lib/i18n";
 
 /**
@@ -21,6 +21,8 @@ import { useLocale } from "@/lib/i18n";
 export default function Page() {
   const [confirmedNew, setConfirmedNew] = useState(false);
   const [selected, setSelected] = useState<PatientSearchResult | null>(null);
+  // Set when the registration form found this patient's chart through their ABHA.
+  const [linkedAbha, setLinkedAbha] = useState<AbhaIdentityLinked | null>(null);
   const { t } = useLocale();
 
   return (
@@ -36,6 +38,7 @@ export default function Page() {
           selectLabel={t("common.useThisPatient")}
           onSelect={(patient) => {
             setSelected(patient);
+            setLinkedAbha(null);
             setConfirmedNew(false);
           }}
         />
@@ -52,7 +55,7 @@ export default function Page() {
                 {t("patient.chooseAnother")}
               </button>
             </div>
-            <AbhaIdentityPanel key={`abha-${selected.id}`} patient={selected} />
+            <AbhaIdentityPanel key={`abha-${selected.id}`} patient={selected} linkedAbha={linkedAbha} />
             <StartVisit
               key={`visit-${selected.id}`}
               patient={{
@@ -83,7 +86,13 @@ export default function Page() {
             </button>
           </div>
         ) : confirmedNew ? (
-          <RegistrationForm />
+          <RegistrationForm
+            onExisting={(patient, linked) => {
+              setSelected(patient);
+              setLinkedAbha(linked);
+              setConfirmedNew(false);
+            }}
+          />
         ) : null}
       </section>
     </div>

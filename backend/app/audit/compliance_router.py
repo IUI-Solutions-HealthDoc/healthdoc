@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -390,6 +390,18 @@ class VerifySummaryOut(BaseModel):
     any_chain_invalid: bool
 
 
+def _require_signing_key() -> None:
+    from app.audit.sealer import AuditSigningKeyMissing, signing_key
+
+    try:
+        signing_key()
+    except AuditSigningKeyMissing as exc:
+        raise HTTPException(409, {
+            "code": "audit_signing_key_missing",
+            "message": "Audit sealing is not set up on this server yet. Ask IT to add the audit signing key.",
+        }) from exc
+
+
 @router.post("/seal", response_model=SealSummaryOut, dependencies=_AUDITOR)
 async def seal_facility_audit_logs(
     current_db_user: CurrentDbUser,
@@ -398,6 +410,7 @@ async def seal_facility_audit_logs(
     """Seal pending audit_logs entries for the caller's facility into the hash chain."""
     from app.audit.sealer import seal_unsealed_logs
 
+    _require_signing_key()
     res = await seal_unsealed_logs(db, facility_id=current_db_user.facility_id)
     await db.commit()
     return SealSummaryOut(**res)
@@ -411,6 +424,7 @@ async def run_facility_integrity_check(
     """Seal any unsealed rows for this facility and verify every partition hash chain."""
     from app.audit.sealer import seal_unsealed_logs, verify_facility_chains
 
+    _require_signing_key()
     seal_res = await seal_unsealed_logs(db, facility_id=current_db_user.facility_id)
     checks = await verify_facility_chains(db, facility_id=current_db_user.facility_id)
     await db.commit()

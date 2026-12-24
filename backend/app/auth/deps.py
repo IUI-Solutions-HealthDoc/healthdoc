@@ -35,6 +35,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.signed_out import is_signed_out
 from app.common.config import allowed_jwt_issuers, get_settings
 from app.common.db import get_db
 
@@ -53,6 +54,8 @@ class AuthUser(BaseModel):
     roles: list[str] = []
 
     amr: list[str] = []
+    #: The Keycloak session the token belongs to.
+    session_id: str | None = None
 
 
 async def _get_jwks() -> dict:
@@ -122,6 +125,10 @@ async def get_current_user(
                 "require": ["exp", "iat", "sub"],
             },
         )
+        # Keycloak signs ID tokens with the same key. They say who signed in,
+        # and are handed to pages and logs that must not get API access.
+        if claims.get("typ", "Bearer") != "Bearer":
+            raise InvalidTokenError("not an access token")
     except InvalidTokenError as exc:
         # The reason goes to the log, never to the caller. The old message was
         # f"Invalid token: {exc}", which tells an attacker probing with forged
@@ -137,11 +144,15 @@ async def get_current_user(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Identity provider unavailable"
         ) from exc
 
+    if await is_signed_out(claims.get("sid"), claims["iat"]):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Signed out")
+
     return AuthUser(
         sub=claims["sub"],
         username=claims.get("preferred_username", ""),
         roles=claims.get("realm_access", {}).get("roles", []),
         amr=claims.get("amr", []),
+        session_id=claims.get("sid"),
     )
 
 

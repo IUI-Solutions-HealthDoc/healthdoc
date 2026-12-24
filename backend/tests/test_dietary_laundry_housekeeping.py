@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from app.admissions import service as admissions
 from app.admissions.models import Bed, Ward
+from app.audit.models import AuditLog
 from app.dietary import router as dietary
 from app.dietary.models import DietOrder
 from app.dietary.service import ward_today
@@ -565,3 +566,123 @@ async def test_isolation_task_stays_open_for_maker_checker_supervisor_verificati
     closed_after = [t.id for t in await housekeeping.list_tasks(current_db_user=supervisor, db=db, state="closed", ward_id=ward.id)]
     assert task.id not in open_after
     assert task.id in closed_after
+
+
+async def _raise(db, caller, ward, bed, **fields):
+    fields = {"task_type": "terminal_clean", **fields}
+    return await housekeeping.raise_task(
+        housekeeping.TaskCreate(ward_id=ward.id, bed_id=bed.id, **fields),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+
+
+async def _complete(db, caller, task_id):
+    return await housekeeping.complete_task(
+        task_id,
+        housekeeping.TaskComplete(assigned_to_name="Sunita", linen_changed=True, mattress_disinfected=True,
+                                  surfaces_disinfected=True, waste_removed=True),
+        current_db_user=caller, idempotency_key=_key(), db=db,
+    )
+
+
+async def _bed_status(db, bed):
+    await db.refresh(bed)
+    return bed.status
+
+
+async def _supervisor(db, seed):
+    dept, _room, _doctor = seed
+    user = User(id=uuid.uuid4(), facility_id=dept.facility_id, keycloak_sub=f"sub-{uuid.uuid4().hex[:12]}",
+                username=f"sup{uuid.uuid4().hex[:6]}", full_name="Supervisor Meera", is_active=True)
+    db.add(user)
+    await db.flush()
+    return _Caller(dept.facility_id, user.id, ["supervisor"])
+
+
+async def test_an_isolation_clean_holds_an_empty_bed_until_it_is_verified(db, seed):
+    caller, ward, _bed, _admission = await _admitted(db, seed)
+    empty = await seed_bed(db, ward_id=ward.id, bed_number="9")
+    task = await _raise(db, caller, ward, empty, isolation_protocol=True)
+    assert await _bed_status(db, empty) == "cleaning"
+    dept, _room, doctor = seed
+    patient = await seed_patient(db, facility_id=dept.facility_id, created_by=doctor.id)
+    visit = await seed_visit(db, facility_id=dept.facility_id, patient_id=patient.id, created_by=doctor.id)
+    with pytest.raises(admissions.BedNotAvailable):
+        await admissions.admit_patient(db, visit_id=visit.id, ward_id=ward.id, bed_id=empty.id, created_by=doctor.id)
+
+    await _complete(db, caller, task.id)
+    assert await _bed_status(db, empty) == "cleaning"
+    await housekeeping.verify_task(
+        task.id, current_db_user=await _supervisor(db, seed), idempotency_key=_key(), db=db)
+    assert await _bed_status(db, empty) == "vacant"
+
+
+async def test_a_terminal_clean_holds_an_empty_bed_but_a_routine_one_does_not(db, seed):
+    caller, ward, occupied, _admission = await _admitted(db, seed)
+    empty = await seed_bed(db, ward_id=ward.id, bed_number="9")
+    await _raise(db, caller, ward, empty, task_type="routine_clean")
+    assert await _bed_status(db, empty) == "vacant"
+    task = await _raise(db, caller, ward, empty)
+    assert await _bed_status(db, empty) == "cleaning"
+    await _complete(db, caller, task.id)
+    assert await _bed_status(db, empty) == "vacant"
+
+    await _raise(db, caller, ward, occupied)
+    assert await _bed_status(db, occupied) == "occupied"
+
+
+@pytest.mark.parametrize("last", ["turnover", "isolation"])
+async def test_a_bed_is_free_only_when_every_clean_on_it_is_finished(db, seed, last):
+    caller, ward, bed, admission = await _admitted(db, seed)
+    isolation = (await _raise(db, caller, ward, bed, isolation_protocol=True)).id
+    await _discharge(db, admission, caller)
+    turnover = (await db.execute(select(HousekeepingTask.id).where(
+        HousekeepingTask.bed_id == bed.id, HousekeepingTask.task_type == "bed_turnover"))).scalar_one()
+    supervisor = await _supervisor(db, seed)
+
+    async def finish(which):
+        if which == "turnover":
+            await _complete(db, caller, turnover)
+            return
+        await _complete(db, caller, isolation)
+        await housekeeping.verify_task(isolation, current_db_user=supervisor, idempotency_key=_key(), db=db)
+
+    await finish("isolation" if last == "turnover" else "turnover")
+    assert await _bed_status(db, bed) == "cleaning"
+    await finish(last)
+    assert await _bed_status(db, bed) == "vacant"
+
+
+async def test_an_admin_freeing_a_held_bed_closes_the_isolation_clean_too(db, seed):
+    caller, ward, _bed, _admission = await _admitted(db, seed)
+    empty = await seed_bed(db, ward_id=ward.id, bed_number="9")
+    task = await _raise(db, caller, ward, empty, isolation_protocol=True)
+    await wards.change_bed_status(
+        empty.id, wards.BedStatusChange(status="vacant", reason="Raised on the wrong bed"), current_db_user=caller, db=db)
+    row = await db.get(HousekeepingTask, task.id)
+    assert (row.status, await _bed_status(db, empty)) == ("cancelled", "vacant")
+
+
+async def test_an_existing_ward_can_be_given_rules_and_then_refuses_the_wrong_patient(db, seed):
+    caller, ward, _bed, _admission = await _admitted(db, seed)
+    dept, _room, doctor = seed
+    empty = await seed_bed(db, ward_id=ward.id, bed_number="9")
+    patient = await seed_patient(db, facility_id=dept.facility_id, created_by=doctor.id)
+    patient.sex = "male"
+    visit = await seed_visit(db, facility_id=dept.facility_id, patient_id=patient.id, created_by=doctor.id)
+    rules = wards.WardRules(allowed_sex="female", min_age_years=12)
+    out = await wards.set_ward_rules(ward.id, rules, current_db_user=caller, db=db)
+    await wards.set_ward_rules(ward.id, rules, current_db_user=caller, db=db)
+    assert (out.allowed_sex, out.min_age_years, out.max_age_years) == ("female", 12, None)
+    trail = (await db.execute(select(AuditLog).where(
+        AuditLog.resource_type == "wards", AuditLog.resource_id == ward.id, AuditLog.action == "update"))).scalars().all()
+    assert [(row.old_value["allowed_sex"], row.new_value["allowed_sex"]) for row in trail] == [(None, "female")]
+    with pytest.raises(admissions.AdmissionRefused) as refused:
+        await admissions.admit_patient(db, visit_id=visit.id, ward_id=ward.id, bed_id=empty.id, created_by=doctor.id)
+    assert refused.value.code == "ward_sex_ineligible"
+
+    with pytest.raises(HTTPException) as foreign:
+        await wards.set_ward_rules(ward.id, rules, current_db_user=await _other_facility_caller(db), db=db)
+    assert foreign.value.status_code == 404
+    with pytest.raises(ValueError):
+        wards.WardRules(min_age_years=40, max_age_years=12)

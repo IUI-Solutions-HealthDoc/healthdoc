@@ -159,9 +159,18 @@ jobs:
       #     with ModuleNotFoundError
       #   - pytest-asyncio resolved to 1.x while the suite is written against
       #     0.23, whose async-fixture teardown semantics differ
-      # Add test dependencies to requirements-dev.txt, not to this file.
+      # Add test dependencies to requirements-dev.txt, then run `make lock`.
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements-dev.lock
+
+      # An edited requirements file without a new lock changes nothing that
+      # ships, and nothing else here would say so.
+      - name: Lock files match the requirements
+        working-directory: .
+        run: |
+          pip install uv==0.12.11
+          make lock
+          git diff --exit-code -- backend/requirements.lock backend/requirements-dev.lock
 
       # Started here rather than under `services:` because a service container
       # cannot be given a command, and minio/minio does nothing without
@@ -265,7 +274,16 @@ jobs:
           npm ci
           npx puppeteer browsers install chrome
 
+      # The browser tests run against the production build, which is what users
+      # get. The development server compiles each page on demand and restarts
+      # itself when it nears its memory limit. With about seventy pages that
+      # happened in the middle of a test, and the test failed at random.
       - name: Start the complete stack and seed linked identities
+        env:
+          FRONTEND_TARGET: prod
+          # Some runners have a proxy of their own on 127.0.0.2:443. Listening
+          # on every address then fails, and nginx never starts.
+          WEB_BIND: "127.0.0.1:"
         run: make setup
 
       - name: Staff and patient authentication and bearer API gates

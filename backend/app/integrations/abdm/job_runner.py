@@ -143,6 +143,17 @@ async def _dispatch(job: jobs.AbdmJob) -> None:
                 patient = await db.get(Patient, link.patient_id)
                 if patient is None or patient.abha_address != link.abha_address:
                     raise DocumentUnavailable("Patient identity changed during linking")
+                # An operator's recovery repeats a request NHA already had, and
+                # queue_token_callback_retry has made these checks for it.
+                recovering = job.last_error == jobs.TOKEN_CALLBACK_RECOVERY_MARKER
+                if await linking.reuse_token(db, link, patient, never_asked=not recovering):
+                    return
+                if not recovering:
+                    waiting = await linking.token_wait(
+                        db, link, request=job.id, now=datetime.now(UTC)
+                    )
+                    if waiting:
+                        raise DeferredJob(waiting)
                 await gateway.generate_link_token(
                     service_id=service_id,
                     **linking.demographics(patient),
@@ -194,7 +205,7 @@ async def run_once(
     error = None
     deferred = False
     terminal = False
-    refused = False
+    refused = token_refused = False
     try:
         done, _ = await asyncio.wait({task, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
         if heartbeat in done:
@@ -211,11 +222,13 @@ async def run_once(
         # An unexpected response is not evidence that repeating the operation
         # is safe either. Preserve the diagnostic for deliberate reconciliation.
         terminal = isinstance(exc, AbdmAuthError | AbdmProtocolError) or (
-            # A link token is single-use at the gateway: a refused link request
-            # has spent it, so a retry can only earn a 401 (29 Sep 2026).
+            # Repeating a refused link request only earned a 401 (29 Sep 2026).
             job.kind == "link_context" and isinstance(exc, AbdmRejected)
         )
-        refused = job.kind == "link_context" and isinstance(exc, AbdmRejected | AbdmAuthError)
+        refused = job.kind in {"link_token", "link_context"} and isinstance(
+            exc, AbdmRejected | AbdmAuthError
+        )
+        token_refused = job.kind == "link_context" and linking.refuses_token(exc)
         if isinstance(exc, AbdmRejected):
             _report_refusal(job, exc, error)
         log.warning("ABDM job failed (%s)", error)
@@ -227,7 +240,9 @@ async def run_once(
     async with SessionLocal() as db:
         finished = await jobs.finish(db, job, error=error, deferred=deferred, terminal=terminal)
         if finished and refused:
-            await linking.release_refused_link(db, link_id=job.target_id, reason=error or "")
+            await linking.release_refused_link(
+                db, link_id=job.target_id, reason=error or "", token_refused=token_refused
+            )
         dead = (
             finished
             and error is not None
@@ -318,7 +333,11 @@ async def cleanup_expired_keys() -> int:
             .scalars()
             .all()
         )
+        erased_links = 0
         for link in links:
+            if link.status == "pending" and await linking.can_still_send(db, link, now=now):
+                continue
+            erased_links += 1
             link.link_token_encrypted = None
             link.token_use_until = None
             if link.status == "pending":
@@ -350,7 +369,7 @@ async def cleanup_expired_keys() -> int:
 
         expired_receipts = await expire_receipts(db, now=now)
         await db.commit()
-        return len(rows) + len(links) + len(replies) + erased + expired_receipts
+        return len(rows) + erased_links + len(replies) + erased + expired_receipts
 
 
 async def run_mode(*, mode: str, once: bool = False) -> None:

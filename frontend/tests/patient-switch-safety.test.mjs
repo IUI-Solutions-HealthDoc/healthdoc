@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { i18nStub } from "./helpers/i18n-stub.mjs";
+import * as errorPolicy from "../src/lib/api-error-policy.mjs";
 
 // Execute the real TSX with deferred transport. This minimal hook/key harness
 // tests component state and cleanup, not layout, hydration or real SSO.
@@ -62,6 +63,13 @@ function harness(kind) {
     // Not exercised here: the demographic route has no OTP session to switch away from.
     dependencies["./DemographicAbhaEnrolment"] = { DemographicAbhaEnrolment: () => null };
     dependencies["./DrivingLicenceAbhaEnrolment"] = { DrivingLicenceAbhaEnrolment: () => null };
+    dependencies["./abhaAddressRules"] = compile("../src/features/receptionist/abhaAddressRules.ts", {});
+    dependencies["./AbhaAddressStep"] = compile("../src/features/receptionist/AbhaAddressStep.tsx", dependencies);
+    dependencies["./OtpResend"] = compile("../src/features/receptionist/OtpResend.tsx", dependencies);
+    dependencies["@/lib/api-error-policy.mjs"] = errorPolicy;
+    dependencies["./useDeskRequest"] = compile("../src/features/receptionist/useDeskRequest.ts", dependencies);
+    dependencies["./AbhaLogin"] = compile("../src/features/receptionist/AbhaLogin.tsx", dependencies);
+    dependencies["./AbhaProfileDetails"] = { AbhaProfileDetails: () => null };
     component = compile("../src/features/receptionist/AbhaIdentityPanel.tsx", dependencies).AbhaIdentityPanel;
   } else if (kind === "access") {
     for (const name of ["Alert", "Box", "CircularProgress", "Stack", "Typography"]) dependencies[`@mui/material/${name}`] = name;
@@ -77,7 +85,7 @@ function harness(kind) {
     dependencies["../hooks/useBreakGlass"] = { useBreakGlass(id) {
       const [access, setAccess] = react.useState(null);
       react.useEffect(() => { request("access")(id).then(setAccess); }, [id]);
-      return { allowed: access?.allowed ?? false, mfaVerified: true };
+      return { allowed: access?.allowed ?? false, mfaSatisfied: true };
     } };
     component = compile("../src/features/doctor/components/BreakGlassGate.tsx", dependencies).BreakGlassGate;
   } else {

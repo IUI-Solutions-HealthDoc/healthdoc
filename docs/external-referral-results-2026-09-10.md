@@ -263,7 +263,9 @@ and seven screenshots. No tokens or action keys are written to evidence.
 1. Provision a storage hostname owned by the deployment with a valid HTTPS
    certificate, proxying the MinIO S3 API (not the console). Keep buckets private.
    The existing application nginx files do not serve this hostname. Do not reuse
-   the ABDM callback hostname by guessing an undocumented storage path.
+   the ABDM callback hostname by guessing an undocumented storage path. The proxy
+   must pass signed downloads only: use `deploy/railway/files/files.conf.template`,
+   and give the MinIO port itself no public address.
 2. Set `MINIO_PUBLIC_ENDPOINT` to that `host[:port]`, with no scheme, path,
    userinfo or query; set `MINIO_REGION` to the actual MinIO region (default
    `us-east-1`). Keep `MINIO_ENDPOINT` as the internal storage address. The
