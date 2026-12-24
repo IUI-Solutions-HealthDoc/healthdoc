@@ -19,7 +19,7 @@ RUN mkdir /import && python /tools/render_keycloak_realm.py \
       /source/realm-healthdoc.json /import/realm-healthdoc.json \
       --public-base-url "https://${PUBLIC_HOST}" --mfa "${MFA}"
 
-FROM quay.io/keycloak/keycloak:25.0
+FROM quay.io/keycloak/keycloak:26.8.4
 COPY --from=realm /import/realm-healthdoc.json /opt/keycloak/data/import/realm-healthdoc.json
 COPY infra/keycloak/themes/healthdoc /opt/keycloak/themes/healthdoc
 # Railway's private network reaches services over IPv6; listen on both.

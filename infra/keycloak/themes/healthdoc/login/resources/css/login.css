@@ -411,6 +411,16 @@ body#keycloak-bg,
   font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
 }
 
+/* Keycloak 26 puts a second footer inside the white card, usually empty. */
+.pf-v5-c-login__main-body .pf-v5-c-login__main-footer {
+  padding: 0 !important;
+}
+
+.pf-v5-c-login__main-body .pf-v5-c-login__main-footer::before,
+.pf-v5-c-login__main-body .pf-v5-c-login__main-footer::after {
+  content: none;
+}
+
 .pf-v5-c-login__main-footer::before {
   content: "End-to-End Encrypted   ·   Role-Based Access";
   display: block;
