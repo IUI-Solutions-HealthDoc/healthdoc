@@ -453,7 +453,7 @@ async def test_profile_share_ack_uses_duration_not_timestamp(stub):
     assert call["json"]["acknowledgement"]["profile"] == {
         "context": "5",
         "tokenNumber": "15",
-        "expiry": "1800",
+        "expiry": "3600",
     }
 
 
@@ -499,7 +499,7 @@ async def test_hip_notification_sends_only_the_hips_own_values(stub, session_sta
 
 
 async def test_consent_request_shape(stub):
-    await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", 
+    await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", purpose_code="CAREMGT", 
         abha_address="ram@sbx",
         hi_types=["Prescription"],
         date_from=FROM,
@@ -516,7 +516,9 @@ async def test_consent_request_shape(stub):
     # ABDM's own example sends an explicit null for "any HIP".
     assert consent["hip"] is None
     assert consent["patient"] == {"id": "ram@sbx"}
-    assert consent["purpose"]["code"] == "CAREMGT"
+    assert consent["purpose"] == {
+        "code": "CAREMGT", "text": "Care Management", "refUri": "www.abdm.gov.in",
+    }
     assert consent["permission"]["accessMode"] == "VIEW"
     assert consent["permission"]["dateRange"]["from"] == "2026-01-01T00:00:00.000Z"
 
@@ -597,7 +599,7 @@ async def test_hiu_async_operations_require_documented_202(stub, status, operati
     stub._status = status
     with pytest.raises(AbdmError) as caught:
         if operation == "consent":
-            await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", 
+            await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", purpose_code="CAREMGT", 
                 abha_address="test@sbx",
                 hi_types=["WellnessRecord"],
                 date_from=FROM,
@@ -654,7 +656,7 @@ async def test_an_empty_hi_type_list_is_refused(stub):
 
 async def test_a_backwards_date_range_is_refused(stub):
     with pytest.raises(ValueError, match="before"):
-        await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", 
+        await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", purpose_code="CAREMGT", 
             abha_address="ram@sbx",
             hi_types=["Prescription"],
             date_from=TO,
@@ -668,7 +670,7 @@ async def test_a_backwards_date_range_is_refused(stub):
 async def test_timestamps_use_a_literal_z_not_an_offset(stub):
     """`datetime.isoformat()` produces `+00:00`, which some ABDM endpoints
     reject and others silently accept — the inconsistent kind of bug."""
-    await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", 
+    await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", purpose_code="CAREMGT", 
         abha_address="ram@sbx",
         hi_types=["Prescription"],
         date_from=FROM,
@@ -684,7 +686,7 @@ async def test_timestamps_use_a_literal_z_not_an_offset(stub):
 async def test_a_naive_datetime_is_treated_as_utc_not_local(stub):
     """A naive datetime reaching the wire as local time would shift a consent
     window by hours, silently widening or narrowing what was permitted."""
-    await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", 
+    await hiu_gw.request_consent(service_id="SBXID_TEST_HIU", purpose_code="CAREMGT", 
         abha_address="ram@sbx",
         hi_types=["Prescription"],
         date_from=datetime(2026, 1, 1),

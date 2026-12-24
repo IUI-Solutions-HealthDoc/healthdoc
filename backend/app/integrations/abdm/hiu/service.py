@@ -34,6 +34,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.models import AuditLog
 from app.common.security import current_aes_key_version, decrypt_pii, encrypt_pii
 from app.integrations.abdm import curve25519, hi_crypto
 from app.integrations.abdm.hiu import records, requester
@@ -51,8 +52,6 @@ log = logging.getLogger("healthdoc.abdm.hiu")
 #: being a live key. Not a setting yet — make it one when a real sandbox
 #: transfer shows what the gateway actually takes.
 KEY_LIFETIME = timedelta(hours=12)
-
-_VALID_PURPOSES = {"CAREMGT", "BTG", "PUBHLTH", "HPAYMT", "DSRCH", "PATRQT"}
 
 
 class HiuError(Exception):
@@ -93,16 +92,16 @@ async def create_consent_request(
     still hold evidence that this facility asked for this person's records,
     which is the thing a patient complaint is about.
     """
-    if purpose_code not in _VALID_PURPOSES:
-        # An unrecognised purpose is refused rather than passed through. ABDM
-        # rejects it anyway, but a local refusal keeps an unexplainable purpose
-        # code out of our own consent history.
+    from app.integrations.abdm.hiu.gateway import PURPOSES, REQUESTABLE_HI_TYPES
+
+    if purpose_code not in PURPOSES:
+        # Refused here so that a purpose we cannot put to the patient never
+        # enters our own consent history.
         raise HiuError("invalid_purpose", f"Unknown ABDM purpose code {purpose_code!r}")
     if not hi_types:
         raise HiuError("no_hi_types", "At least one health-information type is required")
     if date_range_to < date_range_from:
         raise HiuError("invalid_range", "The requested period ends before it starts")
-    from app.integrations.abdm.hiu.gateway import REQUESTABLE_HI_TYPES
     from app.patients.models import Patient
 
     if not set(hi_types).issubset(REQUESTABLE_HI_TYPES):
@@ -264,6 +263,58 @@ async def end_consent_request(db: AsyncSession, request: AbdmConsentRequest) -> 
         if artefact.status != "revoked":
             artefact.status = "revoked" if request.status == "revoked" else "expired"
         await _expire_open_requests(db, artefact_row_id=artefact.id)
+
+
+async def status_times(
+    db: AsyncSession, *, facility_id: uuid.UUID, request_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, datetime]]:
+    """When each consent request first reached each status.
+
+    NHA's M3 cases want the time of every decision on screen. The audit trail
+    already records each change in the transaction that makes it, so it answers
+    for consents decided before this was asked, and cannot disagree with itself.
+    """
+    times: dict[uuid.UUID, dict[str, datetime]] = {ident: {} for ident in request_ids}
+    if not request_ids:
+        return times
+    rows = await db.execute(
+        select(AuditLog.resource_id, AuditLog.created_at, AuditLog.new_value)
+        .where(
+            AuditLog.facility_id == facility_id,
+            AuditLog.resource_type == AbdmConsentRequest.__audit_resource_type__,
+            AuditLog.resource_id.in_(request_ids),
+        )
+        .order_by(AuditLog.created_at)
+    )
+    for ident, at, changed in rows.all():
+        status = (changed or {}).get("status")
+        if status:
+            times[ident].setdefault(status, _aware(at))
+    return times
+
+
+def current_status(
+    request: AbdmConsentRequest,
+    artefacts: list[AbdmHiuConsentArtefact],
+    times: dict[str, datetime],
+    *,
+    now: datetime,
+) -> tuple[str, datetime | None]:
+    """The status to show, and when it took effect.
+
+    An expiry is known in advance, so it does not wait for NHA's EXPIRED
+    notice, which can come late or not at all (HIU_FLOW_301). What binds is the
+    expiry the patient granted, which may not be the one we asked for.
+    """
+    if request.status not in {"requested", "granted", "expired"}:
+        return request.status, times.get(request.status)
+    granted = [_aware(a.expires_at) for a in artefacts if a.expires_at is not None]
+    expiry = max(granted) if granted else _aware(request.requested_expiry)
+    if request.status == "expired":
+        return "expired", min(expiry, times.get("expired", expiry))
+    if expiry <= now:
+        return "expired", expiry
+    return request.status, times.get(request.status)
 
 
 def _clear_key(row: AbdmHiuHealthInformationRequest) -> None:

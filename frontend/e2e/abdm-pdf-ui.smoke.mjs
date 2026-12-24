@@ -38,9 +38,10 @@ const bundle = { resourceType: "Bundle", type: "document", entry: [
   { resource: { resourceType: "Composition", title: "Synthetic external PDF", status: "final" } },
   { resource: { resourceType: "Binary", contentType: "application/pdf", data: syntheticPdf() } },
 ] };
-const workspace = { patient_id: patient, patient_name: "Synthetic PDF Patient", abha_address: "synthetic@sbx",
+const workspace = { patient_id: patient, patient_name: "Synthetic PDF Patient", abha_address: "synthetic@sbx", abha_number: null,
   identity_verified: true, requester_ready: false, next_offset: null,
   requests: [{ id: randomUUID(), status: "granted", delivery_status: "done", hi_types: ["Prescription"],
+    abha_address: "synthetic@sbx", purpose_code: "CAREMGT", requested_at: now, granted_at: now, status_at: now,
     date_range_from: now, date_range_to: now, requested_expiry: now, artefacts: [],
     transfers: [{ id: randomUUID(), status: "received", delivery_status: "done", received_pages: 1, expected_pages: 1,
       records: [{ id: record, hi_type: "Prescription", source_hip_id: "SYNTHETIC-HIP", document_at: now, status: "stored", available: true }] }] }] };

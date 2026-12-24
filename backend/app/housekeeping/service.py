@@ -4,6 +4,9 @@ A vacated bed goes to 'cleaning' with a turnover task in the same transaction
 as the discharge or transfer that vacated it. Completing the task is what
 returns the bed to 'vacant'. Cancelling one says why, and frees the bed too:
 the person cancelling is saying it does not need cleaning, on the record.
+
+A terminal or isolation clean raised by hand holds an empty bed the same way.
+A bed is free only when no such task is left on it.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +24,7 @@ from app.housekeeping.models import OPEN_STATUSES, HousekeepingTask
 from app.laundry import service as laundry
 
 _DEDUPED_TASK_TYPES = ("routine_clean", "terminal_clean", "linen_change")
+BED_HOLDING_TYPES = ("bed_turnover", "terminal_clean")
 _LETTER_RE = re.compile(r"[A-Za-z\u0900-\u097F]")
 _ASCII_WORD_RE = re.compile(r"^[A-Za-z]+$")
 _VOWEL_RE = re.compile(r"[aeiouyAEIOUY]")
@@ -108,8 +112,10 @@ async def raise_task(
     ward = await db.get(Ward, ward_id)
     if ward is None or ward.facility_id != facility_id:
         raise HousekeepingError("ward_not_found", "Ward not found", 404)
+    bed = None
     if bed_id is not None:
-        bed = await db.get(Bed, bed_id)
+        # Locked, so an admission cannot take the bed while this decides to hold it.
+        bed = (await db.execute(select(Bed).where(Bed.id == bed_id).with_for_update())).scalar_one_or_none()
         if bed is None or bed.ward_id != ward_id:
             raise HousekeepingError("bed_not_found", "Bed not found in that ward", 404)
     if task_type == "bed_turnover":
@@ -149,6 +155,10 @@ async def raise_task(
             "An open cleaning task of this type already exists for this location",
             409,
         ) from None
+    # An occupied bed is held by the turnover its discharge raises.
+    if bed is not None and _holds_bed(task) and bed.status == "vacant":
+        bed.status = "cleaning"
+        await db.flush()
     return task
 
 
@@ -172,11 +182,37 @@ async def start(db: AsyncSession, task: HousekeepingTask, *, user_id: uuid.UUID,
     return task
 
 
+def _holds_bed(task: HousekeepingTask) -> bool:
+    return task.bed_id is not None and (task.task_type in BED_HOLDING_TYPES or bool(task.isolation_protocol))
+
+
 async def _free_bed(db: AsyncSession, task: HousekeepingTask) -> None:
-    if task.bed_id is None or task.task_type != "bed_turnover":
+    if not _holds_bed(task):
         return
     bed = (await db.execute(select(Bed).where(Bed.id == task.bed_id).with_for_update())).scalar_one_or_none()
-    if bed is not None and bed.status == "cleaning":
+    if bed is None or bed.status != "cleaning":
+        return
+    still_held = await db.scalar(
+        select(HousekeepingTask.id).where(
+            HousekeepingTask.bed_id == bed.id,
+            HousekeepingTask.id != task.id,
+            or_(
+                and_(
+                    HousekeepingTask.status.in_(OPEN_STATUSES),
+                    or_(
+                        HousekeepingTask.task_type.in_(BED_HOLDING_TYPES),
+                        HousekeepingTask.isolation_protocol.is_(True),
+                    ),
+                ),
+                and_(
+                    HousekeepingTask.status == "done",
+                    HousekeepingTask.isolation_protocol.is_(True),
+                    HousekeepingTask.verified_at.is_(None),
+                ),
+            ),
+        ).limit(1)
+    )
+    if still_held is None:
         bed.status = "vacant"
 
 

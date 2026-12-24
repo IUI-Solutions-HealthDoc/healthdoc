@@ -6,7 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in to HealthDoc HIMS</title>
   <link rel="icon" href="${logo}">
-  <link rel="stylesheet" href="${url.resourcesPath}/css/portal.css">
+  <link rel="stylesheet" href="${url.resourcesPath}/css/portal.css?v=2">
+  <script src="${url.resourcesPath}/js/show-password.js" defer></script>
 </head>
 <body>
   <div class="portal">
@@ -74,7 +75,7 @@
             <label for="password">Password</label>
             <div class="password">
               <input id="password" name="password" type="password" autocomplete="current-password" required>
-              <button type="button" aria-label="Show password" onclick="var p=document.getElementById('password'); var show=p.type==='password'; p.type=show?'text':'password'; this.setAttribute('aria-label', show?'Hide password':'Show password');">
+              <button type="button" id="show-password" aria-label="Show password">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.integrations.abdm.hip.documents import DocumentUnavailable, resolve_context_document
-from app.integrations.abdm.hip.linking import demographics
+from app.integrations.abdm.hip.linking import demographics, token_requests
 from app.integrations.abdm.hip.models import AbdmCareContext, AbdmCareContextLink
 from app.integrations.abdm.jobs import TOKEN_CALLBACK_RECOVERY_MARKER, AbdmJob, job_id
 from app.patients.models import Patient
@@ -80,24 +80,11 @@ async def queue_token_callback_retry(
     ):
         raise DocumentUnavailable("Patient identity changed during linking")
     demographics(patient)
-    recent = (
-        (
-            await db.execute(
-                select(AbdmJob)
-                .join(AbdmCareContextLink, AbdmCareContextLink.id == AbdmJob.target_id)
-                .where(
-                    AbdmJob.kind == "link_token",
-                    AbdmJob.facility_id == facility_id,
-                    AbdmCareContextLink.facility_id == facility_id,
-                    AbdmCareContextLink.abha_address == link.abha_address,
-                    AbdmJob.updated_at >= now - timedelta(hours=24),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if any(row.id != ident for row in recent):
+    # Links waiting for this very token have asked for nothing and do not count.
+    if await token_requests(
+        db, facility_id=facility_id, abha_address=link.abha_address,
+        since=now - timedelta(hours=24), exclude=ident,
+    ):
         raise DocumentUnavailable("Other recent token requests exist; ask NHA before retrying")
     contexts = (
         (
