@@ -281,6 +281,12 @@ cd frontend && HEALTHDOC_URL=https://app.healthdoc.world npm run electron:dev
 The backend already allows the `app://healthdoc` origin. Building a signed
 installer (electron-builder) is a separate follow-up.
 
+## A separate site for the security audit
+
+An auditor must not test the site that holds patients.
+[AUDIT-SITE.md](AUDIT-SITE.md) describes a temporary second project with
+invented data. It has not been created.
+
 ## Rollback
 
 Until step 7, the Mac is untouched: `docker start healthdoc-backend-1

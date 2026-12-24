@@ -281,15 +281,10 @@ jobs:
       - name: Start the complete stack and seed linked identities
         env:
           FRONTEND_TARGET: prod
-        run: |
-          set -o pipefail
-          make setup 2>&1 | tee "$RUNNER_TEMP/setup.log" && exit 0
-          # Some runners still hold port 443 when nginx starts. Show what holds
-          # it and try once more. Any other failure is a real one.
-          grep -q 'address already in use' "$RUNNER_TEMP/setup.log" || exit 1
-          sudo ss -tanp 'sport = :443' || true
-          sleep 10
-          make setup
+          # Some runners have a proxy of their own on 127.0.0.2:443. Listening
+          # on every address then fails, and nginx never starts.
+          WEB_BIND: "127.0.0.1:"
+        run: make setup
 
       - name: Staff and patient authentication and bearer API gates
         working-directory: frontend
