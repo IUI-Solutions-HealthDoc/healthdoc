@@ -28,11 +28,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.idempotency_models import IdempotencyKey
 
 
-def hash_request_body(payload: BaseModel) -> str:
+def hash_request_body(payload: BaseModel, *path_ids: uuid.UUID) -> str:
     """A stable fingerprint of the request body. Used to detect "same key,
     different body" -- reusing a key for a genuinely different request is
-    a client bug, not something to silently allow."""
-    return hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+    a client bug, not something to silently allow.
+
+    Pass the record's id when it is in the path. Two approvals have the same
+    body, so without it a reused key answered with the other record's result
+    and left this one undecided."""
+    parts = [payload.model_dump_json(), *(str(path_id) for path_id in path_ids)]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
 async def check_idempotency(

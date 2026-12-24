@@ -22,6 +22,7 @@ from app.common.patient_scope import require_patient_scope
 from app.orders.models import Prescription
 from app.pharmacy.models import PharmacyDispense
 from app.patients.models import Patient
+from app.pharmacy.course import course_quantity
 from app.pharmacy.interactions import DrugInteractionConflict, check_against_existing
 from app.pharmacy.models import PharmacyReturn
 from app.pharmacy.schemas import (
@@ -35,6 +36,7 @@ from app.pharmacy.schemas import (
     BatchAllocation,
     BatchAvailability,
     DispenseCreate,
+    DispenseItemCreate,
     DispenseItemOut,
     DispenseOut,
     ExpiringBatch,
@@ -640,6 +642,81 @@ async def _publish_low_stock_alerts(
         await publish_event(stock_alert_channel(facility_id), event_type, payload)
 
 
+_MIN_QUANTITY_REASON = 10
+
+
+def _check_course_limit(item: DispenseItemCreate, course: Decimal, *, controlled: bool) -> None:
+    """Refuse more than the course unless someone says why.
+
+    A reason is enough for an ordinary medicine, because sealed strips do not
+    match every course. Nothing justifies it for a controlled drug.
+    """
+    if item.quantity_dispensed <= course:
+        return
+    reason = (item.quantity_override_reason or "").strip()
+    if not controlled and len(reason) >= _MIN_QUANTITY_REASON:
+        return
+    detail = {
+        "code": "controlled_exceeds_course" if controlled else "exceeds_course",
+        "prescription_item_id": str(item.prescription_item_id),
+        "course": str(course),
+        "requested": str(item.quantity_dispensed),
+        "message": f"The prescribed course is {course} and {item.quantity_dispensed} was requested. "
+        + (
+            "A controlled drug cannot be dispensed beyond the prescribed course."
+            if controlled
+            else "Reduce the quantity, or give a reason of at least "
+            f"{_MIN_QUANTITY_REASON} characters."
+        ),
+    }
+    raise HTTPException(status_code=422, detail=detail)
+
+
+async def _require_witness(
+    db: AsyncSession,
+    payload: DispenseCreate,
+    *,
+    facility_id: UUID,
+    dispenser_id: UUID,
+) -> str:
+    """The witness's name, once they are known to be a different colleague.
+
+    This was a free-text box marked optional and checked only on the screen, so
+    morphine could leave on one person's word. An account can be checked; a
+    typed name cannot.
+    """
+    if not payload.controlled_drug_verified:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "controlled_verification_required",
+                "message": "Confirm the patient's identity and the controlled drug register entry "
+                "before dispensing.",
+            },
+        )
+    name = None
+    if payload.controlled_drug_witness_id not in (None, dispenser_id):
+        name = (
+            await db.execute(
+                text(
+                    "SELECT full_name FROM users "
+                    "WHERE id = :id AND facility_id = :facility_id AND is_active"
+                ),
+                {"id": str(payload.controlled_drug_witness_id), "facility_id": str(facility_id)},
+            )
+        ).scalar_one_or_none()
+    if name is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "controlled_witness_required",
+                "message": "Choose a colleague at this facility, other than yourself, who witnessed "
+                "this controlled drug being dispensed.",
+            },
+        )
+    return name
+
+
 async def create_dispense(
     db: AsyncSession,
     payload: DispenseCreate,
@@ -809,7 +886,8 @@ async def create_dispense(
         prescribed_row = (
             await db.execute(
                 text("""
-                    SELECT pi.medicine_item_id, ii.ingredient_code, ii.name AS item_name,
+                    SELECT pi.medicine_item_id, pi.dosage, pi.frequency, pi.duration_days,
+                           ii.form, ii.strength, ii.ingredient_code, ii.name AS item_name,
                            COALESCE(ii.is_controlled_drug, false) AS is_controlled_drug
                     FROM prescription_items pi
                     LEFT JOIN inventory_items ii ON ii.id = pi.medicine_item_id
@@ -830,9 +908,7 @@ async def create_dispense(
                 },
             )
         prescribed_item_ids[item.prescription_item_id] = prescribed_row["medicine_item_id"]
-        if prescribed_row["is_controlled_drug"]:
-            controlled_items_dispensed.append(prescribed_row["item_name"] or str(prescribed_row["medicine_item_id"]))
-
+        supplied = prescribed_row
         ingredient_code = prescribed_row["ingredient_code"]
         if item.substitute_item_id is not None:
             if item.substitute_item_id == prescribed_row["medicine_item_id"]:
@@ -843,7 +919,8 @@ async def create_dispense(
             substitute_row = (
                 await db.execute(
                     text("""
-                        SELECT ingredient_code
+                        SELECT ingredient_code, form, strength, name AS item_name,
+                               COALESCE(is_controlled_drug, false) AS is_controlled_drug
                         FROM inventory_items
                         WHERE id = :id AND item_type = 'medicine' AND is_active
                     """),
@@ -853,6 +930,24 @@ async def create_dispense(
             if substitute_row is None:
                 raise HTTPException(status_code=404, detail="Substitute medicine not found")
             ingredient_code = substitute_row["ingredient_code"]
+            supplied = substitute_row
+
+        # What leaves the shelf decides both checks: a substitute can be a
+        # controlled drug, or a strength that needs a different count.
+        controlled = supplied["is_controlled_drug"]
+        if controlled:
+            controlled_items_dispensed.append(supplied["item_name"])
+        course = course_quantity(
+            form=supplied["form"],
+            strength=supplied["strength"],
+            dosage=prescribed_row["dosage"],
+            frequency=prescribed_row["frequency"],
+            duration_days=prescribed_row["duration_days"],
+        )
+        # After the first supply the remaining-balance check above is the limit.
+        prior = prior_by_item.get(item.prescription_item_id)
+        if course is not None and not (prior and prior["dispensed"]):
+            _check_course_limit(item, course, controlled=controlled)
 
         try:
             await check_prescription_item(
@@ -897,6 +992,12 @@ async def create_dispense(
 
         if ingredient_code is not None:
             _checked_ingredient_codes.append(ingredient_code)
+
+    witness_name = None
+    if controlled_items_dispensed:
+        witness_name = await _require_witness(
+            db, payload, facility_id=facility_id, dispenser_id=current_user_id
+        )
 
     plan: list[dict] = []
     # Track quantity already claimed against each explicitly-pinned batch_id
@@ -1206,9 +1307,10 @@ async def create_dispense(
             "prescription_item_id": str(i.prescription_item_id),
             "allergy_override_reason": i.allergy_override_reason,
             "interaction_override_reason": i.interaction_override_reason,
+            "quantity_override_reason": i.quantity_override_reason,
         }
         for i in payload.items
-        if i.allergy_override_reason or i.interaction_override_reason
+        if i.allergy_override_reason or i.interaction_override_reason or i.quantity_override_reason
     ]
 
     await write_audit_log(
@@ -1221,9 +1323,24 @@ async def create_dispense(
             "overrides": overrides if overrides else None,
             "controlled_drugs": controlled_items_dispensed if controlled_items_dispensed else None,
             "controlled_drug_verified": payload.controlled_drug_verified if controlled_items_dispensed else None,
-            "controlled_drug_witness": payload.controlled_drug_witness if controlled_items_dispensed else None,
+            "controlled_drug_witness": witness_name,
+            "controlled_drug_witness_id": (
+                str(payload.controlled_drug_witness_id) if witness_name else None
+            ),
         },
     )
+    if witness_name:
+        # The dispenser names the witness and nobody countersigns, so put the
+        # claim in the notice history that the HOD and admin read.
+        await _write_notification(
+            db, recipient_user_id=payload.controlled_drug_witness_id,
+            notification_type="controlled_drug_witness",
+            title="Controlled drug dispensed with a witness",
+            body=f"{witness_name} was named as the witness for "
+                 f"{', '.join(controlled_items_dispensed)}.",
+            reference_type="pharmacy_dispenses", reference_id=dispense_id,
+            facility_id=facility_id,
+        )
 
     await _publish_low_stock_alerts(db, facility_id=facility_id, plan=plan)
 
@@ -1267,6 +1384,23 @@ async def list_dispenses_for_prescription(
             {"id": str(prescription_id)},
         )
     ).mappings().all()
+
+    course_rows = (
+        await db.execute(
+            text("""
+                SELECT pi.id, pi.dosage, pi.frequency, pi.duration_days, ii.form, ii.strength
+                FROM prescription_items pi
+                JOIN inventory_items ii ON ii.id = pi.medicine_item_id
+                WHERE pi.prescription_id = :id
+            """),
+            {"id": str(prescription_id)},
+        )
+    ).mappings().all()
+    course_by_item: dict[str, Decimal] = {}
+    for line in course_rows:
+        quantity = course_quantity(**{key: value for key, value in line.items() if key != "id"})
+        if quantity is not None:
+            course_by_item[str(line["id"])] = quantity
 
     dispensed_totals: dict[str, Decimal] = {}
     history: list[PrescriptionDispenseHistoryItem] = []
@@ -1347,6 +1481,7 @@ async def list_dispenses_for_prescription(
     return PrescriptionDispenseHistoryOut(
         prescription_id=prescription_id,
         dispensed_by_item=dispensed_totals,
+        course_by_item=course_by_item,
         dispenses=history,
     )
 
@@ -1373,6 +1508,7 @@ async def approve_substitution(
                 WHERE pdi.id = :id
                   AND p.facility_id = :facility_id
                   AND e.provider_user_id = :approving_user_id
+                FOR UPDATE OF pdi
             """),
             {
                 "id": str(item_row_id),
@@ -2578,12 +2714,19 @@ async def issue_indent(
                     JOIN stock_locations sl ON sl.id = ib.stock_location_id
                     JOIN facilities fac ON fac.id = sl.facility_id
                     WHERE ib.item_id = :item_id AND sl.facility_id = :facility_id
+                      -- A store supplies an indent. Without this the earliest batch
+                      -- could come off another ward's shelf, or the requester's own.
+                      AND COALESCE(sl.location_type, 'pharmacy') IN ('central', 'pharmacy')
+                      AND sl.id IS DISTINCT FROM CAST(:dest_loc_id AS uuid)
                       AND ib.quantity > ib.reserved_quantity
                       AND ib.expiry_date >= (now() AT TIME ZONE fac.timezone)::date
                     ORDER BY ib.expiry_date ASC
                     FOR UPDATE OF ib
                 """),
-                {"item_id": str(it["item_id"]), "facility_id": str(facility_id)},
+                {
+                    "item_id": str(it["item_id"]), "facility_id": str(facility_id),
+                    "dest_loc_id": str(dest_loc_id) if dest_loc_id else None,
+                },
             )
         ).mappings().all()
 
@@ -3331,6 +3474,14 @@ async def create_pharmacy_return(
     from app.orders.models import PrescriptionItem
     from app.pharmacy.models import PharmacyDispenseItem
 
+    # One return at a time for a patient. Each request adds up earlier returns
+    # before writing its own, so requests sent together all saw the same total:
+    # five of six returns of 40 were accepted against 100 dispensed. NO KEY
+    # UPDATE does not block other work that only refers to this patient.
+    await db.execute(
+        select(Patient.id).where(Patient.id == payload.patient_id).with_for_update(key_share=True)
+    )
+
     if payload.dispense_id:
         dispense = (await db.execute(select(PharmacyDispense.id)
             .join(Prescription, Prescription.id == PharmacyDispense.prescription_id)
@@ -3380,56 +3531,55 @@ async def create_pharmacy_return(
                     ),
                 },
             )
-    else:
-        # Even without an explicit dispense_id, verify the patient actually
-        # received this medicine at this facility and that cumulative returns
-        # do not exceed cumulative dispensed quantity.
-        total_dispensed = (
-            await db.execute(
-                select(sa_func.coalesce(sa_func.sum(PharmacyDispenseItem.quantity_dispensed), Decimal("0")))
-                .join(PharmacyDispense, PharmacyDispense.id == PharmacyDispenseItem.dispense_id)
-                .join(Prescription, Prescription.id == PharmacyDispense.prescription_id)
-                .outerjoin(PrescriptionItem, PrescriptionItem.id == PharmacyDispenseItem.prescription_item_id)
-                .outerjoin(InventoryBatch, InventoryBatch.id == PharmacyDispenseItem.batch_id)
-                .where(
-                    Prescription.patient_id == payload.patient_id,
-                    Prescription.facility_id == facility_id,
-                    PharmacyDispense.status != DispenseStatus.CANCELLED,
-                    (InventoryBatch.item_id == payload.item_id)
-                    | (PrescriptionItem.medicine_item_id == payload.item_id)
-                    | (PharmacyDispenseItem.substitute_item_id == payload.item_id),
-                )
+    # The patient's overall total applies as well. A return that names no
+    # dispense is invisible to the check above, so it could be repeated by
+    # naming one.
+    total_dispensed = (
+        await db.execute(
+            select(sa_func.coalesce(sa_func.sum(PharmacyDispenseItem.quantity_dispensed), Decimal("0")))
+            .join(PharmacyDispense, PharmacyDispense.id == PharmacyDispenseItem.dispense_id)
+            .join(Prescription, Prescription.id == PharmacyDispense.prescription_id)
+            .outerjoin(PrescriptionItem, PrescriptionItem.id == PharmacyDispenseItem.prescription_item_id)
+            .outerjoin(InventoryBatch, InventoryBatch.id == PharmacyDispenseItem.batch_id)
+            .where(
+                Prescription.patient_id == payload.patient_id,
+                Prescription.facility_id == facility_id,
+                PharmacyDispense.status != DispenseStatus.CANCELLED,
+                (InventoryBatch.item_id == payload.item_id)
+                | (PrescriptionItem.medicine_item_id == payload.item_id)
+                | (PharmacyDispenseItem.substitute_item_id == payload.item_id),
             )
-        ).scalar_one()
-        if total_dispensed <= Decimal("0"):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "item_never_dispensed",
-                    "message": "Cannot record a return because this medicine was never dispensed to this patient.",
-                },
+        )
+    ).scalar_one()
+    if total_dispensed <= Decimal("0"):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "item_never_dispensed",
+                "message": "Cannot record a return because this medicine was never dispensed to this patient.",
+            },
+        )
+    total_returned = (
+        await db.execute(
+            select(sa_func.coalesce(sa_func.sum(PharmacyReturn.quantity), Decimal("0")))
+            .where(
+                PharmacyReturn.facility_id == facility_id,
+                PharmacyReturn.patient_id == payload.patient_id,
+                PharmacyReturn.item_id == payload.item_id,
             )
-        total_returned = (
-            await db.execute(
-                select(sa_func.coalesce(sa_func.sum(PharmacyReturn.quantity), Decimal("0")))
-                .where(
-                    PharmacyReturn.facility_id == facility_id,
-                    PharmacyReturn.patient_id == payload.patient_id,
-                    PharmacyReturn.item_id == payload.item_id,
-                )
-            )
-        ).scalar_one()
-        if (total_returned + payload.quantity) > total_dispensed:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "return_exceeds_dispensed",
-                    "message": (
-                        f"Return quantity ({payload.quantity}) plus prior returns ({total_returned}) "
-                        f"exceeds total dispensed quantity ({total_dispensed})."
-                    ),
-                },
-            )
+        )
+    ).scalar_one()
+    if (total_returned + payload.quantity) > total_dispensed:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "return_exceeds_dispensed",
+                "message": (
+                    f"Return quantity ({payload.quantity}) plus prior returns ({total_returned}) "
+                    f"exceeds total dispensed quantity ({total_dispensed})."
+                ),
+            },
+        )
     # 1. Validate patient
     patient_res = await db.execute(
         select(Patient.id).where(Patient.id == payload.patient_id)

@@ -2,12 +2,14 @@
 radiology module router - issue #203: order receive + scheduling;
 radiologist draft + sign-off.
 """
+import logging
 import asyncio
 import hashlib
 import io
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -17,12 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.accession import RADIOLOGY, allocate_accession_number
+from app.common.enums import ScanStatus
 from app.common.patient_brief import patient_briefs
 from app.common.db import get_db
 from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.files.minio_client import ensure_bucket, get_minio_client
-from app.files.service import MAX_FILE_SIZE_BYTES, sniff_content_type
+from app.files.scanner import require_clean
+from app.files.service import INFECTED_FILE, MAX_FILE_SIZE_BYTES, sniff_content_type
 from app.orders.models import Order
 from app.radiology.fhir import build_diagnostic_report_bundle
 from app.radiology.models import RadiologyAttachment, RadiologyOrderItem, RadiologyReport
@@ -51,6 +55,9 @@ ALLOWED_RADIOLOGY_MIMES = frozenset({
     "application/pdf",
     "application/dicom",
 })
+ATTACHMENT_BUCKET = "radiology-attachments"
+
+log = logging.getLogger("healthdoc.radiology")
 
 router = APIRouter(prefix="/radiology", tags=["radiology"])
 
@@ -931,20 +938,25 @@ async def upload_order_attachment(
             detail=f"File exceeds maximum allowed size of {MAX_FILE_SIZE_BYTES} bytes",
         )
 
-    mime_type = sniff_content_type(data) or file.content_type or "application/octet-stream"
-    is_dicom_file = (file.filename or "").lower().endswith(".dcm") or (len(data) > 132 and data[128:132] == b"DICM")
-    if is_dicom_file:
-        mime_type = "application/dicom"
+    # The bytes decide. The browser's own label and the file name were accepted
+    # here before, so a web page named scan.dcm was stored as an image.
+    mime_type = sniff_content_type(data)
+    if mime_type is None and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        mime_type = "image/webp"
     if mime_type not in ALLOWED_RADIOLOGY_MIMES:
         raise HTTPException(
             status_code=415,
             detail="Unsupported attachment format. Upload JPEG, PNG, WebP, PDF, or DICOM (.dcm) files only.",
         )
+    scan_status = await require_clean(
+        data, facility_id=current_db_user.facility_id, user_id=current_db_user.id
+    )
     checksum = hashlib.sha256(data).hexdigest()
 
     file_id = uuid.uuid4()
-    file_key = f"{order.facility_id}/{order.id}/{file_id}_{file.filename}"
-    bucket = "radiology-attachments"
+    # The name stays in its own column: here the sender would choose the path.
+    file_key = f"{order.facility_id}/{order.id}/{file_id}"
+    bucket = ATTACHMENT_BUCKET
 
     client = get_minio_client()
     try:
@@ -974,6 +986,7 @@ async def upload_order_attachment(
         mime_type=mime_type,
         file_size_bytes=len(data),
         checksum_sha256=checksum,
+        scan_status=scan_status.value,
         uploaded_by=current_db_user.id,
     )
     db.add(attachment)
@@ -1074,24 +1087,29 @@ async def download_attachment(
     attachment = (await db.execute(stmt)).scalar_one_or_none()
     if attachment is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
+    if attachment.scan_status == ScanStatus.INFECTED.value:
+        raise HTTPException(409, INFECTED_FILE)
 
     client = get_minio_client()
-    bucket = "radiology-attachments"
+    bucket = ATTACHMENT_BUCKET
 
     try:
         response = await asyncio.to_thread(client.get_object, bucket, attachment.file_key)
         data = response.read()
         response.close()
         response.release_conn()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch object from storage: {e}")
+    except Exception as exc:
+        # The storage client's message names the bucket, key and internal host.
+        log.exception("radiology attachment %s could not be read", attachment.id)
+        raise HTTPException(status_code=502, detail="The file could not be read from storage") from exc
 
-    safe_name = (attachment.file_name or "attachment").replace('"', "").replace("\n", "").replace("\r", "")
     return StreamingResponse(
         io.BytesIO(data),
         media_type=attachment.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            # Percent-encoded: a header cannot carry a Hindi file name as it is,
+            # and such a download answered 500.
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(attachment.file_name)}",
             "X-Content-Type-Options": "nosniff",
             "Content-Length": str(len(data)),
         },

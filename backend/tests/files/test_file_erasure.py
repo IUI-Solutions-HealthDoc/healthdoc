@@ -238,11 +238,9 @@ async def test_erasing_twice_is_refused(session_factory, facility_id, user_id, n
 async def test_a_failed_object_removal_leaves_the_file_intact(
     session_factory, facility_id, user_id, no_minio
 ):
-    """Order matters: MinIO first, tombstone second.
-
-    The other order produces a row certifying the data is gone while the object
-    is still sitting in the bucket — a false erasure certificate, which is worse
-    than a visible failure because nobody goes looking for it.
+    """A row certifying the data is gone while the object is still sitting in the
+    bucket is a false erasure certificate, which is worse than a visible failure
+    because nobody goes looking for it. The savepoint takes the tombstone back.
     """
     async with session_factory() as db:
         file_id = await _seed_file(db, facility_id, user_id)
@@ -257,6 +255,21 @@ async def test_a_failed_object_removal_leaves_the_file_intact(
         record = await db.get(FileRecord, file_id)
         assert not record.is_erased, "nothing may be certified erased while the object remains"
         assert record.object_key is not None
+
+
+async def test_a_refused_tombstone_leaves_the_object_alone(
+    session_factory, facility_id, user_id, no_minio
+):
+    """The other half: if the row cannot be written, the bytes must survive.
+    Removing them first destroyed the file and left no record of the request."""
+    async with session_factory() as db:
+        file_id = await _seed_file(db, facility_id, user_id)
+        with pytest.raises(Exception, match="foreign key"):
+            await service.erase_file(
+                db, file_id, facility_id=facility_id, user_id=uuid.uuid4(),
+                reason="request", ip_address=None,
+            )
+        no_minio.return_value.remove_object.assert_not_called()
 
 
 async def test_another_facilitys_file_cannot_be_erased(

@@ -232,6 +232,7 @@ do not merge out of order.**
 | 0111 | seed_vaccines_and_medicine_ingredients | DATA vaccine_catalogue, inventory_items | Seeds the canonical Indian UIP national vaccine catalogue (`ON CONFLICT (code) DO NOTHING`) so staging and fresh facilities have active vaccines out of the box, and backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on imported brand-only medicines without overwriting manual entries. |
 | 0112 | backfill_expanded_medicine_formulary | DATA inventory_items | Backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on `inventory_items` (`item_type = 'medicine'`) using the expanded Indian hospital formulary and INN generic matcher without overwriting manually maintained values. |
 | 0113 | ot_actual_started_at_and_program_names | ALTER ot_schedules; DATA care_programs, program_enrolments | Adds nullable `actual_started_at timestamptz` to `ot_schedules` so starting surgery records the actual start time for completion prefill, and unifies British English `Care Programme` naming across `care_programs` and `program_enrolments`. |
+| 0114 | radiology_attachment_scan_status | ALTER radiology_attachments ADD scan_status varchar(50) NOT NULL DEFAULT 'skipped' | The malware scan result for radiology images and reports, with the same values as `files.scan_status`. Existing rows are `skipped`: they were never scanned. `python -m scripts.scan_stored_files` settles them once a scanner is configured. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -411,7 +412,7 @@ device_id       text
 chain_seq       bigint NOT NULL                  -- per-facility monotonic order (seq_audit_<facility>)
 prev_hash       char(64) NULL                    -- NULL until sealed
 entry_hash      char(64) NULL                    -- sha256(prev_hash + canonical payload), sealer-computed
-signature       text NULL                        -- Ed25519, sealer-signed
+signature       text NULL                        -- HMAC-SHA256 with AUDIT_SIGNING_KEY, sealer-signed
 signer_key_id   text NULL
 sealed_at       timestamptz NULL                 -- NULL = not yet chained (alert if > 15 min old)
 UNIQUE (facility_id, chain_seq)
@@ -1971,6 +1972,7 @@ file_name varchar(255) NOT NULL
 mime_type varchar(100) NOT NULL
 file_size_bytes integer NOT NULL
 checksum_sha256 varchar(64) NOT NULL
+scan_status varchar(50) NOT NULL DEFAULT 'skipped'
 uploaded_by UUID NOT NULL REFERENCES users(id)
 uploaded_at timestamptz NOT NULL
 ```
@@ -3238,7 +3240,7 @@ requirements. (Not HIPAA — that is US law; reviewers sometimes suggest it by h
 | Patient photo, ID-proof scans | MinIO via `files` | Private buckets; DB stores object references only; served via short-lived presigned URLs; every access row in `file_access_log`. |
 | Clinical data (encounters, diagnoses, results, notes) | 0007–0011 tables + Mongo `clinical_notes` | Role-gated (`require_roles`), consent-gated via `consent_records`; every read logged to `data_access_log` including denials and break-glass emergency access. |
 | Financial data (invoices, payments, refunds) | 0014 tables | Immutability trigger, gapless numbering, CRITICAL sync sensitivity (never auto-resolved), reversal-only corrections. |
-| Every mutation | all modules | `audit_logs`: append-only, hash-chained (sha256 prev+payload), Ed25519-signed, monthly partitions, integrity-check job (`audit_integrity_checks`). |
+| Every mutation | all modules | `audit_logs`: append-only, hash-chained (sha256 prev+payload), HMAC-SHA256-signed, monthly partitions, integrity-check job (`audit_integrity_checks`). |
 | Credentials | Keycloak only | No password columns anywhere in this schema. JWT `sub` ↔ `users.keycloak_sub`. |
 | Blood-donor contact data | `blood_donors` | Same handling as patient contact data: never on public displays, masked in lists, exports audited. |
 | Backups & retention | ops | DB backups encrypted at rest; audit partitions archived to MinIO with hashes and retained per CERT-In (≥180 days) / DPDP purpose limits; queue-token cleanup is the only scheduled hard delete. |

@@ -13,7 +13,9 @@ import {
   getPrescriptionDispenses,
   searchMedicines,
 } from "@/features/pharmacy/api";
+import type { ApproverCandidate } from "@/features/inventory/types";
 import { ExpiryTracker } from "@/features/pharmacy/ExpiryTracker";
+import { WitnessPicker } from "@/features/pharmacy/WitnessPicker";
 import type {
   DispenseInput,
   DispenseResult,
@@ -22,7 +24,7 @@ import type {
   PrescriptionDispenseHistory,
   PrescriptionItem,
 } from "@/features/pharmacy/types";
-import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { ApiError, apiErrorCode, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale, translate } from "@/lib/i18n";
@@ -37,6 +39,7 @@ interface LineDraft {
   substituteReason: string;
   allergyOverrideReason: string;
   interactionOverrideReason: string;
+  quantityOverrideReason: string;
 }
 
 const emptyLine = (): LineDraft => ({
@@ -49,6 +52,7 @@ const emptyLine = (): LineDraft => ({
   substituteReason: "",
   allergyOverrideReason: "",
   interactionOverrideReason: "",
+  quantityOverrideReason: "",
 });
 
 function MedicineLabel({
@@ -72,6 +76,7 @@ function DispenseLine({
   item,
   draft,
   alreadyDispensed,
+  course,
   disabled,
   onControlledFlag,
   onChange,
@@ -79,6 +84,7 @@ function DispenseLine({
   item: PrescriptionItem;
   draft: LineDraft;
   alreadyDispensed?: string;
+  course?: string;
   disabled?: boolean;
   onControlledFlag: (itemId: string, controlled: boolean) => void;
   onChange: (patch: Partial<LineDraft>) => void;
@@ -183,7 +189,10 @@ function DispenseLine({
           placeholder={t("pharmacy.dispense.quantityPlaceholder")}
         />
       </label>
-      <p className="text-xs text-muted-foreground">{t("pharmacy.dispense.quantityHint")}</p>
+      <p className="text-xs text-muted-foreground">
+        {course ? `${t("pharmacy.dispense.courseHint", { quantity: formatQuantity(course) })} ` : ""}
+        {t("pharmacy.dispense.quantityHint")}
+      </p>
 
       <div className="flex flex-wrap gap-5 text-sm">
         <label className="flex items-center gap-2">
@@ -316,6 +325,15 @@ function DispenseLine({
               onChange={(event) => onChange({ interactionOverrideReason: event.target.value })}
             />
           </label>
+          <label className="space-y-1">
+            <span className="text-muted-foreground">{t("pharmacy.dispense.quantityOverride")}</span>
+            <textarea
+              className="min-h-20 w-full rounded-md border border-border px-3 py-2"
+              maxLength={500}
+              value={draft.quantityOverrideReason}
+              onChange={(event) => onChange({ quantityOverrideReason: event.target.value })}
+            />
+          </label>
         </div>
       </details>
     </fieldset>
@@ -382,7 +400,10 @@ function Dispense() {
   const [history, setHistory] = useState<PrescriptionDispenseHistory | null>(null);
   const [controlledItems, setControlledItems] = useState<Record<string, boolean>>({});
   const [controlledVerified, setControlledVerified] = useState(false);
-  const [controlledWitness, setControlledWitness] = useState("");
+  // The stock lookup can miss a controlled drug, or a substitute can be one. The
+  // server then refuses, and the witness fields must appear for it to be answered.
+  const [controlledRefused, setControlledRefused] = useState(false);
+  const [controlledWitness, setControlledWitness] = useState<ApproverCandidate | null>(null);
   const [drafts, setDrafts] = useState<Record<string, LineDraft>>({});
   const [allowPartial, setAllowPartial] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState("");
@@ -413,7 +434,8 @@ function Dispense() {
       setHistory(dispenseHistory);
       setControlledItems({});
       setControlledVerified(false);
-      setControlledWitness("");
+      setControlledWitness(null);
+      setControlledRefused(false);
       setDrafts(Object.fromEntries(response.items.map((item) => [item.id, emptyLine()])));
       setResult(null);
       setError(null);
@@ -441,10 +463,11 @@ function Dispense() {
 
   const hasSelectedControlled = useMemo(
     () =>
+      controlledRefused ||
       Object.entries(drafts).some(
         ([id, draft]) => Number(draft.quantity) > 0 && Boolean(controlledItems[id]),
       ),
-    [drafts, controlledItems],
+    [drafts, controlledItems, controlledRefused],
   );
 
   function updateDraft(itemId: string, patch: Partial<LineDraft>) {
@@ -484,6 +507,9 @@ function Dispense() {
         ...(draft.interactionOverrideReason.trim()
           ? { interaction_override_reason: draft.interactionOverrideReason.trim() }
           : {}),
+        ...(draft.quantityOverrideReason.trim()
+          ? { quantity_override_reason: draft.quantityOverrideReason.trim() }
+          : {}),
       });
     }
     if (items.length === 0) {
@@ -493,6 +519,10 @@ function Dispense() {
 
     if (hasSelectedControlled && !controlledVerified) {
       setError(t("pharmacy.dispense.controlledVerificationRequired"));
+      return;
+    }
+    if (hasSelectedControlled && !controlledWitness) {
+      setError(t("pharmacy.dispense.controlledWitnessRequired"));
       return;
     }
 
@@ -507,7 +537,7 @@ function Dispense() {
           ...(hasSelectedControlled
             ? {
                 controlled_drug_verified: controlledVerified,
-                controlled_drug_witness: controlledWitness.trim() || null,
+                controlled_drug_witness_id: controlledWitness?.id,
               }
             : {}),
         },
@@ -515,10 +545,18 @@ function Dispense() {
       );
       setResult(response);
       setIdempotencyKey(newIdempotencyKey());
+      // Each supply is witnessed on its own.
+      setControlledVerified(false);
+      setControlledWitness(null);
+      setControlledRefused(false);
       getPrescriptionDispenses(prescription.id)
         .then(setHistory)
         .catch(() => {});
     } catch (reason) {
+      const code = reason instanceof ApiError ? apiErrorCode(reason.payload) : undefined;
+      if (code === "controlled_verification_required" || code === "controlled_witness_required") {
+        setControlledRefused(true);
+      }
       setError(reason instanceof ApiError ? reason.message : translate("pharmacy.msg.dispenseCouldNotBeRecorded"));
     } finally {
       setSubmitting(false);
@@ -620,6 +658,7 @@ function Dispense() {
                   item={item}
                   draft={drafts[item.id] ?? emptyLine()}
                   alreadyDispensed={priorQty}
+                  course={history?.course_by_item?.[item.id]}
                   disabled={itemClosed}
                   onControlledFlag={handleControlledFlag}
                   onChange={(patch) => updateDraft(item.id, patch)}
@@ -645,19 +684,7 @@ function Dispense() {
                     </span>
                   </span>
                 </label>
-                <label className="block max-w-md space-y-1 text-xs">
-                  <span className="text-muted-foreground">
-                    {t("pharmacy.dispense.controlledWitnessLabel")}
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={controlledWitness}
-                    onChange={(event) => setControlledWitness(event.target.value)}
-                    placeholder={t("pharmacy.dispense.controlledWitnessPlaceholder")}
-                    className="w-full rounded-md border border-border bg-white px-3 py-1.5 text-sm"
-                  />
-                </label>
+                <WitnessPicker value={controlledWitness} onChange={setControlledWitness} />
               </div>
             ) : null}
             <label className="flex items-start gap-3 text-sm">
@@ -680,7 +707,7 @@ function Dispense() {
               disabled={
                 submitting ||
                 selectedCount === 0 ||
-                (hasSelectedControlled && !controlledVerified) ||
+                (hasSelectedControlled && !(controlledVerified && controlledWitness)) ||
                 isPrescriptionClosed
               }
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"

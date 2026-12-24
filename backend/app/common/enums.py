@@ -441,11 +441,10 @@ class FileAction(CheckedEnum):
 class ScanStatus(CheckedEnum):
     """Malware-scan state of an uploaded file (§4A.4).
 
-    `skipped` is the MVP default and is deliberately NOT a synonym for
-    `clean`: no ClamAV sidecar is wired up yet, so every row says plainly
-    that no scan happened rather than implying one did. When scanning
-    lands, the serving endpoint gates on `clean` — at which point every
-    existing `skipped` row needs a backfill decision, not a silent pass.
+    `skipped` is deliberately NOT a synonym for `clean`: no scanner was
+    configured when the file arrived. scripts/scan_stored_files.py settles
+    those rows once one is. Only `infected` stops a download, because
+    refusing `skipped` would hide every older report until that has run.
 
     `failed` (the scanner errored) is separate from `infected` (the
     scanner ran and found something) because the responses differ: one is

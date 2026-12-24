@@ -39,11 +39,33 @@ logger = logging.getLogger(__name__)
 GENESIS_HASH = "0" * 64
 
 
-def _signing_key_bytes() -> tuple[bytes, str]:
+#: Rows sealed before AUDIT_SIGNING_KEY was required carry this id, and may have
+#: been signed with PII_ENCRYPTION_KEY instead.
+_LEGACY_KEY_ID = "hmac-sha256-v1"
+
+
+class AuditSigningKeyMissing(RuntimeError):
+    """Production has no key of its own to sign the audit chain with."""
+
+
+def signing_key() -> tuple[bytes, str]:
+    """The key new rows are signed with, and its id.
+
+    Production must have its own. A signature made with a key that is public in
+    this repository, or shared with the data it protects, proves nothing.
+    """
     settings = get_settings()
-    raw = settings.audit_signing_key or settings.pii_encryption_key or "healthdoc-dev-audit-key"
-    key_id = settings.audit_signer_key_id or "hmac-sha256-v1"
-    return raw.encode("utf-8"), key_id
+    if settings.audit_signing_key:
+        return settings.audit_signing_key.encode("utf-8"), settings.audit_signer_key_id
+    if settings.environment.strip().lower() in {"prod", "production"}:
+        raise AuditSigningKeyMissing("AUDIT_SIGNING_KEY is not set, so audit entries cannot be sealed")
+    return b"healthdoc-dev-audit-key", settings.audit_signer_key_id
+
+
+def _mac(key: bytes, entry_hash: str) -> str:
+    return base64.urlsafe_b64encode(
+        hmac.new(key, entry_hash.encode("ascii"), hashlib.sha256).digest()
+    ).decode("ascii")
 
 
 def _utc_iso(dt: datetime) -> str:
@@ -82,17 +104,18 @@ def compute_entry_hash(row: AuditLog, prev_hash: str) -> str:
 
 def sign_entry_hash(entry_hash: str) -> tuple[str, str]:
     """Return `(signature, signer_key_id)` for a 64-char SHA-256 entry hash."""
-    key_bytes, key_id = _signing_key_bytes()
-    mac = hmac.new(key_bytes, entry_hash.encode("ascii"), hashlib.sha256).digest()
-    sig = base64.urlsafe_b64encode(mac).decode("ascii")
-    return sig, key_id
+    key, key_id = signing_key()
+    return _mac(key, entry_hash), key_id
 
 
-def verify_signature(entry_hash: str, signature: str | None) -> bool:
+def verify_signature(entry_hash: str, signature: str | None, key_id: str | None) -> bool:
     if not signature:
         return False
-    expected, _ = sign_entry_hash(entry_hash)
-    return hmac.compare_digest(expected, signature)
+    keys = [signing_key()[0]]
+    legacy = get_settings().pii_encryption_key
+    if key_id == _LEGACY_KEY_ID and legacy:
+        keys.append(legacy.encode("utf-8"))
+    return any(hmac.compare_digest(_mac(key, entry_hash), signature) for key in keys)
 
 
 def partition_name_for(created_at: datetime) -> str:
@@ -299,7 +322,7 @@ async def verify_facility_chains(
             seq_ok = expected_seq is None or int(row.chain_seq) == expected_seq
             link_ok = stored_prev == expected_prev_hash
             hash_ok = stored_hash == recomputed
-            sig_ok = verify_signature(recomputed, row.signature)
+            sig_ok = verify_signature(recomputed, row.signature, row.signer_key_id)
 
             if sig_ok:
                 st["signatures_valid"] += 1
@@ -329,6 +352,11 @@ async def verify_facility_chains(
             )
             db.add(check)
             created_checks.append(check)
+            if not st["chain_valid"]:
+                logger.error(
+                    "audit chain does not verify: facility=%s partition=%s first_mismatch=%s",
+                    fid, pname, st["first_mismatch_id"],
+                )
 
     await db.flush()
     return created_checks

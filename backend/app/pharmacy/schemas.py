@@ -109,6 +109,12 @@ class DispenseItemCreate(BaseModel):
         default=None,
         description="Required (min 20 chars) to dispense an item with a known interaction against another item in the same request. Contraindicated-severity pairs can never be overridden.",
     )
+    quantity_override_reason: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Required (min 10 chars) to give more than the prescribed course, such as a "
+        "sealed strip. Never accepted for a controlled drug.",
+    )
 
     @model_validator(mode="after")
     def validate_substitution(self) -> "DispenseItemCreate":
@@ -131,10 +137,10 @@ class DispenseCreate(BaseModel):
         default=False,
         description="Pharmacist confirmation that patient ID and Schedule H1/controlled drug register were verified.",
     )
-    controlled_drug_witness: str | None = Field(
+    controlled_drug_witness_id: UUID | None = Field(
         default=None,
-        max_length=120,
-        description="Optional witness name or ID reference for Schedule H1/controlled drugs.",
+        description="The colleague who watched a controlled drug being dispensed. An active staff "
+        "member of this facility other than the dispenser. Required for a controlled drug.",
     )
 
     @model_validator(mode="after")
@@ -200,6 +206,11 @@ class PrescriptionDispenseHistoryItem(BaseModel):
 class PrescriptionDispenseHistoryOut(BaseModel):
     prescription_id: UUID
     dispensed_by_item: dict[str, Decimal] = Field(default_factory=dict)
+    course_by_item: dict[str, Decimal] = Field(
+        default_factory=dict,
+        description="Tablets or capsules in the full course. A line whose dose, frequency or "
+        "duration does not add up to a number is left out.",
+    )
     dispenses: list[PrescriptionDispenseHistoryItem] = Field(default_factory=list)
 
 
