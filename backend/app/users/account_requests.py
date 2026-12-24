@@ -25,6 +25,9 @@ class UserAccountRequest(Base, UUIDPk, Timestamps):
     requested_for_full_name: Mapped[str] = mapped_column(Text, nullable=False)
     requested_username: Mapped[str] = mapped_column(String(100), nullable=False)
     requested_roles: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), index=True
+    )
     designation: Mapped[str | None] = mapped_column(String(100))
     employee_id: Mapped[str | None] = mapped_column(String(30))
     registration_number: Mapped[str | None] = mapped_column(String(50))

@@ -164,7 +164,8 @@ Forbidden-route check: `/doctor`
 
 - [ ] `/admin` — verify every admin workspace card and link.
 - [ ] `/admin/users` — create/edit/deactivate staff; test username, mobile,
-  email, role and department validation.
+  email, role and department validation. Choosing Auditor or Admin greys out
+  the roles it cannot be combined with, and an HOD needs a department.
 - [ ] `/admin/account-requests` — verify maker-checker self-approval blocking,
   approve with password and reject with a reason.
 - [ ] `/admin/permissions` — change a facility module only after entering a
