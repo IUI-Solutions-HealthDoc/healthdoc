@@ -333,6 +333,9 @@ class Settings(BaseSettings):
     #: Placeholder means HIU data-transfer requests are refused rather than
     #: sent with an address nobody can reach.
     abdm_hiu_callback_base_url: str = "change-me"
+    #: Link a record to the patient's verified ABHA as soon as it is saved
+    #: (HIP_INTI_LINK_505). False leaves linking to the doctor's own selection.
+    abdm_auto_link: bool = True
     #: HTTPS relay owned by the deployment for delivering the HIP's mediated
     #: user-linking OTP. It receives the documented JSON contract from
     #: integrations/abdm/hip/link_otp.py. Unset means the linking callback

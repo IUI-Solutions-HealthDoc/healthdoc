@@ -15,6 +15,7 @@ from app.integrations.abdm.hip.models import AbdmCareContextLink
 from app.integrations.abdm.hiu.models import AbdmHiuHealthInformationRequest, AbdmReceivedBundle
 from app.integrations.abdm.hiu.requester import RequesterUnavailable, from_staff
 from app.integrations.abdm.jobs import AbdmJob, job_id
+from app.patients.models import Patient
 from app.users.models import User
 
 
@@ -97,6 +98,7 @@ async def status(link_id=None, consent_id=None, requester_username="dev.doctor")
                 AbdmHiuHealthInformationRequest.private_key_encrypted,
             ),
             ("stored_link_tokens", AbdmCareContextLink, AbdmCareContextLink.link_token_encrypted),
+            ("reusable_link_tokens", Patient, Patient.abha_linking_token_encrypted),
         ]:
             output[label] = await db.scalar(
                 select(func.count()).select_from(model).where(column.is_not(None))
