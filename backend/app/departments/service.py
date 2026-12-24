@@ -205,7 +205,7 @@ async def list_rooms(
         count_q = count_q.where(Room.is_active == is_active)
 
     total = (await db.execute(count_q)).scalar_one()
-    q = q.order_by(Room.room_number).offset((page - 1) * page_size).limit(page_size)
+    q = q.order_by(Room.room_number, Room.id).offset((page - 1) * page_size).limit(page_size)
     items = (await db.execute(q)).scalars().all()
     return items, total
 
