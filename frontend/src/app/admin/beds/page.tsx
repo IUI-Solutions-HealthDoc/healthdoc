@@ -11,10 +11,11 @@ import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { listDepartments, type Department } from "@/features/admin/api/departments";
+import { WardRules, type WardAdmits } from "@/features/admin/components/WardRules";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
-interface Ward {
+interface Ward extends WardAdmits {
   id: string;
   name: string;
   department_id: string | null;
@@ -192,6 +193,21 @@ export default function Page() {
       setMessage(t("admin.wards.created", { name: created.name }));
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("admin.wards.createFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRules(target: Ward, rules: WardAdmits) {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await api<Ward>(`/wards/${target.id}/rules`, { method: "PATCH", body: JSON.stringify(rules) });
+      setWards((rows) => rows?.map((w) => (w.id === updated.id ? updated : w)) ?? rows);
+      setMessage(t("admin.wards.rulesSaved", { name: updated.name }));
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : t("admin.wards.rulesFailed"));
     } finally {
       setBusy(false);
     }
@@ -452,6 +468,12 @@ export default function Page() {
               }}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t("admin.ui.addBed")}</button>
           </div>
+
+          {ward ? (
+            <WardRules key={ward.id} rules={ward} busy={busy}
+              onSave={(rules) => void saveRules(ward, rules)}
+              onInvalid={() => { setMessage(null); setError(t("admin.wards.invalidAgeRange")); }} />
+          ) : null}
 
           {beds === null ? <p className="text-sm text-muted-foreground">{t("admin.ui.loadingBeds")}</p> : beds.length === 0 ? (
             <p className="text-sm text-amber-800">{t("admin.ui.thisWardHasNoBedsYet")}</p>

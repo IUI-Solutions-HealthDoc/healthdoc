@@ -106,6 +106,22 @@ async def enrol_patient(
     ).scalar_one_or_none()
     program_name = prog.program_name if prog else body.program_code
 
+    if prog is not None and prog.category == "maternal" and patient.sex == "male":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "programme_not_for_patient",
+                "message": f"{program_name} is not for a patient registered as male.",
+            },
+        )
+    today = await facility_today(db, facility_id)
+    enrolment_date = body.enrolment_date or today
+    if enrolment_date > today:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "enrolment_date_in_future", "message": "Enrolment date cannot be in the future."},
+        )
+
     # Invariant: Prevent duplicate active enrolments for the same patient & program
     active_enrolment = (
         await db.execute(
@@ -125,8 +141,6 @@ async def enrol_patient(
                 "message": f"{patient.full_name} is already actively enrolled in {program_name}.",
             },
         )
-
-    enrolment_date = body.enrolment_date or await facility_today(db, facility_id)
 
     enrolment = ProgramEnrolment(
         id=uuid.uuid4(),
@@ -245,8 +259,19 @@ async def exit_enrolment(
             detail=f"Cannot exit enrolment with status '{enrolment.status}'.",
         )
 
+    today = await facility_today(db, facility_id)
+    exit_date = body.exit_date or today
+    if not enrolment.enrolment_date <= exit_date <= today:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "exit_date_invalid",
+                "message": "Exit date must be between the enrolment date and today.",
+            },
+        )
+
     enrolment.status = "exited"
-    enrolment.exit_date = body.exit_date
+    enrolment.exit_date = exit_date
     enrolment.exit_reason = body.exit_reason
     await db.flush()
 
