@@ -8,9 +8,16 @@ snake_case column names, no renaming layer).
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+
+#: The values of app.common.enums.VisitType; a test keeps the two in step.
+VisitTypeCode = Literal[
+    "opd", "ipd", "day_care", "emergency", "teleconsult", "direct_service"
+]
 
 
 class VisitCreate(BaseModel):
@@ -24,9 +31,7 @@ class VisitCreate(BaseModel):
     facility_id: UUID | None = None
 
     department_id: UUID | None = None
-    visit_type: str = Field(
-        ..., description="opd | ipd | day_care | emergency | teleconsult | direct_service"
-    )
+    visit_type: VisitTypeCode
     #: Ignored; the server stamps the visit with its own clock. Accepted so
     #: existing callers that still send it keep validating.
     visit_date: datetime | None = None
@@ -41,7 +46,7 @@ class VisitTypeUpdate(BaseModel):
     when a ward census does not reconcile.
     """
 
-    visit_type: str = Field(..., description="opd | ipd | day_care | emergency | teleconsult | direct_service")
+    visit_type: VisitTypeCode
     reason: str = Field(..., min_length=3, max_length=500)
 
 

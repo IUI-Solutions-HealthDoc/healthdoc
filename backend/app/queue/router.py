@@ -9,7 +9,6 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.deps import AuditActor, get_current_actor_dependency
@@ -18,7 +17,7 @@ from app.common.business_date import get_business_date
 from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.common.redis import publish_event, queue_channel, subscribe
-from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, SSE_HEADERS
+from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream
 from app.queue import reconciliation, service
 from app.queue.schemas import (
     BookableProviderOut,
@@ -469,7 +468,7 @@ async def queue_display_snapshot(department_id: uuid.UUID, db: AsyncSession = De
 
 
 @router.get("/display/{department_id}/stream")
-async def queue_display_stream(department_id: uuid.UUID, request: Request) -> StreamingResponse:
+async def queue_display_stream(department_id: uuid.UUID, request: Request) -> LiveStream:
     """
     Streams live queue-display events for one department as
     Server-Sent Events. A browser (or a dumb TV browser) opens this once
@@ -505,11 +504,7 @@ async def queue_display_stream(department_id: uuid.UUID, request: Request) -> St
                 idle = 0.0
                 yield f"data: {message['data']}\n\n"
  
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers=SSE_HEADERS,
-    )
+    return LiveStream(event_stream())
 # ---------------- ROSTER: CREATE (hod/admin only) ----------------
 @router.post(
     "/rosters",

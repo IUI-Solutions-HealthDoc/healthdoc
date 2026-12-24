@@ -360,11 +360,18 @@ async def erase_file(
 ) -> FileRecord:
     """Destroy the bytes; keep the row and the access trail (#368).
 
-    ORDER MATTERS. The MinIO object is removed FIRST, and only then is the row
-    tombstoned. The other order leaves a row claiming the data is gone while the
-    object is still in the bucket — a false erasure certificate, which is worse
-    than an obvious failure. If the object removal raises, nothing is committed
-    and the file remains honestly un-erased.
+    ORDER MATTERS. The tombstone, audit row and access-log row are written
+    first but NOT committed; the MinIO object is removed last, inside the same
+    savepoint. Both halves of a failure stay honest:
+
+      * the removal raises -> the savepoint rolls back, so no row claims the
+        data is gone while the object is still in the bucket;
+      * the database refuses the tombstone -> the object was never touched.
+        Removing it first destroyed the bytes and then lost the evidence that
+        anyone had asked for it.
+
+    Removal is idempotent in MinIO, so a file whose object already went (the
+    old order could do that) can simply be erased again.
 
     The row is never deleted: file_access_log.file_id is NOT NULL with
     ondelete=RESTRICT, so deleting it would mean deleting the record of who read
@@ -380,8 +387,27 @@ async def erase_file(
     def _remove() -> None:
         get_minio_client().remove_object(bucket, object_key)
 
-    await asyncio.to_thread(_remove)
+    async with db.begin_nested():
+        await _tombstone(
+            db, record, facility_id=facility_id, user_id=user_id, reason=reason, ip_address=ip_address
+        )
+        await asyncio.to_thread(_remove)
 
+    # updated_at is written by the database, so it is expired after the flush;
+    # serialising the record without this reads it outside the async context.
+    await db.refresh(record)
+    return record
+
+
+async def _tombstone(
+    db: AsyncSession,
+    record: FileRecord,
+    *,
+    facility_id: uuid.UUID,
+    user_id: uuid.UUID,
+    reason: str,
+    ip_address: str | None,
+) -> None:
     async with audited_mutation(
         db,
         facility_id=facility_id,
@@ -413,11 +439,10 @@ async def erase_file(
 
         db.add(
             FileAccessLog(
-                file_id=file_id,
+                file_id=record.id,
                 user_id=user_id,
                 action=FileAction.ERASE.value,
                 ip_address=ip_address,
             )
         )
         await db.flush()
-    return record

@@ -32,7 +32,8 @@ import type {
   LabResult,
   LabSpecimenEvent,
 } from "@/features/lab/types";
-import { ApiError, API_BASE_URL, formatDateTime, getAccessToken } from "@/lib/api";
+import { ApiError, downloadBlob, formatDateTime } from "@/lib/api";
+import { printDocument, PrintWindowBlocked } from "@/lib/print-document";
 import { workspaceRoles } from "@/lib/auth";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
@@ -566,6 +567,23 @@ export function LabWorklistPanel() {
     }
   }
 
+  async function handlePrintReport(itemId: string) {
+    setError(null);
+    try {
+      await printDocument(async () =>
+        (await downloadBlob(`/pathology/order-items/${itemId}/report`)).text(),
+      );
+    } catch (reason) {
+      setError(
+        reason instanceof PrintWindowBlocked
+          ? t("lab.errPrintBlocked")
+          : reason instanceof ApiError
+            ? reason.message
+            : t("lab.errPrint"),
+      );
+    }
+  }
+
   async function submitAmendment() {
     if (!selected || !amendReason.trim()) {
       setError(translate("lab.msg.anAmendmentReasonIsRequired"));
@@ -764,20 +782,7 @@ export function LabWorklistPanel() {
                 {history.length > 0 ? (
                   <button
                     type="button"
-                    onClick={async () => {
-                      const token = getAccessToken();
-                      const res = await fetch(`${API_BASE_URL}/pathology/order-items/${selected.id}/report`, {
-                        headers: token ? { Authorization: `Bearer ${token}` } : {},
-                      });
-                      if (!res.ok) return;
-                      const html = await res.text();
-                      const w = window.open("", "_blank", "noopener,noreferrer");
-                      if (w) {
-                        w.document.open();
-                        w.document.write(html);
-                        w.document.close();
-                      }
-                    }}
+                    onClick={() => void handlePrintReport(selected.id)}
                     className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
                   >
                     {t("lab.ui.printReport")}
