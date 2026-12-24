@@ -324,6 +324,13 @@ OTP step of the sign-in flow and clears pending authenticator enrolment; it
 **keeps** every authenticator already set up, so `on` brings them back
 without anyone scanning a new QR code. `status` shows the current state.
 
+**New installation with MFA on.** Run `python keycloak_mfa.py on` once there
+too. A fresh realm asks for the code but does not write that into the sign-in
+token, and with `MFA_REQUIRED=true` the API then refuses emergency access and
+the HOD priority override to everyone. `on` sets the missing part. Someone who
+has just set up an authenticator is asked for one more code before emergency
+access opens.
+
 **Change password button.** A realm created before 24 December 2026 never
 registered Keycloak's change-password page, so the button in the header sends
 people straight back. Run
