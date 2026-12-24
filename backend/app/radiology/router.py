@@ -595,6 +595,7 @@ async def draft_radiology_report(
         item.is_critical_finding = True
 
     report = RadiologyReport(
+        id=uuid.uuid4(),
         radiology_order_item_id=item_id,
         version=1,
         is_current=True,
@@ -665,9 +666,13 @@ async def sign_off_radiology_report(
         if not current.is_critical:
             await _raise_radiology_critical_alert(db, item, new_report, current_db_user.facility_id)
 
+    # A hospital with one radiologist has the same doctor write and sign, so that is
+    # allowed; the trail says who drafted what this doctor signed.
     await _write_audit_log(db, table_name="radiology_reports", row_id=new_report.id,
                             action="create", actor_id=current_db_user.id,
-                            facility_id=current_db_user.facility_id)
+                            facility_id=current_db_user.facility_id,
+                            new_value={"version": new_report.version, "status": "final",
+                                       "drafted_by": str(current.created_by)})
     await db.flush()
     await db.refresh(new_report)
 
