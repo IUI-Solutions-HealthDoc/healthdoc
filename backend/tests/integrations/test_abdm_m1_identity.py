@@ -83,6 +83,7 @@ def _abdm_public_key(monkeypatch, rsa_key):
         abdm_path_phr_profile = "/v3/phr/web/login/profile/abha-profile"
         abdm_path_phr_card = "/v3/phr/web/login/profile/abha/phr-card"
         abdm_path_login_verify_user = "/v3/profile/login/verify/user"
+        abdm_x_cm_id = "sbx"
 
     monkeypatch.setattr(crypto, "get_settings", lambda: _S())
     monkeypatch.setattr(service, "get_settings", lambda: _S())
@@ -240,6 +241,9 @@ _ALLOWED_SESSION_FIELDS = {
     "stage",
     "selection_token",
     "account_choices",
+    # Admitted 24 December for CRT_ABHA_112: the addresses ABDM offered, which
+    # the desk already shows. Not a credential and not the patient's identifier.
+    "suggested_addresses",
 }
 
 
@@ -756,7 +760,7 @@ async def test_mobile_continuation_stays_in_the_enrolment_transaction(monkeypatc
         session_id=requested.session_id, abha_address="beta@sbx", facility_id=FACILITY_A,
     )
     assert bound == "beta@sbx"
-    assert gw.calls[5][1] == {"txnId": "mobile-txn", "abhaAddress": "beta@sbx", "preferred": 1}
+    assert gw.calls[5][1] == {"txnId": "mobile-txn", "abhaAddress": "beta", "preferred": 1}
 
 
 async def test_address_refusal_keeps_the_continuation_session(monkeypatch):
@@ -783,7 +787,7 @@ async def test_address_refusal_keeps_the_continuation_session(monkeypatch):
     )
     with pytest.raises(AbdmRejected):
         await service.submit_enrolment_abha_address(
-            session_id=requested.session_id, abha_address="taken@sbx", facility_id=FACILITY_A,
+            session_id=requested.session_id, abha_address="already.taken@sbx", facility_id=FACILITY_A,
         )
     alive = await otp_session.load(
         requested.session_id, facility_id=FACILITY_A, purpose=OtpPurpose.ENROL_BY_AADHAAR,
@@ -791,13 +795,14 @@ async def test_address_refusal_keeps_the_continuation_session(monkeypatch):
     assert alive.stage == "address_pending"
 
 
-async def _address_pending(monkeypatch, address_answer):
+async def _address_pending(monkeypatch, address_answer, *answers):
     gw = _gateway(monkeypatch, [
         {"txnId": "enrol-txn"},
         {"ABHAProfile": {"ABHANumber": "91-1234-5678-9012"}, "tokens": {"token": "t"}},
         {"txnId": "mobile-txn", "message": "OTP sent"},
         {"txnId": "mobile-txn", "authResult": "success", "accounts": [{"ABHANumber": "91-1"}]},
         address_answer,
+        *answers,
     ])
     requested = await service.request_aadhaar_otp(
         aadhaar=AADHAAR, facility_id=FACILITY_A, started_by=STAFF, consent=CONSENT,
@@ -818,8 +823,12 @@ async def _address_pending(monkeypatch, address_answer):
 async def test_a_bare_suggestion_is_sent_bare_and_bound_as_abdm_returns_it(monkeypatch):
     # enrol/suggestion offered "suprabhakumari1009" with no suffix and the
     # desk refused it before calling ABDM (live, 6 Oct 2026).
+    # It is 18 characters before "@sbx", longer than an address may be typed:
+    # ABDM's own suggestions are not held to the rules for a typed one.
     gw, session_id = await _address_pending(
-        monkeypatch, {"txnId": "mobile-txn", "preferredAbhaAddress": "suprabhakumari1009@sbx"})
+        monkeypatch, {"txnId": "mobile-txn", "abhaAddressList": ["suprabhakumari1009"]},
+        {"txnId": "mobile-txn", "preferredAbhaAddress": "suprabhakumari1009@sbx"})
+    await service.list_enrolment_address_suggestions(session_id=session_id, facility_id=FACILITY_A)
     bound = await service.submit_enrolment_abha_address(
         session_id=session_id, abha_address="suprabhakumari1009", facility_id=FACILITY_A,
     )

@@ -397,7 +397,8 @@ class OtpResendRequest(BaseModel):
 
 class OtpVerifyRequest(BaseModel):
     session_id: str
-    otp: str = Field(min_length=4, max_length=8, pattern=r"^\d{4,8}$")
+    #: Exactly six digits, as every M1 OTP case asks (CRT_ABHA_105, VRFY_ABHA_101).
+    otp: str = Field(pattern=r"^\d{6}$")
     #: Enrolment only — the mobile to attach to the new ABHA.
     mobile: str | None = Field(default=None, pattern=r"^\d{10}$")
 
@@ -421,6 +422,11 @@ class EnrolmentAddressSubmit(BaseModel):
     abha_address: str = Field(min_length=3, max_length=120)
 
 
+class EnrolmentAddressKeep(BaseModel):
+    session_id: str
+    patient_id: uuid.UUID
+
+
 class AbhaIssuedOut(BaseModel):
     abha_number: str
     abha_address: str | None = None
@@ -432,6 +438,9 @@ class AbhaIssuedOut(BaseModel):
     session_id: str | None = None
     next_step: str = "complete"
     suggested_addresses: list[str] = []
+    #: "@sbx" or "@abdm": NHA's 18-character limit counts it, so the screen
+    #: needs the one this server uses to show the rule truthfully.
+    address_ending: str | None = None
     has_nha_card: bool = False
     accounts: list[dict[str, str | None]] = []
     #: Deliberately absent: the linking/profile token. It is a credential, it is
@@ -455,6 +464,7 @@ _CLIENT_IDENTITY_CODES = {
     "enrolment_consent_language_unavailable",
     "enrolment_stage_invalid",
     "abha_address_invalid",
+    "abha_address_none",
     "abdm_account_selection_required",
     "abdm_no_address_suggestions",
     "abha_account_not_in_selection",
@@ -497,6 +507,27 @@ def _identity_error(exc: identity_service.AbdmIdentityError) -> HTTPException:
     # everything else is the gateway conversation going wrong.
     status = 400 if exc.code in _CLIENT_IDENTITY_CODES else 502
     return HTTPException(status, {"code": exc.code, "message": exc.message})
+
+
+_RESEND_REFUSALS = (otp_session.OtpResendTooSoon, otp_session.OtpResendExhausted)
+
+
+def _resend_refused(
+    exc: otp_session.OtpResendTooSoon | otp_session.OtpResendExhausted,
+) -> HTTPException:
+    """One answer for every OTP leg: too soon, or no more for the next 30 minutes."""
+    too_soon = isinstance(exc, otp_session.OtpResendTooSoon)
+    return HTTPException(
+        429,
+        {
+            "code": "otp_resend_too_soon" if too_soon else "otp_resend_exhausted",
+            "message": f"Wait {exc.retry_after_seconds} seconds before requesting another OTP"
+            if too_soon
+            else otp_session.RESEND_LIMIT_MESSAGE,
+            "retry_after_seconds": exc.retry_after_seconds,
+        },
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
 
 
 def _otp_rejected(exc: AbdmRejected, leg: str) -> HTTPException:
@@ -609,24 +640,8 @@ async def _resend(
             404,
             {"code": "otp_session_not_found", "message": "This OTP session has expired or does not exist"},
         ) from None
-    except otp_session.OtpResendTooSoon as exc:
-        raise HTTPException(
-            429,
-            {
-                "code": "otp_resend_too_soon",
-                "message": f"Wait {exc.retry_after_seconds} seconds before requesting another OTP",
-                "retry_after_seconds": exc.retry_after_seconds,
-            },
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        ) from exc
-    except otp_session.OtpResendExhausted:
-        raise HTTPException(
-            429,
-            {
-                "code": "otp_resend_exhausted",
-                "message": "No more OTP resends for this attempt. Start the verification again.",
-            },
-        ) from None
+    except _RESEND_REFUSALS as exc:
+        raise _resend_refused(exc) from None
     except AbdmNotConfigured:
         raise _unavailable("ABDM credentials are not configured on this server") from None
     except AbdmPublicKeyMissing:
@@ -863,6 +878,8 @@ async def enrol_request_otp(
                 language=payload.consent.language,
             ),
         )
+    except _RESEND_REFUSALS as exc:
+        raise _resend_refused(exc) from None
     except AbdmNotConfigured:
         raise _unavailable("ABDM credentials are not configured on this server") from None
     except AbdmPublicKeyMissing:
@@ -1267,24 +1284,8 @@ def _licence_flow_refusal(exc: Exception) -> HTTPException:
             404,
             {"code": "otp_session_not_found", "message": "This OTP session has expired or does not exist"},
         )
-    if isinstance(exc, otp_session.OtpResendTooSoon):
-        return HTTPException(
-            429,
-            {
-                "code": "otp_resend_too_soon",
-                "message": f"Wait {exc.retry_after_seconds} seconds before requesting another OTP",
-                "retry_after_seconds": exc.retry_after_seconds,
-            },
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        )
-    if isinstance(exc, otp_session.OtpResendExhausted):
-        return HTTPException(
-            429,
-            {
-                "code": "otp_resend_exhausted",
-                "message": "No more OTP resends for this attempt. Start the enrolment again.",
-            },
-        )
+    if isinstance(exc, _RESEND_REFUSALS):
+        return _resend_refused(exc)
     if isinstance(exc, AbdmNotConfigured):
         return _unavailable("ABDM credentials are not configured on this server")
     if isinstance(exc, AbdmPublicKeyMissing):
@@ -1299,8 +1300,7 @@ def _licence_flow_refusal(exc: Exception) -> HTTPException:
 _LICENCE_FLOW_ERRORS = (
     OtpSessionNotFound,
     OtpSessionMismatch,
-    otp_session.OtpResendTooSoon,
-    otp_session.OtpResendExhausted,
+    *_RESEND_REFUSALS,
     AbdmNotConfigured,
     AbdmPublicKeyMissing,
     AbdmUnavailable,
@@ -1581,6 +1581,8 @@ async def enrol_mobile_request_otp(
             404,
             {"code": "otp_session_not_found", "message": "This OTP session has expired or does not exist"},
         ) from None
+    except _RESEND_REFUSALS as exc:
+        raise _resend_refused(exc) from None
     except AbdmNotConfigured:
         raise _unavailable("ABDM credentials are not configured on this server") from None
     except AbdmPublicKeyMissing:
@@ -1625,24 +1627,8 @@ async def enrol_mobile_resend_otp(
             404,
             {"code": "otp_session_not_found", "message": "This OTP session has expired or does not exist"},
         ) from None
-    except otp_session.OtpResendTooSoon as exc:
-        raise HTTPException(
-            429,
-            {
-                "code": "otp_resend_too_soon",
-                "message": f"Wait {exc.retry_after_seconds} seconds before requesting another OTP",
-                "retry_after_seconds": exc.retry_after_seconds,
-            },
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        ) from exc
-    except otp_session.OtpResendExhausted:
-        raise HTTPException(
-            429,
-            {
-                "code": "otp_resend_exhausted",
-                "message": "No more OTP resends for this attempt. Start the verification again.",
-            },
-        ) from None
+    except _RESEND_REFUSALS as exc:
+        raise _resend_refused(exc) from None
     except AbdmNotConfigured:
         raise _unavailable("ABDM credentials are not configured on this server") from None
     except AbdmPublicKeyMissing:
@@ -1716,6 +1702,7 @@ async def enrol_mobile_verify_otp(
         session_id=payload.session_id,
         next_step="address_select",
         suggested_addresses=list(suggestions),
+        address_ending=f"@{get_settings().abdm_x_cm_id}",
         has_nha_card=patient.abha_profile_token_encrypted is not None,
     )
 
@@ -1784,25 +1771,94 @@ async def enrol_submit_abha_address(
     except AbdmUnavailable as exc:
         raise _abdm_down(exc) from None
     except AbdmRejected as exc:
-        log.warning("ABDM declined an ABHA address submission (%s)", exc.status_code)
+        taken = identity_service.address_already_taken(exc.detail)
+        log.warning(
+            "ABDM declined an ABHA address submission (%s%s)",
+            exc.status_code, ", already exists" if taken else "",
+        )
+        if taken:
+            raise HTTPException(
+                409,
+                {"code": "abha_address_exists", "message": "ABHA address already exists."},
+            ) from exc
         raise HTTPException(
             400,
             {
                 "code": "abha_address_refused",
-                # CRT_ABHA_112 expects an "already exists" refusal; ABDM's status
-                # alone does not prove that was the reason, so both are said.
+                # NHA documents no "already exists" code and ABDM did not say it
+                # in words we know, so it is offered as a possibility, not a fact.
                 "message": "ABDM did not accept this ABHA address; it may already exist. "
-                "Choose another suggestion or try again.",
+                "Choose another address or keep the existing one.",
             },
         ) from exc
     except identity_service.AbdmIdentityError as exc:
         raise _identity_error(exc) from exc
+    return await _finish_enrolment_address(
+        db, current_db_user, patient, payload.session_id, bound
+    )
+
+
+@router.post(
+    "/enrol/abha-address/keep",
+    response_model=AbhaIssuedOut,
+    dependencies=[Depends(require_roles("receptionist", "doctor"))],
+)
+async def enrol_keep_abha_address(
+    payload: EnrolmentAddressKeep,
+    current_db_user: CurrentDbUser,
+    db: DbSession,
+) -> AbhaIssuedOut:
+    """CRT_ABHA_112 (a): proceed with the address this ABHA already has.
+
+    ABDM gives a new ABHA a default address, so an enrolment can finish without
+    choosing one. The chart is not trusted to have caught up: if it holds no
+    address, ABDM is asked before anything is written.
+    """
+    session = await _enrolment_continuation_session(
+        db, current_db_user, payload.session_id, payload.patient_id
+    )
+    patient = await _get_patient_or_404(
+        db, uuid.UUID(session.patient_id), current_db_user.facility_id
+    )
+    token = patient.abha_profile_token_encrypted
+    try:
+        bound = await identity_service.keep_existing_abha_address(
+            session_id=payload.session_id,
+            facility_id=str(current_db_user.facility_id),
+            known_address=patient.abha_address,
+            profile_token=decrypt_pii(token) if token else None,
+        )
+    except (OtpSessionNotFound, OtpSessionMismatch):
+        raise HTTPException(
+            404,
+            {"code": "otp_session_not_found", "message": "This OTP session has expired or does not exist"},
+        ) from None
+    except AbdmNotConfigured:
+        raise _unavailable("ABDM credentials are not configured on this server") from None
+    except AbdmUnavailable as exc:
+        raise _abdm_down(exc) from None
+    except AbdmRejected as exc:
+        log.warning("ABDM declined an ABHA profile read (%s)", exc.status_code)
+        raise HTTPException(502, {"code": "abdm_rejected", "message": "ABDM declined the request"}) from exc
+    except identity_service.AbdmIdentityError as exc:
+        raise _identity_error(exc) from exc
+    return await _finish_enrolment_address(
+        db, current_db_user, patient, payload.session_id, bound
+    )
+
+
+async def _finish_enrolment_address(
+    db: AsyncSession, current_db_user: CurrentDbUser, patient: Patient, session_id: str, bound: str
+) -> AbhaIssuedOut:
+    await _refuse_identity_clash(
+        db, patient, Patient.abha_address, bound, "duplicate_abha_address", "ABHA address"
+    )
     patient.abha_address = bound
     patient.updated_by = current_db_user.id
     await db.flush()
     await db.commit()
     try:
-        await otp_session.finish(payload.session_id)
+        await otp_session.finish(session_id)
     except Exception:
         log.error("ABHA address committed; OTP session cleanup failed")
     return AbhaIssuedOut(
@@ -1835,6 +1891,7 @@ async def get_nha_abha_profile(
     patient_id: uuid.UUID,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    response: Response,
 ) -> dict:
     """Authorized proxy of GET /v3/profile/account. Credentials never leave the server."""
     patient = await _get_patient_or_404(db, patient_id, current_db_user.facility_id)
@@ -1862,6 +1919,8 @@ async def get_nha_abha_profile(
         resource_id=patient.id,
         new_value={"source": "nha_proxy"},
     )
+    # A photo, address and birth date: shown once, not kept by the browser.
+    response.headers["Cache-Control"] = "no-store"
     return {
         "abha_number": view.abha_number,
         "abha_address": view.abha_address,
@@ -1869,6 +1928,15 @@ async def get_nha_abha_profile(
         "gender": view.gender,
         "status": view.status,
         "kyc_verified": view.kyc_verified,
+        # CRT_ABHA_113: "along with all profile details". Shown, never stored:
+        # ABDM masks some of these, and a masked mobile must not reach the chart.
+        "date_of_birth": view.date_of_birth,
+        "mobile": view.mobile,
+        "address": view.address,
+        "district": view.district,
+        "state": view.state,
+        "pincode": view.pincode,
+        "photo": view.photo,
         "card_kind": "nha_abha",
     }
 
@@ -1956,6 +2024,8 @@ async def login_request_otp(
             started_by=str(current_db_user.id),
             patient_id=str(payload.patient_id),
         )
+    except _RESEND_REFUSALS as exc:
+        raise _resend_refused(exc) from None
     except AbdmNotConfigured:
         raise _unavailable("ABDM credentials are not configured on this server") from None
     except AbdmPublicKeyMissing:

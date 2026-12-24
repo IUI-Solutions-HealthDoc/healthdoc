@@ -11,6 +11,7 @@ import type {
   DrivingLicenceEnrolmentResult,
   AbhaEnrolmentConsent,
   AbhaIdentityLinked,
+  AbhaProfile,
   AbhaLoginIdentifier,
   AbhaOtpRequested,
   QueueSummary,
@@ -322,6 +323,23 @@ export function submitEnrolmentAbhaAddress(
     body: JSON.stringify({ patient_id: patientId, session_id: sessionId, abha_address: abhaAddress }),
     idempotencyKey,
   });
+}
+
+/** CRT_ABHA_112 (a): finish with the address ABDM already gave this ABHA. */
+export function keepEnrolmentAbhaAddress(
+  patientId: string,
+  sessionId: string,
+  idempotencyKey: string,
+): Promise<AbhaIdentityLinked> {
+  return api<AbhaIdentityLinked>("/abdm/abha/enrol/abha-address/keep", {
+    method: "POST",
+    body: JSON.stringify({ patient_id: patientId, session_id: sessionId }),
+    idempotencyKey,
+  });
+}
+
+export function getAbhaProfile(patientId: string): Promise<AbhaProfile> {
+  return api<AbhaProfile>(`/abdm/abha/patients/${patientId}/abha-profile`);
 }
 
 /**

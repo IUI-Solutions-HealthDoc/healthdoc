@@ -80,6 +80,8 @@ async def desk(db, monkeypatch):
         abdm_path_profile_abha_card = "/v3/profile/account/abha-card"
         abdm_path_login_request_otp = "/v3/profile/login/request/otp"
         abdm_path_login_verify = "/v3/profile/login/verify"
+        abdm_path_login_verify_user = "/v3/profile/login/verify/user"
+        abdm_x_cm_id = "sbx"
         abdm_path_phr_login_request_otp = "/v3/phr/web/login/abha/request/otp"
         abdm_path_phr_login_verify = "/v3/phr/web/login/abha/verify"
         abdm_path_phr_profile = "/v3/phr/web/login/profile/abha-profile"

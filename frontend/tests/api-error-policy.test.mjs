@@ -101,7 +101,13 @@ test("ABHA enrolment refusals name their cause instead of 'highlighted fields' o
   // Live, 6 Oct 2026: a missing mobile, a refused mobile and a UIDAI outage
   // all reached the desk as the generic 400/503 copy.
   const cases = [
-    [400, "otp_rejected", /did not accept this OTP/],
+    // NHA's own words: VRFY_ABHA_304, CRT_ABHA_106 and CRT_ABHA_112.
+    [400, "otp_rejected", /^Invalid OTP\. Please enter a valid OTP\./],
+    [400, "abdm_auth_failed", /^Invalid OTP\. Please enter a valid OTP\./],
+    [429, "otp_resend_exhausted", /^Maximum OTP resend attempts reached\. Please try again after 30 mins$/],
+    [429, "otp_resend_too_soon", /Wait for the countdown/],
+    [409, "abha_address_exists", /^ABHA address already exists\.$/],
+    [400, "abha_address_none", /holds no address/],
     [422, "abha_mobile_required", /10-digit mobile number/],
     [400, "abha_mobile_rejected", /did not accept this mobile number/],
     [503, "aadhaar_service_unavailable", /Aadhaar \(UIDAI\) service/],

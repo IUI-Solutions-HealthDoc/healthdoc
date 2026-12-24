@@ -9,6 +9,7 @@ import {
   downloadNhaAbhaCard,
   getAbhaCaptcha,
   getAbhaEnrolmentDeclaration,
+  keepEnrolmentAbhaAddress,
   requestAbhaEnrolmentOtp,
   requestAbhaLoginOtp,
   requestEnrolmentMobileOtp,
@@ -20,9 +21,12 @@ import {
   verifyEnrolmentMobileOtp,
   type AbhaCaptcha,
 } from "./api";
+import { AbhaAddressStep } from "./AbhaAddressStep";
 import { AbhaConsentDeclaration, declarationAccepted, defaultTicks } from "./AbhaConsentDeclaration";
+import { AbhaProfileDetails } from "./AbhaProfileDetails";
 import { DemographicAbhaEnrolment } from "./DemographicAbhaEnrolment";
 import { DrivingLicenceAbhaEnrolment } from "./DrivingLicenceAbhaEnrolment";
+import { OtpResend, RESEND_COOLDOWN_SECONDS, resendRefusal } from "./OtpResend";
 import { digitsOnly, isValidAbhaInput, normaliseIndianMobileInput } from "./patientValidation";
 import type { AbhaDeclaration, AbhaIdentityLinked, AbhaLoginIdentifier, ConsentLanguage } from "./types";
 
@@ -41,10 +45,6 @@ const ENROLMENT_CONSENT = {
 type Flow = "existing" | "new" | "demographic" | "licence";
 /** How an existing ABHA is proven: OTP to its linked mobile, or through Aadhaar. */
 type Method = "abha-number" | "aadhaar" | "abha-address" | "mobile";
-
-/** Mirrors the server cooldown; the server is authoritative and answers 429
- *  with retry_after_seconds if the desk is early. */
-const RESEND_COOLDOWN_SECONDS = 30;
 
 interface Props {
   /** The optional fields prefill demographic ABHA creation; the desk confirms them. */
@@ -88,14 +88,14 @@ function PatientAbhaIdentity({ patient }: Props) {
   const [captchaError, setCaptchaError] = useState<string | null>(null);
   const [enrolPhase, setEnrolPhase] = useState<"aadhaar" | "mobile" | "address">("aadhaar");
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [selectedAddress, setSelectedAddress] = useState("");
+  const [addressEnding, setAddressEnding] = useState("@abdm");
+  const [addressRefused, setAddressRefused] = useState(false);
   const [addressOtp, setAddressOtp] = useState<"mobile" | "aadhaar">("mobile");
   const communicationMobile = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resendsRemaining, setResendsRemaining] = useState<number | null>(null);
   const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const lifecycle = useRef({ active: false, generation: 0, pending: false });
   // The identifier the OTP was requested for, kept in memory only so a resend
   // can re-supply it (the server never stores it). Cleared with the session and
@@ -112,12 +112,6 @@ function PatientAbhaIdentity({ patient }: Props) {
       requestedIdentifier.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    if (resendAvailableAt === null) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [resendAvailableAt]);
 
   const needsDeclaration = flow === "new" && !sessionId && !declaration && !declarationError;
   useEffect(() => {
@@ -186,7 +180,7 @@ function PatientAbhaIdentity({ patient }: Props) {
     setResendAvailableAt(null);
     setEnrolPhase("aadhaar");
     setSuggestions([]);
-    setSelectedAddress("");
+    setAddressRefused(false);
     setDeclaration(null);
     setDeclarationError(null);
     setTicks({});
@@ -211,14 +205,12 @@ function PatientAbhaIdentity({ patient }: Props) {
       : usesAddress
         ? identifier.includes("@") && !identifier.includes(" ")
         : isValidAbhaInput(identifier);
-  const otpValid = /^\d{4,8}$/.test(otp);
+  const otpValid = /^\d{6}$/.test(otp);
   const mobileNormalised = mobile.trim() ? normaliseIndianMobileInput(mobile) : null;
   const mobileValid = !mobile.trim() || mobileNormalised !== null;
   // ABDM's byAadhaar refuses an enrolment without the communication mobile
   // (live, 6 Oct 2026), so a new ABHA cannot be verified without one.
   const enrolMobileMissing = flow === "new" && mobileNormalised === null;
-  const resendWaitSeconds = resendAvailableAt === null ? 0 : Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
-  const canResend = sessionId !== null && (resendsRemaining ?? 0) > 0 && resendWaitSeconds === 0 && !busy;
 
   function changeFlow(next: Flow) {
     resetSession();
@@ -239,7 +231,12 @@ function PatientAbhaIdentity({ patient }: Props) {
     setOtp("");
     setResendsRemaining(result.resends_remaining ?? 0);
     setResendAvailableAt(Date.now() + RESEND_COOLDOWN_SECONDS * 1000);
-    setNow(Date.now());
+  }
+
+  function applyResendRefusal(reason: unknown) {
+    const refusal = resendRefusal(reason);
+    if (refusal?.exhausted) setResendsRemaining(0);
+    else if (refusal) setResendAvailableAt(Date.now() + refusal.waitSeconds * 1000);
   }
 
   async function requestOtp() {
@@ -300,7 +297,7 @@ function PatientAbhaIdentity({ patient }: Props) {
   async function resendOtp() {
     const current = requestedIdentifier.current;
     // The demographic and licence flows own their sessions, so never reach this resend.
-    if (!sessionId || !current || !canResend || flow === "demographic" || flow === "licence") return;
+    if (!sessionId || !current || flow === "demographic" || flow === "licence") return;
     const generation = beginRequest();
     if (generation === null) return;
     setBusy(true);
@@ -312,15 +309,7 @@ function PatientAbhaIdentity({ patient }: Props) {
       applyRequested(result);
     } catch (reason) {
       if (!isCurrent(generation)) return;
-      const code = refusalCode(reason);
-      if (code === "otp_resend_too_soon") {
-        const payload = (reason as { payload?: { retry_after_seconds?: unknown } }).payload;
-        const wait = typeof payload?.retry_after_seconds === "number" ? payload.retry_after_seconds : RESEND_COOLDOWN_SECONDS;
-        setResendAvailableAt(Date.now() + wait * 1000);
-        setNow(Date.now());
-      } else if (code === "otp_resend_exhausted") {
-        setResendsRemaining(0);
-      }
+      applyResendRefusal(reason);
       setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotResendTheOtp"));
     } finally {
       if (isCurrent(generation)) {
@@ -364,6 +353,10 @@ function PatientAbhaIdentity({ patient }: Props) {
         setEnrolPhase("mobile");
         setOtp("");
         setLinked(null);
+        // The Aadhaar OTP's count and masked number say nothing about the next OTP.
+        setMaskedMobile(null);
+        setResendsRemaining(null);
+        setResendAvailableAt(null);
         return;
       }
       requestedIdentifier.current = null;
@@ -378,7 +371,7 @@ function PatientAbhaIdentity({ patient }: Props) {
       // A refused OTP (wrong, expired, over the attempt limit) keeps the
       // session: the desk retypes it or asks for a fresh one. Only clear the
       // typed code so the retry starts from an empty field.
-      if (refusalCode(reason) === "otp_rejected") setOtp("");
+      if (["otp_rejected", "abdm_auth_failed"].includes(refusalCode(reason) ?? "")) setOtp("");
       setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotVerifyTheOtp"));
     } finally {
       if (isCurrent(generation)) {
@@ -432,7 +425,9 @@ function PatientAbhaIdentity({ patient }: Props) {
       communicationMobile.current = mobile;
       applyRequested(result);
     } catch (reason) {
-      if (isCurrent(generation)) setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotSendTheMobile"));
+      if (!isCurrent(generation)) return;
+      applyResendRefusal(reason);
+      setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotSendTheMobile"));
     } finally {
       if (isCurrent(generation)) {
         lifecycle.current.pending = false;
@@ -453,15 +448,15 @@ function PatientAbhaIdentity({ patient }: Props) {
     try {
       const result = await verifyEnrolmentMobileOtp(sessionId, otp, newIdempotencyKey());
       if (!isCurrent(generation)) return;
-      const options = result.suggested_addresses ?? [];
-      setSuggestions(options);
-      setSelectedAddress(options.length === 1 ? options[0] : "");
+      setSuggestions(result.suggested_addresses ?? []);
+      if (result.address_ending) setAddressEnding(result.address_ending);
+      setAddressRefused(false);
       setEnrolPhase("address");
       setOtp("");
       setSessionId(result.session_id ?? sessionId);
     } catch (reason) {
       if (!isCurrent(generation)) return;
-      if (refusalCode(reason) === "otp_rejected") setOtp("");
+      if (["otp_rejected", "abdm_auth_failed"].includes(refusalCode(reason) ?? "")) setOtp("");
       setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotVerifyTheMobile"));
     } finally {
       if (isCurrent(generation)) {
@@ -471,22 +466,25 @@ function PatientAbhaIdentity({ patient }: Props) {
     }
   }
 
-  async function chooseAddress() {
-    if (!sessionId || !selectedAddress) {
-      setError(translate("receptionist.msg.chooseAnAbhaAddressBeforeContinuing"));
-      return;
-    }
+  /** With an address, asks ABDM for it; without one, keeps what ABDM already gave. */
+  async function finishAddress(address: string | null) {
+    if (!sessionId) return;
     const generation = beginRequest();
     if (generation === null) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await submitEnrolmentAbhaAddress(patient.id, sessionId, selectedAddress, newIdempotencyKey());
+      const result = address === null
+        ? await keepEnrolmentAbhaAddress(patient.id, sessionId, newIdempotencyKey())
+        : await submitEnrolmentAbhaAddress(patient.id, sessionId, address, newIdempotencyKey());
       if (!isCurrent(generation)) return;
       setLinked(result);
       setSessionId(null);
     } catch (reason) {
-      if (isCurrent(generation)) setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotSaveThisAbha"));
+      if (!isCurrent(generation)) return;
+      const code = refusalCode(reason);
+      setAddressRefused(code === "abha_address_exists" || code === "abha_address_refused");
+      setError(reason instanceof ApiError ? reason.message : translate("receptionist.msg.abdmCouldNotSaveThisAbha"));
     } finally {
       if (isCurrent(generation)) {
         lifecycle.current.pending = false;
@@ -525,6 +523,7 @@ function PatientAbhaIdentity({ patient }: Props) {
         <p className="font-medium">{t("receptionist.ui.abhaVerifiedAndLinked")}</p>
         <p className="font-mono text-lg">{linked.abha_number}</p>
         {linked.abha_address ? <p className="text-sm text-muted-foreground">{linked.abha_address}</p> : null}
+        {linked.has_nha_card ? <AbhaProfileDetails patientId={patient.id} /> : null}
         <p className="text-sm text-muted-foreground">{t("receptionist.ui.theHospitalUhidCardIsPrinted")}</p>
         {linked.has_nha_card ? (
           <button type="button" disabled={busy} onClick={() => void downloadCard()} className="rounded-md border border-border px-3 py-2 text-sm">{t("receptionist.ui.downloadNhaAbhaCard")}</button>
@@ -648,41 +647,33 @@ function PatientAbhaIdentity({ patient }: Props) {
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-muted-foreground">{t("receptionist.abha.fieldMobileOtp")}</span>
-            <input value={otp} onChange={(event) => setOtp(digitsOnly(event.target.value))} inputMode="numeric" autoComplete="one-time-code" maxLength={8} className="w-full rounded-md border border-border px-3 py-2" />
+            <input value={otp} onChange={(event) => setOtp(digitsOnly(event.target.value))} inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="w-full rounded-md border border-border px-3 py-2" />
           </label>
+          {maskedMobile ? <p className="text-sm text-muted-foreground">{t("receptionist.ui.abdmResponseMaskedmobile", { maskedMobile })}</p> : null}
+          {resendAvailableAt !== null ? (
+            <OtpResend key={resendAvailableAt} remaining={resendsRemaining ?? 0} availableAt={resendAvailableAt} busy={busy || mobileNormalised === null} onResend={() => void sendCommunicationOtp()} />
+          ) : null}
           <div className="flex gap-3">
-            <button type="button" disabled={busy || mobileNormalised === null} onClick={() => void sendCommunicationOtp()} className="rounded-md border border-border px-3 py-2 text-sm">{t("receptionist.abha.sendMobileOtp")}</button>
+            {resendAvailableAt === null ? (
+              <button type="button" disabled={busy || mobileNormalised === null} onClick={() => void sendCommunicationOtp()} className="rounded-md border border-border px-3 py-2 text-sm">{t("receptionist.abha.sendMobileOtp")}</button>
+            ) : null}
             <button type="button" disabled={busy || !otpValid} onClick={() => void verifyCommunicationOtp()} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t("receptionist.abha.verifyMobile")}</button>
           </div>
         </div>
       ) : enrolPhase === "address" ? (
-        <fieldset className="space-y-3">
-          <legend className="text-sm text-muted-foreground">{t("receptionist.ui.chooseAnAbhaAddress")}</legend>
-          {suggestions.length === 0 ? <p className="text-sm">{t("receptionist.ui.abdmReturnedNoAddressSuggestionsStart")}</p> : null}
-          {suggestions.map((address) => (
-            <label key={address} className="flex items-center gap-2 text-sm">
-              <input type="radio" name="abha-address" value={address} checked={selectedAddress === address} onChange={() => setSelectedAddress(address)} />
-              <span>{address}</span>
-            </label>
-          ))}
-          <button type="button" disabled={busy || !selectedAddress} onClick={() => void chooseAddress()} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t("receptionist.abha.saveAbhaAddress")}</button>
-        </fieldset>
+        <AbhaAddressStep suggestions={suggestions} ending={addressEnding} busy={busy} refused={addressRefused}
+          onSave={(address) => void finishAddress(address)} onKeep={() => void finishAddress(null)}
+          onNew={() => { setAddressRefused(false); setError(null); }} />
       ) : (
         <div className="space-y-3">
           {maskedMobile ? <p className="text-sm text-muted-foreground">{t("receptionist.ui.abdmResponseMaskedmobile", { maskedMobile })}</p> : null}
           <label className="block space-y-1 text-sm">
             <span className="text-muted-foreground">{t("receptionist.abha.fieldOtp")}</span>
-            <input value={otp} onChange={(event) => setOtp(digitsOnly(event.target.value))} inputMode="numeric" autoComplete="one-time-code" maxLength={8} className="w-full rounded-md border border-border px-3 py-2" />
+            <input value={otp} onChange={(event) => setOtp(digitsOnly(event.target.value))} inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="w-full rounded-md border border-border px-3 py-2" />
           </label>
-          <p className="text-xs text-muted-foreground">
-            {(resendsRemaining ?? 0) > 0 ? (
-              <button type="button" disabled={!canResend} onClick={() => void resendOtp()} className="underline disabled:no-underline disabled:opacity-60">
-                {resendWaitSeconds > 0 ? translate("receptionist.msg.resendOtpInResendwaitsecondsS", undefined, { resendWaitSeconds }) : translate("receptionist.msg.resendOtpResendsremainingLeft", undefined, { resendsRemaining: resendsRemaining ?? 0 })}
-              </button>
-            ) : (
-              <span>{t("receptionist.ui.noMoreOtpResendsForThis")}</span>
-            )}
-          </p>
+          {resendAvailableAt !== null ? (
+            <OtpResend key={resendAvailableAt} remaining={resendsRemaining ?? 0} availableAt={resendAvailableAt} busy={busy} onResend={() => void resendOtp()} />
+          ) : null}
           {flow === "new" ? (
             <label className="block space-y-1 text-sm">
               <span className="text-muted-foreground">{t("receptionist.ui.mobileNumberForThisAbhaRequired")}</span>
