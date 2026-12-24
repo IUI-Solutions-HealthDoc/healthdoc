@@ -8,7 +8,7 @@ one that holds patients. This gives it:
   try to reach one hospital's records from the other.
 
 `python -m scripts.seed_demo_clinic` then adds a day of invented patients.
-See deploy/railway/AUDIT-SITE.md.
+See deploy/aws/AUDIT-SITE.md.
 
 It refuses to run where any other hospital exists. That is what keeps it off
 the live site. Running it again adds what is missing and changes no password.

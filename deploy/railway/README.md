@@ -7,8 +7,8 @@ stable address.
 **Scope: testing, demos and the NHA sandbox, with test data only.** Railway has no India
 region (the nearest is Singapore), and real patient records under ABDM and the
 DPDP Act should stay on Indian infrastructure. Live hospitals go on an
-Indian-region server using the existing `infra/docker-compose.prod.yml`.
-Nothing here changes that file.
+Indian-region server using the existing `infra/docker-compose.prod.yml`
+([deploy/aws](../aws/README.md)). Nothing here changes that file.
 
 ## Why one Railway project, not Railway + Vercel
 
@@ -301,8 +301,11 @@ installer (electron-builder) is a separate follow-up.
 ## A separate site for the security audit
 
 An auditor must not test the site that holds patients.
-[AUDIT-SITE.md](AUDIT-SITE.md) describes a temporary second project with
-invented data. It has not been created.
+[deploy/aws/AUDIT-SITE.md](../aws/AUDIT-SITE.md) describes a temporary site in AWS
+Mumbai with invented data. It has not been created.
+
+[deploy/aws/LIVE-MOVE.md](../aws/LIVE-MOVE.md) is the plan for moving the live site
+there too, and back.
 
 ## Rollback
 

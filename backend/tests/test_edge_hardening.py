@@ -69,3 +69,13 @@ def test_public_pages_have_the_lower_limit_and_admin_stays_closed(name):
     # ^~ or the frame pages' pattern could never be tightened without opening these.
     for closed in ("^~ /auth/admin/", "^~ /auth/realms/master/"):
         assert re.search(re.escape(f"location {closed}") + r" \{ return 40[34]; \}", EDGES[name])
+
+
+@pytest.mark.parametrize("name", [name for name in EDGES if "infra/nginx/conf.d" not in name])
+def test_the_edge_adds_no_fixed_script_policy_and_no_address_the_caller_typed(name):
+    config = re.sub(r"(?m)^\s*#.*$", "", EDGES[name])
+    server_level = re.sub(r"location [^{]+\{.*?\}", "", config, flags=re.S)
+    assert "Content-Security-Policy" not in server_level, "frontend/src/proxy.ts sends one with a nonce"
+    # The audit trail records the first entry of this header.
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in config
+    assert "$proxy_add_x_forwarded_for" not in config

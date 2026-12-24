@@ -1,0 +1,92 @@
+# One server on the internet that does everything, such as the audit site on AWS
+# Mumbai. deploy/aws/README.md sets it up; `healthdoc compose` there runs:
+#
+#   docker compose --env-file .env.production -f infra/docker-compose.prod.yml \
+#     -f infra/docker-compose.cloud.yml up -d
+#
+# On top of the hospital server it adds HTTPS certificates that renew
+# themselves, the only public way to a stored file, and the control room at the
+# hospital's own address.
+x-restart: &restart
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 50m, max-file: "20", compress: "true"}}
+
+services:
+  # The version the live site already runs on Railway. A copy made by a newer
+  # server does not load into an older one, and an audit should test what is used.
+  postgres: &postgres-18
+    image: postgres:18-alpine
+    # Otherwise this image sorts names by letter codes, small letters after Z.
+    environment: {POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=en-IN"}
+    # 18 keeps each version's data in a folder of its own below this one.
+    volumes: !override [postgres-data:/var/lib/postgresql]
+  keycloak-db:
+    <<: *postgres-18
+    volumes: !override [keycloak-data:/var/lib/postgresql]
+
+  # These two take as much memory as the machine has unless told otherwise:
+  # Keycloak 70% of it and MongoDB 50%. Here twelve others share it.
+  keycloak: {mem_limit: 1536m}
+  mongo: {mem_limit: 1g}
+
+  backend:
+    environment:
+      # The control room too, with officers in the staff realm.
+      API_MODE: all
+      MINIO_PUBLIC_ENDPOINT: ${FILES_HOST:?required}
+
+  frontend:
+    build:
+      args:
+        # Without a host, so that it also works at CERTIFICATE_EXTRA_HOSTS: the
+        # browser blocks calls from one address to another.
+        NEXT_PUBLIC_API_BASE_URL: /api/v1
+        NEXT_PUBLIC_KEYCLOAK_URL: /auth
+
+  # Passes a signed download link to the storage server and refuses all else.
+  files:
+    <<: *restart
+    image: healthdoc-files:release
+    build: {context: .., dockerfile: deploy/railway/files/Dockerfile}
+    environment:
+      MINIO_HOST: minio
+      MINIO_BUCKET_FILES: ${MINIO_BUCKET_FILES:-hd-files}
+      MINIO_BUCKET_REPORTS: ${MINIO_BUCKET_REPORTS:-hd-reports}
+      # Docker's own name server. The setting is named after the first user.
+      RAILWAY_DNS_RESOLVER: 127.0.0.11
+
+  certificates:
+    <<: *restart
+    image: certbot/certbot:v5.12.1
+    entrypoint: ["python3", "-u", "/tools/keep_certificate.py"]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?required}
+      FILES_HOST: ${FILES_HOST:?required}
+      # Other names nginx answers to, separated by commas.
+      CERTIFICATE_EXTRA_HOSTS: ${CERTIFICATE_EXTRA_HOSTS:-}
+      CERTIFICATE_EMAIL: ${CERTIFICATE_EMAIL:-}
+      ACME_SERVER: ${ACME_SERVER:-}
+    volumes:
+      - ./certificates/keep_certificate.py:/tools/keep_certificate.py:ro
+      - ${TLS_CERT_PATH:?required}:/tls/tls.crt
+      - ${TLS_KEY_PATH:?required}:/tls/tls.key
+      - letsencrypt:/etc/letsencrypt
+      - acme-challenge:/var/www/acme
+    depends_on: {nginx: {condition: service_started}}
+
+  nginx:
+    environment:
+      FILES_HOST: ${FILES_HOST:?required}
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/sites
+      NGINX_ENVSUBST_FILTER: "^FILES_HOST$$"
+    tmpfs: [/etc/nginx/sites]
+    volumes:
+      - ./nginx/control-room-here.conf:/etc/nginx/server.d/control-room.conf:ro
+      - ./nginx/cloud/downloads.conf.template:/etc/nginx/templates/downloads.conf.template:ro
+      - ./nginx/cloud/20-new-certificate.sh:/docker-entrypoint.d/20-new-certificate.sh:ro
+      - acme-challenge:/var/www/acme:ro
+    depends_on: {files: {condition: service_started}}
+
+volumes:
+  letsencrypt:
+  acme-challenge:
