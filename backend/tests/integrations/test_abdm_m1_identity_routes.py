@@ -19,6 +19,7 @@ from app.auth.deps import AuthUser, DbUser, get_current_db_user, get_current_use
 from app.common.db import get_db
 from app.integrations.abdm.client import AbdmRejected, AbdmResponse, AbdmUnavailable
 from app.integrations.abdm.identity import crypto, otp_session, service
+from app.integrations.abdm.identity.registration_router import router as registration_router
 from app.integrations.abdm.identity.router import router as identity_router
 from tests.test_suite_8_immunization_blood_forms import _setup_suite_8_fixture
 
@@ -84,6 +85,7 @@ async def desk(db, monkeypatch):
         abdm_path_login_request_otp = "/v3/profile/login/request/otp"
         abdm_path_login_verify = "/v3/profile/login/verify"
         abdm_path_login_verify_user = "/v3/profile/login/verify/user"
+        abdm_path_abha_search = "/v3/profile/account/abha/search"
         abdm_x_cm_id = "sbx"
         abdm_path_phr_login_request_otp = "/v3/phr/web/login/abha/request/otp"
         abdm_path_phr_login_verify = "/v3/phr/web/login/abha/verify"
@@ -104,6 +106,7 @@ async def desk(db, monkeypatch):
                     facility_id=facility.id, roles=["receptionist"])
     app = FastAPI()
     app.include_router(identity_router)
+    app.include_router(registration_router)
 
     async def session():
         try:
@@ -119,7 +122,7 @@ async def desk(db, monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test",
                                  headers={"Idempotency-Key": str(uuid.uuid4())}) as client:
         yield {"client": client, "gateway": gateway, "redis": redis, "patient": patient, "staff": staff,
-               "other": _other, "facility": facility, "db": db}
+               "other": _other, "facility": facility, "db": db, "caller": caller}
 
 
 async def consent_for(desk, **ticks):

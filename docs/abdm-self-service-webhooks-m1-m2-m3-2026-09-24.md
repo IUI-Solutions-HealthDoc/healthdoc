@@ -350,6 +350,8 @@ docker exec healthdoc-backend-1 alembic current
 4. In **ABHA identity**, choose **Use existing ABHA**.
 5. Choose the intended method: **OTP to ABHA-linked mobile**, **OTP through Aadhaar**, **ABHA address**, or **Communication mobile**.
 6. Enter the participant's own matching sandbox identifier. Click **Send OTP** once with their agreement.
+   For **Communication mobile**, click **Find ABHA profiles**, choose the participant's masked profile, then **Send OTP**.
+   For someone not registered yet, open **Register new** and use **Fill from ABHA** above the form instead.
 7. Participant enters the OTP directly in the browser; click **Verify and link**. Never put OTPs in tickets/chat.
 8. If account selection appears, select the exact participant account and click **Link selected account**.
 9. Confirm **ABHA verified and linked** for the correct chart. Use **Download NHA ABHA card** if offered; the hospital UHID card is different.

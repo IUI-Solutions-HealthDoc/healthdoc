@@ -14,6 +14,7 @@ import type {
   AbhaProfile,
   AbhaLoginIdentifier,
   AbhaOtpRequested,
+  AbhaSearchResult,
   QueueSummary,
   QueueCreate,
   QueueCreated,
@@ -76,15 +77,47 @@ export function getAbhaCaptcha(): Promise<AbhaCaptcha> {
   return api<AbhaCaptcha>("/abdm/abha/captcha");
 }
 
+/** The masked ABHA profiles on a mobile number. No OTP is sent (VRFY_ABHA_302).
+ *  Here and below, a null patient is someone not registered yet. */
+export function searchAbhaByMobile(
+  patientId: string | null,
+  mobile: string,
+  captcha: { captcha_id: string; captcha_answer: string },
+  idempotencyKey: string,
+): Promise<AbhaSearchResult> {
+  return api<AbhaSearchResult>("/abdm/abha/search", {
+    method: "POST",
+    body: JSON.stringify({ patient_id: patientId, mobile, ...captcha }),
+    idempotencyKey,
+  });
+}
+
+/** The OTP for the chosen profile. Asking again is a resend, whichever profile it is for. */
+export function requestAbhaProfileOtp(sessionId: string, index: number, idempotencyKey: string): Promise<AbhaOtpRequested> {
+  return api<AbhaOtpRequested>("/abdm/abha/search/request-otp", {
+    method: "POST",
+    body: JSON.stringify({ session_id: sessionId, index }),
+    idempotencyKey,
+  });
+}
+
+/** Link an ABHA verified before registration to the patient's chart (VRFY_ABHA_306). */
+export function linkRegisteredAbha(ticket: string, patientId: string, idempotencyKey: string): Promise<AbhaIdentityLinked> {
+  return api<AbhaIdentityLinked>("/abdm/abha/registration/link", {
+    method: "POST",
+    body: JSON.stringify({ ticket, patient_id: patientId }),
+    idempotencyKey,
+  });
+}
+
 export function requestAbhaLoginOtp(
-  patientId: string,
+  patientId: string | null,
   identifier: AbhaLoginIdentifier,
   idempotencyKey: string,
-  captcha?: { captcha_id: string; captcha_answer: string },
 ): Promise<AbhaOtpRequested> {
   return api<AbhaOtpRequested>("/abdm/abha/login/request-otp", {
     method: "POST",
-    body: JSON.stringify({ patient_id: patientId, ...loginIdentifierBody(identifier), ...(captcha ?? {}) }),
+    body: JSON.stringify({ patient_id: patientId, ...loginIdentifierBody(identifier) }),
     idempotencyKey,
   });
 }
@@ -93,7 +126,7 @@ export function requestAbhaLoginOtp(
  *  resend limit and consumes the previous session only once ABDM accepted. */
 export function resendAbhaOtp(
   flow: "existing" | "new",
-  patientId: string,
+  patientId: string | null,
   sessionId: string,
   identifier: AbhaLoginIdentifier,
   idempotencyKey: string,
@@ -107,7 +140,7 @@ export function resendAbhaOtp(
 }
 
 export function selectAbhaLoginAccount(
-  patientId: string,
+  patientId: string | null,
   sessionId: string,
   abhaNumber: string,
   idempotencyKey: string,
