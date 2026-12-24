@@ -357,6 +357,9 @@ function RaiseForm({
           {t("housekeeping.isolationProtocol")}
         </label>
       </div>
+      {bedId && (isolationProtocol || taskType === "terminal_clean") ? (
+        <p className="text-xs text-muted-foreground md:col-span-6">{t("housekeeping.holdsBed")}</p>
+      ) : null}
       <div className="md:col-span-6">
         <button type="submit" disabled={busy}
           className="rounded-md bg-primary px-3 py-1.5 font-medium text-white disabled:opacity-50">
