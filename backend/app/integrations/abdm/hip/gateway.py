@@ -661,7 +661,7 @@ async def acknowledge_profile_share(
     abha_address: str,
     context: str,
     token_number: str,
-    expiry_seconds: int = 1800,
+    expiry_seconds: int = 3600,
     request_id: str | None = None,
 ) -> tuple[str, AbdmResponse]:
     """HIP -> gateway. Return the facility token for scan-and-share."""

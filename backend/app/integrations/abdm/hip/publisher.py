@@ -15,6 +15,7 @@ from app.integrations.abdm.hip.documents import (
     DocumentUnavailable,
     resolve_document,
 )
+from app.integrations.abdm.hip.linking import link_automatically
 from app.integrations.abdm.hip.models import AbdmCareContext, AbdmReleasedDocument
 from app.integrations.abdm.jobs import enqueue
 from app.nursing.models import Vitals
@@ -33,6 +34,7 @@ async def _publish(
     visit_id: uuid.UUID | None,
     actor_id: uuid.UUID,
     display: str | None,
+    automatic: bool = True,
 ) -> AbdmCareContext:
     # Serialize automatic completion, manual registration and reconciliation
     # for this patient. The unique constraint remains the final backstop.
@@ -79,6 +81,8 @@ async def _publish(
         )
         db.add(context)
         await db.flush()
+        if automatic:
+            await link_automatically(db, patient=patient, context=context)
     # Do not rewrite a legacy or changed document's identity/date here. Those
     # require explicit reconciliation and the resolver keeps them unshareable.
     await enqueue(db, kind="context_notify", target_id=context.id, facility_id=facility_id)
@@ -115,7 +119,11 @@ async def publish_source(
     actor_id: uuid.UUID,
     display: str | None = None,
 ) -> AbdmCareContext:
-    """Publish an already-resolved document, including one recorded outside a visit."""
+    """Publish an already-resolved document, including one recorded outside a visit.
+
+    Used to register an older record by hand, so it is not linked automatically:
+    the doctor chooses which of those to link.
+    """
     return await _publish(
         db,
         kind=source.kind,
@@ -125,6 +133,7 @@ async def publish_source(
         visit_id=source.visit.id if source.visit is not None else None,
         actor_id=actor_id,
         display=display,
+        automatic=False,
     )
 
 
@@ -152,7 +161,8 @@ async def publish_immunization(
 
 async def publish_invoice(db: AsyncSession, invoice: Invoice, actor_id: uuid.UUID) -> AbdmCareContext:
     """Offer an issued bill to the patient's ABHA as an InvoiceRecord, in the
-    same transaction that issues it; nothing is sent until the patient links it."""
+    same transaction that issues it. Linking shows the patient a label; the
+    bill itself is sent only under their consent."""
     visit = await db.get(Visit, invoice.visit_id)
     issued_at = invoice.issued_at
     if issued_at is None or visit is None:
@@ -171,7 +181,8 @@ async def publish_released_document(
     db: AsyncSession, document: AbdmReleasedDocument, actor_id: uuid.UUID
 ) -> AbdmCareContext:
     """Offer a released PDF to the patient's ABHA as a HealthDocumentRecord, in
-    the same transaction that releases it; nothing is sent until linked."""
+    the same transaction that releases it. Linking shows the patient a label;
+    the PDF itself is sent only under their consent."""
     # ABDM cuts a display at 50 characters; the full title travels in the document.
     return await _publish(
         db,

@@ -350,6 +350,8 @@ docker exec healthdoc-backend-1 alembic current
 4. In **ABHA identity**, choose **Use existing ABHA**.
 5. Choose the intended method: **OTP to ABHA-linked mobile**, **OTP through Aadhaar**, **ABHA address**, or **Communication mobile**.
 6. Enter the participant's own matching sandbox identifier. Click **Send OTP** once with their agreement.
+   For **Communication mobile**, click **Find ABHA profiles**, choose the participant's masked profile, then **Send OTP**.
+   For someone not registered yet, open **Register new** and use **Fill from ABHA** above the form instead.
 7. Participant enters the OTP directly in the browser; click **Verify and link**. Never put OTPs in tickets/chat.
 8. If account selection appears, select the exact participant account and click **Link selected account**.
 9. Confirm **ABHA verified and linked** for the correct chart. Use **Download NHA ABHA card** if offered; the hospital UHID card is different.
@@ -416,7 +418,7 @@ A HealthDoc-to-HealthDoc sandbox round trip can test plumbing, but external inte
 
 1. Sign in as the actual configured requester; open **https://localhost/doctor/abdm** and select the correct patient.
 2. In **Request consent**, set **Records from**, **Records to**, and a future **Consent expires**.
-3. Select only the required, supported record types. Current purpose is **care management (CAREMGT)**.
+3. Choose the true **purpose of request** (Care Management unless the patient asked for the records themselves or it is an emergency) and select only the required, supported record types.
 4. Click **Queue consent request** once and process its new `hiu_consent` job.
 5. Check **/api/v3/hiu/consent/request/on-init** and the gateway consent-request correlation.
 6. Participant opens the sandbox PHR consent request, checks requester/facility/types/dates/expiry, and chooses grant or denial themselves.

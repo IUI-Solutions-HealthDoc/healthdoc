@@ -14,6 +14,7 @@ from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.patient_scope import require_patient_access
 from app.integrations.abdm.models import ScanShareTicket
+from app.integrations.abdm.profile_share import day_start
 from app.patients.models import Patient
 
 
@@ -103,7 +104,11 @@ async def _resolve_ticket(db, current_user, reference: str, *, lock: bool = Fals
     try:
         ticket_id = uuid.UUID(reference)
     except ValueError:
-        criterion = ScanShareTicket.token_number == reference
+        # Numbers start again each day, so a typed one means today's ticket.
+        criterion = and_(
+            ScanShareTicket.token_number == reference,
+            ScanShareTicket.created_at >= await day_start(db, current_user.facility_id),
+        )
     else:
         criterion = ScanShareTicket.id == ticket_id
     stmt = select(ScanShareTicket).where(

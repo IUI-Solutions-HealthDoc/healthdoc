@@ -53,7 +53,27 @@ def callback():
     return GatewayCallback(str(uuid.uuid4()), datetime.now(UTC), "HIP-TEST")
 
 
-async def test_independent_actions_keep_independent_token_and_callback_correlations(db, link_case):
+async def _retry_now(db, ident):
+    job = await db.get(jobs.AbdmJob, ident)
+    await db.refresh(job)
+    job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+    await db.commit()
+    return job
+
+
+async def _deliver_token(db, link, token="synthetic-test-token"):
+    payload = LinkTokenCallback.model_validate(
+        {
+            "abhaAddress": link.abha_address,
+            "linkToken": token,
+            "response": {"requestId": link.token_request_id},
+        }
+    )
+    await external_router.generated_link_token(payload, callback(), db)
+    await db.commit()
+
+
+async def test_independent_actions_share_the_token_but_not_their_callbacks(db, link_case):
     patient, contexts = link_case
     links = []
     for context in contexts:
@@ -73,17 +93,15 @@ async def test_independent_actions_keep_independent_token_and_callback_correlati
     await db.commit()
     for ident in link_ids:
         await job_runner.run_once(jobs.job_id("link_token", ident))
-    assert gateway.generate_link_token.await_count == 2
-    for link in reversed(links):
-        payload = LinkTokenCallback.model_validate(
-            {
-                "abhaAddress": patient.abha_address,
-                "linkToken": "synthetic-test-token",
-                "response": {"requestId": link.token_request_id},
-            }
-        )
-        await external_router.generated_link_token(payload, callback(), db)
-        await db.commit()
+    # The second waits for the token the first asked for.
+    assert gateway.generate_link_token.await_count == 1
+    waiting = await _retry_now(db, jobs.job_id("link_token", link_ids[1]))
+    assert waiting.status == "pending" and waiting.attempts == 0
+    await _deliver_token(db, links[0])
+    await job_runner.run_once(waiting.id)
+    assert gateway.generate_link_token.await_count == 1
+    for link in links:
+        await db.refresh(link)
         assert (
             link.link_token_encrypted is not None
             and b"synthetic-test-token" not in link.link_token_encrypted
@@ -112,7 +130,7 @@ async def test_independent_actions_keep_independent_token_and_callback_correlati
     )
     assert links[0].status == "failed"  # replay cannot undo terminal refusal
     assert all(link.link_token_encrypted is None for link in links)
-    assert [link.token_request_id for link in links] == token_ids
+    assert [link.token_request_id for link in links] == [token_ids[0], None]
 
 
 async def test_initiation_replay_does_not_create_duplicate_operations(db, link_case):
@@ -411,9 +429,11 @@ async def test_lost_callback_recovery_refuses_unsafe_states(db, link_case, lost_
     elif problem == "context_job":
         await jobs.enqueue(db, kind="link_context", target_id=link.id, facility_id=facility_id)
     elif problem == "other_request":
-        await linking.initiate(
+        other = await linking.initiate(
             db, patient=patient, context_ids=[link_case[1][1].id], idempotency_key="another-type"
         )
+        sent = await db.get(jobs.AbdmJob, jobs.job_id("link_token", other[0].id))
+        sent.status, sent.attempts = "done", 1
     await db.flush()
     with pytest.raises(linking.DocumentUnavailable):
         await queue_token_callback_retry(db, link_id=link.id, facility_id=facility_id, apply=True)
@@ -618,3 +638,178 @@ async def test_only_definitive_refusals_recorded_earlier_are_reconciled(db, link
     await db.refresh(ambiguous)
     assert refused.status == "failed"
     assert ambiguous.status == "pending", "an ambiguous response may still be confirmed by NHA"
+
+
+# ------------------------------------ one token per patient (HIP_INTI_LINK_504)
+# "Before generating a new token, check if an existing token is already
+# available for the same patient. If it is still valid, reuse the same token".
+
+
+async def _linked(db, patient, context, key):
+    link = (
+        await linking.initiate(db, patient=patient, context_ids=[context.id], idempotency_key=key)
+    )[0]
+    await db.commit()
+    await job_runner.run_once(jobs.job_id("link_token", link.id))
+    await db.refresh(link)
+    return link
+
+
+async def _first_link(db, link_case):
+    """A confirmed link, which leaves its token with the patient."""
+    patient, contexts = link_case
+    first = await _linked(db, patient, contexts[0], "first")
+    await _deliver_token(db, first)
+    await job_runner.run_once(jobs.job_id("link_context", first.id))
+    await external_router.on_care_context(
+        GenericCallback.model_validate({"response": {"requestId": first.gateway_request_id}}),
+        callback(),
+        db,
+    )
+    await db.commit()
+    gateway.generate_link_token.reset_mock()
+    gateway.link_care_contexts.reset_mock()
+    return patient, contexts[1]
+
+
+async def test_a_later_document_reuses_the_patients_token(db, link_case):
+    patient, context = await _first_link(db, link_case)
+    assert b"synthetic-test-token" not in patient.abha_linking_token_encrypted
+    link = await _linked(db, patient, context, "second")
+    assert link.token_request_id is None, "nothing was asked of NHA for this link"
+    assert await job_runner.run_once(jobs.job_id("link_context", link.id))
+    gateway.generate_link_token.assert_not_awaited()
+    assert gateway.link_care_contexts.await_args.kwargs["link_token"] == "synthetic-test-token"
+
+
+@pytest.mark.parametrize("change", ["expired", "another_address"])
+async def test_a_token_that_no_longer_applies_is_not_reused(db, link_case, change):
+    patient, context = await _first_link(db, link_case)
+    if change == "expired":
+        linking.keep_patient_token(
+            patient, "synthetic-test-token", received_at=datetime.now(UTC) - timedelta(days=175)
+        )
+    else:
+        patient.abha_address = "moved@sbx"
+    await db.flush()
+    link = await _linked(db, patient, context, "second")
+    gateway.generate_link_token.assert_awaited_once()
+    assert link.token_request_id is not None and link.link_token_encrypted is None
+
+
+async def _refuse(status, code):
+    from app.integrations.abdm.client import AbdmAuthError, AbdmRejected
+
+    if status == 401:
+        return AbdmAuthError("Synthetic refusal", status_code=401, stage="request")
+    return AbdmRejected(status, {"code": code, "message": "Synthetic"}, "req-refused")
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, None), (400, "ABDM-1026"), (400, "ABDM-1038")])
+async def test_a_refused_reused_token_is_replaced_once(db, link_case, status, code):
+    patient, context = await _first_link(db, link_case)
+    link = await _linked(db, patient, context, "second")
+    first_request = link.gateway_request_id
+    gateway.link_care_contexts.side_effect = await _refuse(status, code)
+    assert await job_runner.run_once(jobs.job_id("link_context", link.id))
+    await db.refresh(link)
+    await db.refresh(patient)
+    assert link.status == "pending" and patient.abha_linking_token_encrypted is None
+    assert link.gateway_request_id != first_request, "a repeated REQUEST-ID repeats the refusal"
+
+    assert await job_runner.run_once(jobs.job_id("link_token", link.id))
+    gateway.generate_link_token.assert_awaited_once()
+    await _deliver_token(db, link, "replacement-token")
+    assert await job_runner.run_once(jobs.job_id("link_context", link.id))
+    assert gateway.link_care_contexts.await_args.kwargs["link_token"] == "replacement-token"
+
+    # The replacement was refused as well: that is the answer, not a reason to loop.
+    await db.refresh(link)
+    assert link.status == "failed"
+    assert not await job_runner.run_once(jobs.job_id("link_token", link.id))
+    gateway.generate_link_token.assert_awaited_once()
+
+
+async def test_a_refusal_in_the_link_callback_also_replaces_a_reused_token(db, link_case):
+    patient, context = await _first_link(db, link_case)
+    link = await _linked(db, patient, context, "second")
+    assert await job_runner.run_once(jobs.job_id("link_context", link.id))
+    await external_router.on_care_context(
+        GenericCallback.model_validate(
+            {
+                "response": {"requestId": link.gateway_request_id},
+                "error": {"code": "ABDM-1026: ", "message": "Synthetic"},
+            }
+        ),
+        callback(),
+        db,
+    )
+    await db.commit()
+    assert link.status == "pending" and patient.abha_linking_token_encrypted is None
+    assert await job_runner.run_once(jobs.job_id("link_token", link.id))
+    gateway.generate_link_token.assert_awaited_once()
+
+
+async def test_a_refusal_about_the_document_keeps_the_token(db, link_case):
+    patient, context = await _first_link(db, link_case)
+    link = await _linked(db, patient, context, "second")
+    gateway.link_care_contexts.side_effect = await _refuse(400, "ABDM-1006")
+    assert await job_runner.run_once(jobs.job_id("link_context", link.id))
+    await db.refresh(link)
+    await db.refresh(patient)
+    assert link.status == "failed" and patient.abha_linking_token_encrypted is not None
+
+
+async def test_a_fourth_token_in_a_day_is_never_requested(db, link_case):
+    patient, contexts = link_case
+    for number in range(3):
+        link = await _linked(db, patient, contexts[0], f"attempt-{number}")
+        link.status = "failed"  # NHA answered each request with an error callback
+        await db.commit()
+    assert gateway.generate_link_token.await_count == 3
+    link = await _linked(db, patient, contexts[1], "fourth")
+    assert gateway.generate_link_token.await_count == 3
+    job = await db.get(jobs.AbdmJob, jobs.job_id("link_token", link.id))
+    await db.refresh(job)
+    assert job.status == "pending" and job.attempts == 0 and "limit" in job.last_error
+
+
+async def test_a_lost_token_callback_stops_holding_up_other_documents(db, link_case):
+    patient, contexts = link_case
+    first = await _linked(db, patient, contexts[0], "lost")
+    second = await _linked(db, patient, contexts[1], "waiting")
+    gateway.generate_link_token.assert_awaited_once()
+    sent = await db.get(jobs.AbdmJob, jobs.job_id("link_token", first.id))
+    sent.updated_at = datetime.now(UTC) - linking.TOKEN_CALLBACK_WAIT - timedelta(minutes=1)
+    waiting = await _retry_now(db, jobs.job_id("link_token", second.id))
+    assert await job_runner.run_once(waiting.id)
+    assert gateway.generate_link_token.await_count == 2
+
+
+async def test_a_refused_token_request_releases_the_documents(db, link_case):
+    """No callback follows a refused request, so the document must not stay locked."""
+    patient, contexts = link_case
+    gateway.generate_link_token.side_effect = await _refuse(400, "ABDM-1035")
+    link = await _linked(db, patient, contexts[0], "refused-token")
+    assert link.status == "failed" and "ABDM-1035" in link.failure_reason
+
+
+@pytest.mark.parametrize("queued", [True, False])
+async def test_cleanup_keeps_a_queued_link_the_patients_token_can_still_send(
+    db, link_case, queued
+):
+    patient, context = await _first_link(db, link_case)
+    link = await _linked(db, patient, context, "second")
+    link.token_use_until = datetime.now(UTC) - timedelta(minutes=1)
+    job = await db.get(jobs.AbdmJob, jobs.job_id("link_context", link.id))
+    if not queued:
+        job.status = "dead"  # transport retries ran out
+    await db.commit()
+    await job_runner.cleanup_expired_keys()
+    await db.refresh(link)
+    if not queued:
+        assert link.status == "expired" and link.link_token_encrypted is None
+        return
+    assert link.status == "pending"
+    assert await job_runner.run_once(job.id)
+    gateway.link_care_contexts.assert_awaited_once()

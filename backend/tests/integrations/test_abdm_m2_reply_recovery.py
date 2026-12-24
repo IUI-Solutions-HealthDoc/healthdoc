@@ -224,10 +224,12 @@ async def test_discovery_with_no_patient_remains_empty_after_retry(db, mediated_
     assert transports["respond_to_discovery_groups"].call_args.kwargs["patient_groups"] == []
 
 
-async def test_profile_does_not_guess_a_token_from_missing_or_legacy_uhid(
-    db, mediated_case, transports
-):
+async def test_a_patient_with_no_uhid_still_gets_a_queue_token(db, mediated_case, transports):
+    """The token was once cut from the UHID, so a chart with an older number (or
+    none) was refused at the desk. It is a queue number now and needs neither."""
     patient, _, _ = mediated_case
+    patient.uhid, patient.thid = None, "TH-SYNTHETIC-1"
+    await db.flush()
     payload = ProfileShareCallback.model_validate(
         {
             "metaData": {"context": "5"},
@@ -236,11 +238,11 @@ async def test_profile_does_not_guess_a_token_from_missing_or_legacy_uhid(
             },
         }
     )
-    with pytest.raises(HTTPException) as caught:
-        await external_router.profile_share(payload, callback(), db)
-    assert caught.value.status_code == 409
-    assert caught.value.detail["code"] == "profile_uhid_unavailable"
-    transports["acknowledge_profile_share"].assert_not_awaited()
+    await external_router.profile_share(payload, callback(), db)
+    await db.commit()
+    await job_runner.run_once((await db.execute(select(jobs.AbdmJob))).scalar_one().id)
+    wire = transports["acknowledge_profile_share"].call_args.kwargs
+    assert wire["token_number"] == "1" and wire["expiry_seconds"] == 3600
 
 
 # ------------------------------------------------ Scan-and-Share address (M1)
