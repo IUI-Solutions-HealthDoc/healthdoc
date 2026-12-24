@@ -129,7 +129,7 @@ services:
 
   keycloak:
     <<: *restart
-    image: quay.io/keycloak/keycloak:25.0
+    image: quay.io/keycloak/keycloak:26.8.4
     command: ["start", "--import-realm", "--http-enabled=true", "--http-relative-path=/auth"]
     environment:
       KC_DB: postgres
@@ -312,7 +312,7 @@ services:
 
   nginx:
     <<: *restart
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     environment: {WEB_LOG_RETENTION_DAYS: "${WEB_LOG_RETENTION_DAYS:-365}"}
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro

@@ -49,7 +49,9 @@ services:
 
   keycloak:
     restart: unless-stopped
-    image: quay.io/keycloak/keycloak:25.0
+    # Accounts live inside this container, so a new version starts with none:
+    # run `make setup` again, or set KEYCLOAK_VERSION in .env to stay on the old one.
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:-26.8.4}
     command: ["start-dev", "--import-realm", "--http-relative-path=/auth"]
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
@@ -205,7 +207,7 @@ services:
 
   nginx:
     restart: unless-stopped
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     depends_on:
       - backend
       - frontend

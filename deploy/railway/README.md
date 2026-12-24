@@ -255,6 +255,23 @@ No downloads are interrupted if it is done in this order:
 3. Open a stored file in the app. The link must start with the `files` address.
 4. Delete the public domain of `minio`.
 
+### Upgrading `keycloak`
+
+The new version converts its database when it first starts, and the old
+version cannot read it afterwards. So:
+
+1. Choose a quiet time. Nobody can sign in for about a minute, and everyone
+   signs in once more.
+2. Turn on the TCP proxy of `KeycloakDB`, make a copy, and turn it off again:
+   `pg_dump -Fc --no-owner --no-acl -d "<KeycloakDB DATABASE_PUBLIC_URL>" -f keycloak.dump`
+3. Release the new version. Its log must say `migrated realm healthdoc`.
+4. Sign in as one role, change that account's password, and sign out.
+
+To go back, restore `keycloak.dump` into `KeycloakDB` with
+`pg_restore --clean --if-exists --no-owner --no-acl`, and redeploy the previous
+version of `keycloak`. Delete the copy once the check has passed: it holds
+every account and its password hash.
+
 ### 7. Move ABDM callbacks (needs owner approval at the time)
 
 NHA's bridge points at `https://abdm.healthdoc.world`, which today is a
