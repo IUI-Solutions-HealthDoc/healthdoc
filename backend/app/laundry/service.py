@@ -6,11 +6,18 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Bed, Ward
-from app.laundry.models import LINEN_NEXT_STATUS, LinenBatch, LinenBatchEvent, LinenBatchItem
+from app.laundry.models import (
+    LINEN_ITEM_TYPES,
+    LINEN_NEXT_STATUS,
+    LinenBatch,
+    LinenBatchEvent,
+    LinenBatchItem,
+    LinenWardPar,
+)
 
 OVERDUE_HOURS = 48
 
@@ -285,3 +292,78 @@ async def summary(
         "by_item_type": sorted(overall_items.values(), key=lambda x: x["item_type"]),
         "by_ward": by_ward,
     }
+
+
+async def set_pars(
+    db: AsyncSession, *, facility_id: uuid.UUID, user_id: uuid.UUID, ward_id: uuid.UUID, levels: dict[str, int],
+) -> None:
+    # The ward row serialises two people saving the same ward.
+    ward = (
+        await db.execute(
+            select(Ward).where(Ward.id == ward_id, Ward.facility_id == facility_id).with_for_update(key_share=True)
+        )
+    ).scalar_one_or_none()
+    if ward is None:
+        raise LaundryError("ward_not_found", "Ward not found", 404)
+    now = datetime.now(UTC)
+    existing = {
+        par.item_type: par
+        for par in (await db.execute(select(LinenWardPar).where(LinenWardPar.ward_id == ward_id))).scalars()
+    }
+    for item_type, quantity in levels.items():
+        par = existing.get(item_type)
+        if par is None:
+            db.add(LinenWardPar(
+                id=uuid.uuid4(), facility_id=facility_id, ward_id=ward_id, item_type=item_type,
+                par_quantity=quantity, set_by=user_id, set_at=now,
+            ))
+        else:
+            par.par_quantity, par.set_by, par.set_at = quantity, user_id, now
+    await db.flush()
+
+
+async def ward_stock(db: AsyncSession, *, facility_id: uuid.UUID, ward_id: uuid.UUID) -> list[dict]:
+    """Each item's level, what is out, what was lost since the level was set,
+    and so what should be in the ward. An item with no level is listed only
+    while some of it is at the laundry."""
+    pars = {
+        par.item_type: par
+        for par in (
+            await db.execute(
+                select(LinenWardPar).where(LinenWardPar.ward_id == ward_id, LinenWardPar.facility_id == facility_id)
+            )
+        ).scalars()
+        if par.par_quantity > 0
+    }
+    of_ward = (LinenBatch.facility_id == facility_id, LinenBatch.ward_id == ward_id)
+    out = dict((await db.execute(
+        select(LinenBatchItem.item_type, func.sum(LinenBatchItem.quantity))
+        .join(LinenBatch, LinenBatch.id == LinenBatchItem.batch_id)
+        .where(*of_ward, LinenBatch.status != "returned")
+        .group_by(LinenBatchItem.item_type)
+    )).all())
+    lost = dict((await db.execute(
+        select(LinenBatchItem.item_type, func.sum(LinenBatchItem.quantity - LinenBatchItem.returned_quantity))
+        .join(LinenBatch, LinenBatch.id == LinenBatchItem.batch_id)
+        .join(
+            LinenWardPar,
+            (LinenWardPar.ward_id == LinenBatch.ward_id) & (LinenWardPar.item_type == LinenBatchItem.item_type),
+        )
+        .where(*of_ward, LinenBatch.status == "returned", LinenBatch.returned_at > LinenWardPar.set_at)
+        .group_by(LinenBatchItem.item_type)
+    )).all())
+    rows = []
+    for item_type in LINEN_ITEM_TYPES:
+        par, at_laundry = pars.get(item_type), int(out.get(item_type) or 0)
+        if par is None and not at_laundry:
+            continue
+        gone = int(lost.get(item_type) or 0) if par else 0
+        rows.append({
+            "item_type": item_type,
+            "par_quantity": par.par_quantity if par else None,
+            "set_at": par.set_at if par else None,
+            "at_laundry": at_laundry,
+            "lost": gone,
+            "in_ward": max(0, par.par_quantity - at_laundry - gone) if par else None,
+        })
+    return rows

@@ -129,3 +129,36 @@ class LinenBatchEvent(Base, UUIDPk):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class LinenWardPar(Base, UUIDPk, Timestamps):
+    """How many of one item a ward should own, counting what is at the laundry.
+
+    Losses are counted from `set_at`. Saving the level again after replacing
+    what was lost starts that count afresh.
+    """
+
+    __tablename__ = "linen_ward_pars"
+    __audit_resource_type__ = "linen_ward_pars"
+    __audit_facility_id_field__ = "facility_id"
+    __table_args__ = (
+        CheckConstraint(f"item_type IN ({_in(LINEN_ITEM_TYPES)})", name="ck_linen_ward_pars_item_type"),
+        CheckConstraint("par_quantity >= 0 AND par_quantity <= 5000", name="ck_linen_ward_pars_par_quantity"),
+        Index("uq_linen_ward_pars_ward_type", "ward_id", "item_type", unique=True),
+        Index("ix_linen_ward_pars_facility_id", "facility_id"),
+        Index("ix_linen_ward_pars_set_by", "set_by"),
+    )
+
+    facility_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False
+    )
+    ward_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("wards.id", ondelete="RESTRICT"), nullable=False
+    )
+    item_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    #: Zero once the ward no longer keeps the item.
+    par_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    set_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

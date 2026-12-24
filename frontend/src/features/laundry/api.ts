@@ -116,3 +116,31 @@ export function advanceBatch(
 ): Promise<LinenBatch> {
   return api<LinenBatch>(`/laundry/batches/${id}/status`, { method: "POST", idempotencyKey, body: JSON.stringify(payload) });
 }
+
+export interface WardStock {
+  ward_id: string;
+  ward_name: string;
+  items: {
+    item_type: LinenItemType;
+    /** null when no level is set. */
+    par_quantity: number | null;
+    set_at: string | null;
+    at_laundry: number;
+    lost: number;
+    in_ward: number | null;
+  }[];
+}
+
+export function getWardStock(wardId: string): Promise<WardStock> {
+  return api<WardStock>(`/laundry/wards/${wardId}/stock`);
+}
+
+export function saveWardLevels(
+  wardId: string,
+  levels: { item_type: LinenItemType; par_quantity: number }[],
+  idempotencyKey: string,
+): Promise<WardStock> {
+  return api<WardStock>(`/laundry/wards/${wardId}/stock`, {
+    method: "POST", idempotencyKey, body: JSON.stringify({ levels }),
+  });
+}

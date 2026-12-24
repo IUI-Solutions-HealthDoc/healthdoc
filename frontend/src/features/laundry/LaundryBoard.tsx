@@ -30,6 +30,7 @@ import {
   type LinenBatch,
   type LinenItemType,
 } from "./api";
+import { WardStockView } from "./WardStockView";
 
 const BADGE: Record<BatchStatus, string> = {
   collected: "bg-amber-100 text-amber-900",
@@ -52,14 +53,19 @@ export function LaundryBoard() {
     roles.includes("hod") &&
     !roles.some((r) => ["admin", "nurse", "supervisor", "superadmin"].includes(r));
 
-  const [tab, setTab] = useState<"open" | "returned" | "summary">("open");
+  const [tab, setTab] = useState<"open" | "returned" | "stock" | "summary">("open");
   const [wards, setWards] = useState<{ id: string; name: string }[]>([]);
+  const [wardsState, setWardsState] = useState<"loading" | "ready" | "failed">("loading");
+  // Raised to make the ward stock table read again.
+  const [stockVersion, setStockVersion] = useState(0);
   const [batches, setBatches] = useState<LinenBatch[] | null>(null);
   const [summary, setSummary] = useState<LaundrySummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setError(null);
+    if (tab === "stock") return; // The ward stock table loads its own ward.
     try {
       if (tab === "summary") {
         setSummary(await getLaundrySummary());
@@ -81,8 +87,14 @@ export function LaundryBoard() {
 
   useEffect(() => {
     getWardLocations()
-      .then((list) => setWards(list.map((w) => ({ id: w.ward_id, name: w.ward_name }))))
-      .catch(() => setWards([]));
+      .then((list) => {
+        setWards(list.map((w) => ({ id: w.ward_id, name: w.ward_name })));
+        setWardsState("ready");
+      })
+      .catch(() => {
+        setWards([]);
+        setWardsState("failed");
+      });
   }, []);
 
   return (
@@ -94,9 +106,10 @@ export function LaundryBoard() {
           <RefreshButton
             onClick={() => {
               setNotice(null);
+              setStockVersion((version) => version + 1);
               void load();
             }}
-            loading={tab === "summary" ? summary === null && !error : batches === null && !error}
+            loading={tab !== "stock" && !error && (tab === "summary" ? summary : batches) === null}
           />
         }
       />
@@ -107,6 +120,7 @@ export function LaundryBoard() {
         onSaved={(msg) => {
           setError(null);
           setNotice(msg);
+          setStockVersion((version) => version + 1);
           void load();
         }}
       />
@@ -135,6 +149,16 @@ export function LaundryBoard() {
           type="button"
           onClick={() => {
             setNotice(null);
+            setTab("stock");
+          }}
+          className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "stock" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
+        >
+          {t("laundry.stockTab")}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setNotice(null);
             setTab("summary");
           }}
           className={`h-9 rounded-md px-3 text-sm font-medium ${tab === "summary" ? "bg-primary text-white" : "border border-border bg-card hover:bg-muted"}`}
@@ -153,7 +177,9 @@ export function LaundryBoard() {
         </p>
       ) : null}
 
-      {tab === "summary" ? (
+      {tab === "stock" ? (
+        <WardStockView wards={wards} wardsState={wardsState} version={stockVersion} canEdit={roles.some((r) => ["admin", "hod", "supervisor"].includes(r))} />
+      ) : tab === "summary" ? (
         summary === null && !error ? (
           <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
         ) : summary ? (
