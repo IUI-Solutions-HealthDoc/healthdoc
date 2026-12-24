@@ -233,6 +233,7 @@ do not merge out of order.**
 | 0112 | backfill_expanded_medicine_formulary | DATA inventory_items | Backfills NULL `generic_name`, `strength`, and WHO ATC `ingredient_code` on `inventory_items` (`item_type = 'medicine'`) using the expanded Indian hospital formulary and INN generic matcher without overwriting manually maintained values. |
 | 0113 | ot_actual_started_at_and_program_names | ALTER ot_schedules; DATA care_programs, program_enrolments | Adds nullable `actual_started_at timestamptz` to `ot_schedules` so starting surgery records the actual start time for completion prefill, and unifies British English `Care Programme` naming across `care_programs` and `program_enrolments`. |
 | 0114 | radiology_attachment_scan_status | ALTER radiology_attachments ADD scan_status varchar(50) NOT NULL DEFAULT 'skipped' | The malware scan result for radiology images and reports, with the same values as `files.scan_status`. Existing rows are `skipped`: they were never scanned. `python -m scripts.scan_stored_files` settles them once a scanner is configured. |
+| 0115 | linen_ward_pars | CREATE linen_ward_pars | How much linen each ward should have. With the open batches and what came back condemned or missing, it gives what should be in the ward and what to replace. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -2453,6 +2454,17 @@ changed_by UUID NOT NULL → users · changed_at timestamptz NOT NULL DEFAULT no
 INDEX (batch_id, changed_at), (facility_id), (changed_by)
 ```
 All three are audited. Laundry is nurse, admin, hod, supervisor.
+
+**linen_ward_pars** (0115) — how many of an item a ward should own, counting what is at the laundry
+```
+facility_id UUID NOT NULL → facilities · ward_id UUID NOT NULL → wards
+item_type varchar(50) NOT NULL                     -- the linen_batch_items list
+par_quantity integer NOT NULL CHECK (0..5000)      -- 0 once the ward no longer keeps the item
+set_by UUID NOT NULL → users
+set_at timestamptz NOT NULL DEFAULT now()          -- condemned and missing linen counts from here
+UNIQUE (ward_id, item_type); INDEX (facility_id), (set_by)
+```
+Audited. Set by admin, hod (own wards) and supervisor; nurses can read it. In the ward = par - at the laundry - lost since `set_at`.
 
 **housekeeping_tasks** (0104) — a room or bed cleaning job
 ```
