@@ -36,6 +36,10 @@ Skip this if you have one.
 1. Sign up at <https://aws.amazon.com> with the company's name, email and card.
    Choose the **paid plan**. The free plan closes the account after six months
    or when its credit is used up, whichever comes first.
+   AWS [checks who you are](https://docs.aws.amazon.com/accounts/latest/reference/managing-accounts-india.html):
+   have the company's PAN card or certificate of incorporation at hand, the name
+   of a director, and a phone. The account is usually ready in minutes, but it
+   can take a day.
 2. Turn on two-factor sign-in for the root user (AWS offers it after sign-up),
    then use the root user only for billing.
 3. In *Billing → Tax settings*, enter the company's GSTIN, so that the 18% GST
