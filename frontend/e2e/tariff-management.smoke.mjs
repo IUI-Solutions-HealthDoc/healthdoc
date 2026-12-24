@@ -99,10 +99,14 @@ try {
 
   await click(page, "New tariff"); await fill("72.00", "2030-01-10", "SYNTH-SCHEME"); await saveVersion(409);
   await page.waitForSelector('[role="dialog"] [role="alert"]');
-  assert.ok(!(await page.$eval('[role="dialog"]', (n) => n.textContent)).includes("Save tariff version"));
+  const refused = await page.$eval('[role="dialog"]', (n) => n.textContent);
+  assert.ok(!refused.includes("Save tariff version"));
+  assert.ok(refused.includes("Back to edit"), "A refused tariff can be corrected without retyping it");
   assert.equal((await tariffs()).length, 3);
   await capture("Server date conflict remains visible and prevents a speculative retry");
-  await click(page, "Close and check catalogue"); await page.waitForSelector('table[aria-label="Tariff versions"]');
+  await click(page, "Back to edit", '[role="dialog"]');
+  assert.equal(await page.$eval('[role="dialog"] input', (n) => n.value), code, "The typed values survive a refusal");
+  await click(page, "Cancel", '[role="dialog"]'); await page.waitForSelector('table[aria-label="Tariff versions"]');
 
   await rowAction("2030-01-12", "Retire");
   const retired = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/${replacement.id}/deactivate`));

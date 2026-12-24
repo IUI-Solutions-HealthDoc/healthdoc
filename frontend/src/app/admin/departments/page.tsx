@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import { X } from "lucide-react";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import {
-  createDepartment,
-  createRoom,
   listDepartments,
   listRooms,
   updateDepartment,
@@ -14,38 +16,74 @@ import {
   type Department,
   type Room,
 } from "@/features/admin/api/departments";
+import { DepartmentFormModal } from "@/features/admin/components/DepartmentFormModal";
+import { RoomFormModal } from "@/features/admin/components/RoomFormModal";
 import { ApiError } from "@/lib/api";
-import { useLocale, translate } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
+
+type View = "departments" | "rooms";
+type Status = "all" | "active" | "inactive";
+
+const HEADER_CELL = "px-5 py-3.5 text-left whitespace-nowrap";
+const CODE_BADGE = "rounded bg-primary/10 px-2 py-1 font-mono text-xs font-bold text-primary dark:text-foreground";
+const ROW_ACTION =
+  "rounded border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition hover:bg-muted disabled:opacity-50";
+
+function StatusPill({ active }: { active: boolean }) {
+  const { t } = useLocale();
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+        active ? "bg-success-muted text-success" : "bg-muted text-muted-foreground"
+      }`}
+    >
+      {active ? t("admin.users.active") : t("admin.users.inactive")}
+    </span>
+  );
+}
+
+function TabLabel({ text, count }: { text: string; count: number | null }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      {text}
+      {count === null ? null : (
+        <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
+          {count}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export default function Page() {
-  const { localizeField, t } = useLocale();
+  const { localizeField, t, locale } = useLocale();
   const [departments, setDepartments] = useState<Department[] | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [name, setName] = useState("");
-  const [nameHi, setNameHi] = useState("");
-  const [code, setCode] = useState("");
-  const [roomDepartment, setRoomDepartment] = useState("");
-  const [roomNumber, setRoomNumber] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [showDepartmentForm, setShowDepartmentForm] = useState(false);
-  const [showRoomForm, setShowRoomForm] = useState(false);
-  const [departmentFormError, setDepartmentFormError] = useState<string | null>(null);
-  const [roomFormError, setRoomFormError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [view, setView] = useState<View>("departments");
+  // Each tab keeps its own search, so looking at rooms does not lose a
+  // half-finished department search.
+  const [queries, setQueries] = useState<Record<View, string>>({ departments: "", rooms: "" });
+  const [statuses, setStatuses] = useState<Record<View, Status>>({ departments: "all", rooms: "all" });
+  const [roomsOf, setRoomsOf] = useState<string | null>(null);
+  const [creatingDepartment, setCreatingDepartment] = useState(false);
+  /** The department to preselect; "" lets the user choose. Null means closed. */
+  const [creatingRoomIn, setCreatingRoomIn] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const [departmentResponse, roomResponse] = await Promise.all([
-        listDepartments(),
-        listRooms(),
-      ]);
+      const [departmentResponse, roomResponse] = await Promise.all([listDepartments(), listRooms()]);
       setDepartments(departmentResponse.items);
       setRooms(roomResponse.items);
-      setRoomDepartment((current) => current || departmentResponse.items[0]?.id || "");
       setError(null);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("admin.departments.errLoad"));
+    } finally {
+      setLoading(false);
     }
   }, [t]);
 
@@ -53,82 +91,64 @@ export default function Page() {
     void load();
   }, [load]);
 
-  async function addDepartment(event: React.FormEvent) {
-    event.preventDefault();
-    const nextName = name.trim();
-    const nextCode = code.trim().toUpperCase();
-    if (nextName.length < 2) {
-      setDepartmentFormError(translate("admin.msg.departmentNameMustBeAtLeast"));
-      return;
-    }
-    if (!/^[A-Z0-9_-]{2,12}$/.test(nextCode)) {
-      setDepartmentFormError(translate("admin.msg.codeMustBe212Letters"));
-      return;
-    }
-    setBusy(true);
+  async function toggle(id: string, change: () => Promise<void>, failure: string) {
+    if (savingId) return;
+    setSavingId(id);
     setError(null);
-    setDepartmentFormError(null);
+    setMessage(null);
     try {
-      const created = await createDepartment(nextName, nextCode, nameHi.trim() || null);
-      setDepartments((current) => [...(current ?? []), created]);
-      setName("");
-      setNameHi("");
-      setCode("");
-      setRoomDepartment((current) => current || created.id);
-      setMessage(translate("admin.msg.departmentCreatedInYourFacility"));
-      setShowDepartmentForm(false);
+      await change();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : translate("admin.msg.departmentCouldNotBeCreated"));
+      setError(reason instanceof ApiError ? reason.message : failure);
     } finally {
-      setBusy(false);
+      setSavingId(null);
     }
   }
 
-  async function addRoom(event: React.FormEvent) {
-    event.preventDefault();
-    if (!roomDepartment) {
-      setRoomFormError(translate("admin.msg.selectADepartment"));
-      return;
-    }
-    if (roomNumber.trim().length < 1) {
-      setRoomFormError(translate("admin.msg.roomNumberOrNameIsRequired"));
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setRoomFormError(null);
-    try {
-      const created = await createRoom(roomDepartment, roomNumber.trim());
-      setRooms((current) => [...current, created]);
-      setRoomNumber("");
-      setMessage(translate("admin.msg.roomCreated"));
-      setShowRoomForm(false);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : translate("admin.msg.roomCouldNotBeCreated"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleDepartment(department: Department) {
-    try {
+  const toggleDepartment = (department: Department) =>
+    toggle(department.id, async () => {
       const updated = await updateDepartment(department.id, { is_active: !department.is_active });
-      setDepartments((current) =>
-        current?.map((item) => (item.id === updated.id ? updated : item)) ?? [],
-      );
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : translate("admin.msg.departmentUpdateFailed"));
-    }
-  }
+      setDepartments((current) => current?.map((item) => (item.id === updated.id ? updated : item)) ?? null);
+    }, t("admin.msg.departmentUpdateFailed"));
 
-  async function toggleRoom(room: Room) {
-    try {
+  const toggleRoom = (room: Room) =>
+    toggle(room.id, async () => {
       const updated = await updateRoom(room.id, { is_active: !room.is_active });
       setRooms((current) => current.map((item) => (item.id === updated.id ? updated : item)));
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : translate("admin.msg.roomUpdateFailed"));
-    }
-  }
+    }, t("admin.msg.roomUpdateFailed"));
+
+  const showRoomsOf = (departmentId: string) => {
+    setRoomsOf(departmentId);
+    setQueries((current) => ({ ...current, rooms: "" }));
+    setStatuses((current) => ({ ...current, rooms: "all" }));
+    setView("rooms");
+  };
+
+  const departmentName = (department: Department) => localizeField(department.name, department.name_hi);
+  const departmentOf = (room: Room) => departments?.find((item) => item.id === room.department_id);
+  const matches = (kind: View, isActive: boolean, ...values: (string | null | undefined)[]) => {
+    const status = statuses[kind];
+    const term = queries[kind].trim().toLowerCase();
+    return (
+      (status === "all" || isActive === (status === "active")) &&
+      values.some((value) => value?.toLowerCase().includes(term))
+    );
+  };
+  const shownDepartments = (departments ?? []).filter((item) =>
+    matches("departments", item.is_active, item.name, item.name_hi, item.code),
+  );
+  const shownRooms = rooms.filter((room) => {
+    const department = departmentOf(room);
+    return (
+      (roomsOf === null || room.department_id === roomsOf) &&
+      matches("rooms", room.is_active, room.room_number, department?.name, department?.name_hi, department?.code)
+    );
+  });
+  const filteredDepartment = departments?.find((item) => item.id === roomsOf);
+  const toggleLabel = (active: boolean) =>
+    active ? t("dpdp.consentManagerDeactivate") : t("admin.ui.activate");
+  const toggleName = (active: boolean, name: string) =>
+    t(active ? "admin.departments.deactivateNamed" : "admin.departments.activateNamed", { name });
 
   return (
     <PageShell>
@@ -139,20 +159,18 @@ export default function Page() {
           <>
             <button
               type="button"
-              onClick={() => setShowDepartmentForm((current) => !current)}
+              onClick={() => setCreatingDepartment(true)}
               className="inline-flex h-9 items-center rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:opacity-95"
-              aria-expanded={showDepartmentForm}
             >
-              {showDepartmentForm ? t("admin.departments.cancelDepartment") : t("admin.departments.createDepartment")}
+              {t("admin.departments.createDepartment")}
             </button>
             <button
               type="button"
-              onClick={() => setShowRoomForm((current) => !current)}
+              onClick={() => setCreatingRoomIn("")}
               className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
-              aria-expanded={showRoomForm}
               disabled={!departments?.some((department) => department.is_active)}
             >
-              {showRoomForm ? t("admin.departments.cancelRoom") : t("admin.departments.createRoom")}
+              {t("admin.departments.createRoom")}
             </button>
           </>
         }
@@ -169,167 +187,228 @@ export default function Page() {
         </p>
       ) : null}
 
-      {showDepartmentForm || showRoomForm ? (
-        <div className="grid gap-6 lg:grid-cols-2">
-        {showDepartmentForm ? (
-          <form onSubmit={addDepartment} className="surface-card space-y-4 p-5">
-          <h2 className="text-lg font-medium">{t("admin.departments.createDepartment")}</h2>
-          <label className="block space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("field.name")}</span>
-            <input
-              required
-              className="w-full rounded-md border border-border px-3 py-2"
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setDepartmentFormError(null);
-              }}
-              minLength={2}
-            />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("admin.departments.nameHi")}</span>
-            <input
-              className="w-full rounded-md border border-border px-3 py-2"
-              value={nameHi}
-              onChange={(event) => {
-                setNameHi(event.target.value);
-                setDepartmentFormError(null);
-              }}
-              placeholder={t("admin.departments.nameHiHint")}
-            />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("immunization.col.code")}</span>
-            <input
-              required
-              className="w-full rounded-md border border-border px-3 py-2 uppercase"
-              value={code}
-              onChange={(event) => {
-                setCode(event.target.value);
-                setDepartmentFormError(null);
-              }}
-              minLength={2}
-              maxLength={12}
-              pattern="[A-Za-z0-9_-]+"
-            />
-          </label>
-          {departmentFormError ? (
-            <p role="alert" className="text-sm text-danger">{departmentFormError}</p>
-          ) : null}
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+      <div className="surface-card overflow-hidden shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border bg-muted/20 px-5 pt-1">
+          <Tabs
+            value={view}
+            onChange={(_event, next: View) => setView(next)}
+            aria-label={t("admin.departments.tabsLabel")}
+            sx={{ "& .MuiTab-root": { textTransform: "none", fontWeight: 700, minHeight: 52, px: 1.5 } }}
           >
-            {t("admin.departments.createDepartment")}
-          </button>
-        </form>
-        ) : null}
-
-        {showRoomForm ? (
-          <form onSubmit={addRoom} className="surface-card space-y-4 p-5">
-          <h2 className="text-lg font-medium">{t("admin.departments.createRoom")}</h2>
-          <label className="block space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("monitor.department")}</span>
+            <Tab
+              value="departments"
+              id="departments-tab"
+              aria-controls="departments-panel"
+              label={<TabLabel text={t("admin.departments.tabDepartments")} count={departments?.length ?? null} />}
+            />
+            <Tab
+              value="rooms"
+              id="rooms-tab"
+              aria-controls="rooms-panel"
+              label={<TabLabel text={t("admin.departments.tabRooms")} count={departments ? rooms.length : null} />}
+            />
+          </Tabs>
+          <div className="flex flex-wrap items-center gap-2 pb-2 sm:pb-0">
+            {view === "rooms" && filteredDepartment ? (
+              <button
+                type="button"
+                onClick={() => setRoomsOf(null)}
+                aria-label={`${departmentName(filteredDepartment)}: ${t("admin.departments.clearDepartmentFilter")}`}
+                title={t("admin.departments.clearDepartmentFilter")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary/20 dark:text-foreground"
+              >
+                {departmentName(filteredDepartment)}
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+            <input
+              type="search"
+              value={queries[view]}
+              onChange={(event) => setQueries((current) => ({ ...current, [view]: event.target.value }))}
+              aria-label={t(view === "rooms" ? "admin.departments.searchRooms" : "admin.departments.searchDepartments")}
+              placeholder={t(view === "rooms" ? "admin.departments.searchRooms" : "admin.departments.searchDepartments")}
+              className="h-9 w-60 rounded-md border border-border bg-background px-3 text-sm"
+            />
             <select
-              required
-              className="w-full rounded-md border border-border px-3 py-2"
-              value={roomDepartment}
-              onChange={(event) => {
-                setRoomDepartment(event.target.value);
-                setRoomFormError(null);
-              }}
+              value={statuses[view]}
+              onChange={(event) => setStatuses((current) => ({ ...current, [view]: event.target.value as Status }))}
+              aria-label={t("admin.departments.statusFilter")}
+              className="h-9 rounded-md border border-border bg-background pl-3 text-sm"
             >
-              <option value="">{t("common.select")}</option>
-              {departments?.filter((department) => department.is_active).map((department) => (
-                <option key={department.id} value={department.id}>
-                  {localizeField(department.name, department.name_hi)}
-                </option>
-              ))}
+              <option value="all">{t("common.all")}</option>
+              <option value="active">{t("admin.users.active")}</option>
+              <option value="inactive">{t("admin.users.inactive")}</option>
             </select>
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("admin.ui.roomNumberName")}</span>
-            <input
-              required
-              className="w-full rounded-md border border-border px-3 py-2"
-              value={roomNumber}
-              onChange={(event) => {
-                setRoomNumber(event.target.value);
-                setRoomFormError(null);
-              }}
-            />
-          </label>
-          {roomFormError ? (
-            <p role="alert" className="text-sm text-danger">{roomFormError}</p>
-          ) : null}
-          <button
-            type="submit"
-            disabled={busy || !roomDepartment}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-          >
-            {t("admin.departments.createRoom")}
-          </button>
-        </form>
-        ) : null}
+            <RefreshButton onClick={() => void load()} loading={loading} />
+          </div>
         </div>
-      ) : null}
 
-      {departments === null ? <p className="text-sm text-muted-foreground">{t("admin.departments.loading")}</p> : null}
-      <div className="surface-card overflow-hidden">
-        <div className="border-b border-border px-5 py-4">
-          <h2 className="text-lg font-medium">{t("admin.ui.configuredDepartments")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{t("admin.ui.valueDepartmentValue2", { value: departments?.length ?? 0, value2: departments?.length === 1 ? "" : "s" })}</p>
-        </div>
-        <div className="divide-y divide-border">
-        {departments?.map((department) => {
-          const departmentRooms = rooms.filter((room) => room.department_id === department.id);
-          return (
-            <section key={department.id} className="p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-medium">{localizeField(department.name, department.name_hi)}</h2>
-                  <p className="text-sm text-muted-foreground">{t("admin.ui.codeCountRoomValue", { code: department.code, count: departmentRooms.length, value: departmentRooms.length === 1 ? "" : "s" })}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void toggleDepartment(department)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium ${
-                    department.is_active
-                      ? "bg-success-muted text-success"
-                      : "bg-muted text-muted-foreground"
-                  }`}
-                >
-                  {department.is_active ? t("monitor.activeToday") : t("admin.users.inactive")}
-                </button>
-              </div>
-              {departmentRooms.length > 0 ? (
-                <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {departmentRooms.map((room) => (
-                    <li
-                      key={room.id}
-                      className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm"
-                    >
-                      <span>{room.room_number}</span>
-                      <button
-                        type="button"
-                        className="text-xs underline"
-                        onClick={() => void toggleRoom(room)}
-                      >
-                        {room.is_active ? t("dpdp.consentManagerDeactivate") : t("admin.ui.activate")}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-4 text-sm text-muted-foreground">{t("admin.departments.noRooms")}</p>
-              )}
-            </section>
-          );
-        })}
-        </div>
+        {departments === null ? (
+          loading ? (
+            <p role="status" className="px-5 py-10 text-center text-sm text-muted-foreground">
+              {t("admin.departments.loading")}
+            </p>
+          ) : null
+        ) : view === "departments" ? (
+          <div role="tabpanel" id="departments-panel" aria-labelledby="departments-tab">
+            <div className="overflow-x-auto">
+              <table className="min-w-full border-collapse" aria-label={t("admin.departments.tabDepartments")}>
+                <thead className="table-sticky-header">
+                  <tr>
+                    <th scope="col" className={HEADER_CELL}>{t("monitor.department")}</th>
+                    <th scope="col" className={HEADER_CELL}>{t("immunization.col.code")}</th>
+                    <th scope="col" className={HEADER_CELL}>{t("admin.departments.colRooms")}</th>
+                    <th scope="col" className={HEADER_CELL}>{t("common.status")}</th>
+                    <th scope="col" className="px-5 py-3.5 text-right">{t("common.actions")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {shownDepartments.map((department) => {
+                    const count = rooms.filter((room) => room.department_id === department.id).length;
+                    const countLabel = count === 1
+                      ? t("admin.departments.roomCountOne")
+                      : t("admin.departments.roomCount", { count });
+                    const name = departmentName(department);
+                    return (
+                      <tr key={department.id} className="table-row-hover transition-colors">
+                        <td className="px-5 py-3.5 text-sm">
+                          <span className="block font-semibold text-foreground">{name}</span>
+                          {department.name_hi ? (
+                            <span className="text-xs text-muted-foreground">
+                              {locale === "hi" ? department.name : department.name_hi}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-5 py-3.5"><span className={CODE_BADGE}>{department.code}</span></td>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-sm">
+                          {count > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => showRoomsOf(department.id)}
+                              title={t("admin.departments.showRooms", { name })}
+                              className="font-medium text-primary underline underline-offset-2 hover:opacity-80 dark:text-foreground"
+                            >
+                              {countLabel}
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">{countLabel}</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5"><StatusPill active={department.is_active} /></td>
+                        <td className="whitespace-nowrap px-5 py-3.5">
+                          <div className="flex justify-end gap-2">
+                            {department.is_active ? (
+                              <button
+                                type="button"
+                                onClick={() => setCreatingRoomIn(department.id)}
+                                aria-label={t("admin.departments.addRoomTo", { name })}
+                                className={ROW_ACTION}
+                              >
+                                + {t("admin.departments.addRoom")}
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void toggleDepartment(department)}
+                              disabled={savingId !== null}
+                              aria-label={toggleName(department.is_active, name)}
+                              className={ROW_ACTION}
+                            >
+                              {toggleLabel(department.is_active)}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {shownDepartments.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-muted-foreground">
+                {t(departments.length === 0 ? "admin.departments.noDepartments" : "admin.departments.noDepartmentMatch")}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div role="tabpanel" id="rooms-panel" aria-labelledby="rooms-tab">
+            <div className="overflow-x-auto">
+              <table className="min-w-full border-collapse" aria-label={t("admin.departments.tabRooms")}>
+                <thead className="table-sticky-header">
+                  <tr>
+                    <th scope="col" className={HEADER_CELL}>{t("admin.ui.roomNumberName")}</th>
+                    <th scope="col" className={HEADER_CELL}>{t("monitor.department")}</th>
+                    <th scope="col" className={HEADER_CELL}>{t("common.status")}</th>
+                    <th scope="col" className="px-5 py-3.5 text-right">{t("common.actions")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {shownRooms.map((room) => {
+                    const department = departmentOf(room);
+                    return (
+                      <tr key={room.id} className="table-row-hover transition-colors">
+                        <td className="px-5 py-3.5 text-sm font-semibold text-foreground">{room.room_number}</td>
+                        <td className="px-5 py-3.5 text-sm">
+                          {department ? (
+                            <>
+                              {departmentName(department)}{" "}
+                              <span className="font-mono text-xs text-muted-foreground">({department.code})</span>
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5"><StatusPill active={room.is_active} /></td>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void toggleRoom(room)}
+                            disabled={savingId !== null}
+                            aria-label={toggleName(room.is_active, room.room_number)}
+                            className={ROW_ACTION}
+                          >
+                            {toggleLabel(room.is_active)}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {shownRooms.length === 0 ? (
+              <p className="px-5 py-10 text-center text-sm text-muted-foreground">
+                {t(rooms.length === 0 ? "admin.departments.noRooms" : "admin.departments.noRoomMatch")}
+              </p>
+            ) : null}
+          </div>
+        )}
       </div>
+
+      {creatingDepartment ? (
+        <DepartmentFormModal
+          onClose={() => setCreatingDepartment(false)}
+          onCreated={(created) => {
+            setDepartments((current) => [...(current ?? []), created]);
+            setError(null);
+            setMessage(t("admin.msg.departmentCreatedInYourFacility"));
+            setCreatingDepartment(false);
+          }}
+        />
+      ) : null}
+      {creatingRoomIn !== null ? (
+        <RoomFormModal
+          departments={departments ?? []}
+          departmentId={creatingRoomIn}
+          onClose={() => setCreatingRoomIn(null)}
+          onCreated={(created) => {
+            setRooms((current) => [...current, created]);
+            setError(null);
+            setMessage(t("admin.msg.roomCreated"));
+            setCreatingRoomIn(null);
+          }}
+        />
+      ) : null}
     </PageShell>
   );
 }

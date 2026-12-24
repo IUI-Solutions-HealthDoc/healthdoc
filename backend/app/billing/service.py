@@ -1950,17 +1950,32 @@ async def store_idempotency(
     )
 
 
+async def _mis_date_range(
+    db: AsyncSession, facility_id: uuid.UUID, date_from: date | None, date_to: date | None
+) -> tuple[date, date]:
+    """The requested window, defaulting to the facility's own business date.
+
+    A future day is refused rather than answered: nothing has been billed on it
+    yet, so it would come back as a ₹0.00 window that reads like a real result.
+    "Future" is judged on the facility's date, never the server's or browser's.
+    """
+    business_today = await _facility_business_date(db, facility_id)
+    date_from = date_from or business_today
+    date_to = date_to or business_today
+    if date_from > business_today or date_to > business_today:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Date range cannot include future dates.")
+    if date_from > date_to:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "date_from must be <= date_to.")
+    return date_from, date_to
+
+
 async def get_daily_revenue(
     db: AsyncSession, facility_id: uuid.UUID, date_from: date | None, date_to: date | None
 ) -> DailyRevenueResponse:
     """Net revenue = cash collected minus cash refunded, per facility business
     day (each side counted on the day it happened, not the original payment's
     day). Bucketed via facilities.timezone, not UTC — see _facility_business_date."""
-    business_today = await _facility_business_date(db, facility_id)
-    date_from = date_from or business_today
-    date_to = date_to or business_today
-    if date_from > date_to:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "date_from must be <= date_to.")
+    date_from, date_to = await _mis_date_range(db, facility_id, date_from, date_to)
 
     tz_row = await db.execute(sa.select(facilities_t.c.timezone).where(facilities_t.c.id == facility_id))
     tz = tz_row.scalar_one()
@@ -2103,11 +2118,7 @@ async def get_scheme_breakdown(
     """Groups invoices created in [date_from, date_to] (facility-local dates)
     by scheme_code (NULL -> 'self_pay'). collected_total nets out refunds,
     same as get_daily_revenue."""
-    business_today = await _facility_business_date(db, facility_id)
-    date_from = date_from or business_today
-    date_to = date_to or business_today
-    if date_from > date_to:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "date_from must be <= date_to.")
+    date_from, date_to = await _mis_date_range(db, facility_id, date_from, date_to)
 
     tz = await _facility_timezone(db, facility_id)
     invoice_day = sa.cast(sa.func.timezone(tz, Invoice.created_at), sa.Date)
@@ -2249,15 +2260,15 @@ async def create_tariff(
     # duplicate for a general scheme too, even though SQL NULL is not equal.
     if versions and effective_from <= versions[0].effective_from:
         raise TariffOverlap(
-            f"effective_from {effective_from} must be after the latest tariff version's "
-            f"{versions[0].effective_from}; retired history cannot be reused or back-dated"
+            f"Effective from {effective_from} must be after the latest tariff version's "
+            f"{versions[0].effective_from}. Retired history cannot be reused or back-dated."
         )
     open_rows = [row for row in versions if row.is_active and row.effective_to is None]
     if len(open_rows) > 1 or any(
         row.is_active and row.effective_to is not None and row.effective_to >= effective_from
         for row in versions
     ):
-        raise TariffOverlap("Existing tariff ranges overlap this revision; review the catalogue before changing prices")
+        raise TariffOverlap("Existing tariff ranges overlap this revision. Review the catalogue before changing prices.")
     open_row = open_rows[0] if open_rows else None
 
     if open_row is not None:

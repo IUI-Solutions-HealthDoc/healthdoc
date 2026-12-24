@@ -55,13 +55,13 @@ async function text(page, value) {
   await page.waitForFunction((wanted) => document.querySelector("#main-content")?.textContent?.includes(wanted), { timeout: 30_000 }, value);
 }
 
-async function click(page, label) {
-  await page.waitForFunction((wanted) => [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === wanted && !b.disabled), { timeout: 30_000 }, label);
-  await page.evaluate((wanted) => {
-    const buttons = [...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === wanted && !b.disabled);
+async function click(page, label, scope = "body") {
+  await page.waitForFunction((wanted, within) => [...document.querySelectorAll(`${within} button`)].some((b) => b.textContent?.trim() === wanted && !b.disabled), { timeout: 30_000 }, label, scope);
+  await page.evaluate((wanted, within) => {
+    const buttons = [...document.querySelectorAll(`${within} button`)].filter((b) => b.textContent?.trim() === wanted && !b.disabled);
     if (buttons.length !== 1) throw new Error(`Expected one enabled button: ${wanted}`);
     buttons[0].click();
-  }, label);
+  }, label, scope);
 }
 
 async function field(page, label, value) {
@@ -346,8 +346,8 @@ const workflows = {
       assert.equal(await page.$$eval("button", (buttons) => buttons.filter((b) => ["Save draft", "Add item", "Remove line"].includes(b.textContent.trim())).length), 0);
       await transitionResponse(page, "POST", `/billing/visits/${visit.id}/invoice/build`, () => click(page, "Build charges"), "draft");
       await text(page, "charge(s) added.");
-      await click(page, "Issue…");
-      await responseTo(page, "POST", `/billing/invoices/${invoiceId}/issue`, () => click(page, "Issue invoice"));
+      await click(page, "Issue invoice");
+      await responseTo(page, "POST", `/billing/invoices/${invoiceId}/issue`, () => click(page, "Issue invoice", '[role="dialog"]'));
       await click(page, "Collect payment");
       await muiField(page, "Amount (₹)", "1.25");
       const payment = await responseTo(page, "POST", `/billing/invoices/${invoiceId}/payments`, () => click(page, "Collect"), 201);

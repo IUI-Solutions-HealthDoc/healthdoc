@@ -27,8 +27,17 @@ export function listDepartments(): Promise<ListResponse<Department>> {
   return api<ListResponse<Department>>("/departments?page=1&page_size=100");
 }
 
-export function listRooms(): Promise<ListResponse<Room>> {
-  return api<ListResponse<Room>>("/departments/rooms?page=1&page_size=100");
+/** Every room. The server gives at most 100 a page, and a search over only the
+ * first page would say that the hospital's 101st room does not exist. */
+export async function listRooms(): Promise<ListResponse<Room>> {
+  const first = await api<ListResponse<Room>>("/departments/rooms?page=1&page_size=100");
+  const items = [...first.items];
+  for (let page = 2; items.length < first.total; page++) {
+    const next = await api<ListResponse<Room>>(`/departments/rooms?page=${page}&page_size=100`);
+    if (next.items.length === 0) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
 }
 
 export function createDepartment(

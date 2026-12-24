@@ -162,9 +162,9 @@ try {
 
   await select("Gamma"); await waitInvoice("Gamma");
   holdMutation = "issue";
-  await click(page, "Issue…");
+  await click(page, "Issue invoice");
   const issueRequest = page.waitForRequest((r) => new URL(r.url()).pathname.endsWith("/issue"));
-  await click(page, "Issue invoice"); await issueRequest;
+  await click(page, "Issue invoice", '[role="dialog"]'); await issueRequest;
   await select("Beta"); await waitInvoice("Beta");
   await release("issue");
   assert.match(await header(), /Synthetic Invoice Beta/);
