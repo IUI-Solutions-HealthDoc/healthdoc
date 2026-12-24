@@ -35,8 +35,9 @@ calls are isolated test doubles. This is not a real gateway callback replay.
 - Daily access files live in `nginx-logs:/var/log/healthdoc`, a private 0700
   directory, in both development and production Compose. Container replacement
   preserves this named volume. `down -v` or explicit volume deletion does not.
-- An entrypoint task prunes only `access-YYYY-MM-DD.log` files older than the
-  seven-day operational window, hourly while nginx runs. Existing stderr access
+- An entrypoint task packs `access-YYYY-MM-DD.log` files after a day and prunes
+  them after a year, hourly while nginx runs (seven days until 24 December 2026).
+  Read a packed one with `zcat`. Existing stderr access
   logging remains for normal container troubleshooting.
 - The explicit `/usr/share/nginx/html` root exists in the image. nginx checks
   this even for proxied requests before writing variable-path log files; its
