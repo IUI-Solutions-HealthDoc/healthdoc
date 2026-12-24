@@ -105,6 +105,9 @@ async def access_status(
     response = {
         "patient_id": str(patient_id),
         "allowed": decision.allowed,
+        # The screen asks for an authenticator code only when the server will:
+        # with MFA off, no sign-in can ever produce one.
+        "mfa_required": get_settings().mfa_required,
     }
     if decision.blocked_reason:
         response["blocked_reason"] = decision.blocked_reason

@@ -1141,6 +1141,8 @@ export const hi = {
   "doctor.breakGlassConsentRevoked": "इस मरीज़ ने सहमति वापस ले ली है।",
   "doctor.breakGlassEmergencyHint":
     "क्लिनिकल आपातकाल में आप दो घंटे का ओवरराइड माँग सकते हैं। पहले Keycloak को आपका authenticator सत्यापित करना होगा; HealthDoc को authentication code नहीं मिलता।",
+  "doctor.breakGlassEmergencyHintNoCode":
+    "क्लिनिकल आपातकाल में आप दो घंटे का ओवरराइड माँग सकते हैं। आपका नाम, आपका बताया कारण और आपने जो खोला, सब दर्ज होता है।",
   "doctor.breakGlassEmergencyAccess": "आपातकालीन एक्सेस",
   "doctor.breakGlassVerifyKeycloak": "Keycloak से सत्यापित करें",
   "doctor.soapTitle": "क्लिनिकल नोट",

@@ -77,7 +77,7 @@ function harness(kind) {
     dependencies["../hooks/useBreakGlass"] = { useBreakGlass(id) {
       const [access, setAccess] = react.useState(null);
       react.useEffect(() => { request("access")(id).then(setAccess); }, [id]);
-      return { allowed: access?.allowed ?? false, mfaVerified: true };
+      return { allowed: access?.allowed ?? false, mfaSatisfied: true };
     } };
     component = compile("../src/features/doctor/components/BreakGlassGate.tsx", dependencies).BreakGlassGate;
   } else {

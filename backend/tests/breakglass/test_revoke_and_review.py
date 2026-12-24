@@ -290,7 +290,19 @@ async def test_an_unknown_outcome_is_rejected(db):
         bg.BreakGlassReview(outcome="probably fine")
 
 
-async def test_access_status_is_fail_closed_then_returns_the_active_grant(db):
+@pytest.mark.parametrize("required", [True, False])
+async def test_access_status_says_whether_a_code_is_needed(db, monkeypatch, required):
+    """The doctor's screen could not open emergency access at all while MFA was
+    off: it waited for a code no sign-in could give."""
+    monkeypatch.setattr(bg, "get_settings", lambda: SimpleNamespace(mfa_required=required))
+    fid = await _facility(db)
+    uid, sub = await _user(db, fid)
+    pid = await _patient(db, fid, uid)
+    status = await bg.access_status(pid, _Caller(sub), db=db)
+    assert status["mfa_required"] is required
+
+
+async def test_access_status_is_fail_closed_then_returns_the_active_grant(db, mfa_on):
     fid = await _facility(db)
     uid, sub = await _user(db, fid)
     pid = await _patient(db, fid, uid)
@@ -300,6 +312,7 @@ async def test_access_status_is_fail_closed_then_returns_the_active_grant(db):
     assert denied == {
         "patient_id": str(pid),
         "allowed": False,
+        "mfa_required": True,
         "blocked_reason": "consent_absent",
     }
 

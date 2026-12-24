@@ -52,7 +52,8 @@ function PatientRecordGate({ patient, children }: Props) {
     blockedReason,
     grant,
     msRemaining,
-    mfaVerified,
+    mfaRequired,
+    mfaSatisfied,
     stepUpError,
     beginStepUp,
     requestAccess,
@@ -112,7 +113,7 @@ function PatientRecordGate({ patient, children }: Props) {
           </Link>
         </Typography>
         <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, lineHeight: 1.55 }}>
-          {t("doctor.breakGlassEmergencyHint")}
+          {t(mfaRequired ? "doctor.breakGlassEmergencyHint" : "doctor.breakGlassEmergencyHintNoCode")}
         </Typography>
         {stepUpError ? <Alert severity="error">{stepUpError}</Alert> : null}
         <Box>
@@ -122,11 +123,11 @@ function PatientRecordGate({ patient, children }: Props) {
             sx={doctorButtonSx}
             loading={submitting}
             onClick={() => {
-              if (mfaVerified) setModalOpen(true);
+              if (mfaSatisfied) setModalOpen(true);
               else void beginStepUp();
             }}
           >
-            {mfaVerified ? t("doctor.breakGlassEmergencyAccess") : t("doctor.breakGlassVerifyKeycloak")}
+            {mfaSatisfied ? t("doctor.breakGlassEmergencyAccess") : t("doctor.breakGlassVerifyKeycloak")}
           </Button>
         </Box>
       </Box>
