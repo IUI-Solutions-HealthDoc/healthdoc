@@ -39,7 +39,8 @@ checks pass.
 | `KeycloakDB` | Railway PostgreSQL template | | | template's | no |
 | `MongoDB` | Railway MongoDB template | | | template's | no (TCP proxy only while migrating) |
 | `Redis` | Railway Redis template | | | template's | no |
-| `minio` | repo | `/` | `/deploy/railway/services/minio.json` | `/data` | **yes**, port 9000 (signed download links) |
+| `minio` | repo | `/` | `/deploy/railway/services/minio.json` | `/data` | **no** |
+| `files` | repo | `/` | `/deploy/railway/services/files.json` | none | **yes**, port 8080 (signed download links) |
 | `keycloak` | repo | `/` | `/deploy/railway/services/keycloak.json` | none | no |
 | `backend` | repo | `/backend` | `/deploy/railway/services/backend.json` | optional, see note | no |
 | `clamav` | repo | `/` | `/deploy/railway/services/clamav.json` | `/var/lib/clamav` | no |
@@ -71,6 +72,9 @@ What each piece replaces from the local compose stack:
   command, which replaces the `migrate` and `minio-init` containers. A failed
   migration stops the deploy, and the old version keeps serving.
 - `minio` is the same pinned source build as `infra/minio/Dockerfile.source`.
+  Its makers no longer publish free security fixes, so it must stay private.
+- `files` is the only public way to a stored file. It passes a signed download
+  link and refuses everything else: no upload, no listing, no other address.
 - `clamav` checks every upload for malware. It is optional: files are stored
   unscanned, and marked `skipped`, until `CLAMAV_HOST` is set on `backend`.
   Start the service first and wait for `clamd started` in its log. Once the
@@ -173,9 +177,10 @@ pg_restore --no-owner --no-acl --clean --if-exists -d "<Postgres DATABASE_PUBLIC
 docker exec healthdoc-mongo-1 mongodump --archive --gzip -u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationDatabase admin > mongo.archive.gz
 mongorestore --archive=mongo.archive.gz --gzip --drop --uri "<MongoDB MONGO_PUBLIC_URL>"
 
-# MinIO files (uploads, reports)
+# MinIO files (uploads, reports). Give `minio` a temporary public domain on
+# port 9000 for this copy, and delete it straight afterwards.
 mc alias set local  http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
-mc alias set railway https://<minio public domain> <railway MINIO_ROOT_USER> <railway MINIO_ROOT_PASSWORD>
+mc alias set railway https://<temporary minio domain> <railway MINIO_ROOT_USER> <railway MINIO_ROOT_PASSWORD>
 mc mirror --preserve local/hd-files   railway/hd-files
 mc mirror --preserve local/hd-reports railway/hd-reports
 ```
@@ -189,7 +194,7 @@ Check the counts match before going on. For example, compare
 `SELECT count(*) FROM patients` and `SELECT version_num FROM alembic_version`
 on both sides.
 
-Turn the TCP proxies off when done.
+Turn the TCP proxies off and delete the `minio` domain when done.
 
 ### 5. Copy the staff logins
 
@@ -229,13 +234,26 @@ privately, then delete both files.
 
 ### 6. Deploy and check
 
-Deploy in this order: `minio` → `keycloak` (already up from step 5) → `backend` (runs migrations) →
+Deploy in this order: `minio` → `files` → `keycloak` (already up from step 5) → `backend` (runs migrations) →
 `monitor-capture` → `background-workers` → `frontend` → `edge`. Then:
 
 - `https://app.healthdoc.world/api/v1/health` → `{"status":"ok",…}`
 - `/api/v1/health/deep` reports Postgres OK
 - `https://app.healthdoc.world/auth/admin/` → 404 (W1)
-- sign in as one role, open a patient, download a stored file (MinIO link)
+- sign in as one role, open a patient, download a stored file. The link starts
+  with the `files` address
+- `minio` has no domain under Settings → Networking
+
+### Adding `files` to a site that is already running
+
+No downloads are interrupted if it is done in this order:
+
+1. Create `files` from the table above, give it a Railway domain on port 8080,
+   and check that `https://<files domain>/healthz` answers `ok`.
+2. Set `MINIO_PUBLIC_ENDPOINT=${{files.RAILWAY_PUBLIC_DOMAIN}}` on `backend` and
+   let it redeploy.
+3. Open a stored file in the app. The link must start with the `files` address.
+4. Delete the public domain of `minio`.
 
 ### 7. Move ABDM callbacks (needs owner approval at the time)
 
@@ -293,7 +311,7 @@ memory figures, not measurements:
 | background-workers | ~0.2 GB | $2 |
 | abdm-runner ×2 | ~0.2 GB each | $4 |
 | KeycloakDB | ~0.15 GB | $1.5 |
-| Redis, edge | <0.1 GB | $1 |
+| Redis, edge, files | <0.1 GB | $1 |
 | **RAM total** | **~3.3 GB** | **~$33** |
 
 Add about $10 of CPU (roughly 0.5 vCPU used on average across all services
