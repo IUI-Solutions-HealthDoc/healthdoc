@@ -57,9 +57,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.actions import AuditAction
 from app.audit.service import audited_mutation
 from app.common.config import get_settings
-from app.common.enums import FileAction
+from app.common.enums import FileAction, ScanStatus
 from app.files.minio_client import ensure_bucket, get_download_client, get_minio_client
 from app.files.models import FileAccessLog, FileRecord
+from app.files.scanner import require_clean
 from app.patients.models import Patient
 
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # §4A.4: matches nginx client_max_body_size
@@ -73,6 +74,8 @@ _SIGNATURES_AT_START: dict[bytes, str] = {
     b"\x89PNG\r\n\x1a\n": "image/png",
     b"%PDF-": "application/pdf",
 }
+#: No photograph or scan contains these. An image that does is also a web page.
+_MARKUP_IN_IMAGE = (b"<script", b"<!doctype html")
 _DICOM_PREAMBLE_LEN = 128
 _DICOM_MAGIC = b"DICM"
 
@@ -85,6 +88,8 @@ def sniff_content_type(data: bytes) -> str | None:
     defeat."""
     for signature, content_type in _SIGNATURES_AT_START.items():
         if data.startswith(signature):
+            if content_type.startswith("image/") and any(m in data.lower() for m in _MARKUP_IN_IMAGE):
+                return None
             return content_type
     if (
         len(data) >= _DICOM_PREAMBLE_LEN + len(_DICOM_MAGIC)
@@ -147,6 +152,7 @@ async def upload_file(
         if patient_row is None or patient_row.facility_id != facility_id:
             raise HTTPException(404, "Patient not found")
 
+    scan_status = await require_clean(data, facility_id=facility_id, user_id=uploaded_by)
     sha256 = hashlib.sha256(data).hexdigest()
     file_id = uuid.uuid4()
     object_key = _object_key(
@@ -183,13 +189,15 @@ async def upload_file(
             patient_id=patient_id,
             uploaded_by=uploaded_by,
             sensitivity=sensitivity,
+            scan_status=scan_status.value,
         )
         db.add(record)
         await db.flush()
         await db.refresh(record)
 
         audit.resource_id = record.id
-        audit.new_value = {"content_type": content_type, "size_bytes": len(data), "sha256": sha256}
+        audit.new_value = {"content_type": content_type, "size_bytes": len(data), "sha256": sha256,
+                           "scan_status": scan_status.value}
 
         db.add(
             FileAccessLog(
@@ -277,6 +285,8 @@ async def get_download_url(
             410,
             "File erased under a data-protection request; its content no longer exists.",
         )
+    if record.scan_status == ScanStatus.INFECTED.value:
+        raise HTTPException(409, INFECTED_FILE)
 
     def _presign() -> str:
         return get_download_client().presigned_get_object(
@@ -292,6 +302,13 @@ async def get_download_url(
 
 
 
+#: A file stored before scanning began can be found infected later.
+INFECTED_FILE = {
+    "code": "file_infected",
+    "message": "This file contains malware and cannot be opened. Tell your IT team.",
+}
+
+
 class FileContentUnavailable(Exception):
     """The stored bytes are missing, oversized, or no longer match the upload."""
 
@@ -304,6 +321,8 @@ async def read_file_bytes(record: FileRecord, *, max_bytes: int) -> bytes:
     rather than shared; the size cap is checked before the object is read."""
     if record.is_erased or not record.object_key or not record.sha256:
         raise FileContentUnavailable("The file has been erased")
+    if record.scan_status == ScanStatus.INFECTED.value:
+        raise FileContentUnavailable("The file contains malware")
     if record.size_bytes is None or not 0 < record.size_bytes <= max_bytes:
         raise FileContentUnavailable("The file exceeds the size allowed for sharing")
 

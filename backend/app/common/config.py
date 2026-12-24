@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     minio_bucket_files: str = "hd-files"
     minio_bucket_reports: str = "hd-reports"
 
+    # ClamAV (clamd) that checks every upload. Empty means no scan happens and
+    # files are recorded as `skipped`; see app/files/scanner.py.
+    clamav_host: str = ""
+    clamav_port: int = 3310
+
     # ABDM v3 OpenAPI paths already include /api/hiecm/gateway/v3. Keep the
     # origin here so joining a path cannot silently produce /gateway/v3/*.
     abdm_gateway_base_url: str = "https://dev.abdm.gov.in"
