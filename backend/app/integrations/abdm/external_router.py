@@ -60,6 +60,7 @@ from app.integrations.abdm.hip.models import (
 )
 from app.integrations.abdm.hiu import records as hiu_records
 from app.integrations.abdm.hiu import service as hiu_service
+from app.integrations.abdm.hiu.gateway import REQUESTABLE_HI_TYPES
 from app.integrations.abdm.hiu.models import (
     AbdmConsentRequest,
     AbdmHiuConsentArtefact,
@@ -1272,19 +1273,16 @@ async def consent_on_fetch(
         "failed",
     }:
         return _accepted()
+    # The patient may change the record types and every date before granting
+    # (HIU_FLOW_103, HIU_FLOW_106), in either direction, and what they granted
+    # is what binds. Whose records these are and who may read them never change.
     if (
         detail.patient.id != request_row.abha_address
         or detail.hiu is None
         or detail.hiu.id != callback.recipient_id
         or not detail.hi_types
-        or not set(detail.hi_types).issubset(request_row.hi_types)
+        or not set(detail.hi_types).issubset(REQUESTABLE_HI_TYPES)
         or detail.permission.date_range.from_ > detail.permission.date_range.to
-        or hiu_service._aware(detail.permission.date_range.from_)
-        < hiu_service._aware(request_row.date_range_from)
-        or hiu_service._aware(detail.permission.date_range.to)
-        > hiu_service._aware(request_row.date_range_to)
-        or hiu_service._aware(detail.permission.data_erase_at)
-        > hiu_service._aware(request_row.requested_expiry)
     ):
         raise HTTPException(422, {"code": "consent_scope_mismatch"})
     await _record_hiu_artefact(

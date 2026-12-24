@@ -4,8 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { searchPatients } from "@/features/receptionist/api";
 import type { PatientSearchResult } from "@/features/receptionist/types";
 import { formatDateTime, getUserFacingError, newIdempotencyKey } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
-import { askConsent, askRecords, HI_TYPES, loadWorkspace, type HiType, type Workspace } from "./api";
+import { useLocale, type MessageKey } from "@/lib/i18n";
+import {
+  askConsent, askRecords, HI_TYPES, loadWorkspace, PURPOSES,
+  type Artefact, type ConsentRequest, type HiType, type Purpose, type Workspace,
+} from "./api";
 import { PageHeading } from "@/components/common/PageHeading";
 import { ExternalRecordViewer } from "./ExternalRecordViewer";
 import { DocumentSharing } from "./DocumentSharing";
@@ -26,6 +29,78 @@ const HI_TYPE_LABELS: Record<string, string> = {
 
 function formatHiType(hiType: string): string {
   return HI_TYPE_LABELS[hiType] ?? hiType;
+}
+
+const PURPOSE_LABELS: Record<string, MessageKey> = {
+  CAREMGT: "doctor.abdm.purposeCareManagement",
+  PATRQT: "doctor.abdm.purposeSelfRequested",
+  BTG: "doctor.abdm.purposeBreakTheGlass",
+};
+
+const STATUS_LABELS: Record<string, MessageKey> = {
+  requested: "doctor.abdm.statusRequested",
+  granted: "doctor.abdm.statusGranted",
+  denied: "doctor.abdm.statusDenied",
+  revoked: "doctor.abdm.statusRevoked",
+  expired: "doctor.abdm.statusExpired",
+  failed: "doctor.abdm.statusFailed",
+};
+
+function formatAbhaNumber(value: string): string {
+  return value.replace(/^(\d{2})(\d{4})(\d{4})(\d{4})$/, "$1-$2-$3-$4");
+}
+
+/** Every detail NHA's HIU_FLOW_102 and HIU_FLOW_104 look for on one request. */
+function ConsentDetails({ request, patientName, abhaNumber }: {
+  request: ConsentRequest; patientName: string; abhaNumber: string | null;
+}) {
+  const { t } = useLocale();
+  const purpose = PURPOSE_LABELS[request.purpose_code];
+  const status = STATUS_LABELS[request.status];
+  // Several hospitals may answer one request; the patient sets one permission
+  // for all of them, so the first fetched grant describes it.
+  const granted: Artefact | undefined = request.artefacts.find((artefact) => artefact.expires_at);
+  const hiTypes = granted?.hi_types ?? request.hi_types;
+  const from = granted?.date_range_from ?? request.date_range_from;
+  const to = granted?.date_range_to ?? request.date_range_to;
+  const expiry = granted?.expires_at ?? request.requested_expiry;
+  const changed =
+    hiTypes.length !== request.hi_types.length ||
+    hiTypes.some((type) => !request.hi_types.includes(type)) ||
+    ([[from, request.date_range_from], [to, request.date_range_to], [expiry, request.requested_expiry]] as const)
+      .some(([now, asked]) => new Date(now).getTime() !== new Date(asked).getTime());
+  const rows: [MessageKey, string][] = [
+    ["doctor.abdm.fieldPatient", patientName],
+    ["doctor.abdm.fieldAbhaNumber", abhaNumber ? formatAbhaNumber(abhaNumber) : t("doctor.abdm.notRecorded")],
+    ["doctor.abdm.fieldAbhaAddress", request.abha_address],
+    ["doctor.abdm.fieldPurpose", purpose ? t(purpose) : request.purpose_code],
+    ["doctor.abdm.fieldRecordTypes", hiTypes.map(formatHiType).join(", ")],
+    ["doctor.abdm.recordsFrom", formatDateTime(from)],
+    ["doctor.abdm.recordsTo", formatDateTime(to)],
+    ["doctor.abdm.fieldRequestedOn", formatDateTime(request.requested_at)],
+    ...(request.granted_at && request.status !== "granted"
+      ? [["doctor.abdm.fieldGrantedOn", formatDateTime(request.granted_at)] as [MessageKey, string]]
+      : []),
+    ["doctor.abdm.consentExpires", formatDateTime(expiry)],
+  ];
+  return (
+    <div className="space-y-2">
+      <h3 className="font-medium">
+        {status ? t(status) : request.status}
+        {" · "}
+        {request.status_at ? formatDateTime(request.status_at) : t("doctor.abdm.timeNotRecorded")}
+      </h3>
+      <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex flex-wrap gap-x-2">
+            <dt className="text-muted-foreground">{t(label)}</dt>
+            <dd className="break-all">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {changed && <p className="text-sm">{t("doctor.abdm.patientChangedConsent")}</p>}
+    </div>
+  );
 }
 
 export function AbdmWorkspace() {
@@ -136,6 +211,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
   const [to, setTo] = useState("");
   const [expiry, setExpiry] = useState("");
   const [types, setTypes] = useState<HiType[]>([]);
+  const [purpose, setPurpose] = useState<Purpose>("CAREMGT");
   const [viewId, setViewId] = useState<string | null>(null);
   const retry = useRef<{ signature: string; key: string } | null>(null);
   const transferKeys = useRef(new Map<string, string>());
@@ -208,7 +284,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
     const body = {
       patient_id: patientId,
       abha_address: workspace.abha_address,
-      purpose_code: "CAREMGT" as const,
+      purpose_code: purpose,
       hi_types: types,
       date_range_from: start.toISOString(),
       date_range_to: end.toISOString(),
@@ -296,6 +372,18 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                 className="space-y-4"
               >
                 <legend className="font-medium">{t("doctor.abdm.requestConsent")}</legend>
+                <label className="block max-w-sm space-y-1">
+                  <span className="text-sm">{t("doctor.abdm.fieldPurpose")}</span>
+                  <select
+                    className={inputClass}
+                    value={purpose}
+                    onChange={(event) => setPurpose(event.target.value as Purpose)}
+                  >
+                    {PURPOSES.map((code) => (
+                      <option key={code} value={code}>{t(PURPOSE_LABELS[code])}</option>
+                    ))}
+                  </select>
+                </label>
                 <div className="grid gap-3 md:grid-cols-3">
                   {dateFields.map(([label, value, setter]) => (
                     <label key={label} className="space-y-1">
@@ -354,14 +442,13 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
             {!workspace.requests.length && <p>{t("doctor.abdm.noConsentRequests")}</p>}
             {workspace.requests.map((request) => (
               <article key={request.id} className="space-y-3 rounded border border-border p-4">
-                <h3 className="font-medium">{request.hi_types.map(formatHiType).join(", ")}</h3>
+                <ConsentDetails
+                  request={request}
+                  patientName={workspace.patient_name}
+                  abhaNumber={workspace.abha_number}
+                />
                 <p className="text-sm">
-                  {formatDateTime(request.date_range_from)} —{" "}
-                  {formatDateTime(request.date_range_to)}
-                </p>
-                <p>
-                  {t("doctor.abdm.consentLabel", {
-                    status: request.status,
+                  {t("doctor.abdm.deliveryLabel", {
                     delivery: request.delivery_status ?? t("doctor.abdm.deliveryNotQueued"),
                   })}
                 </p>
@@ -374,7 +461,10 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                   <div key={artefact.id} className="flex flex-wrap items-center gap-3">
                     <span>
                       {t("doctor.abdm.grantStatus", {
-                        status: artefact.status,
+                        source: artefact.source_name ?? t("doctor.abdm.sourceNotYetKnown"),
+                        status: STATUS_LABELS[artefact.status]
+                          ? t(STATUS_LABELS[artefact.status])
+                          : artefact.status,
                         expiry: artefact.expires_at
                           ? formatDateTime(artefact.expires_at)
                           : t("doctor.abdm.expiryUnknown"),
@@ -383,7 +473,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                     <button
                       type="button"
                       className={buttonClass}
-                      disabled={busy || artefact.status !== "granted"}
+                      disabled={busy || artefact.status !== "granted" || !artefact.expires_at}
                       onClick={() => void requestData(artefact.id)}
                     >
                       {t("doctor.abdm.requestConsentedRecords")}

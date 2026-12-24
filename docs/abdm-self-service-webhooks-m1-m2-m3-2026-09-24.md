@@ -416,7 +416,7 @@ A HealthDoc-to-HealthDoc sandbox round trip can test plumbing, but external inte
 
 1. Sign in as the actual configured requester; open **https://localhost/doctor/abdm** and select the correct patient.
 2. In **Request consent**, set **Records from**, **Records to**, and a future **Consent expires**.
-3. Select only the required, supported record types. Current purpose is **care management (CAREMGT)**.
+3. Choose the true **purpose of request** (Care Management unless the patient asked for the records themselves or it is an emergency) and select only the required, supported record types.
 4. Click **Queue consent request** once and process its new `hiu_consent` job.
 5. Check **/api/v3/hiu/consent/request/on-init** and the gateway consent-request correlation.
 6. Participant opens the sandbox PHR consent request, checks requester/facility/types/dates/expiry, and chooses grant or denial themselves.
