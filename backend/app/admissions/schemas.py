@@ -4,6 +4,7 @@ follow-up PR that adds discharge_patient()."""
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
@@ -70,7 +71,7 @@ class TransferRequest(BaseModel):
 
 
 class DischargeRequest(BaseModel):
-    discharge_type: str = Field(..., description="discharged | dama | deceased | absconded | transferred")
+    discharge_type: Literal["discharged", "dama", "deceased", "absconded", "transferred"]
     discharge_summary: str | None = None
     follow_up_date: date | None = None
     destination_facility_id: UUID | None = None
@@ -118,8 +119,8 @@ class ClinicalDispositionCreate(BaseModel):
     patient_id: UUID
     visit_id: UUID
     encounter_id: UUID | None = None
-    disposition_type: str = Field(..., description="admit | discharge | transfer | follow_up")
-    priority: str = Field(default="routine", description="routine | urgent | emergency")
+    disposition_type: Literal["admit", "discharge", "transfer", "follow_up"]
+    priority: Literal["routine", "urgent", "emergency"] = "routine"
     recommended_ward_id: UUID | None = None
     recommended_department_id: UUID | None = None
     reason: str | None = None

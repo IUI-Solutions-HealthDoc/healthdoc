@@ -84,7 +84,8 @@ def test_local_development_retains_direct_storage_fallback(monkeypatch):
 
 async def test_download_service_uses_public_signer_after_authorization_and_logs_access(monkeypatch):
     record = SimpleNamespace(
-        id=uuid4(), bucket="hd-files", object_key="synthetic.pdf", is_erased=False
+        id=uuid4(), bucket="hd-files", object_key="synthetic.pdf", is_erased=False,
+        scan_status="clean",
     )
     calls, logs = [], []
 

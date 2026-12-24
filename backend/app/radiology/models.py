@@ -84,6 +84,7 @@ class RadiologyAttachment(Base, UUIDPk):
     mime_type = Column(String(100), nullable=False)
     file_size_bytes = Column(Integer, nullable=False)
     checksum_sha256 = Column(String(64), nullable=False)
+    scan_status = Column(String(50), nullable=False, server_default="skipped")
     uploaded_by = Column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),

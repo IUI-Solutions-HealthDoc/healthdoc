@@ -105,7 +105,7 @@ class AuditLog(UUIDPk, Base):
     # All five below are NULL until the sealer job runs.
     prev_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
     entry_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)  # sealer-computed
-    signature: Mapped[str | None] = mapped_column(nullable=True)  # sealer-computed (Ed25519)
+    signature: Mapped[str | None] = mapped_column(nullable=True)  # sealer-computed (HMAC-SHA256)
     signer_key_id: Mapped[str | None] = mapped_column(nullable=True)  # sealer-computed
     sealed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

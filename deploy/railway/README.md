@@ -42,7 +42,9 @@ checks pass.
 | `minio` | repo | `/` | `/deploy/railway/services/minio.json` | `/data` | **yes**, port 9000 (signed download links) |
 | `keycloak` | repo | `/` | `/deploy/railway/services/keycloak.json` | none | no |
 | `backend` | repo | `/backend` | `/deploy/railway/services/backend.json` | optional, see note | no |
+| `clamav` | repo | `/` | `/deploy/railway/services/clamav.json` | `/var/lib/clamav` | no |
 | `monitor-capture` | repo | `/backend` | `/deploy/railway/services/monitor-capture.json` | none | no |
+| `background-workers` | repo | `/backend` | `/deploy/railway/services/background-workers.json` | none | no |
 | `frontend` | repo | `/frontend` | `/deploy/railway/services/frontend.json` | none | no |
 | `edge` | repo | `/` | `/deploy/railway/services/edge.json` | optional `/var/log/healthdoc` | **yes**, port 8080, custom domain |
 | `abdm-runner-dev001` | repo | `/backend` | `/deploy/railway/services/abdm-runner.json` | none | no |
@@ -70,11 +72,24 @@ What each piece replaces from the local compose stack:
   command, which replaces the `migrate` and `minio-init` containers. A failed
   migration stops the deploy, and the old version keeps serving.
 - `minio` is the same pinned source build as `infra/minio/Dockerfile.source`.
+- `clamav` checks every upload for malware. It is optional: files are stored
+  unscanned, and marked `skipped`, until `CLAMAV_HOST` is set on `backend`.
+  Start the service first and wait for `clamd started` in its log. Once the
+  variable is set, uploads are refused whenever the scanner does not answer.
+  Then run `python -m scripts.scan_stored_files` once in `backend` to check
+  the files stored before it. An infected one can no longer be opened.
 - The command centre (control room) is served on the same address here:
   `backend` runs with `API_MODE=all`, and the edge does not block `/monitor`.
   Officers sign in through the `healthdoc` realm with the `monitor` role. This
   suits test data only. Production keeps it on its own server, address and
   login (`infra/docker-compose.control-room.yml`).
+- `background-workers` seals the audit trail every minute, checks it once a
+  day, creates the next months' audit partitions and refreshes the KPI
+  figures. It needs `AUDIT_SIGNING_KEY`, set to the same value here and on
+  `backend`, and stops at once without it. Until this service runs, nobody can
+  show that an audit entry was not altered. The first run seals the whole
+  backlog. A chain that no longer verifies is logged as
+  `audit chain does not verify`.
 - Prometheus and Grafana are not part of this setup.
 
 Note on the `backend` volume: the prod image runs as uid 10001, and Railway
@@ -211,7 +226,7 @@ privately, then delete both files.
 ### 6. Deploy and check
 
 Deploy in this order: `minio` → `keycloak` (already up from step 5) → `backend` (runs migrations) →
-`monitor-capture` → `frontend` → `edge`. Then:
+`monitor-capture` → `background-workers` → `frontend` → `edge`. Then:
 
 - `https://app.healthdoc.world/api/v1/health` → `{"status":"ok",…}`
 - `/api/v1/health/deep` reports Postgres OK
@@ -269,15 +284,17 @@ memory figures, not measurements:
 | Postgres | ~0.3 GB | $3 |
 | MongoDB | ~0.3 GB | $3 |
 | minio | ~0.2 GB | $2 |
+| clamav (optional) | ~1.2 GB | $12 |
 | monitor-capture | ~0.2 GB | $2 |
+| background-workers | ~0.2 GB | $2 |
 | abdm-runner ×2 | ~0.2 GB each | $4 |
 | KeycloakDB | ~0.15 GB | $1.5 |
 | Redis, edge | <0.1 GB | $1 |
-| **RAM total** | **~3.1 GB** | **~$31** |
+| **RAM total** | **~3.3 GB** | **~$33** |
 
 Add about $10 of CPU (roughly 0.5 vCPU used on average across all services
 when idle or lightly used), about $1.50 for ~10 GB of volumes, and under $1
-of egress. That is **about US$40–45 a month in total**, and the US$20 fee is
+of egress. That is **about US$45 a month in total**, and the US$20 fee is
 part of it, not added on top. Heavier use (many testers, large uploads, load
 tests) pushes the CPU and egress lines up, to roughly US$60–80.
 

@@ -86,6 +86,13 @@ services:
       - "127.0.0.1:${MINIO_PORT:-9000}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
 
+  # Off by default: it needs about 1.5 GB of memory. To try it, set
+  # CLAMAV_HOST=clamav in .env and start with `--profile scan`.
+  clamav:
+    profiles: [scan]
+    image: clamav/clamav-debian@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
+    volumes: [clamav-data:/var/lib/clamav]
+
   minio-init:
     # Reuse the already-built backend image and its MinIO SDK. The old mc
     # registry digest fails fresh pulls for the same reason as the server.
@@ -211,5 +218,6 @@ volumes:
   mongo-data:
   redis-data:
   minio-data:
+  clamav-data:
   orthanc-data:
   nginx-logs:

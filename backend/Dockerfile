@@ -8,15 +8,15 @@ ENV HEALTHDOC_JAVA=/opt/java/openjdk/bin/java HEALTHDOC_JAVAC=/opt/java/openjdk/
 COPY crypto ./crypto
 RUN python crypto/build.py && cp -r crypto/.runtime /opt/healthdoc-crypto
 ENV HEALTHDOC_ECDH_RUNTIME=/opt/healthdoc-crypto
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY . .
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM runtime AS dev
-COPY requirements-dev.txt ./
-RUN pip install --no-cache-dir -r requirements-dev.txt
+COPY requirements-dev.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements-dev.lock
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
 FROM runtime AS prod

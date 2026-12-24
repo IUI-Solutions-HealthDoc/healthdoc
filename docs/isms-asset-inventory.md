@@ -13,7 +13,7 @@
 | 9 | Nginx edge | Network | Confidential | B1 | Partial | TLS/security headers/rate limits must be verified per deployed environment. |
 | 10 | ABDM Gateway credentials | Secret | Restricted | B1 | Partial | Environment/secret-manager handling is required; never store credentials in the repo. |
 | 11 | Crypto keys (Aadhaar/ABHA AES+HMAC) | Secret | Restricted | B1/B2 | Pending | #303 validates current keys; versioned rotation is partial because old versions are not loaded. |
-| 12 | Audit log chain | Data/integrity | Restricted | B7 | Planned | Columns exist in 0003, but the sealer/signing job has no owner and is not implemented. |
+| 12 | Audit log chain | Data/integrity | Restricted | B7 | Built | `scripts.run_background_workers` seals and verifies it (`app/audit/sealer.py`). It protects a deployment only where that worker runs with its own `AUDIT_SIGNING_KEY`. |
 | 13 | Outbox / edge-cloud sync | Data pipeline | Restricted | B1 | Pending | #309 supplies the local outbox; mTLS and conflict rules are not yet operating controls. |
 | 14 | CI/CD (GitHub Actions) | Pipeline | Confidential | B1 | Partial | Branch protection and CODEOWNERS are active; a ZAP scan is planned, not present. |
 
