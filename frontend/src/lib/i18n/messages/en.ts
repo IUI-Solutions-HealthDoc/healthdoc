@@ -1250,6 +1250,8 @@ export const en = {
   "doctor.breakGlassConsentRevoked": "This patient has withdrawn their consent.",
   "doctor.breakGlassEmergencyHint":
     "If this is a clinical emergency you can request a two-hour override. Keycloak must first verify your authenticator; HealthDoc never receives the authentication code.",
+  "doctor.breakGlassEmergencyHintNoCode":
+    "If this is a clinical emergency you can request a two-hour override. Your name, the reason you give and what you open are recorded.",
   "doctor.breakGlassEmergencyAccess": "Emergency access",
   "doctor.breakGlassVerifyKeycloak": "Verify with Keycloak",
   "doctor.soapTitle": "Clinical note",

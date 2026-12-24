@@ -12,7 +12,10 @@ live realm through the admin REST API.
           not deleted, so `on` later restores them without anyone re-enrolling.
     on    The OTP step of the sign-in flow is conditional again (asked of every
           user with an authenticator) and enrolment is forced for every user
-          who has none, as the production realm renders with --mfa on.
+          who has none, as the production realm renders with --mfa on. It also
+          makes Keycloak say in the token that a code was used. Without that,
+          the API refuses everyone who opens emergency access, so run `on` for
+          a new installation too.
     status  Print the current state and change nothing.
 
 Testing phase (December 2026): run `off` against healthdoc and
@@ -32,6 +35,8 @@ import urllib.request
 
 OTP_ACTION = "CONFIGURE_TOTP"
 OTP_FORM = "auth-otp-form"
+# The names Keycloak gives these two settings of a sign-in step.
+SAYS, FOR_SECONDS = "default.reference.value", "default.reference.maxAge"
 
 
 class Admin:
@@ -87,6 +92,24 @@ def _otp_steps(executions: list[dict]) -> list[dict]:
     return steps
 
 
+def _put_code_in_token(admin: Admin, realm: str, flow_path: str, session_seconds: int) -> None:
+    """Make `amr` in the token say "otp" when this sign-in asked for a code."""
+    path = f"/admin/realms/{realm}/authentication"
+    wanted = {SAYS: "otp", FOR_SECONDS: str(session_seconds)}
+    for step in admin.get(flow_path):
+        if step.get("providerId") != OTP_FORM:
+            continue
+        config_id = step.get("authenticationConfig")
+        if not config_id:
+            admin.post(f"{path}/executions/{step['id']}/config", {"alias": "otp-reference", "config": wanted})
+        else:
+            config = admin.get(f"{path}/config/{config_id}")
+            if config["config"] == {**config["config"], **wanted}:
+                continue
+            admin.put(f"{path}/config/{config_id}", {**config, "config": {**config["config"], **wanted}})
+        print(f"[{realm}] a sign-in with a code is now recorded in the token")
+
+
 def _users(admin: Admin, realm: str):
     first = 0
     while True:
@@ -118,6 +141,10 @@ def apply(admin: Admin, realm: str, mode: str) -> None:
         if step.get("requirement") != wanted:
             admin.put(flow_path, {**step, "requirement": wanted})
             print(f"[{realm}] {step.get('displayName')}: {step.get('requirement')} -> {wanted}")
+
+    if mode == "on":
+        # Emergency access asks the token, for as long as a sign-in can last.
+        _put_code_in_token(admin, realm, flow_path, rep.get("ssoSessionMaxLifespan") or 36000)
 
     want_default = mode == "on"
     if action.get("defaultAction") != want_default or not action.get("enabled"):
