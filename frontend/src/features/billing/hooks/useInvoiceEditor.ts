@@ -120,19 +120,6 @@ export function useInvoiceEditor(
     [applyTotals, canEdit, draft],
   );
 
-  const setSchemeAdjustment = useCallback(
-    (scheme_adjustment: number) => {
-      if (!draft || !canEdit) return;
-      setDraft(
-        applyTotals({
-          ...draft,
-          scheme_adjustment: toMoney(Math.max(0, scheme_adjustment)),
-        }),
-      );
-    },
-    [applyTotals, canEdit, draft],
-  );
-
   /**
    * Draft-level fields (scheme_code, discount, scheme adjustment) have no
    * update endpoint, and after review they should not: the schema treats an
@@ -320,7 +307,6 @@ export function useInvoiceEditor(
     previewLoading,
     setScheme,
     setDiscount,
-    setSchemeAdjustment,
     applyScheme,
     applyDiscount,
     cancelCurrent,
@@ -332,6 +318,5 @@ export function useInvoiceEditor(
     removeItem,
     /** Numeric helpers for controlled inputs */
     discountNumber: draft ? fromMoney(draft.discount_amount) : 0,
-    schemeAdjustmentNumber: draft ? fromMoney(draft.scheme_adjustment) : 0,
   };
 }

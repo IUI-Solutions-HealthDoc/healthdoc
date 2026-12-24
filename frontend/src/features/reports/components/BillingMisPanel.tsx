@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
+import RefreshIcon from "@mui/icons-material/Refresh";
 import Box from "@mui/material/Box";
-import Stack from "@mui/material/Stack";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { useLocale } from "@/lib/i18n";
-import { MetricCard } from "@/components/ui/MetricCard";
-import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
-import { meridian } from "@/styles/theme";
 import {
   getDailyRevenue,
   getPendingInvoices,
@@ -20,9 +21,32 @@ import { fromMoney } from "@/features/billing/lib/money";
 import type {
   DailyRevenueResponse,
   PendingInvoicesResponse,
-  SchemeBreakdownLine,
   SchemeBreakdownResponse,
 } from "@/features/billing/types";
+
+/** A year typed into a date input arrives one digit at a time (0002, 0020,
+ * 0202, 2026) and each step is a complete date, so refuse what cannot be real. */
+const EARLIEST_DATE = "2000-01-01";
+
+/** Same tints as the tiles in EdCensusPanel, which sits above this card. */
+const TILES = {
+  revenue: { bg: "#e8f5e9", border: "#c8e6c9", text: "#2e7d32" },
+  pending: { bg: "#e3f2fd", border: "#bbdefb", text: "#1565c0" },
+  due: { bg: "#ffebee", border: "#ffcdd2", text: "#c62828" },
+};
+
+function KpiTile({ label, value, tint }: { label: string; value: string; tint: (typeof TILES)["due"] }) {
+  return (
+    <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: tint.bg, border: `1px solid ${tint.border}`, textAlign: "center" }}>
+      <Typography variant="caption" sx={{ color: tint.text, fontWeight: 600, textTransform: "uppercase" }}>
+        {label}
+      </Typography>
+      <Typography variant="h5" sx={{ mt: 0.5, color: tint.text, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+        {value}
+      </Typography>
+    </Box>
+  );
+}
 
 /**
  * Live BE surface: GET /billing/mis/*
@@ -44,7 +68,16 @@ export function BillingMisPanel() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [applied, setApplied] = useState<{ date_from?: string; date_to?: string }>({});
+  const [reload, setReload] = useState(0);
+  // The facility's date, read from the unfiltered response. The browser clock
+  // may be wrong or in another timezone.
+  const [businessToday, setBusinessToday] = useState("");
+  const isFuture = (date: string) => Boolean(businessToday && date > businessToday);
   const rangeInvalid = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+  const fromError = isFuture(dateFrom) ? t("reports.billingMis.futureDate") : undefined;
+  const toError = isFuture(dateTo)
+    ? t("reports.billingMis.futureDate")
+    : rangeInvalid && !fromError ? t("reports.kpi.customRangeInvalid") : undefined;
 
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +94,7 @@ export function BillingMisPanel() {
         setSchemes(sch);
         setDateFrom(rev.date_from);
         setDateTo(rev.date_to);
+        if (!applied.date_to) setBusinessToday(rev.date_to);
         setError(null);
       })
       .catch((e: unknown) => {
@@ -73,53 +107,48 @@ export function BillingMisPanel() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applied]);
+  }, [applied, reload]);
 
   const applyRange = (nextFrom: string, nextTo: string) => {
     if (!nextFrom || !nextTo || nextFrom > nextTo) return;
+    if (nextFrom < EARLIEST_DATE || isFuture(nextFrom) || isFuture(nextTo)) return;
     if (nextFrom === applied.date_from && nextTo === applied.date_to) return;
     setApplied({ date_from: nextFrom, date_to: nextTo });
   };
 
-  const schemeColumns: DataTableColumn<SchemeBreakdownLine>[] = [
-    { key: "scheme_code", label: t("reports.billingMis.col.scheme"), render: (r) => r.scheme_code },
-    { key: "invoice_count", label: t("reports.billingMis.col.invoices"), render: (r) => String(r.invoice_count) },
-    {
-      key: "net_billed",
-      label: t("reports.billingMis.col.netBilled"),
-      align: "right",
-      render: (r) => formatINR(fromMoney(r.net_billed)),
-    },
-    {
-      key: "collected_total",
-      label: t("reports.billingMis.col.collected"),
-      align: "right",
-      render: (r) => formatINR(fromMoney(r.collected_total)),
-    },
-  ];
+  const latestFrom = dateTo && !isFuture(dateTo) ? dateTo : businessToday;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Box>
-        <Typography
-          sx={{
-            m: 0,
-            fontSize: "0.6875rem",
-            fontWeight: 700,
-            letterSpacing: "0.08em",
-            textTransform: "uppercase",
-            color: meridian.textSecondary,
-          }}
-        >
-          {t("reports.billingMis.eyebrow")}
-        </Typography>
-        <Typography sx={{ m: 0, mt: 0.5, fontSize: "1.125rem", fontWeight: 700 }}>
-          {t("reports.billingMis.title")}
-        </Typography>
-        <Typography sx={{ m: 0, mt: 0.5, fontSize: "0.8125rem", color: meridian.textSecondary }}>
-          {t("reports.billingMis.subtitle")}
-        </Typography>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1.5 }}>
+    <Card
+      variant="outlined"
+      sx={{
+        borderRadius: 2,
+        boxShadow: "0 2px 10px rgba(0,0,0,0.04)",
+        borderColor: "divider",
+        overflow: "hidden",
+      }}
+    >
+      <Box
+        sx={{
+          px: 3,
+          py: 2,
+          bgcolor: (theme) => (theme.palette.mode === "dark" ? "grey.900" : "grey.50"),
+          borderBottom: 1,
+          borderColor: "divider",
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 2,
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <ReceiptLongOutlinedIcon color="primary" />
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            {t("reports.billingMis.title")}
+          </Typography>
+        </Box>
+        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 1 }}>
           <TextField
             size="small"
             type="date"
@@ -131,8 +160,13 @@ export function BillingMisPanel() {
               setDateFrom(e.target.value);
               applyRange(e.target.value, dateTo);
             }}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: dateTo || undefined } }}
-            sx={{ minWidth: 170 }}
+            error={Boolean(fromError)}
+            helperText={fromError}
+            slotProps={{
+              inputLabel: { shrink: true },
+              htmlInput: { min: EARLIEST_DATE, max: latestFrom || undefined },
+            }}
+            sx={{ width: 170, bgcolor: "background.paper" }}
           />
           <TextField
             size="small"
@@ -145,57 +179,86 @@ export function BillingMisPanel() {
               setDateTo(e.target.value);
               applyRange(dateFrom, e.target.value);
             }}
-            error={rangeInvalid}
-            helperText={rangeInvalid ? t("reports.kpi.customRangeInvalid") : undefined}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: dateFrom || undefined } }}
-            sx={{ minWidth: 170 }}
+            error={Boolean(toError)}
+            helperText={toError}
+            slotProps={{
+              inputLabel: { shrink: true },
+              htmlInput: { min: dateFrom || EARLIEST_DATE, max: businessToday || undefined },
+            }}
+            sx={{ width: 170, bgcolor: "background.paper" }}
           />
-        </Stack>
+          <IconButton
+            size="small"
+            aria-label={t("common.refresh")}
+            title={t("common.refresh")}
+            onClick={() => setReload((n) => n + 1)}
+            disabled={loading}
+            sx={{ mt: 0.5 }}
+          >
+            <RefreshIcon fontSize="small" />
+          </IconButton>
+        </Box>
       </Box>
 
-      {error ? (
-        <Typography sx={{ color: meridian.danger, fontSize: "0.875rem" }}>{error}</Typography>
-      ) : null}
+      <CardContent sx={{ p: 2.5 }}>
+        {error ? (
+          <Typography role="alert" sx={{ mb: 2, color: "error.main", fontSize: "0.875rem" }}>{error}</Typography>
+        ) : null}
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" }, gap: 2 }}>
+          <KpiTile
+            label={t("reports.billingMis.netRevenue")}
+            value={revenue ? formatINR(fromMoney(revenue.total_net_revenue)) : "—"}
+            tint={TILES.revenue}
+          />
+          <KpiTile
+            label={t("reports.billingMis.pendingInvoices")}
+            value={pending ? String(pending.count) : "—"}
+            tint={TILES.pending}
+          />
+          <KpiTile
+            label={t("reports.billingMis.balanceDue")}
+            value={pending ? formatINR(fromMoney(pending.total_balance_due)) : "—"}
+            tint={TILES.due}
+          />
+        </Box>
 
-      <Box
-        sx={{
-          display: "grid",
-          gap: 2,
-          gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
-        }}
-      >
-        <MetricCard
-          label={t("reports.billingMis.netRevenue")}
-          value={
-            revenue ? formatINR(fromMoney(revenue.total_net_revenue)) : "—"
-          }
-          loading={loading}
-        />
-        <MetricCard
-          label={t("reports.billingMis.pendingInvoices")}
-          value={pending ? String(pending.count) : "—"}
-          loading={loading}
-        />
-        <MetricCard
-          label={t("reports.billingMis.balanceDue")}
-          value={
-            pending ? formatINR(fromMoney(pending.total_balance_due)) : "—"
-          }
-          loading={loading}
-        />
-      </Box>
-
-      <Stack spacing={1}>
-        <Typography sx={{ fontWeight: 600, fontSize: "0.9375rem" }}>
-          {t("reports.billingMis.schemeBreakdown")}
-        </Typography>
-        <DataTable
-          columns={schemeColumns}
-          rows={schemes?.lines ?? []}
-          getRowId={(r) => r.scheme_code}
-          emptyMessage={loading ? t("reports.billingMis.loading") : t("reports.billingMis.emptySchemes")}
-        />
-      </Stack>
-    </Box>
+        <Box sx={{ mt: 3, pt: 2, borderTop: 1, borderColor: "divider" }}>
+          <Typography
+            id="billing-mis-schemes"
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase" }}
+          >
+            {t("reports.billingMis.schemeBreakdown")}
+          </Typography>
+          {schemes && schemes.lines.length > 0 ? (
+            <div className="mt-2 overflow-x-auto">
+              <table className="min-w-full border-collapse text-sm" aria-labelledby="billing-mis-schemes">
+                <thead className="border-b border-border text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="py-2 pr-4 text-left">{t("reports.billingMis.col.scheme")}</th>
+                    <th scope="col" className="px-4 py-2 text-right">{t("reports.billingMis.col.invoices")}</th>
+                    <th scope="col" className="px-4 py-2 text-right">{t("reports.billingMis.col.netBilled")}</th>
+                    <th scope="col" className="py-2 pl-4 text-right">{t("reports.billingMis.col.collected")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border tabular-nums">
+                  {schemes.lines.map((line) => (
+                    <tr key={line.scheme_code}>
+                      <td className="py-2 pr-4 font-medium">{line.scheme_code}</td>
+                      <td className="px-4 py-2 text-right">{line.invoice_count}</td>
+                      <td className="px-4 py-2 text-right">{formatINR(fromMoney(line.net_billed))}</td>
+                      <td className="py-2 pl-4 text-right">{formatINR(fromMoney(line.collected_total))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Typography>{loading ? t("reports.billingMis.loading") : t("reports.billingMis.emptySchemes")}</Typography>
+          )}
+        </Box>
+      </CardContent>
+    </Card>
   );
 }

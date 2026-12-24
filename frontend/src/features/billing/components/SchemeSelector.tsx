@@ -3,7 +3,6 @@
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { meridian } from "@/styles/theme";
@@ -13,22 +12,21 @@ import { useLocale } from "@/lib/i18n";
 
 type Props = {
   value: SchemeOptionCode;
-  schemeAdjustment: number;
+  /** The invoice is no longer a draft, so its scheme is a record, not a choice. */
+  readOnly?: boolean;
+  /** Also blocks a choice while another change is being saved. */
   disabled?: boolean;
-  schemeAdjustmentDisabled?: boolean;
   onChange: (code: SchemeOptionCode) => void;
-  onSchemeAdjustmentChange: (n: number) => void;
 };
 
 export function SchemeSelector({
   value,
-  schemeAdjustment,
-  disabled,
-  schemeAdjustmentDisabled,
+  readOnly = false,
+  disabled: busy = false,
   onChange,
-  onSchemeAdjustmentChange,
 }: Props) {
   const { t } = useLocale();
+  const disabled = readOnly || busy;
   return (
     <Box
       sx={{
@@ -49,10 +47,10 @@ export function SchemeSelector({
         }}
       >{t("billing.ui.invoiceScheme")}</Typography>
       <Typography sx={{ m: 0, mb: 2, fontSize: "0.8125rem", color: meridian.textSecondary }}>
-        {disabled ? t("billing.ui.readOnlySchemeRecordedOnThis") : t("billing.ui.chooseTheInvoiceScheme")}
+        {readOnly ? t("billing.ui.readOnlySchemeRecordedOnThis") : t("billing.ui.chooseTheInvoiceScheme")}
       </Typography>
 
-      <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: "wrap", mb: 2 }}>
+      <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: "wrap" }}>
         {SCHEME_OPTIONS.map((opt) => {
           const selected = value === opt.code;
           return (
@@ -75,17 +73,11 @@ export function SchemeSelector({
         })}
       </Stack>
 
-      <TextField
-        type="number"
-        size="small"
-        label={t("billing.ui.schemeAdjustment2")}
-        value={schemeAdjustment}
-        disabled={disabled || schemeAdjustmentDisabled}
-        onChange={(e) => onSchemeAdjustmentChange(Number(e.target.value) || 0)}
-        slotProps={{ htmlInput: { min: 0, step: 1 } }}
-        fullWidth
-        helperText={t("billing.ui.subtractedFromTheGrossAmountTogether")}
-      />
+      {readOnly ? null : (
+        <Typography sx={{ m: 0, mt: 2, fontSize: "0.75rem", color: meridian.textSecondary }}>
+          {t("billing.ui.schemeRepricesCharges")}
+        </Typography>
+      )}
     </Box>
   );
 }

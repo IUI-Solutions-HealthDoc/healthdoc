@@ -4,14 +4,20 @@ import assert from "node:assert/strict";
 export const baseUrl = process.env.E2E_BASE_URL ?? "https://localhost";
 assert(["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname), "Local acceptance only");
 
-export async function click(page, label) {
-  await page.waitForFunction((wanted) => [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === wanted && !b.disabled), { timeout: 30_000 }, label);
-  await page.evaluate((wanted) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === wanted && !b.disabled).click(), label);
+/** An icon-only button has no text, so it is found by its accessible name. Pass
+ * `scope` when the page behind a dialog has a button of the same name. */
+export async function click(page, label, scope = "body") {
+  const args = [label, scope];
+  const find = ([wanted, within]) => [...document.querySelectorAll(`${within} button`)]
+    .find((b) => (b.textContent?.trim() || b.getAttribute("aria-label")) === wanted && !b.disabled);
+  const button = await page.waitForFunction(find, { timeout: 30_000 }, args);
+  await button.evaluate((node) => node.click());
 }
 
 export async function field(page, label, value) {
   await page.evaluate((wanted, next) => {
-    const lab = [...document.querySelectorAll("label")].find((l) => l.textContent.trim() === wanted || l.querySelector("span")?.textContent.trim() === wanted);
+    // MUI marks a required field by adding an asterisk to its label.
+    const lab = [...document.querySelectorAll("label")].find((l) => l.textContent.replace(/\s*\*$/, "").trim() === wanted || l.querySelector("span")?.textContent.trim() === wanted);
     const input = lab?.querySelector("input,select,textarea") ?? document.getElementById(lab?.htmlFor);
     if (!input) throw new Error(`Missing field ${wanted}`);
     const proto = input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;

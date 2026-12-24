@@ -115,8 +115,8 @@ try {
   assert.equal(freeLine.unit_price, "0.00");
   assert.equal(freeLine.charge_master_id, freeTariff.id);
   await record(page, "Explicit zero tariff is billable and clears the missing-price warning before issue");
-  await click(page, "Issue…");
-  await uiResponse(page, "POST", `/billing/invoices/${preview.invoice_id}/issue`, () => click(page, "Issue invoice"));
+  await click(page, "Issue invoice");
+  await uiResponse(page, "POST", `/billing/invoices/${preview.invoice_id}/issue`, () => click(page, "Issue invoice", '[role="dialog"]'));
   detail = await billing.api("GET", `/billing/invoices/${preview.invoice_id}`);
   assert.equal(detail.status, "issued");
   const due = detail.balance_due;
