@@ -9,11 +9,12 @@ import { sexLabel } from "@/lib/sex-label";
 import { useLocale, translate } from "@/lib/i18n";
 import { PatientAvatar } from "@/components/ui/PatientAvatar";
 
-import { registerPatient, uploadPatientPhoto } from "./api";
+import { linkRegisteredAbha, registerPatient, uploadPatientPhoto } from "./api";
 import { AbhaIdentityPanel } from "./AbhaIdentityPanel";
+import { AbhaRegistrationStart } from "./AbhaRegistrationStart";
 import { StartVisit } from "./StartVisit";
 import { PatientCardModal } from "./PatientCardModal";
-import type { Patient, PatientCreate } from "./types";
+import type { AbhaIdentityLinked, AbhaRegistrationOffer, Patient, PatientCreate, PatientSearchResult } from "./types";
 import {
   INDIAN_STATES,
   PHOTO_MIME_TYPES,
@@ -64,11 +65,21 @@ export function duplicateCandidates(payload: unknown): DuplicateCandidate[] {
   return [];
 }
 type PhotoStatus = "idle" | "uploading" | "failed";
+type AbhaLinkState =
+  | { status: "none" | "linking" }
+  | { status: "linked"; result: AbhaIdentityLinked }
+  | { status: "failed"; message: string; canRetry: boolean };
+
+interface RegistrationFormProps {
+  onRegistered?: (p: Patient) => void;
+  /** The ABHA belongs to someone who already has a chart here. */
+  onExisting: (patient: PatientSearchResult, linkedAbha: AbhaIdentityLinked | null) => void;
+}
 
 const noSubscription = () => () => {};
 const noServerDate = () => undefined;
 
-export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient) => void }) {
+export function RegistrationForm({ onRegistered, onExisting }: RegistrationFormProps) {
   const { t } = useLocale();
   const [fullName, setFullName] = useState("");
   const [sex, setSex] = useState<PatientCreate["sex"] | "">("");
@@ -77,6 +88,11 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
   const [ageYears, setAgeYears] = useState("");
   const [mobile, setMobile] = useState("");
   const [abha, setAbha] = useState("");
+  // VRFY_ABHA_306: an ABHA the patient proved before being registered. It fills
+  // the form now and is linked to the chart once there is one.
+  const [abhaOffer, setAbhaOffer] = useState<AbhaRegistrationOffer | null>(null);
+  const [abhaLink, setAbhaLink] = useState<AbhaLinkState>({ status: "none" });
+  const abhaLinkKey = useRef("");
 
   // Demographics & Address (HD-06, HD-07)
   const [showAddressDetails, setShowAddressDetails] = useState(false);
@@ -157,8 +173,16 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
     !stateValid && "state",
   ].filter((item): item is string => Boolean(item));
   const canSubmit = blockers.length === 0 && !busy;
+  // What the ABHA proved is not the desk's to change (VRFY_ABHA_306). A name this
+  // hospital cannot store has to be, or nobody could register the patient.
+  const locked = {
+    name: Boolean(abhaOffer?.name) && isValidPatientName(abhaOffer?.name ?? ""),
+    sex: Boolean(abhaOffer?.sex),
+    birth: Boolean(abhaOffer?.date_of_birth || abhaOffer?.year_of_birth),
+    abha: Boolean(abhaOffer),
+  };
   const inputClass = (invalid: boolean) =>
-    `w-full rounded-md border px-3 py-2 ${invalid ? "border-danger" : "border-border"}`;
+    `w-full rounded-md border px-3 py-2 disabled:bg-muted disabled:text-muted-foreground ${invalid ? "border-danger" : "border-border"}`;
 
   const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -211,6 +235,53 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
     setRegistered(await uploadPhoto(registered, photoFile));
   }
 
+  function fillFromAbha(offer: AbhaRegistrationOffer) {
+    setAbhaOffer(offer);
+    setError(null);
+    abhaLinkKey.current = newIdempotencyKey();
+    if (offer.name) setFullName(offer.name);
+    if (offer.sex) setSex(offer.sex);
+    if (offer.date_of_birth) {
+      setAgeMode("dob");
+      setDob(offer.date_of_birth);
+      setAgeYears("");
+    } else if (offer.year_of_birth) {
+      setAgeMode("age");
+      setAgeYears(String(new Date().getFullYear() - offer.year_of_birth));
+      setDob("");
+    }
+    setAbha(offer.abha_number ?? "");
+    // ABDM masks the mobile in some answers; those are for the desk to ask about.
+    if (offer.mobile && normaliseIndianMobileInput(offer.mobile)) setMobile(offer.mobile);
+    if (offer.address) setAddressLine(offer.address);
+    if (offer.district) setDistrict(offer.district);
+    if (offer.state_code) setStateCode(offer.state_code);
+    if (offer.pincode) setPincode(offer.pincode);
+    setShowAddressDetails(true);
+  }
+
+  function clearAbha() {
+    setAbhaOffer(null);
+    for (const clear of [setFullName, setDob, setAgeYears, setAbha, setMobile, setAddressLine, setDistrict, setStateCode, setPincode]) clear("");
+    setSex("");
+  }
+
+  async function linkAbha(patient: Patient, offer: AbhaRegistrationOffer) {
+    setAbhaLink({ status: "linking" });
+    try {
+      setAbhaLink({ status: "linked", result: await linkRegisteredAbha(offer.ticket, patient.id, abhaLinkKey.current) });
+    } catch (reason) {
+      // The registration stands. A refusal will not change on a retry, so the
+      // desk verifies again in the panel; a lost answer is sent again as it was.
+      const refused = reason instanceof ApiError && reason.code >= 400 && reason.code < 500;
+      setAbhaLink({
+        status: "failed",
+        message: reason instanceof ApiError ? reason.message : translate("receptionist.abha.linkError"),
+        canRetry: !refused,
+      });
+    }
+  }
+
   async function submit(event: React.FormEvent, confirmNotDuplicate = false) {
     event.preventDefault();
     if (!canSubmit || sex === "") {
@@ -247,6 +318,7 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
       const saved = photoFile ? await uploadPhoto(patient, photoFile) : patient;
       setRegistered(saved);
       onRegistered?.(saved);
+      if (abhaOffer) await linkAbha(saved, abhaOffer);
     } catch (reason) {
       const code = reason instanceof ApiError ? apiErrorCode(reason.payload) : undefined;
       if (code === "possible_duplicate" || code === "duplicate_abha") {
@@ -329,7 +401,30 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
           </div>
         </div>
 
-        <AbhaIdentityPanel key={`abha-${registered.id}`} patient={registered} />
+        {abhaLink.status === "linking" ? (
+          <p role="status" className="surface-card p-5 text-sm text-muted-foreground">{t("receptionist.abha.linking")}</p>
+        ) : null}
+        {abhaLink.status === "failed" && abhaOffer ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <span>{t("receptionist.abha.linkFailed")} {abhaLink.message}</span>
+            {abhaLink.canRetry ? (
+              <button
+                type="button"
+                onClick={() => void linkAbha(registered, abhaOffer)}
+                className="rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100"
+              >
+                {t("common.retry")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {abhaLink.status === "linking" || (abhaLink.status === "failed" && abhaLink.canRetry) ? null : (
+          <AbhaIdentityPanel
+            key={`abha-${registered.id}`}
+            patient={registered}
+            linkedAbha={abhaLink.status === "linked" ? abhaLink.result : null}
+          />
+        )}
 
         {/* A UHID on its own does nothing for the patient standing at the desk.
             The visit is what starts billing; the token is what gets them seen. */}
@@ -358,312 +453,328 @@ export function RegistrationForm({ onRegistered }: { onRegistered?: (p: Patient)
   }
 
   return (
-    <form onSubmit={submit} className="surface-card space-y-5 p-6">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="space-y-1 text-sm sm:col-span-2">
-          <span className="text-muted-foreground">{t("field.fullName")} *</span>
-          <input
-            required
-            className={inputClass(Boolean(fullName) && !fullNameValid)}
-            aria-invalid={Boolean(fullName) && !fullNameValid}
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            minLength={2}
-          />
-          {fullName && !fullNameValid ? (
-            <span className="text-xs text-danger">{t("receptionist.ui.enterAValidNameWithoutDigits")}</span>
-          ) : null}
-        </label>
-
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">{t("field.sex")} *</span>
-          <select
-            required
-            className={inputClass(false)}
-            value={sex}
-            onChange={(e) => setSex(e.target.value as PatientCreate["sex"] | "")}
-          >
-            <option value="">{t("common.select")}…</option>
-            {SEXES.map((value) => (
-              <option key={value} value={value}>
-                {t(SEX_LABEL_KEYS[value])}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="space-y-1 text-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">{t("field.ageDob")} *</span>
-            {derivedAge && (
-              <span className="rounded bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{t("receptionist.ui.derivedDisplaytext", { displayText: derivedAge.displayText })}</span>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <select
-              className="rounded-md border border-border px-2 py-2"
-              value={ageMode}
-              onChange={(e) => setAgeMode(e.target.value as AgeMode)}
-            >
-              <option value="dob">{t("field.dob")}</option>
-              <option value="age">{t("field.age")}</option>
-            </select>
-
-            {/* Either, never both. Many patients at a district hospital do not
-                know a date of birth, which is why the server accepts an age —
-                but a recorded DOB and a recorded age that disagree are worse
-                than one honest value. */}
-            {ageMode === "dob" ? (
-              <input
-                type="date"
-                className={`flex-1 rounded-md border px-3 py-2 ${dob && !ageValid ? "border-danger" : "border-border"}`}
-                aria-invalid={Boolean(dob) && !ageValid}
-                value={dob}
-                onChange={(e) => setDob(e.target.value)}
-                max={today}
-                required
-              />
-            ) : (
-              <input
-                type="number"
-                min={0}
-                max={130}
-                className={`flex-1 rounded-md border px-3 py-2 ${ageYears && !ageValid ? "border-danger" : "border-border"}`}
-                aria-invalid={Boolean(ageYears) && !ageValid}
-                value={ageYears}
-                onChange={(e) => setAgeYears(e.target.value)}
-                required
-              />
-            )}
-          </div>
-          {ageError ? <span className="text-xs text-danger">{ageError}</span> : null}
-          {isMinor ? (
-            <span className="text-xs text-muted-foreground">{t("receptionist.ui.under18EnterTheGuardianUnder")}</span>
-          ) : null}
-        </div>
-
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">{t("field.mobile")}</span>
-          <input
-            className={inputClass(!mobileValid)}
-            aria-invalid={!mobileValid}
-            value={mobile}
-            onChange={(e) => setMobile(e.target.value)}
-            inputMode="tel"
-            maxLength={18}
-            placeholder={t("patient.mobilePlaceholder")}
-          />
-          {!mobileValid ? (
-            <span className="text-xs text-danger">{t("receptionist.ui.enterAValidIndianMobileNumber")}</span>
-          ) : null}
-        </label>
-
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">{t("field.abha")}</span>
-          <input
-            className={inputClass(!abhaValid)}
-            aria-invalid={!abhaValid}
-            value={abha}
-            onChange={(e) => setAbha(e.target.value)}
-            inputMode="numeric"
-            maxLength={20}
-          />
-          {!abhaValid ? (
-            <span className="text-xs text-danger">{t("receptionist.ui.abhaNumberMustContain14Digits")}</span>
-          ) : null}
-        </label>
-
-        {/* Patient Photo Selection (HD-08) */}
-        <div className="space-y-1 text-sm sm:col-span-2">
-          <span className="text-muted-foreground">{t("receptionist.ui.patientPhotographOptionalMax2mb")}</span>
-          <div className="flex items-center gap-4 pt-1">
-            {photoPreview ? (
-              <div className="relative">
-                {/* A local blob: preview of a file not yet uploaded; the Next image
-                    optimizer cannot fetch blob URLs, so next/image adds nothing here. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={photoPreview}
-                  alt={t("receptionist.ui.patientPreview")}
-                  className="h-16 w-16 rounded-full border border-border object-cover shadow-sm"
-                />
-                <button
-                  type="button"
-                  onClick={handleClearPhoto}
-                  className="absolute -right-1 -top-1 rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold text-white shadow"
-                >
-                  ✕
-                </button>
-              </div>
-            ) : null}
+    <AbhaRegistrationStart
+      offer={abhaOffer}
+      onFill={fillFromAbha}
+      onClear={clearAbha}
+      onExisting={(chart, linked) => onExisting({
+        id: chart.patient_id, uhid: chart.uhid, thid: chart.thid, full_name: chart.full_name, sex: chart.sex ?? "unknown",
+        dob: chart.dob, age_years: chart.age_years, mobile_masked: chart.mobile_masked, match_score: 1, matched_on: "abha",
+      }, linked)}
+    >
+      <form onSubmit={submit} className="surface-card space-y-5 p-6">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="space-y-1 text-sm sm:col-span-2">
+            <span className="text-muted-foreground">{t("field.fullName")} *</span>
             <input
-              type="file"
-              accept={PHOTO_MIME_TYPES.join(",")}
-              onChange={handlePhotoChange}
-              className="text-xs text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-foreground hover:file:bg-muted/80"
+              required
+              className={inputClass(Boolean(fullName) && !fullNameValid)}
+              aria-invalid={Boolean(fullName) && !fullNameValid}
+              value={fullName}
+              disabled={locked.name}
+              onChange={(e) => setFullName(e.target.value)}
+              minLength={2}
             />
+            {fullName && !fullNameValid ? (
+              <span className="text-xs text-danger">{t("receptionist.ui.enterAValidNameWithoutDigits")}</span>
+            ) : null}
+          </label>
+
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">{t("field.sex")} *</span>
+            <select
+              required
+              className={inputClass(false)}
+              value={sex}
+              disabled={locked.sex}
+              onChange={(e) => setSex(e.target.value as PatientCreate["sex"] | "")}
+            >
+              <option value="">{t("common.select")}…</option>
+              {SEXES.map((value) => (
+                <option key={value} value={value}>
+                  {t(SEX_LABEL_KEYS[value])}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="space-y-1 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">{t("field.ageDob")} *</span>
+              {derivedAge && (
+                <span className="rounded bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{t("receptionist.ui.derivedDisplaytext", { displayText: derivedAge.displayText })}</span>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <select
+                className="rounded-md border border-border px-2 py-2 disabled:bg-muted disabled:text-muted-foreground"
+                value={ageMode}
+                disabled={locked.birth}
+                onChange={(e) => setAgeMode(e.target.value as AgeMode)}
+              >
+                <option value="dob">{t("field.dob")}</option>
+                <option value="age">{t("field.age")}</option>
+              </select>
+
+              {/* Either, never both. Many patients at a district hospital do not
+                  know a date of birth, which is why the server accepts an age —
+                  but a recorded DOB and a recorded age that disagree are worse
+                  than one honest value. */}
+              {ageMode === "dob" ? (
+                <input
+                  type="date"
+                  className={`flex-1 rounded-md border px-3 py-2 disabled:bg-muted disabled:text-muted-foreground ${dob && !ageValid ? "border-danger" : "border-border"}`}
+                  aria-invalid={Boolean(dob) && !ageValid}
+                  value={dob}
+                  disabled={locked.birth}
+                  onChange={(e) => setDob(e.target.value)}
+                  max={today}
+                  required
+                />
+              ) : (
+                <input
+                  type="number"
+                  min={0}
+                  max={130}
+                  className={`flex-1 rounded-md border px-3 py-2 disabled:bg-muted disabled:text-muted-foreground ${ageYears && !ageValid ? "border-danger" : "border-border"}`}
+                  aria-invalid={Boolean(ageYears) && !ageValid}
+                  value={ageYears}
+                  disabled={locked.birth}
+                  onChange={(e) => setAgeYears(e.target.value)}
+                  required
+                />
+              )}
+            </div>
+            {ageError ? <span className="text-xs text-danger">{ageError}</span> : null}
+            {isMinor ? (
+              <span className="text-xs text-muted-foreground">{t("receptionist.ui.under18EnterTheGuardianUnder")}</span>
+            ) : null}
+          </div>
+
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">{t("field.mobile")}</span>
+            <input
+              className={inputClass(!mobileValid)}
+              aria-invalid={!mobileValid}
+              value={mobile}
+              onChange={(e) => setMobile(e.target.value)}
+              inputMode="tel"
+              maxLength={18}
+              placeholder={t("patient.mobilePlaceholder")}
+            />
+            {!mobileValid ? (
+              <span className="text-xs text-danger">{t("receptionist.ui.enterAValidIndianMobileNumber")}</span>
+            ) : null}
+          </label>
+
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">{t("field.abha")}</span>
+            <input
+              className={inputClass(!abhaValid)}
+              aria-invalid={!abhaValid}
+              value={abha}
+              disabled={locked.abha}
+              onChange={(e) => setAbha(e.target.value)}
+              inputMode="numeric"
+              maxLength={20}
+            />
+            {!abhaValid ? (
+              <span className="text-xs text-danger">{t("receptionist.ui.abhaNumberMustContain14Digits")}</span>
+            ) : null}
+          </label>
+
+          {/* Patient Photo Selection (HD-08) */}
+          <div className="space-y-1 text-sm sm:col-span-2">
+            <span className="text-muted-foreground">{t("receptionist.ui.patientPhotographOptionalMax2mb")}</span>
+            <div className="flex items-center gap-4 pt-1">
+              {photoPreview ? (
+                <div className="relative">
+                  {/* A local blob: preview of a file not yet uploaded; the Next image
+                      optimizer cannot fetch blob URLs, so next/image adds nothing here. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={photoPreview}
+                    alt={t("receptionist.ui.patientPreview")}
+                    className="h-16 w-16 rounded-full border border-border object-cover shadow-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleClearPhoto}
+                    className="absolute -right-1 -top-1 rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold text-white shadow"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : null}
+              <input
+                type="file"
+                accept={PHOTO_MIME_TYPES.join(",")}
+                onChange={handlePhotoChange}
+                className="text-xs text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-foreground hover:file:bg-muted/80"
+              />
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Additional Demographics & Structured Address Accordion (HD-06, HD-07) */}
-      <div className="border-t border-border/80 pt-3">
-        <button
-          type="button"
-          onClick={() => setShowAddressDetails((shown) => !shown)}
-          className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <span>{t("receptionist.ui.valueAdditionalDemographicsAddressValue2", { value: showAddressDetails || isMinor ? "▼" : "▶", value2: isMinor ? t("receptionist.ui.guardianRequiredSuffix") : t("receptionist.ui.optionalSuffix") })}</span>
-        </button>
-
-        {(showAddressDetails || isMinor) && (
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 rounded-lg border border-border/60 bg-muted/10 p-4">
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("field.guardianName")}</span>
-              <input
-                className={inputClass(!guardianNameValid || guardianMissing)}
-                aria-invalid={!guardianNameValid || guardianMissing}
-                value={guardianName}
-                onChange={(e) => setGuardianName(e.target.value)}
-                placeholder={t("receptionist.phGuardianName")}
-              />
-              {!guardianNameValid ? (
-                <span className="text-xs text-danger">{t("receptionist.ui.enterAValidNameWithoutDigits")}</span>
-              ) : guardianMissing ? (
-                <span className="text-xs text-danger">{t("receptionist.ui.aPatientUnder18NeedsA")}</span>
-              ) : null}
-            </label>
-
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("field.guardianRelationship")}</span>
-              <select
-                className={inputClass(relationshipMissing)}
-                aria-invalid={relationshipMissing}
-                value={guardianRelationship}
-                onChange={(e) => setGuardianRelationship(e.target.value)}
-              >
-                <option value="">{t("receptionist.ui.selectRelationship")}</option>
-                <option value="father">{t("receptionist.ui.father")}</option>
-                <option value="mother">{t("receptionist.ui.mother")}</option>
-                <option value="spouse">{t("receptionist.ui.spouse")}</option>
-                <option value="guardian">{t("receptionist.ui.guardian")}</option>
-                <option value="other">{t("equipment.category.other")}</option>
-              </select>
-              {relationshipMissing ? (
-                <span className="text-xs text-danger">{t("receptionist.ui.chooseHowTheGuardianIsRelated")}</span>
-              ) : null}
-            </label>
-
-            <label className="space-y-1 text-sm sm:col-span-2">
-              <span className="text-muted-foreground">{t("field.address")}</span>
-              <input
-                className={inputClass(false)}
-                value={addressLine}
-                onChange={(e) => setAddressLine(e.target.value)}
-                placeholder={t("receptionist.phAddressLine")}
-              />
-            </label>
-
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("field.villageTown")}</span>
-              <input
-                className={inputClass(false)}
-                value={villageTown}
-                onChange={(e) => setVillageTown(e.target.value)}
-                placeholder={t("receptionist.phVillage")}
-              />
-            </label>
-
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("field.district")}</span>
-              <input
-                className={inputClass(false)}
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-                placeholder={t("receptionist.phDistrict")}
-              />
-            </label>
-
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("field.state")}</span>
-              <select
-                className={inputClass(!stateValid)}
-                aria-invalid={!stateValid}
-                value={stateCode}
-                onChange={(e) => setStateCode(e.target.value)}
-              >
-                <option value="">{t("receptionist.selectState")}</option>
-                {INDIAN_STATES.map((state) => (
-                  <option key={state.code} value={state.code}>
-                    {state.code} — {state.name}
-                  </option>
-                ))}
-              </select>
-              {!stateValid ? <span className="text-xs text-danger">{t("receptionist.errState")}</span> : null}
-            </label>
-
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">{t("field.pincode")}</span>
-              <input
-                maxLength={6}
-                className={inputClass(!pincodeValid)}
-                aria-invalid={!pincodeValid}
-                value={pincode}
-                onChange={(e) => setPincode(digitsOnly(e.target.value))}
-                placeholder={t("receptionist.phPincode")}
-                inputMode="numeric"
-              />
-              {!pincodeValid ? <span className="text-xs text-danger">{t("receptionist.errPincode")}</span> : null}
-            </label>
-          </div>
-        )}
-      </div>
-
-      {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
-      )}
-
-      {duplicateRefused && (
-        <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          <p className="font-semibold">{t("receptionist.ui.thisPatientMayAlreadyBeRegistered")}</p>
-          <p>{t("receptionist.ui.sameNameAgeAndMobileAs")}</p>
-          {duplicates.length > 0 ? (
-            <ul className="list-disc pl-5">
-              {duplicates.map((candidate) => (
-                <li key={candidate.patient_id}>
-                  {candidate.full_name}{" "}{t("receptionist.ui.uhid")}{" "}{candidate.uhid ?? "not issued"}
-                  {candidate.dob ? ` · DOB ${candidate.dob}` : candidate.age_years !== null ? ` · ${candidate.age_years} years` : ""}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <p>{t("receptionist.ui.searchByUhidToOpenThat")}</p>
-          <a
-            href="/receptionist/patient-search"
-            className="mr-2 inline-block rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100"
-          >{t("receptionist.ui.openPatientSearch")}</a>
+        {/* Additional Demographics & Structured Address Accordion (HD-06, HD-07) */}
+        <div className="border-t border-border/80 pt-3">
           <button
             type="button"
-            disabled={busy}
-            onClick={(event) => void submit(event, true)}
-            className="rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50"
-          >{t("receptionist.ui.differentPersonRegisterAnyway")}</button>
-        </div>
-      )}
+            onClick={() => setShowAddressDetails((shown) => !shown)}
+            className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <span>{t("receptionist.ui.valueAdditionalDemographicsAddressValue2", { value: showAddressDetails || isMinor ? "▼" : "▶", value2: isMinor ? t("receptionist.ui.guardianRequiredSuffix") : t("receptionist.ui.optionalSuffix") })}</span>
+          </button>
 
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-      >
-        {busy ? t("forms.saving") : t("receptionist.registerPatient")}
-      </button>
-      {!busy && blockers.length > 0 ? (
-        <p className="text-xs text-muted-foreground">{t("receptionist.ui.stillNeededValue", { value: blockers.join(", ") })}</p>
-      ) : null}
-    </form>
+          {(showAddressDetails || isMinor) && (
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 rounded-lg border border-border/60 bg-muted/10 p-4">
+              <label className="space-y-1 text-sm">
+                <span className="text-muted-foreground">{t("field.guardianName")}</span>
+                <input
+                  className={inputClass(!guardianNameValid || guardianMissing)}
+                  aria-invalid={!guardianNameValid || guardianMissing}
+                  value={guardianName}
+                  onChange={(e) => setGuardianName(e.target.value)}
+                  placeholder={t("receptionist.phGuardianName")}
+                />
+                {!guardianNameValid ? (
+                  <span className="text-xs text-danger">{t("receptionist.ui.enterAValidNameWithoutDigits")}</span>
+                ) : guardianMissing ? (
+                  <span className="text-xs text-danger">{t("receptionist.ui.aPatientUnder18NeedsA")}</span>
+                ) : null}
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-muted-foreground">{t("field.guardianRelationship")}</span>
+                <select
+                  className={inputClass(relationshipMissing)}
+                  aria-invalid={relationshipMissing}
+                  value={guardianRelationship}
+                  onChange={(e) => setGuardianRelationship(e.target.value)}
+                >
+                  <option value="">{t("receptionist.ui.selectRelationship")}</option>
+                  <option value="father">{t("receptionist.ui.father")}</option>
+                  <option value="mother">{t("receptionist.ui.mother")}</option>
+                  <option value="spouse">{t("receptionist.ui.spouse")}</option>
+                  <option value="guardian">{t("receptionist.ui.guardian")}</option>
+                  <option value="other">{t("equipment.category.other")}</option>
+                </select>
+                {relationshipMissing ? (
+                  <span className="text-xs text-danger">{t("receptionist.ui.chooseHowTheGuardianIsRelated")}</span>
+                ) : null}
+              </label>
+
+              <label className="space-y-1 text-sm sm:col-span-2">
+                <span className="text-muted-foreground">{t("field.address")}</span>
+                <input
+                  className={inputClass(false)}
+                  value={addressLine}
+                  onChange={(e) => setAddressLine(e.target.value)}
+                  placeholder={t("receptionist.phAddressLine")}
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-muted-foreground">{t("field.villageTown")}</span>
+                <input
+                  className={inputClass(false)}
+                  value={villageTown}
+                  onChange={(e) => setVillageTown(e.target.value)}
+                  placeholder={t("receptionist.phVillage")}
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-muted-foreground">{t("field.district")}</span>
+                <input
+                  className={inputClass(false)}
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value)}
+                  placeholder={t("receptionist.phDistrict")}
+                />
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-muted-foreground">{t("field.state")}</span>
+                <select
+                  className={inputClass(!stateValid)}
+                  aria-invalid={!stateValid}
+                  value={stateCode}
+                  onChange={(e) => setStateCode(e.target.value)}
+                >
+                  <option value="">{t("receptionist.selectState")}</option>
+                  {INDIAN_STATES.map((state) => (
+                    <option key={state.code} value={state.code}>
+                      {state.code} — {state.name}
+                    </option>
+                  ))}
+                </select>
+                {!stateValid ? <span className="text-xs text-danger">{t("receptionist.errState")}</span> : null}
+              </label>
+
+              <label className="space-y-1 text-sm">
+                <span className="text-muted-foreground">{t("field.pincode")}</span>
+                <input
+                  maxLength={6}
+                  className={inputClass(!pincodeValid)}
+                  aria-invalid={!pincodeValid}
+                  value={pincode}
+                  onChange={(e) => setPincode(digitsOnly(e.target.value))}
+                  placeholder={t("receptionist.phPincode")}
+                  inputMode="numeric"
+                />
+                {!pincodeValid ? <span className="text-xs text-danger">{t("receptionist.errPincode")}</span> : null}
+              </label>
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
+
+        {duplicateRefused && (
+          <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="font-semibold">{t("receptionist.ui.thisPatientMayAlreadyBeRegistered")}</p>
+            <p>{t("receptionist.ui.sameNameAgeAndMobileAs")}</p>
+            {duplicates.length > 0 ? (
+              <ul className="list-disc pl-5">
+                {duplicates.map((candidate) => (
+                  <li key={candidate.patient_id}>
+                    {candidate.full_name}{" "}{t("receptionist.ui.uhid")}{" "}{candidate.uhid ?? "not issued"}
+                    {candidate.dob ? ` · DOB ${candidate.dob}` : candidate.age_years !== null ? ` · ${candidate.age_years} years` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <p>{t("receptionist.ui.searchByUhidToOpenThat")}</p>
+            <a
+              href="/receptionist/patient-search"
+              className="mr-2 inline-block rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100"
+            >{t("receptionist.ui.openPatientSearch")}</a>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(event) => void submit(event, true)}
+              className="rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50"
+            >{t("receptionist.ui.differentPersonRegisterAnyway")}</button>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {busy ? t("forms.saving") : t("receptionist.registerPatient")}
+        </button>
+        {!busy && blockers.length > 0 ? (
+          <p className="text-xs text-muted-foreground">{t("receptionist.ui.stillNeededValue", { value: blockers.join(", ") })}</p>
+        ) : null}
+      </form>
+    </AbhaRegistrationStart>
   );
 }
 

@@ -174,6 +174,9 @@ class Settings(BaseSettings):
     abdm_path_login_request_otp: str = "/v3/profile/login/request/otp"
     abdm_path_login_verify: str = "/v3/profile/login/verify"
     abdm_path_login_verify_user: str = "/v3/profile/login/verify/user"
+    #: "Find ABHA": the masked profiles on a mobile number, before any OTP
+    #: (M1 VRFY_ABHA_302).
+    abdm_path_abha_search: str = "/v3/profile/account/abha/search"
     #: ABHA-address (PHR) login is a separate family with its own scope and
     #: token (M1 collection, "ABHA Address Verification via Mobile OTP").
     abdm_path_phr_login_request_otp: str = "/v3/phr/web/login/abha/request/otp"

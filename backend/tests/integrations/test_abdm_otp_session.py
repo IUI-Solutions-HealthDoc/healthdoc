@@ -97,6 +97,9 @@ async def test_the_aadhaar_number_is_never_stored(redis):
         # Addresses ABDM offered for this enrolment, so a typed one can be held
         # to NHA's rules and an offered one taken as ABDM wrote it.
         "suggested_addresses",
+        # Before there is a chart: a keyed digest for the 30-minute hold (none for
+        # an Aadhaar), and the masked profiles of a mobile search with the one picked.
+        "hold_subject", "search_txn_id", "search_profiles", "chosen_index",
     }, "a new field here is a new thing kept about a patient — justify it"
 
     # And the property the substring check was reaching for, stated so it can

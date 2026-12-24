@@ -16,9 +16,15 @@ from tests.integrations.test_abdm_m1_identity import fake_redis as redis_fixture
 fake_redis = redis_fixture
 
 
-@pytest.mark.parametrize("flow", ["enrol", "login"])
 @pytest.mark.parametrize(
-    "defect", ["staff", "facility", "purpose", "deleted", "merged", "no_patient"]
+    ("flow", "defect"),
+    [
+        (flow, defect)
+        for flow in ("enrol", "login")
+        for defect in ("staff", "facility", "purpose", "deleted", "merged")
+    ]
+    # A login may come before registration; an enrolment always has its patient.
+    + [("enrol", "no_patient")],
 )
 async def test_invalid_session_never_reaches_gateway(
     db, seed, opd_visit, monkeypatch, flow, defect

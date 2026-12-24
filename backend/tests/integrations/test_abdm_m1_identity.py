@@ -244,6 +244,13 @@ _ALLOWED_SESSION_FIELDS = {
     # Admitted 24 December for CRT_ABHA_112: the addresses ABDM offered, which
     # the desk already shows. Not a credential and not the patient's identifier.
     "suggested_addresses",
+    # Admitted 24 December for VRFY_ABHA_302-306, before there is a chart: a keyed
+    # digest for the 30-minute hold (none for an Aadhaar), and the masked profiles
+    # of a mobile search with the one the patient picked.
+    "hold_subject",
+    "search_txn_id",
+    "search_profiles",
+    "chosen_index",
 }
 
 

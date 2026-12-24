@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compile, componentHarness, content, flush, nodes } from "./helpers/component-harness.mjs";
+import * as errorPolicy from "../src/lib/api-error-policy.mjs";
 
 /** Reception ABHA desk: workbook CRT_ABHA_106 (resend), VRFY_ABHA_101/401
  * (Aadhaar-OTP verification of an existing ABHA) and VRFY_ABHA_304/402/305/405
@@ -54,7 +55,17 @@ function panelParts(runtime, api) {
     "./patientValidation": compile(source("patientValidation.ts"), {}),
   });
   const addressRules = compile(source("abhaAddressRules.ts"), {});
+  const login = compile(source("AbhaLogin.tsx"), {
+    ...runtime,
+    "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
+    "@/lib/api-error-policy.mjs": errorPolicy,
+    "./api": api,
+    "./OtpResend": resend,
+    "./patientValidation": compile(source("patientValidation.ts"), {}),
+    "./useDeskRequest": compile(source("useDeskRequest.ts"), runtime),
+  });
   return {
+    "./AbhaLogin": login,
     "./AbhaAddressStep": compile(source("AbhaAddressStep.tsx"), { ...runtime, "./abhaAddressRules": addressRules }),
     "./AbhaProfileDetails": compile(source("AbhaProfileDetails.tsx"), { ...runtime, "./api": api }),
     "./OtpResend": resend,
@@ -463,24 +474,25 @@ test("switching the consent to Hindi reloads it, shows the translation notice an
   assert.equal(sent.declaration_sha256, HINDI.sha256);
 });
 
-test("the mobile lookup sends the image check with the OTP request and spends it", async () => {
+test("the mobile search carries the image check and spends it", async () => {
   let issued = 0;
   const d = desk({
     getAbhaCaptcha: async () => ({ captcha_id: `c${++issued}`, image: "data:image/png;base64,AA==" }),
-    requestAbhaLoginOtp: async () => { throw new TestApiError(400, "The characters did not match the image. Enter the characters from the new image.", { code: "captcha_invalid" }); },
+    searchAbhaByMobile: async () => { throw new TestApiError(400, "The characters did not match the image. Enter the characters from the new image.", { code: "captcha_invalid" }); },
   });
   let tree = d.render();
   button(tree, "Communication mobile").props.onClick();
   d.render(); await flush(); tree = d.render();
   assert.ok(find(tree, (n) => n.type === "img" && n.props.alt.includes("characters")), "an image check is shown");
   input(tree).props.onChange({ target: { value: "9876543210" } }); tree = d.render();
-  assert.equal(button(tree, "Send OTP").props.disabled, true, "no OTP before the characters are typed");
+  await button(tree, "Find ABHA profiles").props.onClick(); await flush(); tree = d.render();
+  assert.match(alertText(tree), /Enter the characters shown in the image/);
+  assert.equal(d.calls.some((c) => c.name === "searchAbhaByMobile"), false, "no search before the characters are typed");
   find(tree, (n) => n.type === "input" && n.props.name === "captcha_answer").props.onChange({ target: { value: "ab3cd" } });
   tree = d.render();
-  await button(tree, "Send OTP").props.onClick(); await flush();
-  const sent = d.calls.find((c) => c.name === "requestAbhaLoginOtp").args;
-  assert.deepEqual(sent[1], { mobile: "9876543210" });
-  assert.deepEqual(sent[3], { captcha_id: "c1", captcha_answer: "AB3CD" });
+  await button(tree, "Find ABHA profiles").props.onClick(); await flush();
+  const sent = d.calls.find((c) => c.name === "searchAbhaByMobile").args;
+  assert.deepEqual(sent, ["patient-A", "9876543210", { captcha_id: "c1", captcha_answer: "AB3CD" }, "synthetic-key"]);
   d.render(); await flush(); tree = d.render();
   assert.match(alertText(tree), /did not match the image/);
   assert.equal(issued, 2, "a refused challenge is replaced, never retried");

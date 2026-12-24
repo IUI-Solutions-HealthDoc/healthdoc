@@ -37,7 +37,7 @@ from app.integrations.abdm.client import (
     get_abdm_client,
     safe_failure_summary,
 )
-from app.integrations.abdm.identity import lgd, otp_session
+from app.integrations.abdm.identity import lgd, otp_session, registration
 from app.integrations.abdm.identity import service as identity_service
 from app.integrations.abdm.identity.crypto import AbdmPublicKeyMissing
 from app.integrations.abdm.identity.enrolment_consent import (
@@ -53,6 +53,7 @@ from app.integrations.abdm.identity.otp_session import (
     OtpSessionMismatch,
     OtpSessionNotFound,
 )
+from app.integrations.abdm.identity.registration import RegistrationOffer
 from app.outbox.service import enqueue
 from app.patients.models import Patient
 from app.users.models import Facility, User
@@ -360,7 +361,9 @@ class AbhaLoginOtpRequest(BaseModel):
     #: With `abha_address` only: prove it with the ABHA mobile OTP or an
     #: Aadhaar OTP (workbook VRFY_ABHA_202 / VRFY_ABHA_102).
     address_otp: Literal["mobile", "aadhaar"] = "mobile"
-    patient_id: uuid.UUID
+    #: None before the person is registered: the proof then fills the
+    #: registration form instead of being bound to a chart.
+    patient_id: uuid.UUID | None = None
     #: Required with `mobile` (M1 VRFY_ABHA_301 "Captcha preferred"): the
     #: challenge from GET /captcha and the characters the desk read from it.
     captcha_id: str | None = Field(default=None, max_length=64)
@@ -381,7 +384,7 @@ class OtpResendRequest(BaseModel):
     re-supplied because the session never stored it."""
 
     session_id: str
-    patient_id: uuid.UUID
+    patient_id: uuid.UUID | None = None
     abha_number: str | None = None
     aadhaar: str | None = Field(default=None, min_length=12, max_length=12, pattern=r"^\d{12}$")
     abha_address: str | None = Field(default=None, min_length=3, max_length=120)
@@ -433,7 +436,7 @@ class AbhaIssuedOut(BaseModel):
     name: str | None = None
     gender: str | None = None
     date_of_birth: str | None = None
-    linked_patient_id: uuid.UUID
+    linked_patient_id: uuid.UUID | None = None
     linked: bool = True
     session_id: str | None = None
     next_step: str = "complete"
@@ -443,6 +446,8 @@ class AbhaIssuedOut(BaseModel):
     address_ending: str | None = None
     has_nha_card: bool = False
     accounts: list[dict[str, str | None]] = []
+    #: Only when the person has no chart yet (next_step "register").
+    registration: RegistrationOffer | None = None
     #: Deliberately absent: the linking/profile token. It is a credential, it is
     #: stored encrypted server-side, and a browser has no use for it.
 
@@ -618,8 +623,11 @@ async def _resend(
     db: AsyncSession,
     purpose: OtpPurpose,
 ) -> OtpRequestedOut:
-    session = await _bound_otp_session(db, current_db_user, payload.session_id, purpose)
-    if session.patient_id != str(payload.patient_id):
+    session = await _bound_otp_session(
+        db, current_db_user, payload.session_id, purpose,
+        unregistered=purpose is OtpPurpose.LOGIN_BY_ABHA,
+    )
+    if session.patient_id != (str(payload.patient_id) if payload.patient_id else None):
         raise HTTPException(
             404,
             {"code": "otp_session_not_found", "message": "This OTP session has expired or does not exist"},
@@ -797,8 +805,15 @@ async def _bind_issued_identity(
 
 
 async def _bound_otp_session(
-    db: AsyncSession, actor: CurrentDbUser, session_id: str, purpose: OtpPurpose
+    db: AsyncSession,
+    actor: CurrentDbUser,
+    session_id: str,
+    purpose: OtpPurpose,
+    *,
+    unregistered: bool = False,
 ) -> otp_session.OtpSession:
+    """The caller's own session, with its patient locked. `unregistered` also
+    admits a session opened before the person had a chart."""
     refusal = HTTPException(
         404,
         {
@@ -812,7 +827,11 @@ async def _bound_otp_session(
         )
     except (OtpSessionNotFound, OtpSessionMismatch) as exc:
         raise refusal from exc
-    if session.started_by != str(actor.id) or not session.patient_id:
+    if session.started_by != str(actor.id):
+        raise refusal
+    if not session.patient_id:
+        if unregistered:
+            return session
         raise refusal
     try:
         patient_id = uuid.UUID(session.patient_id)
@@ -1987,6 +2006,85 @@ async def download_nha_abha_card(
     )
 
 
+async def _require_captcha(captcha_id: str | None, answer: str | None) -> None:
+    if not await captcha.check(captcha_id, answer):
+        raise HTTPException(
+            400,
+            {
+                "code": "captcha_invalid",
+                "message": "The characters did not match the image. Enter the characters from the new image.",
+            },
+        )
+
+
+async def _patient_or_registration_desk(
+    db: AsyncSession, actor: CurrentDbUser, patient_id: uuid.UUID | None
+) -> None:
+    """An ABHA is looked up for a chart of this facility, or by the desk that
+    registers people. A doctor has no reason to open the profile of someone who
+    is not a patient."""
+    if patient_id is not None:
+        await _get_patient_or_404(db, patient_id, actor.facility_id)
+    elif "receptionist" not in actor.roles:
+        raise HTTPException(
+            403,
+            {"code": "patient_required", "message": "Choose the patient before verifying an ABHA"},
+        )
+
+
+async def _offer_registration(
+    db: AsyncSession,
+    actor: CurrentDbUser,
+    session_id: str,
+    issued: identity_service.AbhaIssued,
+) -> AbhaIssuedOut:
+    """The proved ABHA of someone with no chart yet: what to fill the form with,
+    and the charts here that may already be theirs. Nothing is linked."""
+    view = None
+    if issued.linking_token:
+        try:
+            view = await identity_service.fetch_abha_profile(
+                profile_token=issued.linking_token, token_kind=issued.token_kind
+            )
+        except (
+            AbdmNotConfigured, AbdmUnavailable, AbdmRejected, identity_service.AbdmIdentityError,
+        ) as exc:
+            # The OTP is spent and did prove this ABHA. The desk types the rest.
+            log.warning("ABHA profile read after verification failed (%s)", type(exc).__name__)
+    try:
+        offer = await registration.offer(
+            db, facility_id=actor.facility_id, verified_by=actor.id, issued=issued, view=view
+        )
+    except identity_service.AbdmIdentityError as exc:
+        raise _identity_error(exc) from exc
+    await write_audit_log(
+        db,
+        facility_id=actor.facility_id,
+        action=AuditAction.VIEW,
+        resource_type="abha_profile",
+        user_id=actor.id,
+        resource_id=offer.ticket,
+        new_value={
+            "source": "registration",
+            "charts_shown": [str(c.patient_id) for c in (*offer.linked_charts, *offer.returning_charts)],
+        },
+    )
+    try:
+        await otp_session.finish(session_id)
+    except Exception:
+        log.error("ABHA verified for registration; OTP session cleanup failed")
+    return AbhaIssuedOut(
+        abha_number=issued.abha_number,
+        abha_address=offer.abha_address,
+        name=offer.name,
+        gender=issued.gender,
+        date_of_birth=issued.date_of_birth,
+        linked=False,
+        next_step="register",
+        registration=offer,
+    )
+
+
 @router.post(
     "/login/request-otp",
     response_model=OtpRequestedOut,
@@ -1999,20 +2097,12 @@ async def login_request_otp(
 ) -> OtpRequestedOut:
     """Send an OTP for an ABHA the patient says they hold — to its linked
     mobile (ABHA number) or through Aadhaar (Aadhaar number)."""
-    await _get_patient_or_404(db, payload.patient_id, current_db_user.facility_id)
+    await _patient_or_registration_desk(db, current_db_user, payload.patient_id)
     # A mobile number finds every ABHA linked to it, so this lookup carries a
     # second check before any OTP is sent (VRFY_ABHA_301). Resends reuse the
     # session this request opened and need no new challenge.
-    if payload.mobile is not None and not await captcha.check(
-        payload.captcha_id, payload.captcha_answer
-    ):
-        raise HTTPException(
-            400,
-            {
-                "code": "captcha_invalid",
-                "message": "The characters did not match the image. Enter the characters from the new image.",
-            },
-        )
+    if payload.mobile is not None:
+        await _require_captcha(payload.captcha_id, payload.captcha_answer)
     try:
         result = await identity_service.request_login_otp(
             abha_number=_normalise_abha(payload.abha_number) if payload.abha_number else None,
@@ -2022,7 +2112,7 @@ async def login_request_otp(
             address_otp_system="aadhaar" if payload.address_otp == "aadhaar" else "abdm",
             facility_id=str(current_db_user.facility_id),
             started_by=str(current_db_user.id),
-            patient_id=str(payload.patient_id),
+            patient_id=str(payload.patient_id) if payload.patient_id else None,
         )
     except _RESEND_REFUSALS as exc:
         raise _resend_refused(exc) from None
@@ -2055,7 +2145,7 @@ async def login_resend_otp(
     db: DbSession,
 ) -> OtpRequestedOut:
     """Fresh login OTP for the same patient and desk attempt (VRFY_ABHA_305/405)."""
-    await _get_patient_or_404(db, payload.patient_id, current_db_user.facility_id)
+    await _patient_or_registration_desk(db, current_db_user, payload.patient_id)
     return await _resend(payload, current_db_user, db, OtpPurpose.LOGIN_BY_ABHA)
 
 
@@ -2071,7 +2161,9 @@ async def login_verify_otp(
 ) -> AbhaIssuedOut:
     """The OTP proves the patient holds this ABHA."""
     try:
-        await _bound_otp_session(db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA)
+        session = await _bound_otp_session(
+            db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA, unregistered=True
+        )
         issued = await identity_service.verify_login_otp(
             session_id=payload.session_id,
             otp=payload.otp,
@@ -2098,17 +2190,16 @@ async def login_verify_otp(
         raise _identity_error(exc) from exc
 
     if issued.next_step == "account_select":
-        session = await _bound_otp_session(
-            db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA
-        )
         return AbhaIssuedOut(
             abha_number="",
             linked=False,
-            linked_patient_id=uuid.UUID(session.patient_id),
+            linked_patient_id=session.patient_id,
             session_id=payload.session_id,
             next_step="account_select",
             accounts=[{"abha_number": number, "name": name} for number, name in issued.account_choices],
         )
+    if session.patient_id is None:
+        return await _offer_registration(db, current_db_user, payload.session_id, issued)
 
     linked_patient_id = await _persist_verified_identity(
         db=db,
@@ -2130,7 +2221,7 @@ async def login_verify_otp(
 
 class LoginAccountSelect(BaseModel):
     session_id: str
-    patient_id: uuid.UUID
+    patient_id: uuid.UUID | None = None
     abha_number: str
 
 
@@ -2145,7 +2236,9 @@ async def login_select_account(
     db: DbSession,
 ) -> AbhaIssuedOut:
     """Bind the account the desk selected. A number ABDM did not return is refused."""
-    await _bound_otp_session(db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA)
+    session = await _bound_otp_session(
+        db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA, unregistered=True
+    )
     try:
         issued = await identity_service.select_login_account(
             session_id=payload.session_id,
@@ -2166,6 +2259,8 @@ async def login_select_account(
         raise HTTPException(400, {"code": "abha_account_not_in_selection", "message": "ABDM did not accept this account. Choose another one."}) from exc
     except identity_service.AbdmIdentityError as exc:
         raise _identity_error(exc) from exc
+    if session.patient_id is None:
+        return await _offer_registration(db, current_db_user, payload.session_id, issued)
     linked_patient_id = await _persist_verified_identity(
         db=db,
         current_db_user=current_db_user,

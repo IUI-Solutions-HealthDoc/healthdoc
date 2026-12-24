@@ -167,6 +167,15 @@ class OtpSession:
     #: ABHA addresses ABDM offered for this enrolment. One of these is taken as
     #: ABDM wrote it; only an address the desk typed is held to NHA's rules.
     suggested_addresses: list[str] | None = None
+    #: Who the 30-minute hold applies to while there is no chart to key it on:
+    #: a keyed digest, never the number, and never set for an Aadhaar number.
+    hold_subject: str | None = None
+    #: "Find ABHA" only. ABDM sends every OTP of a search against the search's
+    #: own transaction, so it outlives the transaction of each OTP.
+    search_txn_id: str | None = None
+    #: The masked profiles that search returned: {"index", "abha_number"}.
+    search_profiles: list[dict] | None = None
+    chosen_index: int | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self) | {"purpose": self.purpose.value})
@@ -208,6 +217,9 @@ async def start(
     stage: str | None = None,
     selection_token: str | None = None,
     account_choices: list[str] | None = None,
+    hold_subject: str | None = None,
+    search_txn_id: str | None = None,
+    search_profiles: list[dict] | None = None,
 ) -> OtpSession:
     """Record the first leg and return the session the client will quote back.
 
@@ -233,6 +245,9 @@ async def start(
         stage=stage,
         selection_token=selection_token,
         account_choices=account_choices,
+        hold_subject=hold_subject,
+        search_txn_id=search_txn_id,
+        search_profiles=search_profiles,
     )
     await save(session)
     return session
@@ -248,31 +263,38 @@ def with_updates(session: OtpSession, **changes: object) -> OtpSession:
     return replace(session, **changes)
 
 
-def _hold_key(facility_id: str, patient_id: str, purpose: OtpPurpose, method: str | None) -> str:
-    # Keyed on the patient and the kind of OTP, never on the Aadhaar, ABHA or
-    # mobile number: this module keeps no form of those, hashed or otherwise.
-    return f"{_KEY_PREFIX}-hold:{facility_id}:{patient_id}:{purpose.value}:{method or 'abha-number'}"
+def _hold_key(facility_id: str, who: str, purpose: OtpPurpose, method: str | None) -> str:
+    # `who` is the patient, or OtpSession.hold_subject before there is one.
+    # Never the Aadhaar, ABHA or mobile number itself.
+    return f"{_KEY_PREFIX}-hold:{facility_id}:{who}:{purpose.value}:{method or 'abha-number'}"
 
 
 async def hold_further_otps(session: OtpSession, method: str | None = None) -> None:
     """Start the 30-minute hold once an attempt has sent its last OTP."""
-    if session.resends < MAX_RESENDS or not session.patient_id:
+    who = session.patient_id or session.hold_subject
+    if session.resends < MAX_RESENDS or not who:
         return
     until = datetime.now(UTC) + timedelta(seconds=RESEND_BLOCK_SECONDS)
     await get_redis().set(
-        _hold_key(session.facility_id, session.patient_id, session.purpose, method or session.login_hint),
+        _hold_key(session.facility_id, who, session.purpose, method or session.login_hint),
         until.isoformat(),
         ex=RESEND_BLOCK_SECONDS,
     )
 
 
 async def refuse_if_held(
-    *, facility_id: str, patient_id: str | None, purpose: OtpPurpose, method: str
+    *,
+    facility_id: str,
+    patient_id: str | None,
+    purpose: OtpPurpose,
+    method: str,
+    hold_subject: str | None = None,
 ) -> None:
     """Refuse a new OTP while the hold runs. Other methods stay open to the desk."""
-    if not patient_id:
+    who = patient_id or hold_subject
+    if not who:
         return
-    until = await get_redis().get(_hold_key(str(facility_id), str(patient_id), purpose, method))
+    until = await get_redis().get(_hold_key(str(facility_id), str(who), purpose, method))
     if until is None:
         return
     remaining = (datetime.fromisoformat(until) - datetime.now(UTC)).total_seconds()
@@ -282,9 +304,10 @@ async def refuse_if_held(
 
 async def release_hold(session: OtpSession, method: str | None = None) -> None:
     """The last OTP worked, so there is nothing left to hold back."""
-    if session.patient_id:
+    who = session.patient_id or session.hold_subject
+    if who:
         await get_redis().delete(
-            _hold_key(session.facility_id, session.patient_id, session.purpose, method or session.login_hint)
+            _hold_key(session.facility_id, who, session.purpose, method or session.login_hint)
         )
 
 
