@@ -367,6 +367,94 @@ async def test_workspace_is_requester_scoped_and_hides_revoked_content(received_
     assert denied.value.status_code == 404
 
 
+async def _listed(case):
+    consent = await case.db.get(AbdmConsentRequest, case.artefact.consent_request_id)
+    page = await hiu_router.patient_workspace(
+        consent.patient_id,
+        SimpleNamespace(id=ACTOR, facility_id=FACILITY),
+        case.db,
+        limit=20,
+        offset=0,
+    )
+    return consent, page, page.requests[0]
+
+
+async def test_the_consent_list_carries_what_nha_checks(received_case):
+    """HIU_FLOW_102 and HIU_FLOW_104: name, ABHA number and address, purpose,
+    types, dates, creation, expiry, and the status with its time."""
+    case = received_case
+    consent, page, listed = await _listed(case)
+    assert (page.patient_name, page.abha_number) == ("Synthetic Patient", "12345678901234")
+    assert (listed.abha_address, listed.purpose_code) == ("someone@sbx", "CAREMGT")
+    assert listed.status == "requested" and listed.status_at is not None
+    assert listed.requested_at == consent.created_at and listed.granted_at is None
+    grant = listed.artefacts[0]
+    assert grant.source_name == "TEST-EXTERNAL-HIP"
+    assert (grant.date_range_from, grant.date_range_to, grant.expires_at) == (
+        case.artefact.date_range_from,
+        case.artefact.date_range_to,
+        case.artefact.expires_at,
+    )
+
+
+@pytest.mark.parametrize("ending", ["denied", "revoked"])
+async def test_each_decision_is_listed_with_its_own_time(received_case, ending):
+    from sqlalchemy import func, update
+
+    from app.audit.models import AuditLog
+
+    case = received_case
+    consent = await case.db.get(AbdmConsentRequest, case.artefact.consent_request_id)
+    decided = {}
+    for hours, status in enumerate(["granted", ending] if ending == "revoked" else [ending], 1):
+        consent.status = status
+        await case.db.flush()
+        decided[status] = case.now + timedelta(hours=hours)
+        # The rows are written within one second; space them out.
+        newest = (
+            await case.db.execute(
+                select(func.max(AuditLog.chain_seq)).where(AuditLog.resource_id == consent.id)
+            )
+        ).scalar_one()
+        moved = await case.db.execute(
+            update(AuditLog)
+            .where(AuditLog.chain_seq == newest)
+            .values(created_at=decided[status])
+            .execution_options(synchronize_session=False)
+        )
+        assert moved.rowcount == 1
+    # A later change that is not a decision must not move the time.
+    consent.failure_reason = "synthetic"
+    await case.db.flush()
+    _, _, listed = await _listed(case)
+    assert (listed.status, listed.status_at) == (ending, decided[ending])
+    assert listed.granted_at == decided.get("granted")
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_a_consent_expires_on_time_without_waiting_for_nha(received_case, answered):
+    """HIU_FLOW_301: no notice is needed for an expiry we already know."""
+    case = received_case
+    consent = await case.db.get(AbdmConsentRequest, case.artefact.consent_request_id)
+    expiry = case.now - timedelta(minutes=2)
+    if answered:
+        # The patient granted a shorter time than was asked for.
+        consent.status, case.artefact.expires_at = "granted", expiry
+    else:
+        await case.db.delete(case.request)
+        await case.db.flush()
+        await case.db.delete(case.artefact)
+        consent.requested_expiry = expiry
+    await case.db.flush()
+    _, _, listed = await _listed(case)
+    assert (listed.status, listed.status_at) == ("expired", expiry)
+    # NHA's notice, minutes later, does not move the time either.
+    consent.status = "expired"
+    await case.db.flush()
+    _, _, listed = await _listed(case)
+    assert (listed.status, listed.status_at) == ("expired", expiry)
+
+
 @pytest.mark.parametrize(
     "field",
     [
@@ -454,7 +542,7 @@ async def test_request_mutations_persist_correlation_before_network_and_deduplic
     payload = hiu_router.ConsentRequestIn(
         patient_id=consent.patient_id,
         abha_address=consent.abha_address,
-        purpose_code="CAREMGT",
+        purpose_code="PATRQT",
         hi_types=["OPConsultation"],
         date_range_from=case.now - timedelta(days=1),
         date_range_to=case.now,
@@ -477,6 +565,7 @@ async def test_request_mutations_persist_correlation_before_network_and_deduplic
     worker.gateway.request_consent.assert_awaited_once()
     assert worker.gateway.request_consent.call_args.kwargs["request_id"] == row.gateway_request_id
     assert worker.gateway.request_consent.call_args.kwargs["requester"] == snapshot
+    assert worker.gateway.request_consent.call_args.kwargs["purpose_code"] == "PATRQT"
     altered = payload.model_copy(update={"hi_types": ["Prescription"]})
     with pytest.raises(HTTPException) as conflict:
         await hiu_router.create_consent_request(altered, actor, "consent-retry", case.db)

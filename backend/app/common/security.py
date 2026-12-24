@@ -156,6 +156,16 @@ def aadhaar_blind_indexes_all_versions(aadhaar: str) -> dict[int, str]:
     return {v: aadhaar_blind_index(aadhaar, key_version=v) for v in active_key_versions()}
 
 
+def keyed_digest(context: str, value: str) -> str:
+    """HMAC-SHA256, hex, to recognise a value again without keeping it readable.
+
+    `context` keeps digests made for one use unrelated to any other, including
+    the Aadhaar blind index, which is made with the same key.
+    """
+    key = _load_hmac_keys()[current_hmac_key_version()].encode("utf-8")
+    return hmac.new(key, f"{context}:{value}".encode(), hashlib.sha256).hexdigest()
+
+
 def encrypt_pii(
     value: str, key_version: int | None = None, associated_data: bytes | None = None,
 ) -> bytes:

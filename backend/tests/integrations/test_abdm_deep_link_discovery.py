@@ -194,7 +194,11 @@ async def test_desk_spelling_differences_still_match(db, mobile_only, monkeypatc
     [
         {"name": "Sunita Devi"},
         {"gender": "F"},
-        {"yearOfBirth": "1991"},
+        {"yearOfBirth": "1996"},
+        {"yearOfBirth": "1984"},
+        # Within five years, but only a similar name: a brother on one mobile.
+        {"yearOfBirth": "1993", "name": "Raju Kumar Sharma"},
+        {"yearOfBirth": "1993", "name": "Ravi"},
         {"verifiedIdentifiers": [{"type": "MOBILE", "value": "+91-9876500000"}]},
         {"verifiedIdentifiers": []},
         {"unverifiedIdentifiers": [{"type": "MOBILE", "value": "+91-9876543210"}],
@@ -254,12 +258,38 @@ async def test_two_matching_charts_answer_nothing_unless_a_record_number_narrows
     assert target == patient.id and wire["matched_by"] == ["MOBILE", "MR"]
 
 
-async def test_an_age_only_registration_matches_within_a_year(db, mobile_only, monkeypatch):
+@pytest.mark.parametrize("year", ["1985", "1989", "1991", "1995"])
+@pytest.mark.parametrize("name", ["Ravi Kumar Sharma", "SHARMA Ravi Kumar", "Ravi Kumar"])
+async def test_the_same_name_matches_within_five_years(db, mobile_only, monkeypatch, year, name):
+    """USER_INIT_LINK_606: "Mobile, Name, Gender and Age(+5 or -5 year)"."""
+    patient, _, _ = mobile_only
+    target, wire = await _reply(db, monkeypatch, _discover(yearOfBirth=year, name=name))
+    assert target == patient.id and wire["matched_by"] == ["MOBILE"]
+
+
+async def test_the_declared_birth_year_wins_over_a_nearby_one(db, mobile_only, monkeypatch):
+    patient, _, _ = mobile_only
+    db.add(
+        Patient(
+            id=uuid.uuid4(), facility_id=patient.facility_id, uhid="UHID-RAVI-3",
+            full_name="Ravi Kumar Sharma", sex="male", dob=date(1993, 2, 2),
+            mobile="+919876543210", identity_path="demographics_only",
+            created_by=patient.created_by,
+        )
+    )
+    await db.flush()
+    target, _ = await _reply(db, monkeypatch, _discover())
+    assert target == patient.id
+    target, _ = await _reply(db, monkeypatch, _discover(yearOfBirth="1992"))
+    assert target is None, "two charts are near this year and neither is exact"
+
+
+async def test_an_age_only_registration_counts_years_from_its_age(db, mobile_only, monkeypatch):
     patient, _, _ = mobile_only
     patient.dob = None
     patient.age_years = date.today().year - 1990
     await db.flush()
-    for year, found in (("1989", True), ("1990", True), ("1991", True), ("1993", False)):
+    for year, found in (("1989", True), ("1990", True), ("1995", True), ("1998", False)):
         target, _ = await _reply(db, monkeypatch, _discover(yearOfBirth=year))
         assert (target == patient.id) is found, year
 

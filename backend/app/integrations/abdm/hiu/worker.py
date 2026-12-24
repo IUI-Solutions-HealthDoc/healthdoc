@@ -87,7 +87,7 @@ async def dispatch(job: AbdmJob) -> None:
                 date_from=row.date_range_from,
                 date_to=row.date_range_to,
                 expiry=row.requested_expiry,
-                purpose=gateway.PURPOSE_CARE_MANAGEMENT,
+                purpose_code=row.purpose_code,
                 requester=snapshot,
                 request_id=row.gateway_request_id,
             )

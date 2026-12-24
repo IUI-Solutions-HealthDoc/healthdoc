@@ -17,12 +17,9 @@ class _Redis:
     async def set(self, key, value, ex=None):
         self.store[key] = (value, ex)
 
-    async def get(self, key):
-        found = self.store.get(key)
-        return found[0] if found else None
-
-    async def delete(self, key):
-        self.store.pop(key, None)
+    async def getdel(self, key):
+        value, _ttl = self.store.pop(key, (None, None))
+        return value
 
 
 @pytest.fixture

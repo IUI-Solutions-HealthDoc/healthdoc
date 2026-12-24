@@ -2493,7 +2493,7 @@ verified_at timestamptz                            -- 0109
 UNIQUE (bed_id) WHERE task_type = 'bed_turnover' AND status IN ('pending','in_progress')
 INDEX (facility_id, status) and one per foreign key
 ```
-Audited. A turnover or terminal clean completes only with linen changed and mattress and surfaces disinfected; completing or cancelling a turnover returns a `cleaning` bed to vacant. An admin setting a cleaning bed's status cancels its open turnover with the admin's reason.
+Audited. A turnover or terminal clean completes only with linen changed and mattress and surfaces disinfected; a turnover, a terminal clean or any isolation clean holds an empty bed in `cleaning`, and the bed returns to vacant when the last of them is completed or cancelled and every isolation clean on it is verified. An admin setting a cleaning bed's status cancels those open tasks with the admin's reason.
 
 **diagnostic_tests** (0106) — the hospital's list of tests and imaging studies
 ```

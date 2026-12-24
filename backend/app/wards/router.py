@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from app.wards.schemas import (
     BedReconciliationOut,
     WardCreate,
     WardOut,
+    WardRules,
 )
 from app.wards.scope import ensure_ward_in_scope, natural_bed_sort_key, ward_filter
 
@@ -346,13 +347,14 @@ async def change_bed_status(
                             "message": f"A {bed.status} bed cannot be changed here"})
     before = bed.status
     if before == "cleaning":
-        # An admin overriding housekeeping closes the turnover on the record,
+        # An admin overriding housekeeping closes the cleaning on the record,
         # with the admin's reason, rather than leaving an orphaned task open.
         from app.housekeeping.models import OPEN_STATUSES, HousekeepingTask
+        from app.housekeeping.service import BED_HOLDING_TYPES
 
         for task in (await db.execute(select(HousekeepingTask).where(
-            HousekeepingTask.bed_id == bed.id, HousekeepingTask.task_type == "bed_turnover",
-            HousekeepingTask.status.in_(OPEN_STATUSES),
+            HousekeepingTask.bed_id == bed.id, HousekeepingTask.status.in_(OPEN_STATUSES),
+            or_(HousekeepingTask.task_type.in_(BED_HOLDING_TYPES), HousekeepingTask.isolation_protocol.is_(True)),
         ))).scalars():
             task.status, task.cancel_reason = "cancelled", f"Bed set {payload.status} by admin: {payload.reason.strip()}"
             task.completed_at, task.completed_by = datetime.now(UTC), current_db_user.id
@@ -467,5 +469,30 @@ async def set_ward_department(
             user_id=current_db_user.id, resource_id=ward.id,
             old_value={"department_id": str(before) if before else None},
             new_value={"department_id": str(ward.department_id) if ward.department_id else None},
+        )
+    return WardOut.model_validate(ward)
+
+
+@router.patch(
+    "/{ward_id}/rules",
+    response_model=WardOut,
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def set_ward_rules(
+    ward_id: uuid.UUID, payload: WardRules, current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> WardOut:
+    """Who a ward admits from now on. Wards made before rules existed had none
+    and took anyone. Patients already in the ward stay. Idempotent."""
+    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id)
+    rules = payload.model_dump()
+    before = {field: getattr(ward, field) for field in rules}
+    if before != rules:
+        for field, value in rules.items():
+            setattr(ward, field, value)
+        await db.flush()
+        await write_audit_log(
+            db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="wards",
+            user_id=current_db_user.id, resource_id=ward.id, old_value=before, new_value=rules,
         )
     return WardOut.model_validate(ward)
