@@ -73,8 +73,11 @@ class KeycloakAdmin:
                     "firstName": first,
                     "lastName": last or "-",
                     "enabled": True,
+                    # Not "temporary": that forces a change at the next sign-in,
+                    # and the owner chose a Change password link instead
+                    # (15 Dec 2026).
                     "credentials": [{"type": "password", "value": temporary_password,
-                                     "temporary": True}],
+                                     "temporary": False}],
                 })
             except httpx.HTTPError as exc:
                 raise HTTPException(503, "Identity service is temporarily unreachable. Try again shortly.") from exc

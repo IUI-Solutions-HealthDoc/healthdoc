@@ -120,23 +120,77 @@ export type AbhaLoginIdentifier =
   | { abha_address: string; address_otp?: "mobile" | "aadhaar" }
   | { mobile: string };
 
+/** One ABHA on a mobile number, masked until its OTP is verified. */
+export interface AbhaFoundProfile {
+  index: number;
+  abha_number: string;
+  name: string | null;
+  gender: string | null;
+}
+
+export interface AbhaSearchResult {
+  session_id: string;
+  profiles: AbhaFoundProfile[];
+}
+
+/** A chart at this hospital, to compare with a verified ABHA. */
+export interface AbhaChart {
+  patient_id: string;
+  uhid: string | null;
+  thid: string | null;
+  full_name: string;
+  sex: string | null;
+  dob: string | null;
+  age_years: number | null;
+  mobile_masked: string | null;
+  address: string | null;
+  abha_number: string | null;
+  abha_address: string | null;
+}
+
+/** A verified ABHA of someone with no chart yet. The ticket links it once they have one. */
+export interface AbhaRegistrationOffer {
+  ticket: string;
+  abha_number: string | null;
+  abha_address: string | null;
+  name: string | null;
+  sex: "male" | "female" | "other" | null;
+  /** Null when the ABHA holds only a year, which is then in year_of_birth. */
+  date_of_birth: string | null;
+  year_of_birth: number | null;
+  /** Ten digits, or as ABDM masks it. */
+  mobile: string | null;
+  address: string | null;
+  district: string | null;
+  state: string | null;
+  state_code: string | null;
+  pincode: string | null;
+  photo: string | null;
+  /** Charts that already hold this ABHA. */
+  linked_charts: AbhaChart[];
+  /** Charts without an ABHA whose mobile, name, gender and age all match. */
+  returning_charts: AbhaChart[];
+}
+
 export interface AbhaIdentityLinked {
   abha_number: string;
   abha_address: string | null;
   name: string | null;
   gender: string | null;
   date_of_birth: string | null;
-  linked_patient_id: string;
+  /** Null while the person is not registered; `registration` is then set. */
+  linked_patient_id: string | null;
   linked: boolean;
   /** Present while enrolment still needs mobile verification or an address. */
   session_id?: string | null;
-  next_step?: "complete" | "mobile_verify" | "address_select" | string;
+  next_step?: "complete" | "mobile_verify" | "address_select" | "register" | string;
   suggested_addresses?: string[];
   /** "@sbx" or "@abdm"; NHA counts it in the 18-character limit. */
   address_ending?: string | null;
   /** Server has an NHA profile credential. This is not a local UHID card. */
   has_nha_card?: boolean;
   accounts?: { abha_number: string; name?: string | null }[];
+  registration?: AbhaRegistrationOffer | null;
 }
 
 /** What ABDM holds for a linked ABHA (CRT_ABHA_113). Shown, never saved: ABDM

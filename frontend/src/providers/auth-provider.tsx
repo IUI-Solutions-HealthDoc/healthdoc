@@ -117,9 +117,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let warningTimer = 0;
     let expiryTimer = 0;
 
-    const expire = () => {
+    const expire = async () => {
       const destination = sessionExpiredPath(window.location.pathname, window.location.search, window.location.hash);
       setUser(null);
+      // Needs the token it ends, so before the token is cleared.
+      await recordLogout();
       setAccessToken(null);
       clearAuthToken();
       if (isKeycloakConfigured()) {
