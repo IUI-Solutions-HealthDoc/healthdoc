@@ -6,8 +6,13 @@ import { compile, componentHarness, content, flush, nodes } from "./helpers/comp
  * transport and photos; no gateway, OTP, mobile or licence leaves this process. */
 
 class TestApiError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
+  constructor(code, message, payload) { super(message); this.code = code; this.payload = payload; }
 }
+// The harness never unmounts, so a live countdown would keep this process alive.
+const realTimers = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+globalThis.setInterval = () => 1;
+globalThis.clearInterval = () => {};
+test.after(() => Object.assign(globalThis, realTimers));
 const source = (path) => new URL(`../src/features/receptionist/${path}`, import.meta.url);
 const find = (tree, predicate) => nodes(tree).find(predicate);
 const button = (tree, text) => find(tree, (n) => n.type === "button" && content(n).replace(/\s+/g, " ").trim().startsWith(text));
@@ -57,6 +62,7 @@ function licenceDesk(overrides = {}) {
       "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
       "./AbhaConsentDeclaration": consent,
       "./api": api,
+      "./OtpResend": compile(source("OtpResend.tsx"), runtime),
       "./licencePhoto": { prepareLicencePhoto: async (file) => `photo-of-${file.name}` },
       "./patientValidation": compile(source("patientValidation.ts"), {}),
     }).DrivingLicenceAbhaEnrolment;
@@ -159,4 +165,33 @@ test("a refusal from ABDM is shown and the details stay for correction", async (
   tree = d.render();
   assert.match(content(tree), /did not match these details/);
   assert.equal(field(tree, "licence_number").props.value, "MH12 20110012345");
+});
+
+test("the licence OTP is resent after a minute, twice, and then not for 30 minutes", async () => {
+  const answers = [
+    async () => ({ session_id: "session-1", masked_mobile: "OTP sent", resends_remaining: 1 }),
+    async () => { throw new TestApiError(429, "Wait", { code: "otp_resend_too_soon", retry_after_seconds: 12 }); },
+    async () => { throw new TestApiError(429, "Maximum", { code: "otp_resend_exhausted", retry_after_seconds: 1800 }); },
+  ];
+  const d = licenceDesk({
+    requestLicenceEnrolmentOtp: async () => ({ session_id: "session-1", masked_mobile: "OTP sent", resends_remaining: 2 }),
+    resendLicenceEnrolmentOtp: async () => answers.shift()(),
+  });
+  let tree = d.render(); await flush(); tree = d.render();
+  tick(tree, "health_worker"); tree = d.render();
+  tick(tree, "beneficiary"); tree = d.render();
+  await button(tree, "Send OTP").props.onClick(); await flush(); tree = d.render();
+  const seconds = () => Number(/in (\d+)s/.exec(content(button(tree, "Resend OTP")))[1]);
+  assert.ok(seconds() > 58 && seconds() <= 60);
+  assert.equal(button(tree, "Resend OTP").props.disabled, true);
+
+  // The countdown is the screen's; the calls below stand for a desk that waited.
+  await button(tree, "Resend OTP").props.onClick(); await flush(); tree = d.render();
+  assert.ok(seconds() > 58, "a new OTP starts a new countdown");
+  await button(tree, "Resend OTP").props.onClick(); await flush(); tree = d.render();
+  assert.ok(seconds() <= 12, "the server's clock is the one that counts");
+  await button(tree, "Resend OTP").props.onClick(); await flush(); tree = d.render();
+  assert.equal(button(tree, "Resend OTP"), undefined);
+  assert.match(content(tree), /Maximum OTP resend attempts reached\. Please try again after 30 mins/);
+  assert.ok(field(tree, "licence_otp"), "the last OTP sent can still be entered");
 });

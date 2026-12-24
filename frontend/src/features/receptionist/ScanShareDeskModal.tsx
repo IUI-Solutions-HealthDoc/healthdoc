@@ -189,6 +189,7 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
             <dl className="space-y-2 text-sm">
               <div><dt>{t("receptionist.scanShare.localUhid")}</dt><dd>{selected.patient_uhid ?? t("receptionist.scanShare.notBound")}</dd></div>
               <div><dt>{t("receptionist.scanShare.receptionToken")}</dt><dd>{selected.token_number} · {expired ? t("receptionist.scanShare.statusExpired").toLowerCase() : selected.status}</dd></div>
+              <div><dt>{t("receptionist.scanShare.qrCounter")}</dt><dd>{profileText("context")}</dd></div>
               <div><dt>{t("receptionist.scanShare.genderDob")}</dt><dd>{profileText("gender")} · {profileText("birth_date")}</dd></div>
               <div><dt>{t("receptionist.scanShare.abhaAddress")}</dt><dd>{selected.abha_address}</dd></div>
               <div><dt>{t("receptionist.scanShare.expires")}</dt><dd>{formatDateTime(selected.expires_at)}</dd></div>

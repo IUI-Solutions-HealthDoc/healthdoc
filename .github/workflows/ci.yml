@@ -274,8 +274,22 @@ jobs:
           npm ci
           npx puppeteer browsers install chrome
 
+      # The browser tests run against the production build, which is what users
+      # get. The development server compiles each page on demand and restarts
+      # itself when it nears its memory limit. With about seventy pages that
+      # happened in the middle of a test, and the test failed at random.
       - name: Start the complete stack and seed linked identities
-        run: make setup
+        env:
+          FRONTEND_TARGET: prod
+        run: |
+          set -o pipefail
+          make setup 2>&1 | tee "$RUNNER_TEMP/setup.log" && exit 0
+          # Some runners still hold port 443 when nginx starts. Show what holds
+          # it and try once more. Any other failure is a real one.
+          grep -q 'address already in use' "$RUNNER_TEMP/setup.log" || exit 1
+          sudo ss -tanp 'sport = :443' || true
+          sleep 10
+          make setup
 
       - name: Staff and patient authentication and bearer API gates
         working-directory: frontend

@@ -77,9 +77,8 @@ IdempotencyKey = Annotated[str, Depends(_require_idempotency_key)]
 class ConsentRequestIn(BaseModel):
     patient_id: uuid.UUID | None = None
     abha_address: str = Field(min_length=1, max_length=120)
-    # Only this purpose has a product-supported outbound mapping. Do not
-    # record another purpose locally and silently ask the patient for CAREMGT.
-    purpose_code: Literal["CAREMGT"]
+    # gateway.PURPOSES: the purposes that are put to the patient as stated.
+    purpose_code: Literal["CAREMGT", "PATRQT", "BTG"]
     hi_types: list[str]
     date_range_from: datetime
     date_range_to: datetime
@@ -169,8 +168,29 @@ class ArtefactOut(BaseModel):
     id: uuid.UUID
     consent_artefact_id: str
     status: str
+    #: The hospital this grant covers. NHA issues one artefact for each.
+    source_name: str | None
+    #: What the patient granted, which may differ from what was asked.
     hi_types: list[str]
+    date_range_from: datetime | None
+    date_range_to: datetime | None
     expires_at: datetime | None
+
+
+def _artefact_out(row: AbdmHiuConsentArtefact, *, status: str) -> ArtefactOut:
+    detail = row.raw_artefact.get("consentDetail") if isinstance(row.raw_artefact, dict) else None
+    hip = detail.get("hip") if isinstance(detail, dict) else None
+    source = (hip.get("name") or hip.get("id")) if isinstance(hip, dict) else None
+    return ArtefactOut(
+        id=row.id,
+        consent_artefact_id=row.consent_artefact_id,
+        status=status,
+        source_name=source if isinstance(source, str) else None,
+        hi_types=list(row.hi_types or []),
+        date_range_from=row.date_range_from,
+        date_range_to=row.date_range_to,
+        expires_at=row.expires_at,
+    )
 
 
 @router.get(
@@ -201,16 +221,7 @@ async def list_artefacts(
         .scalars()
         .all()
     )
-    return [
-        ArtefactOut(
-            id=r.id,
-            consent_artefact_id=r.consent_artefact_id,
-            status=r.status,
-            hi_types=list(r.hi_types or []),
-            expires_at=r.expires_at,
-        )
-        for r in rows
-    ]
+    return [_artefact_out(r, status=r.status) for r in rows]
 
 
 class HiRequestOut(BaseModel):
@@ -333,7 +344,13 @@ class TransferStatusOut(BaseModel):
 
 class ConsentStatusOut(BaseModel):
     id: uuid.UUID
+    abha_address: str
+    purpose_code: str
     status: str
+    requested_at: datetime
+    granted_at: datetime | None
+    #: When the status above took effect; None where nothing recorded it.
+    status_at: datetime | None
     delivery_status: str | None
     hi_types: list[str]
     date_range_from: datetime
@@ -347,6 +364,7 @@ class WorkspaceOut(BaseModel):
     patient_id: uuid.UUID
     patient_name: str
     abha_address: str | None
+    abha_number: str | None
     identity_verified: bool
     requester_ready: bool
     #: The ask goes out as NHA's sample requester, not this doctor's licence.
@@ -398,6 +416,9 @@ async def patient_workspace(
     )
     output = []
     now = datetime.now(UTC)
+    times = await service.status_times(
+        db, facility_id=current_db_user.facility_id, request_ids=[row.id for row in rows[:limit]]
+    )
     for row in rows[:limit]:
         artefacts = list(
             (
@@ -471,24 +492,27 @@ async def patient_workspace(
                 )
             )
         job = await db.get(jobs.AbdmJob, jobs.job_id("hiu_consent", row.id))
+        status, status_at = service.current_status(row, artefacts, times[row.id], now=now)
         output.append(
             ConsentStatusOut(
                 id=row.id,
-                status=row.status,
+                abha_address=row.abha_address,
+                purpose_code=row.purpose_code,
+                status=status,
+                requested_at=row.created_at,
+                granted_at=times[row.id].get("granted"),
+                status_at=status_at,
                 delivery_status=job.status if job else None,
                 hi_types=row.hi_types,
                 date_range_from=row.date_range_from,
                 date_range_to=row.date_range_to,
                 requested_expiry=row.requested_expiry,
                 artefacts=[
-                    ArtefactOut(
-                        id=a.id,
-                        consent_artefact_id=a.consent_artefact_id,
+                    _artefact_out(
+                        a,
                         status=a.status
-                        if a.expires_at and records.aware(a.expires_at) > now
+                        if a.expires_at is None or records.aware(a.expires_at) > now
                         else "expired",
-                        hi_types=a.hi_types,
-                        expires_at=a.expires_at,
                     )
                     for a in artefacts
                 ],
@@ -507,6 +531,7 @@ async def patient_workspace(
         patient_id=patient.id,
         patient_name=patient.full_name,
         abha_address=patient.abha_address,
+        abha_number=patient.abha_number,
         identity_verified=patient.abha_linked_at is not None and bool(patient.abha_address),
         requester_ready=requester_ready,
         sandbox_test_requester=requester_ready and requester.uses_sandbox_test_requester(staff),
