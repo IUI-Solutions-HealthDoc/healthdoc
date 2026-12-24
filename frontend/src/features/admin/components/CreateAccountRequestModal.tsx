@@ -3,12 +3,10 @@
 import { useState } from "react";
 import CloseIcon from "@mui/icons-material/Close";
 import Button from "@mui/material/Button";
-import Checkbox from "@mui/material/Checkbox";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -17,10 +15,8 @@ import Typography from "@mui/material/Typography";
 import { toast } from "@/components/ui/toast";
 import { meridian } from "@/styles/theme";
 import { createAccountRequest } from "../api";
-import { REALM_ROLE_LABELS } from "../constants";
 import type { RealmRole, UserAccountRequest } from "../types";
 import {
-  FACILITY_STAFF_ROLES,
   type FieldErrors,
   PROFILE_FIELD_LIMITS,
   optionalEmail,
@@ -28,6 +24,7 @@ import {
   validateAccountRequest,
 } from "../validation";
 import { PhoneInput } from "./PhoneInput";
+import { StaffRolePicker } from "./StaffRolePicker";
 import { useLocale, translate } from "@/lib/i18n";
 
 type Props = {
@@ -49,6 +46,7 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
   const [registration_number, setReg] = useState("");
   const [qualification, setQual] = useState("");
   const [roles, setRoles] = useState<RealmRole[]>([]);
+  const [departmentId, setDepartmentId] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const clearError = (field: string) => {
@@ -72,13 +70,6 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
     });
   };
 
-  const toggleRole = (role: RealmRole) => {
-    clearError("roles");
-    setRoles((prev) =>
-      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role],
-    );
-  };
-
   const reset = () => {
     setName("");
     setUsername("");
@@ -90,6 +81,7 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
     setReg("");
     setQual("");
     setRoles([]);
+    setDepartmentId("");
     setErrors({});
   };
 
@@ -111,6 +103,7 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
       qualification,
       justification,
       roles,
+      departmentId,
     });
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) {
@@ -125,6 +118,7 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
         requested_for_full_name: requested_for_full_name.trim(),
         requested_username: requested_username.trim(),
         requested_roles: roles,
+        department_id: departmentId || null,
         designation: designation.trim() || null,
         employee_id: employee_id.trim() || null,
         registration_number: registration_number.trim() || null,
@@ -283,26 +277,21 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
           />
           <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>{t("admin.ui.staffRoles")}</Typography>
           <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>{t("admin.ui.multipleRolesAreSupportedPatientAnd")}</Typography>
-          <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 0.5 }}>
-            {FACILITY_STAFF_ROLES.map((role) => (
-              <FormControlLabel
-                key={role}
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={roles.includes(role)}
-                    onChange={() => toggleRole(role)}
-                  />
-                }
-                label={REALM_ROLE_LABELS[role]}
-              />
-            ))}
-          </Stack>
-          {errors.roles ? (
-            <Typography sx={{ fontSize: "0.75rem", color: meridian.danger }}>
-              {errors.roles}
-            </Typography>
-          ) : null}
+          <StaffRolePicker
+            roles={roles}
+            onRolesChange={(next) => {
+              setRoles(next);
+              clearError("roles");
+              clearError("departmentId");
+            }}
+            departmentId={departmentId}
+            onDepartmentChange={(next) => {
+              setDepartmentId(next);
+              clearError("departmentId");
+            }}
+            errors={errors}
+            disabled={busy}
+          />
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

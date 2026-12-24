@@ -234,6 +234,7 @@ do not merge out of order.**
 | 0113 | ot_actual_started_at_and_program_names | ALTER ot_schedules; DATA care_programs, program_enrolments | Adds nullable `actual_started_at timestamptz` to `ot_schedules` so starting surgery records the actual start time for completion prefill, and unifies British English `Care Programme` naming across `care_programs` and `program_enrolments`. |
 | 0114 | radiology_attachment_scan_status | ALTER radiology_attachments ADD scan_status varchar(50) NOT NULL DEFAULT 'skipped' | The malware scan result for radiology images and reports, with the same values as `files.scan_status`. Existing rows are `skipped`: they were never scanned. `python -m scripts.scan_stored_files` settles them once a scanner is configured. |
 | 0115 | linen_ward_pars | CREATE linen_ward_pars | How much linen each ward should have. With the open batches and what came back condemned or missing, it gives what should be in the ward and what to replace. |
+| 0116 | account_request_department | ALTER user_account_requests ADD department_id → departments (nullable) | The department a requested login is for. An HOD login works only with one, and a login made through a request had no way to carry it. Requests already filed have none; one that asks for `hod` is refused at approval and has to be raised again. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1734,7 +1735,8 @@ so it exists and works when lab and radiology are switched off.
 facility_id UUID NOT NULL → facilities
 requested_for_full_name text NOT NULL
 requested_username varchar(100) NOT NULL
-requested_roles text[] NOT NULL                  -- Keycloak realm role names
+requested_roles text[] NOT NULL                  -- Keycloak realm role names; pairs allowed by app/users/role_policy.py
+department_id UUID NULL → departments            -- 0116; required when requested_roles has hod
 designation varchar(100) · employee_id varchar(30) · registration_number varchar(50)
 qualification varchar(100) · email varchar(255) · mobile varchar(20)
 justification text NOT NULL
@@ -1743,6 +1745,7 @@ status varchar(50) NOT NULL DEFAULT 'pending'    -- ApprovalStatus: pending|appr
 decided_by UUID NULL → users · decided_at timestamptz · rejection_reason text
 created_user_id UUID NULL → users                -- set when approval creates the account
 INDEX ix_user_account_requests_facility_id_status (facility_id, status)
+INDEX ix_user_account_requests_department_id (department_id)
 ```
 
 **idempotency_keys** (0003a, B1) — see §4A.1; makes a retried POST replay, never re-execute

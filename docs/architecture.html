@@ -541,7 +541,8 @@ the first mismatch. Old partitions archive to MinIO with file hashes.</div></div
     radiology_tech, pharmacist, emergency, <b>hod</b>, supervisor, admin, auditor, patient). Four authority roles are
     separated by design: superadmin = platform (never patient data, incl. no merge/unmerge) · admin = facility config
     (appoints HODs) · hod = runs ONE department, scoped by <code>users.department_id</code> · supervisor = records
-    authority (merge/unmerge, different-approver rule). MFA required for admin, hod, supervisor. Superadmin is cloud-only —
+    authority (merge/unmerge, different-approver rule). One login never holds two of admin, hod and supervisor;
+    admin also holds no clinical role, and auditor is held alone (<code>app/users/role_policy.py</code>). MFA required for admin, hod, supervisor. Superadmin is cloud-only —
     it owns facilities and appoints admins/DPOs but can never read clinical data. Staff accounts are created
     via a maker-checker flow (<code>user_account_requests</code>): requester ≠ approver, approval atomically
     creates the Keycloak account + profile row. OIDC + PKCE, 15-min access tokens,

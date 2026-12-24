@@ -18,6 +18,7 @@ import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { approveAccountRequest, rejectAccountRequest } from "../api";
+import { listDepartments, type Department } from "../api/departments";
 import { REALM_ROLE_LABELS } from "../constants";
 import { useAccountRequests } from "../hooks/useAccountRequests";
 import { adminPanelSx, adminStickyActionsSx } from "../panelSx";
@@ -27,7 +28,7 @@ import { ApprovalStatusChip } from "./ApprovalStatusChip";
 import { CreateAccountRequestModal } from "./CreateAccountRequestModal";
 
 export function AccountRequestsWorkspace() {
-  const { t } = useLocale();
+  const { localizeField, t } = useLocale();
   const { user: currentUser } = useCurrentUser();
   const { items, loading, error: loadError, status, setStatus, refresh } = useAccountRequests("pending");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -46,6 +47,16 @@ export function AccountRequestsWorkspace() {
   const selected: UserAccountRequest | null =
     items.find((r) => r.id === selectedId) ?? null;
   const isOwnRequest = Boolean(selected && currentUser?.id === selected.requested_by);
+
+  const [departments, setDepartments] = useState<Department[]>([]);
+  useEffect(() => {
+    // A failed read leaves the id on the screen, which is still the truth.
+    listDepartments().then((response) => setDepartments(response.items), () => undefined);
+  }, []);
+  const departmentName = (id: string) => {
+    const found = departments.find((department) => department.id === id);
+    return found ? `${localizeField(found.name, found.name_hi)} (${found.code})` : id;
+  };
 
   useEffect(() => {
     setDecision(null);
@@ -279,6 +290,9 @@ export function AccountRequestsWorkspace() {
               </Typography>
               <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mb: 2 }}>
                 {[
+                  selected.department_id
+                    ? t("admin.accountRequests.metaDepartment", { name: departmentName(selected.department_id) })
+                    : null,
                   t("admin.accountRequests.metaRequestedBy", { id: selected.requested_by }),
                   selected.decided_by
                     ? t("admin.accountRequests.metaDecidedBy", { id: selected.decided_by })

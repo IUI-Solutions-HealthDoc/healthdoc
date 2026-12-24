@@ -1,5 +1,7 @@
 import type { RealmRole, User } from "./types";
 import { translate } from "@/lib/i18n";
+import { REALM_ROLE_LABELS } from "./constants";
+import { blockedBy, needsDepartment } from "./role-policy";
 
 export type FieldErrors = Record<string, string>;
 
@@ -76,6 +78,19 @@ function roleError(roles: RealmRole[]): string | undefined {
   if (roles.some((role) => !FACILITY_STAFF_ROLES.includes(role))) {
     return translate("admin.msg.patientAndPlatformSuperadminRolesCannot");
   }
+  const clash = roles.find((role) => blockedBy(role, roles).length > 0);
+  if (clash) {
+    if (roles.includes("auditor")) return translate("admin.roles.auditorAlone");
+    return translate("admin.roles.cannotCombine", undefined, {
+      role: REALM_ROLE_LABELS[clash],
+      others: blockedBy(clash, roles).map((role) => REALM_ROLE_LABELS[role]).join(", "),
+    });
+  }
+  return undefined;
+}
+
+function departmentError(roles: RealmRole[], departmentId: string): string | undefined {
+  if (needsDepartment(roles) && !departmentId) return translate("admin.roles.hodNeedsDepartment");
   return undefined;
 }
 
@@ -90,6 +105,7 @@ export function validateCreateUser(values: {
   mobile: string;
   temporaryPassword: string;
   roles: RealmRole[];
+  departmentId: string;
   designation?: string;
   employeeId?: string;
   registrationNumber?: string;
@@ -113,6 +129,7 @@ export function validateCreateUser(values: {
         ? ""
         : translate("admin.msg.temporaryPasswordMustBeAtLeast"),
     roles: roleError(values.roles) ?? "",
+    departmentId: departmentError(values.roles, values.departmentId) ?? "",
   });
 }
 
@@ -123,6 +140,7 @@ export function validateAccountRequest(values: {
   mobile: string;
   justification: string;
   roles: RealmRole[];
+  departmentId: string;
   designation?: string;
   employeeId?: string;
   registrationNumber?: string;
@@ -146,6 +164,7 @@ export function validateAccountRequest(values: {
         ? ""
         : translate("admin.msg.explainWhyThisAccountIsNeeded"),
     roles: roleError(values.roles) ?? "",
+    departmentId: departmentError(values.roles, values.departmentId) ?? "",
   });
 }
 

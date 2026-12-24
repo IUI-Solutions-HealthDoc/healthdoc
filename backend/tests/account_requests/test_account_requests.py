@@ -23,6 +23,7 @@ import uuid
 
 import pytest
 
+from app.departments.models import Department
 from app.users import account_request_service as service
 from app.users.models import Facility, User
 from app.users.schemas import AccountRequestCreate
@@ -67,6 +68,16 @@ async def _staff(db, facility_id) -> User:
     db.add(user)
     await db.flush()
     return user
+
+
+async def _department(db, facility_id, *, active: bool = True) -> Department:
+    department = Department(
+        id=uuid.uuid4(), name="Cardiology", code=f"D{uuid.uuid4().hex[:6].upper()}",
+        facility_id=facility_id, is_active=active,
+    )
+    db.add(department)
+    await db.flush()
+    return department
 
 
 def _payload(**overrides) -> AccountRequestCreate:
@@ -149,6 +160,86 @@ async def test_a_second_person_can_approve_and_the_account_is_created(db):
     assert user.facility_id == facility.id
     assert keycloak.called is True
     assert keycloak.last["roles"] == ["nurse"]
+
+
+async def test_a_requested_hod_is_created_with_the_department_they_head(db):
+    """Without it the account signs in and every department screen refuses it."""
+    facility = await _facility(db)
+    requester, approver = await _staff(db, facility.id), await _staff(db, facility.id)
+    department = await _department(db, facility.id)
+
+    row = await service.create_request(
+        db, facility_id=facility.id, requested_by=requester.id,
+        payload=_payload(requested_roles=["hod", "doctor"], department_id=department.id),
+    )
+    _row, user = await service.approve_request(
+        db, request_id=row.id, facility_id=facility.id, decided_by=approver.id,
+        temporary_password="tempPass123", keycloak=_FakeKeycloak(),
+    )
+
+    assert row.department_id == user.department_id == department.id
+
+
+async def test_a_request_names_an_active_department_of_its_own_facility(db):
+    facility, elsewhere = await _facility(db), await _facility(db)
+    requester = await _staff(db, facility.id)
+    for unusable in (
+        await _department(db, elsewhere.id),
+        await _department(db, facility.id, active=False),
+    ):
+        with pytest.raises(service.DepartmentUnavailable):
+            await service.create_request(
+                db, facility_id=facility.id, requested_by=requester.id,
+                payload=_payload(requested_roles=["hod"], department_id=unusable.id),
+            )
+
+
+async def test_a_department_closed_while_queued_is_refused_before_keycloak(db):
+    facility = await _facility(db)
+    requester, approver = await _staff(db, facility.id), await _staff(db, facility.id)
+    department = await _department(db, facility.id)
+    row = await service.create_request(
+        db, facility_id=facility.id, requested_by=requester.id,
+        payload=_payload(requested_roles=["hod"], department_id=department.id),
+    )
+    department.is_active = False
+    await db.flush()
+
+    keycloak = _FakeKeycloak()
+    with pytest.raises(service.DepartmentUnavailable):
+        await service.approve_request(
+            db, request_id=row.id, facility_id=facility.id, decided_by=approver.id,
+            temporary_password="tempPass123", keycloak=keycloak,
+        )
+
+    assert keycloak.called is False
+
+
+@pytest.mark.parametrize("roles, reason", [
+    (["auditor", "admin"], "auditor is read-only and cannot be combined with admin"),
+    (["admin", "supervisor"], "admin cannot be combined with supervisor"),
+    (["hod"], "needs a department"),
+], ids=["auditor+admin", "admin+supervisor", "hod-without-department"])
+async def test_a_request_older_than_the_role_rules_is_refused_before_keycloak(db, roles, reason):
+    """It passed the checks of its day, and the queue is not a way around today's."""
+    facility = await _facility(db)
+    requester, approver = await _staff(db, facility.id), await _staff(db, facility.id)
+    row = await service.create_request(
+        db, facility_id=facility.id, requested_by=requester.id, payload=_payload(),
+    )
+    row.requested_roles = roles
+    await db.flush()
+
+    keycloak = _FakeKeycloak()
+    with pytest.raises(service.RolesNotAllowed, match=reason):
+        await service.approve_request(
+            db, request_id=row.id, facility_id=facility.id, decided_by=approver.id,
+            temporary_password="tempPass123", keycloak=keycloak,
+        )
+
+    assert keycloak.called is False
+    await db.refresh(row)
+    assert row.status == "pending", "it can still be rejected"
 
 
 async def test_the_new_account_lands_at_the_requests_facility(db):

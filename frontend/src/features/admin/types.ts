@@ -110,6 +110,8 @@ export type UserAccountRequest = {
   requested_for_full_name: string;
   requested_username: string;
   requested_roles: RealmRole[];
+  /** Null on requests filed before the form asked for it. */
+  department_id: string | null;
   designation: string | null;
   employee_id: string | null;
   registration_number: string | null;
@@ -134,6 +136,8 @@ export type CreateAccountRequestInput = {
   requested_for_full_name: string;
   requested_username: string;
   requested_roles: RealmRole[];
+  /** Required when requested_roles has "hod". */
+  department_id: string | null;
   designation?: string | null;
   employee_id?: string | null;
   registration_number?: string | null;
