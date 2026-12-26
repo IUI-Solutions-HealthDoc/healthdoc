@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import events
 from app.auth.deps import AuthUser, CurrentUser, DbUser, get_current_db_user
 from app.auth.signed_out import sign_out
+from app.common.client_address import client_address
 from app.common.db import get_db
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -36,7 +37,7 @@ async def _session_actor(jwt_user: AuthUser, db: AsyncSession, event: str, reque
         log.info(
             "monitor session %s", event,
             extra={"monitor_sub": jwt_user.sub, "monitor_username": jwt_user.username,
-                   "ip_address": request.client.host if request.client else None},
+                   "ip_address": client_address(request)},
         )
         return None
     return await get_current_db_user(jwt_user, db)
@@ -80,7 +81,7 @@ async def record_login(
         db,
         facility_id=user.facility_id,
         user_id=user.id,
-        ip_address=request.client.host if request.client else None,
+        ip_address=client_address(request),
     )
     return {"recorded": "login"}
 
@@ -100,6 +101,6 @@ async def record_logout(
         db,
         facility_id=user.facility_id,
         user_id=user.id,
-        ip_address=request.client.host if request.client else None,
+        ip_address=client_address(request),
     )
     return {"recorded": "logout"}

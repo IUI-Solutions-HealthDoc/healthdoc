@@ -220,11 +220,10 @@ async def test_csv_export_empty_result_is_header_only(
 
 
 def _fake_request() -> Request:
-    """No `client` in scope -> request.client is None -> _extract_ip()
-    returns None instead of raising (see its own fallback). No headers
-    -> device_id resolves to None too. Neither matters for this test,
-    which is checking THAT an export audit row gets written, not its
-    ip_address/device_id values."""
+    """No `client` in scope -> request.client is None -> client_address()
+    returns None instead of raising. No headers -> device_id resolves to
+    None too. Neither matters for this test, which is checking THAT an
+    export audit row gets written, not its ip_address/device_id values."""
     scope = {
         "type": "http", "method": "GET", "path": "/audit/logs/export",
         "path_params": {}, "query_string": b"", "headers": [],

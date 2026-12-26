@@ -59,10 +59,10 @@ What each piece replaces from the local compose stack:
 
 - `edge` is the same nginx: the same `nginx.conf` (rate limits, log format) and the same locations as `prod-conf.d/healthdoc.conf`.
   Railway's edge terminates TLS, so this listens on plain `$PORT`, resolves
-  upstreams through Railway's private DNS, and takes the client address from
-  the last `X-Forwarded-For` entry so rate limits stay per client. It also
-  closes **WASA W1** on this host by returning 404 for `/auth/admin/` and
-  `/auth/realms/master/`.
+  upstreams through Railway's private DNS, and takes the visitor's address from
+  `X-Real-IP`, so rate limits count each visitor and the audit trail records
+  them. It also closes **WASA W1** on this host by returning 404 for
+  `/auth/admin/` and `/auth/realms/master/`.
 - `keycloak` bakes the realm and the login theme into the image, because
   Railway cannot bind-mount files. The realm is rendered by
   `scripts/deploy/render_keycloak_realm.py` for `https://$PUBLIC_HOST`, so

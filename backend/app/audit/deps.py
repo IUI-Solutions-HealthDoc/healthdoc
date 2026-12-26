@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.context import AuditActor, set_current_actor
 from app.auth.deps import AuthUser, get_current_user
+from app.common.client_address import client_address
 from app.common.db import get_db
 
 logger = logging.getLogger(__name__)
@@ -105,15 +106,6 @@ def select_acting_role(roles: list[str]) -> str | None:
         if candidate in roles:
             return candidate
     return roles[0]
-
-
-def _extract_ip(request: Request) -> str | None:
-    # Respect a reverse proxy's forwarded header if present (nginx/ingress),
-    # otherwise fall back to the direct connecting client.
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    return request.client.host if request.client else None
 
 
 async def get_current_actor_dependency(
@@ -171,7 +163,7 @@ async def get_current_actor_dependency(
     actor = AuditActor(
         user_id=user_id,
         role=role,
-        ip_address=_extract_ip(request),
+        ip_address=client_address(request),
         device_id=request.headers.get("x-device-id"),
     )
     set_current_actor(actor)

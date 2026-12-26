@@ -1,6 +1,5 @@
 """patients module router — registration, search, update, merge endpoints."""
 import hashlib
-import ipaddress
 import uuid
 from typing import Annotated
 
@@ -15,6 +14,7 @@ from app.audit.context import AuditActor
 from app.audit.deps import get_current_actor_dependency
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, DbUser, require_roles
+from app.common.client_address import client_address
 from app.common.db import get_db
 from app.common.patient_scope import facility_today
 from app.common.idempotency import (
@@ -754,20 +754,6 @@ async def get_patient_consents(
     return [ConsentRecordOut.model_validate(r) for r in records]
 
 
-def _extract_ip(request: Request) -> str | None:
-    # The column is inet and X-Forwarded-For is client-supplied: an unparsable
-    # value must be dropped, not allowed to turn the photo write into a 500.
-    forwarded_for = request.headers.get("x-forwarded-for")
-    candidate = (
-        forwarded_for.split(",")[0].strip() if forwarded_for
-        else request.client.host if request.client else None
-    )
-    try:
-        return str(ipaddress.ip_address(candidate)) if candidate else None
-    except ValueError:
-        return None
-
-
 @router.post(
     "/{patient_id}/photo",
     response_model=PatientPhotoOut,
@@ -810,7 +796,7 @@ async def upload_patient_photo(
         owner_module="patients",
         patient_id=patient.id,
         sensitivity="normal",
-        ip_address=_extract_ip(request),
+        ip_address=client_address(request),
     )
     patient.photo_file_id = file_record.id
     await db.flush()
@@ -854,7 +840,7 @@ async def get_patient_photo(
         patient.photo_file_id,
         facility_id=current_db_user.facility_id,
         user_id=current_db_user.id,
-        ip_address=_extract_ip(request),
+        ip_address=client_address(request),
     )
     return PatientPhotoOut(photo_file_id=patient.photo_file_id, download_url=download_url, status="ok")
 
@@ -904,7 +890,7 @@ async def _erase_photo(
     try:
         await files_service.erase_file(
             db, file_id, facility_id=user.facility_id, user_id=user.id,
-            reason=reason, ip_address=_extract_ip(request),
+            reason=reason, ip_address=client_address(request),
         )
     except files_service.FileAlreadyErased:
         pass
