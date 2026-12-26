@@ -7,8 +7,8 @@ stable address.
 **Scope: testing, demos and the NHA sandbox, with test data only.** Railway has no India
 region (the nearest is Singapore), and real patient records under ABDM and the
 DPDP Act should stay on Indian infrastructure. Live hospitals go on an
-Indian-region server using the existing `infra/docker-compose.prod.yml`.
-Nothing here changes that file.
+Indian-region server using the existing `infra/docker-compose.prod.yml`
+([deploy/aws](../aws/README.md)). Nothing here changes that file.
 
 ## Why one Railway project, not Railway + Vercel
 
@@ -59,10 +59,10 @@ What each piece replaces from the local compose stack:
 
 - `edge` is the same nginx: the same `nginx.conf` (rate limits, log format) and the same locations as `prod-conf.d/healthdoc.conf`.
   Railway's edge terminates TLS, so this listens on plain `$PORT`, resolves
-  upstreams through Railway's private DNS, and takes the client address from
-  the last `X-Forwarded-For` entry so rate limits stay per client. It also
-  closes **WASA W1** on this host by returning 404 for `/auth/admin/` and
-  `/auth/realms/master/`.
+  upstreams through Railway's private DNS, and takes the visitor's address from
+  `X-Real-IP`, so rate limits count each visitor and the audit trail records
+  them. It also closes **WASA W1** on this host by returning 404 for
+  `/auth/admin/` and `/auth/realms/master/`.
 - `keycloak` bakes the realm and the login theme into the image, because
   Railway cannot bind-mount files. The realm is rendered by
   `scripts/deploy/render_keycloak_realm.py` for `https://$PUBLIC_HOST`, so
@@ -301,8 +301,11 @@ installer (electron-builder) is a separate follow-up.
 ## A separate site for the security audit
 
 An auditor must not test the site that holds patients.
-[AUDIT-SITE.md](AUDIT-SITE.md) describes a temporary second project with
-invented data. It has not been created.
+[deploy/aws/AUDIT-SITE.md](../aws/AUDIT-SITE.md) describes a temporary site in AWS
+Mumbai with invented data. It has not been created.
+
+[deploy/aws/LIVE-MOVE.md](../aws/LIVE-MOVE.md) is the plan for moving the live site
+there too, and back.
 
 ## Rollback
 

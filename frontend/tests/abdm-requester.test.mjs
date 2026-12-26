@@ -4,7 +4,9 @@ import { compile, componentHarness, nodes, content, flush } from "./helpers/comp
 import { userFacingApiError } from "../src/lib/api-error-policy.mjs";
 import { translate } from "./helpers/i18n-stub.mjs";
 
-const { validateUserProfile } = compile(new URL("../src/features/admin/validation.ts", import.meta.url), {});
+const { validateUserProfile } = compile(new URL("../src/features/admin/validation.ts", import.meta.url), {
+  "./constants": {}, "./role-policy": {},
+});
 const staff = { full_name: "Synthetic Test Clinician", registration_number: "TEST-ONLY", registration_identifier_type: "REGNO1", registration_identifier_system: "https://registry.test" };
 
 test("staff metadata must be complete and an explicit registry URI", () => {

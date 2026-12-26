@@ -31,6 +31,9 @@ import { SchemeSelector } from "./SchemeSelector";
 
 import "../receipt-print.css";
 
+/** What the discount box accepts while typing: rupees and up to two decimals. */
+const DISCOUNT_TYPING = /^\d*(\.\d{0,2})?$/;
+
 export function BillingDashboard() {
   const { t } = useLocale();
   const {
@@ -186,11 +189,9 @@ function InvoiceWorkspace({
           >
             <SchemeSelector
               value={editor.schemeOption}
-              schemeAdjustment={editor.schemeAdjustmentNumber}
-              disabled={!editor.canBuild || editor.busy}
-              schemeAdjustmentDisabled
+              readOnly={!editor.canBuild}
+              disabled={editor.busy}
               onChange={(code) => void editor.applyScheme(code)}
-              onSchemeAdjustmentChange={editor.setSchemeAdjustment}
             />
             <InvoiceTotals
               gross_amount={editor.draft.gross_amount}
@@ -211,18 +212,23 @@ function InvoiceWorkspace({
                 p: 2,
               }}
             >
-              <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, mb: 1.5, color: meridian.textPrimary }}>
+              <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, mb: 2, color: meridian.textPrimary }}>
                 {t("billing.discount.panelTitle")}
               </Typography>
               <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ alignItems: { sm: "center" } }}>
+                {/* Text, not number: a number input adds spinner arrows, takes
+                    "e", "+" and "-", and its step of 1 refuses paise. */}
                 <TextField
-                  type="number"
+                  type="text"
                   size="small"
                   label={t("billing.ui.discountAmount")}
                   value={discountInput}
-                  onChange={(e) => setDiscountInput(e.target.value)}
-                  slotProps={{ htmlInput: { min: 0, step: 1 } }}
-                  sx={{ width: { xs: "100%", sm: 160 } }}
+                  onChange={(e) => {
+                    if (DISCOUNT_TYPING.test(e.target.value)) setDiscountInput(e.target.value);
+                  }}
+                  placeholder="0.00"
+                  slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
+                  sx={{ width: { xs: "100%", sm: 200 } }}
                 />
                 <TextField
                   size="small"
@@ -230,6 +236,7 @@ function InvoiceWorkspace({
                   value={discountReason}
                   onChange={(e) => setDiscountReason(e.target.value)}
                   placeholder={t("billing.discount.reasonPlaceholder")}
+                  slotProps={{ inputLabel: { shrink: true } }}
                   sx={{ flex: 1 }}
                 />
                 <Button
@@ -237,8 +244,7 @@ function InvoiceWorkspace({
                   variant="outlined"
                   disabled={
                     editor.busy ||
-                    discountInput.trim() === "" ||
-                    Number(discountInput) < 0 ||
+                    !/\d/.test(discountInput) ||
                     discountReason.trim().length < 3
                   }
                   onClick={async () => {
@@ -246,11 +252,14 @@ function InvoiceWorkspace({
                     setDiscountInput("");
                     setDiscountReason("");
                   }}
-                  sx={{ textTransform: "none", fontWeight: 600, borderRadius: "10px", whiteSpace: "nowrap" }}
+                  sx={{ height: 40, textTransform: "none", fontWeight: 600, borderRadius: "10px", whiteSpace: "nowrap" }}
                 >
                   {t("billing.discount.applyButton")}
                 </Button>
               </Stack>
+              <Typography variant="caption" component="p" sx={{ mt: 1.5, color: meridian.textSecondary }}>
+                {t("billing.discount.help")}
+              </Typography>
             </Box>
           ) : null}
 

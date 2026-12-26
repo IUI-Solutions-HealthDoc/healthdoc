@@ -8,16 +8,15 @@
 # is re-resolved through `resolver` every `valid` seconds.
 resolver ${RAILWAY_DNS_RESOLVER} valid=10s ipv6=on;
 
-# WHY real_ip WITHOUT recursion
+# WHY real_ip FROM X-Real-IP
 # Every request reaches this container from Railway's edge, so $remote_addr is
-# the edge, and the per-client rate limits in nginx.conf would put every user
-# in one bucket. The edge appends the caller's address as the LAST entry of
-# X-Forwarded-For. Non-recursive real_ip takes exactly that entry; recursive
-# mode would walk left to whatever the caller chose to send.
+# the edge. The rate limits in nginx.conf would put every user in one bucket,
+# and the audit trail would record the edge. Railway puts the visitor's address
+# in X-Real-IP and replaces any copy the visitor sends. Not X-Forwarded-For:
+# its last entry is a second Railway hop, and Railway does not promise an order.
 set_real_ip_from 0.0.0.0/0;
 set_real_ip_from ::/0;
-real_ip_header X-Forwarded-For;
-real_ip_recursive off;
+real_ip_header X-Real-IP;
 
 # Railway redirects plain http itself, but a name behind Cloudflare's proxy
 # (abdm.) reaches Railway as https whatever the visitor used. Cloudflare says

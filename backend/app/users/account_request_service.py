@@ -28,8 +28,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.departments.models import Department
 from app.users.account_requests import UserAccountRequest
 from app.users.models import User
+from app.users.role_policy import DEPARTMENT_REQUIRED, department_missing, role_conflict_message
 
 
 class AccountRequestNotFound(Exception):
@@ -51,6 +53,24 @@ class UsernameTaken(Exception):
     def __init__(self, username: str) -> None:
         self.username = username
         super().__init__(f"username '{username}' already exists")
+
+
+class RolesNotAllowed(Exception):
+    """The requested roles may not be held together, or an HOD has no department."""
+
+
+class DepartmentUnavailable(Exception):
+    """Missing, inactive, or another facility's. The caller is not told which."""
+
+
+async def _check_department(
+    db: AsyncSession, department_id: uuid.UUID | None, facility_id: uuid.UUID
+) -> None:
+    if department_id is None:
+        return
+    department = await db.get(Department, department_id)
+    if department is None or department.facility_id != facility_id or not department.is_active:
+        raise DepartmentUnavailable()
 
 
 async def _scoped(
@@ -106,6 +126,7 @@ async def create_request(
     )
     if existing.scalar_one_or_none() is not None:
         raise UsernameTaken(payload.requested_username)
+    await _check_department(db, payload.department_id, facility_id)
 
     row = UserAccountRequest(
         id=uuid.uuid4(),
@@ -115,6 +136,7 @@ async def create_request(
         requested_for_full_name=payload.requested_for_full_name,
         requested_username=payload.requested_username,
         requested_roles=payload.requested_roles,
+        department_id=payload.department_id,
         designation=payload.designation,
         employee_id=payload.employee_id,
         registration_number=payload.registration_number,
@@ -162,7 +184,8 @@ async def approve_request(
     """Approve, and create the account the request asked for.
 
     Order matters and mirrors `create_user`: every refusal — not found, not
-    pending, self-approval, username taken — happens BEFORE Keycloak is touched.
+    pending, self-approval, roles, department, username taken — happens BEFORE
+    Keycloak is touched.
     Keycloak is the identity source of truth and there is no transaction across
     it, so a rejection discovered after the write would leave a usable
     credential behind with no request to account for it.
@@ -175,6 +198,16 @@ async def approve_request(
         # check exists so the caller gets an explanation rather than an
         # IntegrityError, and so the rule is legible at the decision point.
         raise SelfApproval()
+
+    # Checked again, although AccountRequestCreate already did: a request can
+    # wait in the queue from before a rule existed, and its department can be
+    # deactivated while it waits.
+    problem = role_conflict_message(row.requested_roles)
+    if problem is None and department_missing(row.requested_roles, row.department_id):
+        problem = DEPARTMENT_REQUIRED
+    if problem:
+        raise RolesNotAllowed(f"{problem} Reject this request and raise a new one.")
+    await _check_department(db, row.department_id, facility_id)
 
     existing = await db.execute(
         select(User.id).where(User.username == row.requested_username)
@@ -204,6 +237,7 @@ async def approve_request(
         qualification=row.qualification,
         # The request's facility, which _scoped already proved is the approver's.
         facility_id=row.facility_id,
+        department_id=row.department_id,
     )
     db.add(user)
     await db.flush()

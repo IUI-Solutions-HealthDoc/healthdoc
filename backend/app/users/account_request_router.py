@@ -55,6 +55,13 @@ def _not_found() -> HTTPException:
     )
 
 
+def _department_unavailable(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={"code": "invalid_department", "message": message},
+    )
+
+
 @router.get(
     "",
     response_model=AccountRequestListOut,
@@ -122,6 +129,8 @@ async def create_account_request(
             requested_by=current_db_user.id,
             payload=payload,
         )
+    except service.DepartmentUnavailable:
+        raise _department_unavailable("Select an active department in your facility.")
     except service.UsernameTaken as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -167,6 +176,16 @@ async def approve_account_request(
                 "code": "self_approval",
                 "message": "The approver cannot be the requester.",
             },
+        )
+    except service.RolesNotAllowed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "roles_not_allowed", "message": str(exc)},
+        )
+    except service.DepartmentUnavailable:
+        raise _department_unavailable(
+            "The department on this request is no longer active. Activate it, or "
+            "reject this request and raise a new one."
         )
     except service.AccountRequestNotPending as exc:
         raise HTTPException(

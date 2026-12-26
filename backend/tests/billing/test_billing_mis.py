@@ -8,16 +8,29 @@ by name as the thing "four other PRs this week" got wrong.
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
+import httpx
 import pytest
+import pytest_asyncio
 import sqlalchemy as sa
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 
+from app.auth.deps import AuthUser, get_current_user
+from app.billing import router as routes
 from app.billing import service
 from app.billing.schemas import PaymentCreate, RefundCreate
+from app.common.db import get_db
+from app.common.envelope import EnvelopeMiddleware
 from app.common.enums import PaymentMode
-from tests.billing.conftest import seed_draft_invoice, seed_patient, seed_user, seed_visit
+from tests.billing.conftest import (
+    seed_draft_invoice,
+    seed_facility,
+    seed_patient,
+    seed_user,
+    seed_visit,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -135,3 +148,63 @@ class TestSchemeBreakdown:
 
         codes = {line.scheme_code for line in response.lines}
         assert "PM-JAY" in codes
+
+
+@pytest_asyncio.fixture
+async def mis_client(db, facility):
+    """The two routes over HTTP, signed in as a billing clerk of `facility`."""
+    subject = str(uuid.uuid4())
+    await seed_user(db, facility_id=facility, keycloak_sub=subject)
+    app = FastAPI()
+    app.add_middleware(EnvelopeMiddleware)
+    app.include_router(routes.router, prefix="/api/v1")
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(sub=subject, roles=["billing"])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+@pytest.mark.parametrize("report", ["daily-revenue", "scheme-breakdown"])
+class TestFutureDatesRefused:
+    """No bill can carry tomorrow's date, so a future window is an error and
+    not a truthful-looking ₹0.00."""
+
+    async def test_future_dates_are_a_400(self, mis_client, db, facility, report):
+        today = await service._facility_business_date(db, facility)
+        day = timedelta(days=1)
+        for params in (
+            {"date_from": today + day, "date_to": today + 14 * day},
+            {"date_from": today - day, "date_to": today + day},
+            {"date_from": today + day},
+            {"date_to": today + day},
+        ):
+            result = await mis_client.get(f"/api/v1/billing/mis/{report}", params=params)
+            assert result.status_code == 400, params
+            assert "future dates" in result.text, params
+
+    async def test_window_ending_on_the_business_date_succeeds(self, mis_client, db, facility, report):
+        today = await service._facility_business_date(db, facility)
+        params = {"date_from": today - timedelta(days=6), "date_to": today}
+        result = await mis_client.get(f"/api/v1/billing/mis/{report}", params=params)
+        assert result.status_code == 200
+        assert result.json()["data"]["date_to"] == today.isoformat()
+
+    async def test_a_reversed_past_window_keeps_its_own_message(self, mis_client, db, facility, report):
+        today = await service._facility_business_date(db, facility)
+        params = {"date_from": today, "date_to": today - timedelta(days=1)}
+        result = await mis_client.get(f"/api/v1/billing/mis/{report}", params=params)
+        assert result.status_code == 400
+        assert "date_from must be" in result.text
+
+
+async def test_future_is_judged_on_the_facility_calendar(db):
+    """Kiritimati (UTC+14) reaches a date a day before Midway (UTC-11) does, so
+    the same day is today for one hospital and still the future for the other."""
+    ahead = await seed_facility(db, timezone_name="Pacific/Kiritimati")
+    behind = await seed_facility(db, timezone_name="Pacific/Midway")
+    today_ahead = await service._facility_business_date(db, ahead)
+
+    assert (await service.get_daily_revenue(db, ahead, today_ahead, today_ahead)).date_to == today_ahead
+    with pytest.raises(HTTPException) as refused:
+        await service.get_daily_revenue(db, behind, today_ahead, today_ahead)
+    assert refused.value.status_code == 400

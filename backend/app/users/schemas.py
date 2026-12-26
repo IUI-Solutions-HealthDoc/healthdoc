@@ -3,7 +3,9 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+from app.users.role_policy import DEPARTMENT_REQUIRED, department_missing, role_conflict_message
 
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _IN_E164_RE = re.compile(r"^\+91\d{10}$")
@@ -49,6 +51,26 @@ FacilityStaffRole = Literal[
 ]
 
 
+def _compatible_roles(roles: list[str]) -> list[str]:
+    conflict = role_conflict_message(roles)
+    if conflict:
+        raise ValueError(conflict)
+    return roles
+
+
+#: Shared by both ways of creating a login, so neither can become the way
+#: around the other.
+StaffRoles = Annotated[
+    list[FacilityStaffRole],
+    Field(
+        min_length=1,
+        description="One or more facility staff roles that may be held together (app/users/role_policy.py). "
+                    "Patient and platform-superadmin use separate flows.",
+    ),
+    AfterValidator(_compatible_roles),
+]
+
+
 class UserCreate(BaseModel):
     username: StaffUsername
     full_name: str = Field(min_length=1, max_length=150)
@@ -65,10 +87,7 @@ class UserCreate(BaseModel):
     #: Optional rather than removed so existing callers keep validating; the
     #: router refuses a value that disagrees with the caller's own facility.
     facility_id: uuid.UUID | None = None
-    roles: list[FacilityStaffRole] = Field(
-        min_length=1,
-        description="One or more facility staff roles. Patient and platform-superadmin use separate flows.",
-    )
+    roles: StaffRoles
     temporary_password: str = Field(min_length=8)
 
     @field_validator("full_name")
@@ -83,6 +102,12 @@ class UserCreate(BaseModel):
     @classmethod
     def _check_mobile(cls, v: str | None) -> str | None:
         return _validate_mobile(v)
+
+    @model_validator(mode="after")
+    def _hod_has_a_department(self) -> "UserCreate":
+        if department_missing(self.roles, self.department_id):
+            raise ValueError(DEPARTMENT_REQUIRED)
+        return self
 
 
 class UserUpdate(BaseModel):
@@ -142,10 +167,9 @@ class AccountRequestCreate(BaseModel):
 
     requested_for_full_name: str = Field(min_length=1, max_length=150)
     requested_username: StaffUsername
-    requested_roles: list[FacilityStaffRole] = Field(
-        min_length=1,
-        description="One or more facility staff roles. Patient and platform-superadmin use separate flows.",
-    )
+    requested_roles: StaffRoles
+    #: Required for an HOD, optional for everyone else.
+    department_id: uuid.UUID | None = None
     designation: str | None = Field(default=None, max_length=100)
     employee_id: str | None = Field(default=None, max_length=30)
     registration_number: str | None = Field(default=None, max_length=50)
@@ -170,6 +194,12 @@ class AccountRequestCreate(BaseModel):
     @classmethod
     def _check_mobile(cls, v: str | None) -> str | None:
         return _validate_mobile(v)
+
+    @model_validator(mode="after")
+    def _hod_has_a_department(self) -> "AccountRequestCreate":
+        if department_missing(self.requested_roles, self.department_id):
+            raise ValueError(DEPARTMENT_REQUIRED)
+        return self
     #: No facility_id. The request is raised at the requester's own facility,
     #: from the token — same rule as UserCreate.
 
@@ -194,6 +224,7 @@ class AccountRequestOut(BaseModel):
     requested_for_full_name: str
     requested_username: str
     requested_roles: list[str]
+    department_id: uuid.UUID | None
     designation: str | None
     employee_id: str | None
     registration_number: str | None

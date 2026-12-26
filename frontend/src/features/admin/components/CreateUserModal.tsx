@@ -6,7 +6,6 @@ import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
@@ -22,10 +21,8 @@ import { meridian } from "@/styles/theme";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale, translate } from "@/lib/i18n";
 import { createUser } from "../api";
-import { REALM_ROLE_LABELS } from "../constants";
 import type { RealmRole, User } from "../types";
 import {
-  FACILITY_STAFF_ROLES,
   type FieldErrors,
   PROFILE_FIELD_LIMITS,
   optionalEmail,
@@ -33,6 +30,7 @@ import {
   validateCreateUser,
 } from "../validation";
 import { PhoneInput } from "./PhoneInput";
+import { StaffRolePicker } from "./StaffRolePicker";
 
 type Props = {
   open: boolean;
@@ -74,6 +72,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
   const [temporary_password, setTemporaryPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [roles, setRoles] = useState<RealmRole[]>([]);
+  const [departmentId, setDepartmentId] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const setFieldError = (field: string, message?: string) => {
@@ -97,13 +96,6 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
     });
   };
 
-  const toggleRole = (role: RealmRole) => {
-    clearError("roles");
-    setRoles((prev) =>
-      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role],
-    );
-  };
-
   const reset = () => {
     setUsername("");
     setFullName("");
@@ -116,6 +108,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
     setTemporaryPassword("");
     setShowPassword(false);
     setRoles([]);
+    setDepartmentId("");
     setErrors({});
   };
 
@@ -137,6 +130,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
       qualification,
       temporaryPassword: temporary_password,
       roles,
+      departmentId,
     });
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) {
@@ -159,6 +153,7 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
         // that disagrees (403), and the value sent here used to be a hardcoded
         // mock constant — so this submitted a foreign facility on every call.
         roles,
+        department_id: departmentId || null,
         temporary_password,
       });
       toast.success(translate("admin.msg.staffAccountCreated"), translate("admin.msg.theTemporaryPasswordMustBeChanged"));
@@ -436,36 +431,21 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
               value: roles.length > 0 ? ` · ${t("admin.ui.rolesSelectedCount", { count: roles.length })}` : "",
             })}
           </Typography>
-          <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 0.75 }}>
-            {FACILITY_STAFF_ROLES.map((role) => {
-              const selected = roles.includes(role);
-              return (
-                <Chip
-                  key={role}
-                  clickable
-                  disabled={busy}
-                  label={REALM_ROLE_LABELS[role]}
-                  onClick={() => toggleRole(role)}
-                  variant={selected ? "filled" : "outlined"}
-                  sx={{
-                    fontWeight: 600,
-                    height: 30,
-                    borderColor: selected ? "transparent" : meridian.border,
-                    bgcolor: selected ? meridian.brandPrimary : meridian.surface,
-                    color: selected ? "#ffffff" : meridian.textPrimary,
-                    "&:hover": {
-                      bgcolor: selected ? meridian.brandDeep : "#e8eef5",
-                    },
-                  }}
-                />
-              );
-            })}
-          </Stack>
-          {errors.roles ? (
-            <Typography sx={{ mt: 1, fontSize: "0.75rem", color: meridian.danger }}>
-              {errors.roles}
-            </Typography>
-          ) : null}
+          <StaffRolePicker
+            roles={roles}
+            onRolesChange={(next) => {
+              setRoles(next);
+              clearError("roles");
+              clearError("departmentId");
+            }}
+            departmentId={departmentId}
+            onDepartmentChange={(next) => {
+              setDepartmentId(next);
+              clearError("departmentId");
+            }}
+            errors={errors}
+            disabled={busy}
+          />
         </Box>
 
         <Typography

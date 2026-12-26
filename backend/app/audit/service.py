@@ -99,12 +99,13 @@ MAX_PAGE_SIZE = 100  # §4.3: page_size capped server-side; large exports go thr
 def _coerce_inet(value: str | None, *, action: str, resource_type: str) -> str | None:
     """audit_logs.ip_address is INET, so a non-IP string is a hard DataError.
 
-    The value ultimately comes from `request.client.host`, which is not always
-    an address: Starlette's TestClient reports the literal 'testclient', and a
-    unix-socket or misconfigured-proxy deployment can produce a hostname. When
-    that happened the INSERT raised, and because the audit write shares the
-    caller's transaction it took the whole request down with it — a clinician
-    could not post a payment because the audit row could not record an IP.
+    Requests come through client_address(), which already drops anything that
+    is not an address. This covers every other caller. When a non-address got
+    here (Starlette's TestClient reports the literal 'testclient', and a
+    misconfigured proxy can produce a hostname) the INSERT raised, and because
+    the audit write shares the caller's transaction it took the whole request
+    down with it — a clinician could not post a payment because the audit row
+    could not record an IP.
 
     An audit entry with a NULL ip_address is a small loss. Refusing to bill the
     patient is a large one, and it is not what append-only auditing is for. So

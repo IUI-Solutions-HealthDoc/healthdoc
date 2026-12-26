@@ -40,13 +40,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import service
 from app.audit.actions import AuditAction
-from app.audit.deps import _extract_ip, select_acting_role
+from app.audit.deps import select_acting_role
 from app.audit.schemas import AuditLogListOut, AuditLogOut
 from app.audit.service import write_audit_log
 from app.auth.deps import (
     CurrentDbUser,
     require_roles,
 )
+from app.common.client_address import client_address
 from app.common.db import get_db
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -188,7 +189,7 @@ async def export_audit_logs_csv(
         resource_type="audit_logs",
         user_id=user.id,
         role=select_acting_role(user.roles),
-        ip_address=_extract_ip(request),
+        ip_address=client_address(request),
         device_id=request.headers.get("x-device-id"),
         reason=(
             f"CSV export of audit_logs, {total} row(s); "

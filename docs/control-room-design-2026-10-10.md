@@ -89,7 +89,7 @@ same shape: the control room on its own machine and address, with its own login.
 
 | Piece | Hospital server (`PUBLIC_HOST`) | Control-room server (`CONTROL_ROOM_HOST`) |
 |---|---|---|
-| Compose file | `infra/docker-compose.prod.yml` | `infra/docker-compose.control-room.yml` |
+| Compose file | `infra/docker-compose.prod.yml` with `infra/docker-compose.control-link.yml` | `infra/docker-compose.control-room.yml` |
 | API | `API_MODE=hospital`: every hospital route, **no** `/monitor` | `API_MODE=control_room`: health, session login/logout and the four `/monitor` reads, nothing else (pinned by `tests/test_api_mode.py`) |
 | Login | Keycloak realm `healthdoc` (staff) | Realm `healthdoc-control`: only the `monitor` role, client `healthdoc-control-frontend`, TOTP forced, served at this address (`frontendUrl`) |
 | nginx | `/monitor` and the control realm answer 404 | Only `/monitor`, `/login`, assets, `/api/` and the control realm; the staff realm, the Keycloak admin console and every hospital page answer 404 |
@@ -135,7 +135,8 @@ officer account cannot sign in to the hospital address at all.
 2. Hospital server, once, as the database owner:
    `psql -f infra/control-room/db-role.sql`, then
    `ALTER ROLE healthdoc_control_room LOGIN PASSWORD '<random>'`.
-3. Redeploy the hospital stack: realm-init renders both realms; the backend
+3. Redeploy the hospital stack with both files, `-f infra/docker-compose.prod.yml
+   -f infra/docker-compose.control-link.yml`: realm-init renders both realms; the backend
    now runs in hospital mode; `monitor-capture` keeps running there.
 4. Control-room server: copy `.env.control-room.example` to `.env.control-room`
    (same PII key as the hospital server, since the trail's day codes derive
@@ -181,8 +182,8 @@ name or another CA.
 
 Rotating: run the script into a new directory, put the new server certificate
 on the hospital server and the new CA on the control-room server, run
-`docker compose up -d --force-recreate private-tls-init postgres keycloak`, then
-recreate the control-room stack.
+`docker compose up -d --force-recreate private-tls-init postgres keycloak` with
+both files, then recreate the control-room stack.
 The script's certificates last 825 days (`DAYS=` to change).
 
 Not done here: a second Keycloak instance for full separation of the identity store. BHAVYA's public

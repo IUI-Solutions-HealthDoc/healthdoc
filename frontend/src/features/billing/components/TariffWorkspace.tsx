@@ -1,30 +1,33 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Button, Checkbox, FormControlLabel, Stack, TablePagination, TextField, Typography } from "@mui/material";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { Modal } from "@/components/ui/Modal";
 import { formatMoney, newIdempotencyKey } from "@/lib/api";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
-import { meridian } from "@/styles/theme";
 import { deactivateTariff, listChargeMaster } from "../api/chargeMaster";
 import type { ChargeMaster } from "../types";
 import { chargeCategoryLabel } from "../lib/labels";
 import { TariffForm } from "./TariffForm";
 
-const TABLE_COLUMN_KEYS: MessageKey[] = [
-  "billing.tariff.colCodeDescription",
-  "billing.tariff.colCategory",
-  "billing.tariff.colUnitPrice",
-  "billing.tariff.colScheme",
-  "billing.tariff.colEffectiveFrom",
-  "billing.tariff.colThrough",
-  "billing.tariff.colState",
-  "billing.tariff.colActions",
+const TABLE_COLUMNS: { key: MessageKey; align?: "right" }[] = [
+  { key: "billing.tariff.colCodeDescription" },
+  { key: "billing.tariff.colCategory" },
+  { key: "billing.tariff.colUnitPrice", align: "right" },
+  { key: "billing.tariff.colScheme" },
+  { key: "billing.tariff.colEffectiveFrom" },
+  { key: "billing.tariff.colThrough" },
+  { key: "billing.tariff.colState" },
+  { key: "billing.tariff.colActions", align: "right" },
 ];
+
+const PAGE_SIZE = 15;
+const PILL = "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold";
+const ROW_ACTION = "rounded border border-border bg-card px-2.5 py-1 text-xs font-medium shadow-xs transition";
 
 export function TariffWorkspace() {
   const { user } = useAuth();
@@ -69,7 +72,7 @@ export function TariffWorkspace() {
     return snapshot.rows.filter((row) => [row.charge_code, row.description, row.scheme_code ?? translate("billing.tariff.schemeGeneral"), row.charge_category]
       .some((value) => value.toLowerCase().includes(term)));
   }, [snapshot, includeRetired, query]);
-  const visiblePage = Math.min(page, Math.max(0, Math.ceil(rows.length / 15) - 1));
+  const visiblePage = Math.min(page, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
 
   async function confirmRetire() {
     if (!retire || saving.current || retireError) return;
@@ -106,33 +109,70 @@ export function TariffWorkspace() {
       }
     />
     {message && <Alert severity="success" onClose={() => setMessage(null)}>{message}</Alert>}
-    <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1.5, alignItems: "center" }}>
-      <TextField size="small" label={t("billing.tariff.searchLabel")} value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ minWidth: 280 }} />
-      <FormControlLabel label={t("billing.tariff.includeRetired")} control={<Checkbox checked={includeRetired} onChange={(e) => { setIncludeRetired(e.target.checked); setPage(0); }} />} />
-      <Button variant="outlined" size="small" onClick={() => void reload()} disabled={loading} sx={{ height: 36, textTransform: "none", borderRadius: "6px" }}>{t("billing.tariff.reloadCatalogue")}</Button>
-    </Stack>
-    <Typography variant="body2">{t("billing.tariff.enabledHint")}</Typography>
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <TextField size="small" label={t("billing.tariff.searchLabel")} value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ width: { xs: "100%", sm: 340 } }} />
+      <div className="flex flex-wrap items-center gap-1">
+        <FormControlLabel label={t("billing.tariff.includeRetired")} control={<Checkbox size="small" checked={includeRetired} onChange={(e) => { setIncludeRetired(e.target.checked); setPage(0); }} />} />
+        <RefreshButton onClick={() => void reload()} loading={loading} label={t("billing.tariff.reloadCatalogue")} />
+      </div>
+    </div>
+    <p className="text-xs text-muted-foreground">{t("billing.tariff.enabledHint")}</p>
     {error ? <Alert severity="error">{error} {t("billing.tariff.reloadRetry")}</Alert> : loading || snapshot?.history !== includeRetired ?
-      <Typography role="status">{t("billing.tariff.loading")}</Typography> : <Box sx={{ border: `1px solid ${meridian.border}`, borderRadius: 3, overflow: "hidden", backgroundColor: meridian.surface }}>
-        <TableContainer><Table size="small" aria-label={t("billing.ui.tariffVersions")}>
-          <TableHead><TableRow>{TABLE_COLUMN_KEYS.map((key) => <TableCell key={key}>{t(key)}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{rows.slice(visiblePage * 15, visiblePage * 15 + 15).map((row) => <TableRow key={row.id}>
-            <TableCell><Typography sx={{ fontWeight: 600 }}>{row.charge_code}</Typography>{localizeField(row.description, row.description_hi)}</TableCell>
-            <TableCell>{chargeCategoryLabel(t, row.charge_category)}</TableCell>
-            <TableCell sx={{ whiteSpace: "nowrap" }}>{formatMoney(row.unit_price)}</TableCell>
-            <TableCell>{row.scheme_code ?? t("billing.tariff.schemeGeneral")}</TableCell>
-            <TableCell sx={{ whiteSpace: "nowrap" }}>{row.effective_from}</TableCell>
-            <TableCell sx={{ whiteSpace: "nowrap" }}>{row.effective_to ?? t("billing.tariff.openEnded")}</TableCell>
-            <TableCell>{row.is_active ? t("billing.tariff.stateEnabled") : t("billing.tariff.stateRetired")}</TableCell>
-            <TableCell><Stack direction="row">
-              {row.is_active && !row.effective_to && <Button onClick={() => setForm({ revision: row })}>{t("billing.tariff.revise")}</Button>}
-              {row.is_active && <Button color="error" onClick={() => { setRetireError(null); setRetire({ row, key: newIdempotencyKey() }); }}>{t("billing.tariff.retire")}</Button>}
-            </Stack></TableCell>
-          </TableRow>)}</TableBody>
-        </Table></TableContainer>
-        {rows.length === 0 && <Typography sx={{ p: 3 }}>{t("billing.tariff.noMatch")}</Typography>}
-        <TablePagination component="div" count={rows.length} page={visiblePage} onPageChange={(_, next) => setPage(next)} rowsPerPage={15} rowsPerPageOptions={[15]} />
-      </Box>}
+      <Typography role="status">{t("billing.tariff.loading")}</Typography> : <div className="surface-card overflow-hidden shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="min-w-full border-collapse" aria-label={t("billing.ui.tariffVersions")}>
+            <thead className="table-sticky-header">
+              <tr>
+                {TABLE_COLUMNS.map(({ key, align }) => (
+                  <th key={key} scope="col" className={`whitespace-nowrap px-5 py-3.5 ${align === "right" ? "text-right" : "text-left"}`}>{t(key)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {rows.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map((row) => (
+                <tr key={row.id} className="table-row-hover transition-colors">
+                  <td className="px-5 py-3.5 text-sm">
+                    <span className="block whitespace-nowrap font-mono font-semibold text-foreground">{row.charge_code}</span>
+                    <span className="text-xs text-muted-foreground">{localizeField(row.description, row.description_hi)}</span>
+                  </td>
+                  <td className="px-5 py-3.5 text-sm text-muted-foreground">{chargeCategoryLabel(t, row.charge_category)}</td>
+                  <td className="whitespace-nowrap px-5 py-3.5 text-right text-sm font-semibold tabular-nums text-foreground">{formatMoney(row.unit_price)}</td>
+                  <td className="whitespace-nowrap px-5 py-3.5">
+                    <span className={`${PILL} ${row.scheme_code ? "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300" : "bg-muted text-muted-foreground"}`}>
+                      {row.scheme_code ?? t("billing.tariff.schemeGeneral")}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-5 py-3.5 text-xs text-muted-foreground">{row.effective_from}</td>
+                  <td className="whitespace-nowrap px-5 py-3.5 text-xs text-muted-foreground">{row.effective_to ?? t("billing.tariff.openEnded")}</td>
+                  <td className="whitespace-nowrap px-5 py-3.5">
+                    <span className={`${PILL} ${row.is_active ? "bg-success-muted text-success" : "bg-muted text-muted-foreground"}`}>
+                      {row.is_active ? t("billing.tariff.stateEnabled") : t("billing.tariff.stateRetired")}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-5 py-3.5 text-right text-xs">
+                    {row.is_active ? (
+                      <div className="flex justify-end gap-2">
+                        {!row.effective_to && (
+                          <button type="button" className={`${ROW_ACTION} text-foreground hover:bg-muted`} onClick={() => setForm({ revision: row })}>
+                            {t("billing.tariff.revise")}
+                          </button>
+                        )}
+                        <button type="button" className={`${ROW_ACTION} text-danger hover:bg-danger-muted`} onClick={() => { setRetireError(null); setRetire({ row, key: newIdempotencyKey() }); }}>
+                          {t("billing.tariff.retire")}
+                        </button>
+                      </div>
+                    ) : <span className="text-muted-foreground">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length === 0 && <p className="px-5 py-10 text-center text-sm text-muted-foreground">{t("billing.tariff.noMatch")}</p>}
+        <div className="border-t border-border">
+          <TablePagination component="div" count={rows.length} page={visiblePage} onPageChange={(_, next) => setPage(next)} rowsPerPage={PAGE_SIZE} rowsPerPageOptions={[PAGE_SIZE]} />
+        </div>
+      </div>}
     {form && <TariffForm revision={form.revision} onClose={() => { setForm(null); void reload(); }} onSaved={() => {
       setForm(null); setMessage(t("billing.tariff.savedSuccess")); void reload();
     }} />}
