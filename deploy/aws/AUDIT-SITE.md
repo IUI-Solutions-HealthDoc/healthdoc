@@ -6,7 +6,7 @@ holds real patient records. This page makes a second, temporary site for the
 auditor with invented data only. It shares nothing with the live site: not the
 hosting company, the network, a password or a key.
 
-**It has not been created.** It costs about US$65 a month before GST
+**It has not been created.** It costs about US$64 a month before GST
 ([README.md](README.md#size-and-cost)), billed by the hour, so delete it when the
 certificate arrives.
 
@@ -40,11 +40,22 @@ Skip this if you have one.
    have the company's PAN card or certificate of incorporation at hand, the name
    of a director, and a phone. The account is usually ready in minutes, but it
    can take a day.
-2. Turn on two-factor sign-in for the root user (AWS offers it after sign-up),
-   then use the root user only for billing.
+2. As the root user, the email address of the sign-up:
+   - turn on two-factor sign-in (*Security credentials → Assign MFA device*);
+   - under *Account*, activate *IAM user and role access to Billing
+     information*. Only the root user can;
+   - in *IAM → Users*, make a user for yourself with console access and the
+     policy `AdministratorAccess`.
+
+   Sign in as that user from now on, turn on two-factor sign-in for it too, and
+   keep the root user for emergencies.
 3. In *Billing → Tax settings*, enter the company's GSTIN, so that the 18% GST
    can be claimed back.
-4. In *Billing → Budgets*, make a monthly budget of US$100 with an email alert.
+4. In *Billing → Budgets*, make a monthly budget with an email alert: US$100 for
+   this site alone, US$170 with the live site. AWS only warns, it never stops.
+5. A self-funded startup can apply for
+   [US$1,000 of credit](https://aws.amazon.com/startups/credits). AWS usually
+   answers within two weeks.
 
 ## 2. Make the server
 
@@ -56,7 +67,10 @@ Skip this if you have one.
    - *AvailabilityZone*: any.
    - *Version*: the commit to be audited. `main` takes the newest one, which
      then stays until somebody runs `healthdoc release`.
-4. On the last page, confirm that it may create IAM resources, and submit. After
+4. On the next page add the tag `app` with the value `healthdoc-audit`. Once
+   `app` is also activated under *Billing → Cost allocation tags*, which offers it
+   about a day later, the bill can be split by it.
+5. On the last page, confirm that it may create IAM resources, and submit. After
    about five minutes the *Outputs* tab shows `AddressForDns` and `Terminal`.
 
 ## 3. Point the two names at it

@@ -25,8 +25,10 @@ the audit trail (`clamav` and `background-workers`).
 
 ## 1. Make the server
 
-AWS lets a new account run only a few processors at once. Under *Service Quotas
-→ EC2 → Running On-Demand Standard instances* ask for 16, a week ahead.
+AWS limits how many processors an account may run at once: usually 5, for some
+new accounts fewer. This server and the audit site use 2 each. Under *Service
+Quotas → EC2 → Running On-Demand Standard instances* ask for 16, a week ahead, to
+leave room for a larger server.
 
 As in [AUDIT-SITE.md, step 2](AUDIT-SITE.md#2-make-the-server), but name the stack
 `healthdoc-live` and fill in:
@@ -37,8 +39,10 @@ As in [AUDIT-SITE.md, step 2](AUDIT-SITE.md#2-make-the-server), but name the sta
 | Address of the site | `app.healthdoc.world` |
 | Address for file downloads | `files.healthdoc.world` |
 | Version | the commit that runs on Railway, so that only the hosting changes |
-| InstanceType | `m6a.xlarge` |
+| InstanceType | `r6a.large`, or `m6a.xlarge` from the start ([when](README.md#size-and-cost)) |
 | BackupDays | `30` |
+
+On the next page add the tag `app` with the value `healthdoc-live`.
 
 The server then waits. In Cloudflare add only `files` now: an A record with the
 address from `AddressForDns`, **DNS only**.
