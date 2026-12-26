@@ -1,0 +1,252 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  One HealthDoc server in AWS Mumbai: the machine, a network of its own, an
+  encrypted data disk with daily copies, and a fixed address. See deploy/aws/README.md.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: The site}
+        Parameters: [Purpose, PublicHost, FilesHost, Email, Version]
+      - Label: {default: The server}
+        Parameters: [InstanceType, DataDiskGiB, BackupDays, AvailabilityZone]
+    ParameterLabels:
+      PublicHost: {default: "Address of the site"}
+      FilesHost: {default: "Address for file downloads"}
+      Email: {default: "Email for certificate problems"}
+
+Parameters:
+  Purpose:
+    Type: String
+    AllowedValues: [audit, live]
+    Default: audit
+    Description: audit starts by itself with invented data only. live waits for the old site's keys and data.
+  PublicHost:
+    Type: String
+    Default: audit.healthdoc.world
+    AllowedPattern: "([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}"
+    ConstraintDescription: a host name in small letters, without https://
+  FilesHost:
+    Type: String
+    Default: files-audit.healthdoc.world
+    AllowedPattern: "([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}"
+    ConstraintDescription: a host name in small letters, without https://
+  Email:
+    Type: String
+    Default: ""
+    AllowedPattern: "([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?"
+    Description: The certificate authority may write to it. Can be left empty.
+  Version:
+    Type: String
+    Default: main
+    AllowedPattern: "[A-Za-z0-9._/-]+"
+    Description: Commit, tag or branch to run. The server never updates itself.
+  InstanceType:
+    Type: String
+    AllowedValues: [r6a.large, m6a.xlarge, m6a.2xlarge]
+    Default: r6a.large
+    Description: r6a.large has 2 processors and 16 GB of memory, m6a.xlarge has 4 and 16 GB.
+  DataDiskGiB:
+    Type: Number
+    Default: 40
+    MinValue: 20
+    MaxValue: 2000
+    Description: Holds the databases and uploaded files. It can be made larger later, never smaller.
+  BackupDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 365
+    Description: How many daily copies of the data disk to keep.
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: Any of them. Choose another if AWS says that the server type is not offered there.
+
+Rules:
+  MumbaiOnly:
+    Assertions:
+      - Assert: !Equals [!Ref AWS::Region, ap-south-1]
+        AssertDescription: Switch the console to Asia Pacific (Mumbai) first, so that the data stays in India.
+
+Conditions:
+  IsLive: !Equals [!Ref Purpose, live]
+
+Resources:
+  # A network of its own: from the audit site there is no way to another server.
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  InternetAttached:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Network, InternetGatewayId: !Ref Internet}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.20.0.0/26
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: false
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Network}
+  RouteOut:
+    Type: AWS::EC2::Route
+    DependsOn: InternetAttached
+    Properties: {RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Internet}
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref Subnet, RouteTableId: !Ref Routes}
+
+  WebOnly:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Web traffic in, nothing else. Administration goes through Session Manager.
+      VpcId: !Ref Network
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: Certificates and the redirect to HTTPS}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: The site}
+
+  # Session Manager opens a terminal in the browser, so there is no SSH port and no key file.
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref ServerRole]}
+
+  DataDisk:
+    Type: AWS::EC2::Volume
+    # Deleting the stack keeps one last copy of the data.
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      AvailabilityZone: !GetAtt Subnet.AvailabilityZone
+      Size: !Ref DataDiskGiB
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - {Key: Name, Value: !Sub "${AWS::StackName} data"}
+        - {Key: healthdoc-backup, Value: !Ref AWS::StackName}
+
+  Image:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        # EC2 looks this up when it creates the server. As a stack parameter it
+        # would change with every Ubuntu release, and the next stack update
+        # would replace the server.
+        ImageId: resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+        MetadataOptions:
+          HttpTokens: required
+          # One hop: programs in containers cannot fetch the server's AWS keys.
+          HttpPutResponseHopLimit: 1
+
+  Server:
+    Type: AWS::EC2::Instance
+    DependsOn: [RouteOut, SubnetRoutes]
+    Properties:
+      LaunchTemplate: {LaunchTemplateId: !Ref Image, Version: "1"}
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref WebOnly]
+      IamInstanceProfile: !Ref ServerProfile
+      DisableApiTermination: !If [IsLive, true, false]
+      BlockDeviceMappings:
+        # Programs only. Everything worth keeping is on the data disk.
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 40, VolumeType: gp3, Encrypted: true}
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            # Runs once, on the first start. Follow it with:
+            #   tail -f /var/log/healthdoc-first-start.log
+            exec > >(tee -a /var/log/healthdoc-first-start.log) 2>&1
+            set -euxo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+
+            # The fixed address is attached a moment after the server starts.
+            until curl -fsS --max-time 5 -o /dev/null https://github.com; do sleep 5; done
+
+            disk=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${DiskId}
+            until [ -e "$disk" ]; do sleep 5; done
+            blkid "$disk" || mkfs.ext4 -L healthdoc "$disk"
+            mkdir -p /srv/healthdoc /etc/docker /etc/systemd/system/docker.service.d
+            echo 'LABEL=healthdoc /srv/healthdoc ext4 defaults,nofail 0 2' >> /etc/fstab
+            systemctl daemon-reload
+            mount /srv/healthdoc
+
+            # Volumes go to the data disk. Without that disk Docker must not start:
+            # it would create empty databases and look healthy.
+            echo '{"data-root": "/srv/healthdoc/docker", "features": {"containerd-snapshotter": true}}' > /etc/docker/daemon.json
+            printf '[Unit]\nRequiresMountsFor=/srv/healthdoc\n' > /etc/systemd/system/docker.service.d/data-disk.conf
+
+            apt-get update
+            apt-get install -y docker.io docker-buildx docker-compose-v2 git chrony
+            [ -d /srv/healthdoc/app ] || git clone https://github.com/IUI-Solutions-HealthDoc/healthdoc.git /srv/healthdoc/app
+            cd /srv/healthdoc/app
+            git checkout --detach "$(git rev-parse --verify --quiet 'origin/${Version}^{commit}' || git rev-parse --verify '${Version}^{commit}')"
+            ln -sf /srv/healthdoc/app/deploy/aws/healthdoc.sh /usr/local/sbin/healthdoc
+            # India's official time servers, as CERT-In asks.
+            cp infra/host/chrony.conf /etc/chrony/chrony.conf
+            systemctl restart chrony
+
+            if [ '${Purpose}' = audit ]; then
+              healthdoc setup --purpose audit --public-host '${PublicHost}' --files-host '${FilesHost}' --email '${Email}'
+            fi
+            echo 'First start finished.'
+          - DiskId: !Join ["", !Split ["-", !Ref DataDisk]]
+
+  DataDiskAttached:
+    Type: AWS::EC2::VolumeAttachment
+    Properties: {InstanceId: !Ref Server, VolumeId: !Ref DataDisk, Device: /dev/sdf}
+
+  Address:
+    Type: AWS::EC2::EIP
+    DependsOn: InternetAttached
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Server
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: dlm.amazonaws.com}, Action: "sts:AssumeRole"}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"]
+  DailyBackup:
+    Type: AWS::DLM::LifecyclePolicy
+    Properties:
+      Description: HealthDoc data disk daily
+      State: ENABLED
+      ExecutionRoleArn: !GetAtt BackupRole.Arn
+      PolicyDetails:
+        ResourceTypes: [VOLUME]
+        TargetTags: [{Key: healthdoc-backup, Value: !Ref AWS::StackName}]
+        Schedules:
+          # 20:30 UTC is 02:00 in India.
+          - Name: Daily
+            CreateRule: {Interval: 24, IntervalUnit: HOURS, Times: ["20:30"]}
+            RetainRule: {Count: !Ref BackupDays}
+            CopyTags: true
+
+Outputs:
+  AddressForDns:
+    Description: Point both host names at this address with an A record. In Cloudflare, choose "DNS only".
+    Value: !Ref Address
+  Terminal:
+    Description: Opens a terminal on the server in the browser.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/systems-manager/session-manager/${Server}?region=${AWS::Region}"
