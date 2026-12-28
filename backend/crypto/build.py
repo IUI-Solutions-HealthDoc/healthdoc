@@ -6,6 +6,8 @@ import json
 import os
 import pathlib
 import subprocess
+import time
+import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -13,6 +15,19 @@ RUNTIME = ROOT / ".runtime"
 VERSION = "1.86"
 SHA256 = "2af190b300cbb0b35e248ccf5f4a06b6072030aeb3da7a98ec73abe5b4cb371f"
 URL = f"https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/{VERSION}/bcprov-jdk18on-{VERSION}.jar"
+
+
+def download(url: str) -> bytes:
+    """Maven Central answers 429 or 5xx when it is busy; that alone must not fail a build."""
+    for wait in (5, 15, 45, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if wait is None or (error.code != 429 and error.code < 500):
+                raise
+            print(f"{url} answered {error.code}; trying again in {wait} s", flush=True)
+            time.sleep(wait)
 
 
 def main():
@@ -40,7 +55,7 @@ def main():
         return
     RUNTIME.mkdir(exist_ok=True)
     jar = RUNTIME / "bcprov.jar"
-    data = jar.read_bytes() if jar.exists() else urllib.request.urlopen(URL, timeout=60).read()
+    data = jar.read_bytes() if jar.exists() else download(URL)
     if hashlib.sha256(data).hexdigest() != SHA256:
         raise SystemExit("Bouncy Castle checksum mismatch; refusing to build")
     if not jar.exists():
