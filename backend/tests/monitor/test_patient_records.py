@@ -7,6 +7,7 @@ department.
 """
 
 import importlib
+import itertools
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -198,9 +199,14 @@ async def test_a_medicine_entered_twice_is_one_line_and_one_medicine(db):
     db.add(rx)
     await db.flush()
 
+    # One transaction gives every row the same created_at, and the list would then
+    # follow the random ids. Entered a second apart, it follows the doctor.
+    entered = itertools.count()
+
     async def item(name, **kw):
         fields = {"dosage": "800 mg", "frequency": "1-1-1", "duration_days": 5, "route": "oral", **kw}
-        row = PrescriptionItem(id=uuid.uuid4(), prescription_id=rx.id, medicine_name=name, **fields)
+        row = PrescriptionItem(id=uuid.uuid4(), prescription_id=rx.id, medicine_name=name,
+                               created_at=NOW + timedelta(seconds=next(entered)), **fields)
         db.add(row)
         await db.flush()
         return row
