@@ -5,19 +5,31 @@
  * patient's name, arrival and consultation times, the doctor, diagnosis,
  * medicines and whether the pharmacy dispensed them, lab results and imaging
  * reports. Read only; the server records every view in the facility's audit log.
+ *
+ * Named records stay closed until the officer says why they are needed; the
+ * server holds them open for an hour and refuses them after that, so the form
+ * here only asks what the server will insist on.
  */
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
+import { TablePager } from "@/components/tables/TablePager";
 import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
+import { useRetryKey } from "@/lib/useRetryKey";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 
 import { Loading, Stat, StatGrid, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
-import { formatDispenseStatus, formatMonitorError } from "../formatters";
-import { getPatientRecords, type PatientRecord, type PatientRecords } from "../recordsApi";
+import { apiErrorCodeOf, formatDispenseStatus, formatMonitorError } from "../formatters";
+import {
+  RECORD_REASON_MIN,
+  getPatientRecords,
+  openRecordAccess,
+  type PatientRecord,
+  type PatientRecords,
+} from "../recordsApi";
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_RECORD_DAYS = 31;
@@ -44,14 +56,18 @@ function dayDiff(fromIso: string, toIso: string): number {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000);
 }
 
-function visitTime(iso: string | null, multiDay: boolean, locale: "en" | "hi"): string {
-  if (!iso) return "—";
-  if (multiDay) return formatDateTime(iso, "Asia/Kolkata", locale);
+function clockTime(iso: string, locale: "en" | "hi"): string {
   return new Date(iso).toLocaleTimeString(locale === "hi" ? "hi-IN" : "en-IN", {
     timeZone: "Asia/Kolkata",
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+function visitTime(iso: string | null, multiDay: boolean, locale: "en" | "hi"): string {
+  if (!iso) return "—";
+  if (multiDay) return formatDateTime(iso, "Asia/Kolkata", locale);
+  return clockTime(iso, locale);
 }
 
 function formatVisitType(vtype: string, t: ReturnType<typeof useLocale>["t"]): string {
@@ -76,7 +92,7 @@ const DISPENSE_TONE: Record<string, string> = {
 };
 
 function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
-  const { locale, t } = useLocale();
+  const { locale, localizeField, t } = useLocale();
   const [open, setOpen] = useState(false);
   return (
     <article className="rounded-lg border border-border p-3 text-sm">
@@ -107,7 +123,7 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
         <div className="mt-3 grid gap-3 lg:grid-cols-3">
           <section>
             <h4 className="text-xs font-semibold uppercase text-muted-foreground">{t("monitor.rec.visit")}</h4>
-            <p>{[r.visit_number, r.department ?? "—"].filter(Boolean).join(" · ")}</p>
+            <p>{[r.visit_number, r.department ? localizeField(r.department, r.department_hi) : "—"].filter(Boolean).join(" · ")}</p>
             <p>{t("monitor.rec.arrived")}: {formatDateTime(r.arrived_at, "Asia/Kolkata", locale)}</p>
             <p>{t("monitor.rec.seen")}: {r.seen_at ? formatDateTime(r.seen_at, "Asia/Kolkata", locale) : "—"}</p>
             {r.consultation_minutes != null ? <p>{t("monitor.rec.consult", { n: Math.round(r.consultation_minutes) })}</p> : null}
@@ -167,15 +183,81 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
   );
 }
 
-export function RecordsTab() {
+/** The reason step in front of named records. */
+function AccessGate({ facilityId, facility, onOpened }: { facilityId: string; facility: string; onOpened: () => void }) {
   const { t } = useLocale();
-  const { board, district, facilityId: sharedFacilityId, setFacilityId: setSharedFacilityId } = useControlRoom();
+  const retryKey = useRetryKey();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = reason.trim();
+    if (text.length < RECORD_REASON_MIN) {
+      setError(t("monitor.rec.gateTooShort"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await openRecordAccess(facilityId, text, retryKey.keyFor([facilityId, text]));
+      retryKey.saved();
+      onOpened();
+    } catch (failure) {
+      setError(formatMonitorError(failure, t("monitor.rec.gateError"), t));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="max-w-xl space-y-3 rounded-lg border border-border bg-card p-4" noValidate>
+      <h2 className="text-lg font-semibold">{t("monitor.rec.gateTitle", { hospital: facility })}</h2>
+      <p className="text-sm text-muted-foreground">{t("monitor.rec.gateIntro")}</p>
+      <div>
+        <label htmlFor="monitor-records-reason" className="block text-sm font-medium">
+          {t("monitor.rec.gateReason")}
+        </label>
+        <textarea
+          id="monitor-records-reason"
+          name="reason"
+          rows={3}
+          maxLength={500}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          placeholder={t("monitor.rec.gatePlaceholder")}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "monitor-records-reason-error" : undefined}
+          className="mt-1 w-full rounded-md border border-border px-3 py-2 text-sm"
+        />
+        {error ? (
+          <p id="monitor-records-reason-error" className="mt-1 text-sm text-danger" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      <button
+        type="submit"
+        disabled={busy}
+        className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+      >
+        {t("monitor.rec.gateOpen")}
+      </button>
+    </form>
+  );
+}
+
+export function RecordsTab() {
+  const { locale, t } = useLocale();
+  const {
+    board, district, facilityId: sharedFacilityId, setFacilityId: setSharedFacilityId, refreshKey, facilityName,
+  } = useControlRoom();
   const searchParams = useSearchParams();
   const queryFacilityId = searchParams?.get("facility_id") ?? "";
 
   const availableFacilities = useMemo(
-    () => (board.data?.facilities ?? []).map((f) => ({ id: f.facility_id, name: f.name })),
-    [board.data],
+    () => (board.data?.facilities ?? []).map((f) => ({ id: f.facility_id, name: facilityName(f.facility_id, f.name) })),
+    [board.data, facilityName],
   );
 
   const [selectedFacilityId, setSelectedFacilityId] = useState("");
@@ -183,11 +265,18 @@ export function RecordsTab() {
   const [typedTo, setTypedTo] = useState(istToday);
   const [dateFrom, setDateFrom] = useState(istToday);
   const [dateTo, setDateTo] = useState(istToday);
-  const [doctorId, setDoctorId] = useState("");
+  // The chosen doctor is kept by name too, so the list still shows who is chosen
+  // while it reloads or when that doctor saw nobody in the new dates.
+  const [doctor, setDoctor] = useState<{ id: string; name: string } | null>(null);
+  const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const [data, setData] = useState<PatientRecords | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsReason, setNeedsReason] = useState(false);
+  const [openedCount, setOpenedCount] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [pageAt, setPageAt] = useState({ filter: "", page: 0 });
 
   // Sync facility selection with URL ?facility_id=, shared header facilityId, District filter, and available facilities in scope.
   const effectiveFacilityId = useMemo(() => {
@@ -207,7 +296,7 @@ export function RecordsTab() {
   useEffect(() => {
     if (effectiveFacilityId && effectiveFacilityId !== selectedFacilityId) {
       setSelectedFacilityId(effectiveFacilityId);
-      setDoctorId("");
+      setDoctor(null);
     }
   }, [effectiveFacilityId, selectedFacilityId]);
 
@@ -240,38 +329,70 @@ export function RecordsTab() {
     return null;
   }, [dateFrom, dateTo, todayStr, t]);
 
-  const load = useCallback(async () => {
-    if (!effectiveFacilityId) {
-      setData(null);
-      setError(null);
-      return;
-    }
+  // A changed filter goes back to its first page; its key says which filter the page belongs to.
+  const filter = [effectiveFacilityId, district ?? "", dateFrom, dateTo, doctor?.id ?? "", q].join("|");
+  const page = pageAt.filter === filter ? pageAt.page : 0;
+
+  // Another filter starts from nothing; the next page and a refresh keep the list on screen until they arrive.
+  useEffect(() => {
+    setData(null);
+    setError(null);
+  }, [filter]);
+
+  useEffect(() => {
+    setDoctors([]);
+    setNeedsReason(false);
+  }, [effectiveFacilityId]);
+
+  useEffect(() => {
+    if (!effectiveFacilityId) return;
     if (rangeError) {
       setData(null);
       setError(rangeError);
       return;
     }
-    setData(null);
+    let current = true;
     setError(null);
-    try {
-      const out = await getPatientRecords({
-        facilityId: effectiveFacilityId,
-        district,
-        dateFrom,
-        dateTo,
-        doctorId: doctorId || undefined,
-        q: q || undefined,
+    getPatientRecords({
+      facilityId: effectiveFacilityId,
+      district,
+      dateFrom,
+      dateTo,
+      doctorId: doctor?.id,
+      q: q || undefined,
+      page: page + 1,
+      pageSize,
+    })
+      .then((out) => {
+        if (!current) return;
+        setData(out);
+        setDoctors(out.doctors);
+        setNeedsReason(false);
+      })
+      .catch((failure) => {
+        if (!current) return;
+        if (apiErrorCodeOf(failure) === "record_access_reason_required") {
+          setData(null);
+          setNeedsReason(true);
+          return;
+        }
+        setError(formatMonitorError(failure, t("monitor.rec.errLoad"), t));
       });
-      setData(out);
-      setError(null);
-    } catch (reason) {
-      setError(formatMonitorError(reason, t("monitor.rec.errLoad"), t));
-    }
-  }, [effectiveFacilityId, district, dateFrom, dateTo, doctorId, q, rangeError, t]);
+    return () => {
+      current = false;
+    };
+  }, [effectiveFacilityId, district, dateFrom, dateTo, doctor?.id, q, page, pageSize, rangeError, refreshKey, openedCount, t]);
 
+  // The names leave the screen when the hour is over, not when the officer next clicks.
+  const expiresAt = data?.access_expires_at ?? null;
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!expiresAt) return;
+    const timer = window.setTimeout(() => {
+      setData(null);
+      setNeedsReason(true);
+    }, Math.max(0, new Date(expiresAt).getTime() - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
 
   const s = data?.summary;
   const multiDay = dateFrom !== dateTo;
@@ -284,6 +405,7 @@ export function RecordsTab() {
       ]
     : [];
   const facilityOptions = availableFacilities.length > 0 ? availableFacilities : (data?.facilities ?? []);
+  const doctorOptions = doctor && !doctors.some((d) => d.id === doctor.id) ? [doctor, ...doctors] : doctors;
 
   return (
     <div className="space-y-4">
@@ -298,9 +420,9 @@ export function RecordsTab() {
               onChange={(e) => {
                 setSelectedFacilityId(e.target.value);
                 setSharedFacilityId(e.target.value || null);
-                setDoctorId("");
+                setDoctor(null);
               }}
-              className="mt-1 h-9 rounded-md border border-border bg-card pl-2.5 pr-9"
+              className="mt-1 h-9 w-64 rounded-md border border-border bg-card pl-2.5 pr-9"
             >
               {facilityOptions.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -320,7 +442,7 @@ export function RecordsTab() {
             max={typedTo && isCompleteValidDate(typedTo) && typedTo < todayStr ? typedTo : todayStr}
             value={typedFrom}
             onChange={(e) => setTypedFrom(e.target.value)}
-            className="mt-1 rounded-md border border-border px-2 py-1.5"
+            className="mt-1 h-9 w-40 rounded-md border border-border px-2"
           />
         </label>
         <label htmlFor="monitor-records-to">
@@ -333,7 +455,7 @@ export function RecordsTab() {
             max={todayStr}
             value={typedTo}
             onChange={(e) => setTypedTo(e.target.value)}
-            className="mt-1 rounded-md border border-border px-2 py-1.5"
+            className="mt-1 h-9 w-40 rounded-md border border-border px-2"
           />
         </label>
         <label htmlFor="monitor-records-doctor">
@@ -341,12 +463,12 @@ export function RecordsTab() {
           <select
             id="monitor-records-doctor"
             name="doctor_user_id"
-            value={doctorId}
-            onChange={(e) => setDoctorId(e.target.value)}
-            className="mt-1 rounded-md border border-border px-2 py-1.5"
+            value={doctor?.id ?? ""}
+            onChange={(e) => setDoctor(doctorOptions.find((d) => d.id === e.target.value) ?? null)}
+            className="mt-1 h-9 w-52 rounded-md border border-border bg-card pl-2.5 pr-9"
           >
             <option value="">{t("diagnostics.all")}</option>
-            {(data?.doctors ?? []).map((d) => (
+            {doctorOptions.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
               </option>
@@ -361,16 +483,35 @@ export function RecordsTab() {
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             placeholder={t("doctorView.searchHint")}
-            className="mt-1 rounded-md border border-border px-2 py-1.5"
+            className="mt-1 h-9 w-56 rounded-md border border-border px-2"
           />
         </label>
       </div>
-      <p className="text-xs text-muted-foreground">{data && !data.named ? t("monitor.rec.masked") : t("monitor.rec.notice")}</p>
+      {data ? (
+        <p className="text-xs text-muted-foreground">
+          {data.named ? t("monitor.rec.notice") : t("monitor.rec.masked")}
+          {expiresAt ? ` ${t("monitor.rec.openUntil", { time: clockTime(expiresAt, locale) })}` : ""}
+        </p>
+      ) : null}
 
       {availableFacilities.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("monitor.noFacilities")}</p>
+      ) : needsReason ? (
+        <AccessGate
+          key={effectiveFacilityId}
+          facilityId={effectiveFacilityId}
+          facility={availableFacilities.find((f) => f.id === effectiveFacilityId)?.name ?? ""}
+          onOpened={() => {
+            setNeedsReason(false);
+            setOpenedCount((n) => n + 1);
+          }}
+        />
       ) : !data ? (
         <Loading error={error} loading={t("common.loading")} />
+      ) : error ? (
+        <p className="text-sm text-danger" role="alert">
+          {error}
+        </p>
       ) : null}
       {s ? (
         <>
@@ -389,7 +530,19 @@ export function RecordsTab() {
           <div className="space-y-2">
             {data!.records.map((r) => <Record key={r.visit_id} r={r} multiDay={multiDay} />)}
           </div>
-          {data!.truncated ? <p className="text-xs text-amber-800">{t("diagnostics.truncated")}</p> : null}
+          {data!.total > 0 ? (
+            <TablePager
+              count={data!.total}
+              page={page}
+              rowsPerPage={pageSize}
+              onPageChange={(next) => setPageAt({ filter, page: next })}
+              onRowsPerPageChange={(size) => {
+                setPageSize(size);
+                setPageAt({ filter, page: 0 });
+              }}
+              rowsPerPageOptions={[25, 50, 100]}
+            />
+          ) : null}
         </>
       ) : null}
     </div>

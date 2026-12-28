@@ -151,6 +151,7 @@ class StockItemOut(BaseModel):
 class PharmacyStockOut(BaseModel):
     facility_id: uuid.UUID
     name: str
+    name_hi: str | None = None
     district: str | None
     generated_at: datetime
     items: list[StockItemOut]
@@ -205,7 +206,7 @@ async def public_pharmacy_stock(facility_id: uuid.UUID, db: AsyncSession = Depen
         items.append(StockItemOut(name=name, form=form, available=max(qty, 0), status=status,
                                   nearest_expiry=expiry, mrp=mrp))
     return PharmacyStockOut(
-        facility_id=facility.id, name=facility.name, district=facility.district, generated_at=datetime.now(UTC),
+        facility_id=facility.id, name=facility.name, name_hi=facility.name_hi, district=facility.district, generated_at=datetime.now(UTC),
         items=items, in_stock=sum(i.status == "in_stock" for i in items), low=sum(i.status == "low" for i in items),
         out=sum(i.status == "out" for i in items),
     )

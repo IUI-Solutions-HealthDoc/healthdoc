@@ -296,7 +296,7 @@ export function formatWaitDuration(minutes: number | null | undefined, t: Transl
 }
 
 /** Extract machine-readable domain error code from ApiError payload. */
-function apiErrorCodeOf(reason: unknown): string | undefined {
+export function apiErrorCodeOf(reason: unknown): string | undefined {
   if (!(reason instanceof ApiError)) return undefined;
   const payload = reason.payload;
   if (!payload || typeof payload !== "object") return undefined;

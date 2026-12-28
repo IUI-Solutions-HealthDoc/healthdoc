@@ -239,6 +239,9 @@ do not merge out of order.**
 | 0118 | correct_vitals_time_zone | DATA vitals, audit_logs | Moves back by 5 h 30 min the ward vitals whose `measured_at` is later than their own `created_at`: the form had sent India time without its zone and the API read it as UTC. Each correction leaves an audit entry with both times, which the downgrade uses. |
 | 0119 | ward_medicine_returns | ALTER pharmacy_returns ADD ward_id → wards; patient_id nullable; CHECK exactly one; disposition also allows `damaged` and `expired` | A return names the patient or the ward it came from. What a ward returns is limited to what was issued to its department on indents. |
 | 0120 | departments_take_appointments | ALTER departments ADD takes_appointments boolean NOT NULL DEFAULT true | Reception and the patient portal offer only departments that take appointments. Set to false for existing pharmacy departments; an admin changes it under Departments & Rooms. |
+| 0121 | facility_block | ALTER facilities ADD block text NULL | The block (tehsil) a hospital is in. Set by the superadmin; the control room's hospital list filters on it. |
+| 0122 | monitor_record_access | CREATE monitor_record_access | A control-room officer's written reason for opening one hospital's patient records, valid for one hour. |
+| 0123 | visit_departments_backfill | DATA visits | Fills department_id on older visits saved without one: from the queue first joined, the ward admitted to, or the department of the first doctor seen. Visits with none of these stay NULL. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -338,6 +341,7 @@ name            text NOT NULL
 name_hi         text NULL                       -- optional Hindi label; 0086, English fallback
 state_code      varchar(5) NOT NULL              -- e.g. RJ
 district        text
+block           text NULL                        -- 0121: block (tehsil) within the district
 facility_type   varchar(50)                      -- phc | chc | district_hospital | medical_college
 hfr_facility_id varchar(50)                      -- ABDM Health Facility Registry id
 ownership       varchar(20) NULL                 -- government | private (0090); selects ABDM ABHA consent wording
@@ -2256,6 +2260,18 @@ district varchar(100)                             -- NULL = whole state; CHECK t
 UNIQUE (keycloak_sub, state_code, district); UNIQUE (keycloak_sub, state_code) WHERE district IS NULL
 ```
 With no row, GET /monitor/board is refused (403 monitor_scope_missing), never shown empty.
+
+**monitor_record_access** (0122) — why and until when an officer may read one hospital's patient records
+```
+facility_id UUID NOT NULL → facilities ON DELETE RESTRICT · INDEX (facility_id)
+keycloak_sub varchar(64) NOT NULL · username varchar(100) NOT NULL   -- officers have no users row
+reason text NOT NULL                              -- CHECK (char_length(trim(reason)) >= 20)
+granted_at timestamptz NOT NULL · expires_at timestamptz NOT NULL    -- one hour; CHECK (expires_at > granted_at)
+INDEX (keycloak_sub, facility_id, expires_at)
+```
+GET /monitor/records answers 403 `record_access_reason_required` without an active row. Opening one also writes
+`break_glass_access` with the reason to that facility's audit log. The separate control-room server shows masked
+patients and never asks.
 
 **facility_pulse** (0097) — one 15-minute capture of a facility's counts
 ```

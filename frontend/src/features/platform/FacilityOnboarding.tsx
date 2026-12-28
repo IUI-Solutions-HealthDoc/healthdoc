@@ -154,6 +154,7 @@ export function AddFacilityModal({
     facility_type: "",
     state_code: "",
     district: "",
+    block: "",
     ownership: "",
     hfr_facility_id: "",
   });
@@ -194,6 +195,7 @@ export function AddFacilityModal({
         facility_type: form.facility_type.trim() || null,
         state_code: form.state_code.trim().toUpperCase(),
         district: form.district.trim() || null,
+        block: form.block.trim() || null,
         ownership: (form.ownership || null) as "government" | "private" | null,
         hfr_facility_id: form.hfr_facility_id.trim() || null,
       });
@@ -204,6 +206,7 @@ export function AddFacilityModal({
         facility_type: "",
         state_code: "",
         district: "",
+        block: "",
         ownership: "",
         hfr_facility_id: "",
       });
@@ -357,6 +360,23 @@ export function AddFacilityModal({
           </div>
 
           <div>
+            <label htmlFor="create-facility-block" className={labelCls}>
+              {t("platform.block")}
+            </label>
+            <input
+              id="create-facility-block"
+              name="facility_block"
+              autoComplete="off"
+              className={`mt-1.5 ${inputCls}`}
+              placeholder={t("platform.blockPlaceholder")}
+              value={form.block}
+              maxLength={100}
+              disabled={busy}
+              onChange={(e) => setForm((f) => ({ ...f, block: e.target.value }))}
+            />
+          </div>
+
+          <div>
             <label htmlFor="create-facility-type" className={labelCls}>
               {t("platform.facilityType")}
             </label>
@@ -457,6 +477,7 @@ export function ManageFacilityModal({
     name_hi: "",
     facility_type: "",
     district: "",
+    block: "",
     ownership: "",
     hfr_facility_id: "",
   });
@@ -494,6 +515,7 @@ export function ManageFacilityModal({
       name_hi: facility.name_hi ?? "",
       facility_type: facility.facility_type ?? "",
       district: facility.district ?? "",
+      block: facility.block ?? "",
       ownership: facility.ownership ?? "",
       hfr_facility_id: facility.hfr_facility_id ?? "",
     });
@@ -566,6 +588,7 @@ export function ManageFacilityModal({
         name_hi: details.name_hi.trim() || null,
         facility_type: details.facility_type.trim() || null,
         district: details.district.trim() || null,
+        block: details.block.trim() || null,
         ownership: (details.ownership || null) as "government" | "private" | null,
         hfr_facility_id: details.hfr_facility_id.trim() || null,
       });
@@ -823,6 +846,23 @@ export function ManageFacilityModal({
                     onChange={(nextDistrict) => setDetails((d) => ({ ...d, district: nextDistrict }))}
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-facility-block" className={labelCls}>
+                  {t("platform.block")}
+                </label>
+                <input
+                  id="edit-facility-block"
+                  name="facility_block"
+                  autoComplete="off"
+                  className={`mt-1.5 ${inputCls}`}
+                  placeholder={t("platform.blockPlaceholder")}
+                  value={details.block}
+                  maxLength={100}
+                  disabled={busy}
+                  onChange={(e) => setDetails((d) => ({ ...d, block: e.target.value }))}
+                />
               </div>
 
               <div>

@@ -49,3 +49,15 @@ export function formatDate(
       : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${Number(d)} ${months[Number(m) - 1] ?? m} ${y}`;
 }
+
+/**
+ * Two calendar dates as one range: "28 Sep – 26 Dec 2026". The year is said
+ * once when both ends share it; a single day is just that day.
+ */
+export function formatDateRange(start: string, end: string, locale: "en" | "hi" = "en"): string {
+  const to = formatDate(end, locale);
+  if (start.slice(0, 10) === end.slice(0, 10)) return to;
+  const from = formatDate(start, locale);
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  return `${sameYear ? from.replace(/ \d{4}$/, "") : from} – ${to}`;
+}

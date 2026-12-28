@@ -190,7 +190,11 @@ async def test_diagnostics_category_consistency_and_router_scope_checks(db, seed
     ])
     await db.flush()
     mon = AuthUser(sub=sub, username="cmo", roles={"monitor"}, facility_id=None)
-    rec_out = await monitor_router.get_patient_records(user=mon, db=db, district="Mathura")
+    await monitor_router.open_patient_records(
+        payload=monitor_router.RecordAccessIn(facility_id=fac2.id, reason="Checking a complaint from the district"),
+        _key="k", user=mon, db=db,
+    )
+    rec_out = await monitor_router.get_patient_records(user=mon, db=db, district="Mathura", page=1, page_size=50)
     svc_out = await monitor_router.get_services(user=mon, db=db, district="Mathura")
     assert rec_out.facility_id == fac2.id
     assert svc_out.facility_id == fac2.id

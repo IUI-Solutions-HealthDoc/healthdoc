@@ -7,6 +7,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { workspaceRoles } from "@/lib/auth";
 import { roleLabel as labelForRole } from "@/lib/auth/role-labels";
 import { useLocale } from "@/lib/i18n";
+import { officeName } from "@/lib/places";
 import { deskCounterLabel, useDeskCounter } from "@/features/receptionist/useDeskCounter";
 import { HealthDocBrand } from "./HealthDocBrand";
 import { listCriticalAlerts } from "@/features/lab/api";
@@ -255,7 +256,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
         )}
 
         {(() => {
-          const displayName = me?.full_name || user?.name || roleLabel;
+          const displayName = me?.full_name || (user?.name ? officeName(user.name, locale) : roleLabel);
           const subtitle =
             [me?.designation, me?.department?.name].filter(Boolean).join(" · ") || roleLabel;
           const chipContent = (

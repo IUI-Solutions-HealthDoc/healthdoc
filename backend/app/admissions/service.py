@@ -344,6 +344,10 @@ async def admit_patient(
     )
     db.add(admission)
     bed.status = "occupied"
+    if visit.department_id is None:
+        # A patient admitted without an OPD queue has no department on the visit,
+        # so department figures lost them; the ward's is where they are treated.
+        visit.department_id = ward.department_id
 
     # HD-13: Auto-update any matching pending admission dispositions for this visit or patient
     disposition_res = await db.execute(

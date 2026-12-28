@@ -1,6 +1,7 @@
 import Box from "@mui/material/Box";
 import TablePagination from "@mui/material/TablePagination";
 
+import { useLocale, type MessageKey } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 
 export interface TablePagerProps {
@@ -13,6 +14,13 @@ export interface TablePagerProps {
   onRowsPerPageChange?: (rowsPerPage: number) => void;
 }
 
+const PAGE_BUTTON: Record<"first" | "last" | "next" | "previous", MessageKey> = {
+  first: "table.firstPage",
+  last: "table.lastPage",
+  next: "table.nextPage",
+  previous: "table.previousPage",
+};
+
 /** The footer of every paged table: how many rows, which ones, and the arrows. */
 export function TablePager({
   count,
@@ -22,6 +30,7 @@ export function TablePager({
   onPageChange,
   onRowsPerPageChange,
 }: TablePagerProps) {
+  const { t } = useLocale();
   return (
     <Box
       sx={{
@@ -35,6 +44,9 @@ export function TablePager({
         page={page}
         rowsPerPage={rowsPerPage}
         rowsPerPageOptions={rowsPerPageOptions}
+        labelRowsPerPage={t("table.rowsPerPage")}
+        labelDisplayedRows={({ from, to, count: total }) => t("table.range", { from, to, count: total })}
+        getItemAriaLabel={(type) => t(PAGE_BUTTON[type])}
         onPageChange={(_, newPage) => onPageChange?.(newPage)}
         onRowsPerPageChange={(e) => onRowsPerPageChange?.(parseInt(e.target.value, 10))}
         sx={{

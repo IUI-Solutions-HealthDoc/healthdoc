@@ -7,6 +7,7 @@
  */
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
+import { formatDateRange } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 import { C, Loading, Panel } from "../charts";
@@ -14,7 +15,7 @@ import { useControlRoom } from "../ControlRoomContext";
 import { DiseaseTrends } from "../DiseaseTrends";
 
 export function DiseasesTab() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const { analytics, district, facilityId } = useControlRoom();
   const an = analytics.data;
 
@@ -24,7 +25,7 @@ export function DiseasesTab() {
         <Loading error={analytics.error} loading={t("common.loading")} />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground">{t("monitor.an.window", { start: an.start, end: an.end })}</p>
+          <p className="text-xs text-muted-foreground">{formatDateRange(an.start, an.end, locale)}</p>
           <Panel title={t("monitor.an.dxTitle")} note={t("monitor.an.dxNote")} tall>
             <ResponsiveContainer>
               <BarChart

@@ -1,22 +1,26 @@
 "use client";
 
 /**
- * The frame every control-room tab sits in: title, the area and time of the
- * data, the district filter, the time window, and the tab bar. The sidebar
- * carries the same tabs; this bar is for wall displays where it is closed.
+ * The frame every control-room page sits in: title, the area and time of the
+ * data, the filters that page uses, and refresh. The pages themselves are in
+ * the sidebar; a second row of the same links stood here and was removed (QA
+ * 26 Dec 2026), so the title names the page instead.
  */
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 
 import { formatDateTime } from "@/lib/api";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { districtName, stateName } from "@/lib/places";
 
 import type { MonitorBoard } from "./api";
+import { WindowPicker } from "./charts";
 import { ControlRoomProvider, WINDOWS, useControlRoom } from "./ControlRoomContext";
 
 export const MONITOR_TABS: { href: string; labelKey: MessageKey; usesWindow: boolean; usesFacility: boolean }[] = [
-  { href: "/monitor", labelKey: "monitor.tab.overview", usesWindow: true, usesFacility: false },
+  // Overview shows the window buttons in its Trends section, the only part they change.
+  { href: "/monitor", labelKey: "monitor.title", usesWindow: false, usesFacility: false },
   { href: "/monitor/patients", labelKey: "monitor.tab.patients", usesWindow: true, usesFacility: true },
   { href: "/monitor/doctors", labelKey: "monitor.tab.doctors", usesWindow: true, usesFacility: true },
   { href: "/monitor/pharmacy", labelKey: "monitor.tab.pharmacy", usesWindow: false, usesFacility: true },
@@ -42,13 +46,16 @@ export function ControlRoomLayout({ children }: { children: ReactNode }) {
 function Shell({ children }: { children: ReactNode }) {
   const { locale, t } = useLocale();
   const pathname = usePathname() ?? "/monitor";
-  const { board, district, setDistrict, facilityId, setFacilityId, days, setDays } = useControlRoom();
+  const {
+    board, analytics, operations, district, setDistrict, facilityId, setFacilityId, days, setDays,
+    refresh, refreshing, facilityName,
+  } = useControlRoom();
   const active = MONITOR_TABS.find((tab) => tab.href === pathname) ?? MONITOR_TABS[0];
 
   if (!board.data) {
     return (
       <div className="space-y-2">
-        <h1 className="text-xl font-semibold">{t("monitor.title")}</h1>
+        <h1 className="text-xl font-semibold">{t(active.labelKey)}</h1>
         <p className={board.error ? "text-sm text-danger" : "text-sm text-muted-foreground"} role={board.error ? "alert" : undefined}>
           {board.error ?? t("common.loading")}
         </p>
@@ -58,15 +65,19 @@ function Shell({ children }: { children: ReactNode }) {
 
   const data = board.data;
   const area = data.areas
-    .map((a) => (a.district ? `${a.district}, ${a.state_code}` : `${a.state_code} (${t("monitor.wholeState")})`))
+    .map((a) => {
+      const state = stateName(a.state_code, locale);
+      return a.district ? `${districtName(a.district, locale)}, ${state}` : `${state} (${t("monitor.wholeState")})`;
+    })
     .join(" · ");
   const captured = latestCapture(data);
+  const staleRead = (analytics.data && analytics.error) || (operations.data && operations.error) || null;
 
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold">{t("monitor.title")}</h1>
+          <h1 className="text-xl font-semibold">{t(active.labelKey)}</h1>
           <p className="text-sm text-muted-foreground">
             {/* The time of the data, not of the page load: "updated 3:37 pm"
                 over a 3:33 pm capture overstated how fresh it was (QA 16 Oct 2026). */}
@@ -75,6 +86,10 @@ function Shell({ children }: { children: ReactNode }) {
           {board.error ? (
             <p className="text-sm text-danger" role="alert">
               {t("monitor.stale")} {board.error}
+            </p>
+          ) : staleRead ? (
+            <p className="text-sm text-danger" role="alert">
+              {t("monitor.staleRead")} {staleRead}
             </p>
           ) : null}
         </div>
@@ -91,7 +106,7 @@ function Shell({ children }: { children: ReactNode }) {
               <option value="">{t("monitor.allDistricts")}</option>
               {data.districts.map((name) => (
                 <option key={name} value={name}>
-                  {name}
+                  {districtName(name, locale)}
                 </option>
               ))}
             </select>
@@ -109,49 +124,16 @@ function Shell({ children }: { children: ReactNode }) {
                 <option value="">{t("monitor.allFacilities")}</option>
                 {data.facilities.map((facility) => (
                   <option key={facility.facility_id} value={facility.facility_id}>
-                    {facility.name}
+                    {facilityName(facility.facility_id, facility.name)}
                   </option>
                 ))}
               </select>
             </label>
           ) : null}
-          {active.usesWindow ? (
-            <div className="flex items-center gap-1" role="group" aria-label={t("monitor.an.windowLabel")}>
-              {WINDOWS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setDays(n)}
-                  aria-pressed={days === n}
-                  className={`h-9 rounded-md border px-3 text-sm font-medium transition-colors ${days === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted/50"}`}
-                >
-                  {t("monitor.an.days", { n })}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          {active.usesWindow ? <WindowPicker windows={WINDOWS} days={days} onChange={setDays} /> : null}
+          <RefreshButton onClick={refresh} loading={refreshing} label={t("monitor.refresh")} />
         </div>
       </div>
-
-      <nav aria-label={t("monitor.tabsLabel")}>
-        <ul className="flex flex-wrap gap-x-1 gap-y-0.5 border-b border-border">
-          {MONITOR_TABS.map((tab) => {
-            const current = tab.href === active.href;
-            return (
-              <li key={tab.href}>
-                <Link
-                  href={tab.href}
-                  prefetch={false}
-                  aria-current={current ? "page" : undefined}
-                  className={`inline-block whitespace-nowrap border-b-2 px-2.5 py-2 text-xs sm:text-sm ${current ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-                >
-                  {t(tab.labelKey)}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
 
       <Suspense fallback={null}>{children}</Suspense>
     </div>
