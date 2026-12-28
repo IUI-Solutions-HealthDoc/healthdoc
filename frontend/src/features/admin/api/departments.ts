@@ -58,7 +58,7 @@ export function createDepartment(
 
 export function updateDepartment(
   departmentId: string,
-  payload: Partial<Pick<Department, "name" | "code" | "is_active">>,
+  payload: Partial<Pick<Department, "name" | "name_hi" | "code" | "is_active">>,
 ): Promise<Department> {
   return api<Department>(`/departments/${departmentId}`, {
     method: "PATCH",

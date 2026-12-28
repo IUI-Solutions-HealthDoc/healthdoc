@@ -11,9 +11,9 @@ import Typography from "@mui/material/Typography";
 import { Modal } from "@/components/ui/Modal";
 import { ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
-import { createRoom, type Department, type Room } from "../api/departments";
+import { createRoom, updateRoom, type Department, type Room } from "../api/departments";
 
-const FORM_ID = "create-room-form";
+const FORM_ID = "room-form";
 /** Same characters the server accepts for a room. */
 const ROOM_PATTERN = /^[A-Za-z0-9 _./-]+$/;
 const SHRUNK = { inputLabel: { shrink: true } };
@@ -21,19 +21,22 @@ const SHRUNK = { inputLabel: { shrink: true } };
 type Field = "departmentId" | "roomNumber";
 
 /** Mounted only while open, so closing it is what clears the fields. */
-export function RoomFormModal({ departments, departmentId, onClose, onCreated }: {
+export function RoomFormModal({ room, departments, departmentId, onClose, onSaved }: {
+  /** The one to rename. Without it the form makes a new room. */
+  room?: Room;
   departments: Department[];
   /** Chosen for the user when they came from that department's row. */
   departmentId: string;
   onClose: () => void;
-  onCreated: (room: Room) => void;
+  onSaved: (room: Room) => void;
 }) {
   const { localizeField, t } = useLocale();
-  const [values, setValues] = useState<Record<Field, string>>({ departmentId, roomNumber: "" });
+  const [values, setValues] = useState<Record<Field, string>>({ departmentId, roomNumber: room?.room_number ?? "" });
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const active = departments.filter((department) => department.is_active);
+  // A room stays in its department; only its name is corrected here.
+  const active = departments.filter((department) => department.is_active || department.id === room?.department_id);
 
   const setField = (field: Field, value: string) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -59,23 +62,29 @@ export function RoomFormModal({ departments, departmentId, onClose, onCreated }:
     setBusy(true);
     setSaveError(null);
     try {
-      onCreated(await createRoom(values.departmentId, roomNumber));
+      onSaved(room
+        ? await updateRoom(room.id, { room_number: roomNumber })
+        : await createRoom(values.departmentId, roomNumber));
     } catch (reason) {
-      setSaveError(reason instanceof ApiError ? reason.message : t("admin.msg.roomCouldNotBeCreated"));
+      setSaveError(reason instanceof ApiError
+        ? reason.message
+        : t(room ? "admin.msg.roomUpdateFailed" : "admin.msg.roomCouldNotBeCreated"));
       setBusy(false);
     }
   }
+
+  const title = room ? t("admin.departments.editRoom") : t("admin.departments.createRoom");
 
   return (
     <Modal
       open
       onClose={onClose}
-      title={t("admin.departments.createRoom")}
+      title={title}
       loading={busy}
       actions={
         <>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
-          <Button type="submit" form={FORM_ID} variant="contained">{t("admin.departments.createRoom")}</Button>
+          <Button type="submit" form={FORM_ID} variant="contained">{room ? t("common.save") : title}</Button>
         </>
       }
     >
@@ -85,11 +94,12 @@ export function RoomFormModal({ departments, departmentId, onClose, onCreated }:
           <TextField
             required
             select
+            disabled={Boolean(room)}
             label={t("monitor.department")}
             value={values.departmentId}
             onChange={(event) => setField("departmentId", event.target.value)}
             error={Boolean(errors.departmentId)}
-            helperText={errors.departmentId ?? t("admin.departments.roomDepartmentHelp")}
+            helperText={errors.departmentId ?? (room ? undefined : t("admin.departments.roomDepartmentHelp"))}
             slotProps={{
               ...SHRUNK,
               select: {
@@ -109,7 +119,7 @@ export function RoomFormModal({ departments, departmentId, onClose, onCreated }:
           </TextField>
           <TextField
             required
-            autoFocus={Boolean(departmentId)}
+            autoFocus={Boolean(departmentId) || Boolean(room)}
             label={t("admin.ui.roomNumberName")}
             value={values.roomNumber}
             onChange={(event) => setField("roomNumber", event.target.value)}

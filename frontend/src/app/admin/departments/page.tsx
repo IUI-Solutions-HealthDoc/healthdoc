@@ -19,6 +19,7 @@ import {
 import { DepartmentFormModal } from "@/features/admin/components/DepartmentFormModal";
 import { RoomFormModal } from "@/features/admin/components/RoomFormModal";
 import { ApiError } from "@/lib/api";
+import { FACILITY_TIME_ZONE } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 type View = "departments" | "rooms";
@@ -55,6 +56,18 @@ function TabLabel({ text, count }: { text: string; count: number | null }) {
   );
 }
 
+function NoRows({ text, onClear }: { text: string; onClear: (() => void) | null }) {
+  const { t } = useLocale();
+  return (
+    <div className="space-y-3 px-5 py-10 text-center text-sm text-muted-foreground">
+      <p>{text}</p>
+      {onClear ? (
+        <button type="button" onClick={onClear} className={ROW_ACTION}>{t("admin.departments.clearFilters")}</button>
+      ) : null}
+    </div>
+  );
+}
+
 export default function Page() {
   const { localizeField, t, locale } = useLocale();
   const [departments, setDepartments] = useState<Department[] | null>(null);
@@ -71,6 +84,8 @@ export default function Page() {
   const [creatingDepartment, setCreatingDepartment] = useState(false);
   /** The department to preselect; "" lets the user choose. Null means closed. */
   const [creatingRoomIn, setCreatingRoomIn] = useState<string | null>(null);
+  const [editingDepartment, setEditingDepartment] = useState<Department | null>(null);
+  const [editingRoom, setEditingRoom] = useState<Room | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -80,12 +95,26 @@ export default function Page() {
       setDepartments(departmentResponse.items);
       setRooms(roomResponse.items);
       setError(null);
+      return true;
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("admin.departments.errLoad"));
+      return false;
     } finally {
       setLoading(false);
     }
   }, [t]);
+
+  // A refresh that brings back the same rows changes nothing on the page, and
+  // was reported as a button that does not work. Say that it ran.
+  async function refresh() {
+    setMessage(null);
+    if (await load()) {
+      const time = new Date().toLocaleTimeString(locale === "hi" ? "hi-IN" : "en-IN", {
+        timeZone: FACILITY_TIME_ZONE, hour: "numeric", minute: "2-digit",
+      });
+      setMessage(t("admin.departments.refreshed", { time }));
+    }
+  }
 
   useEffect(() => {
     void load();
@@ -116,6 +145,12 @@ export default function Page() {
       const updated = await updateRoom(room.id, { is_active: !room.is_active });
       setRooms((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     }, t("admin.msg.roomUpdateFailed"));
+
+  const clearFilters = () => {
+    setQueries((current) => ({ ...current, [view]: "" }));
+    setStatuses((current) => ({ ...current, [view]: "all" }));
+    if (view === "rooms") setRoomsOf(null);
+  };
 
   const showRoomsOf = (departmentId: string) => {
     setRoomsOf(departmentId);
@@ -199,13 +234,13 @@ export default function Page() {
               value="departments"
               id="departments-tab"
               aria-controls="departments-panel"
-              label={<TabLabel text={t("admin.departments.tabDepartments")} count={departments?.length ?? null} />}
+              label={<TabLabel text={t("admin.departments.tabDepartments")} count={departments ? shownDepartments.length : null} />}
             />
             <Tab
               value="rooms"
               id="rooms-tab"
               aria-controls="rooms-panel"
-              label={<TabLabel text={t("admin.departments.tabRooms")} count={departments ? rooms.length : null} />}
+              label={<TabLabel text={t("admin.departments.tabRooms")} count={departments ? shownRooms.length : null} />}
             />
           </Tabs>
           <div className="flex flex-wrap items-center gap-2 pb-2 sm:pb-0">
@@ -239,7 +274,7 @@ export default function Page() {
               <option value="active">{t("admin.users.active")}</option>
               <option value="inactive">{t("admin.users.inactive")}</option>
             </select>
-            <RefreshButton onClick={() => void load()} loading={loading} />
+            <RefreshButton onClick={() => void refresh()} loading={loading} />
           </div>
         </div>
 
@@ -309,6 +344,14 @@ export default function Page() {
                             ) : null}
                             <button
                               type="button"
+                              onClick={() => setEditingDepartment(department)}
+                              aria-label={t("admin.departments.editNamed", { name })}
+                              className={ROW_ACTION}
+                            >
+                              {t("common.edit")}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => void toggleDepartment(department)}
                               disabled={savingId !== null}
                               aria-label={toggleName(department.is_active, name)}
@@ -325,9 +368,10 @@ export default function Page() {
               </table>
             </div>
             {shownDepartments.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                {t(departments.length === 0 ? "admin.departments.noDepartments" : "admin.departments.noDepartmentMatch")}
-              </p>
+              <NoRows
+                text={t(departments.length === 0 ? "admin.departments.noDepartments" : "admin.departments.noDepartmentMatch")}
+                onClear={departments.length === 0 ? null : clearFilters}
+              />
             ) : null}
           </div>
         ) : (
@@ -359,16 +403,26 @@ export default function Page() {
                           )}
                         </td>
                         <td className="px-5 py-3.5"><StatusPill active={room.is_active} /></td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => void toggleRoom(room)}
-                            disabled={savingId !== null}
-                            aria-label={toggleName(room.is_active, room.room_number)}
-                            className={ROW_ACTION}
-                          >
-                            {toggleLabel(room.is_active)}
-                          </button>
+                        <td className="whitespace-nowrap px-5 py-3.5">
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingRoom(room)}
+                              aria-label={t("admin.departments.editNamed", { name: room.room_number })}
+                              className={ROW_ACTION}
+                            >
+                              {t("common.edit")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void toggleRoom(room)}
+                              disabled={savingId !== null}
+                              aria-label={toggleName(room.is_active, room.room_number)}
+                              className={ROW_ACTION}
+                            >
+                              {toggleLabel(room.is_active)}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -377,9 +431,10 @@ export default function Page() {
               </table>
             </div>
             {shownRooms.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                {t(rooms.length === 0 ? "admin.departments.noRooms" : "admin.departments.noRoomMatch")}
-              </p>
+              <NoRows
+                text={t(rooms.length === 0 ? "admin.departments.noRooms" : "admin.departments.noRoomMatch")}
+                onClear={rooms.length === 0 ? null : clearFilters}
+              />
             ) : null}
           </div>
         )}
@@ -388,7 +443,7 @@ export default function Page() {
       {creatingDepartment ? (
         <DepartmentFormModal
           onClose={() => setCreatingDepartment(false)}
-          onCreated={(created) => {
+          onSaved={(created) => {
             setDepartments((current) => [...(current ?? []), created]);
             setError(null);
             setMessage(t("admin.msg.departmentCreatedInYourFacility"));
@@ -401,11 +456,37 @@ export default function Page() {
           departments={departments ?? []}
           departmentId={creatingRoomIn}
           onClose={() => setCreatingRoomIn(null)}
-          onCreated={(created) => {
+          onSaved={(created) => {
             setRooms((current) => [...current, created]);
             setError(null);
             setMessage(t("admin.msg.roomCreated"));
             setCreatingRoomIn(null);
+          }}
+        />
+      ) : null}
+      {editingDepartment ? (
+        <DepartmentFormModal
+          department={editingDepartment}
+          onClose={() => setEditingDepartment(null)}
+          onSaved={(saved) => {
+            setDepartments((current) => current?.map((item) => (item.id === saved.id ? saved : item)) ?? null);
+            setError(null);
+            setMessage(t("admin.departments.departmentSaved", { name: departmentName(saved) }));
+            setEditingDepartment(null);
+          }}
+        />
+      ) : null}
+      {editingRoom ? (
+        <RoomFormModal
+          room={editingRoom}
+          departments={departments ?? []}
+          departmentId={editingRoom.department_id}
+          onClose={() => setEditingRoom(null)}
+          onSaved={(saved) => {
+            setRooms((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+            setError(null);
+            setMessage(t("admin.departments.roomSaved", { name: saved.room_number }));
+            setEditingRoom(null);
           }}
         />
       ) : null}

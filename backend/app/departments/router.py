@@ -11,6 +11,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
  
+from app.audit.actions import AuditAction
+from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.departments import service
@@ -28,6 +30,28 @@ from app.departments.schemas import (
 router = APIRouter(prefix="/departments", tags=["departments"])
 
 
+async def _audit(db: AsyncSession, user, resource: str, before: dict | None, after: dict) -> None:
+    """Names, codes and closures appear on prescriptions, bills and reports, so
+    who changed one is on the record. A save that changed nothing is not."""
+    if before == after:
+        return
+    changed = [field for field in after if before is None or before[field] != after[field]]
+    await write_audit_log(
+        db, facility_id=user.facility_id, user_id=user.id, resource_type=resource, resource_id=uuid.UUID(after["id"]),
+        action=AuditAction.CREATE if before is None else AuditAction.UPDATE,
+        old_value=None if before is None else {field: before[field] for field in changed},
+        new_value={field: after[field] for field in changed},
+    )
+
+
+def _department_dict(dept) -> dict:
+    return DepartmentOut.model_validate(dept).model_dump(mode="json", exclude={"updated_at"})
+
+
+def _room_dict(room) -> dict:
+    return RoomOut.model_validate(room).model_dump(mode="json", exclude={"updated_at"})
+
+
 # ---------------- CREATE DEPARTMENT ----------------
 @router.post("", status_code=201, dependencies=[Depends(require_roles("admin"))])
 async def create_department(
@@ -42,6 +66,7 @@ async def create_department(
         code=payload.code,
         facility_id=current_db_user.facility_id,
     )
+    await _audit(db, current_db_user, "departments", None, _department_dict(dept))
     return DepartmentOut.model_validate(dept).model_dump(mode="json")
  
  
@@ -83,6 +108,7 @@ async def create_room(
         room_number=payload.room_number,
         facility_id=current_db_user.facility_id,
     )
+    await _audit(db, current_db_user, "rooms", None, _room_dict(room))
     return RoomOut.model_validate(room).model_dump(mode="json")
  
  
@@ -131,6 +157,7 @@ async def update_room(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    before = _room_dict(await service.get_room(db, room_id, current_db_user.facility_id))
     room = await service.update_room(
         db,
         room_id,
@@ -138,6 +165,7 @@ async def update_room(
         is_active=payload.is_active,
         facility_id=current_db_user.facility_id,
     )
+    await _audit(db, current_db_user, "rooms", before, _room_dict(room))
     return RoomOut.model_validate(room).model_dump(mode="json")
 
  
@@ -162,6 +190,7 @@ async def update_department(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    before = _department_dict(await service.get_department(db, department_id, current_db_user.facility_id))
     dept = await service.update_department(
         db,
         department_id,
@@ -172,4 +201,5 @@ async def update_department(
         is_active=payload.is_active,
         facility_id=current_db_user.facility_id,
     )
+    await _audit(db, current_db_user, "departments", before, _department_dict(dept))
     return DepartmentOut.model_validate(dept).model_dump(mode="json")

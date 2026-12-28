@@ -28,11 +28,13 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.users import account_request_service as service
+from app.users.models import User
 from app.users.schemas import (
     AccountRequestApprove,
     AccountRequestCreate,
@@ -62,6 +64,23 @@ def _department_unavailable(message: str) -> HTTPException:
     )
 
 
+async def _all_with_names(db: AsyncSession, rows: list) -> list[AccountRequestOut]:
+    """Who asked and who decided, by name: a checker cannot judge a UUID."""
+    ids = {value for row in rows for value in (row.requested_by, row.decided_by) if value is not None}
+    names = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))).tuples().all()) if ids else {}
+    return [
+        AccountRequestOut.model_validate(row).model_copy(update={
+            "requested_by_name": names.get(row.requested_by),
+            "decided_by_name": names.get(row.decided_by),
+        })
+        for row in rows
+    ]
+
+
+async def _with_names(db: AsyncSession, row) -> AccountRequestOut:
+    return (await _all_with_names(db, [row]))[0]
+
+
 @router.get(
     "",
     response_model=AccountRequestListOut,
@@ -84,7 +103,7 @@ async def list_account_requests(
         page_size=page_size,
     )
     return AccountRequestListOut(
-        items=[AccountRequestOut.model_validate(r) for r in rows],
+        items=await _all_with_names(db, rows),
         page=page,
         page_size=page_size,
     )
@@ -106,7 +125,7 @@ async def get_account_request(
         )
     except service.AccountRequestNotFound:
         raise _not_found()
-    return AccountRequestOut.model_validate(row)
+    return await _with_names(db, row)
 
 
 @router.post(
@@ -138,7 +157,7 @@ async def create_account_request(
         )
     await db.commit()
     await db.refresh(row)
-    return AccountRequestOut.model_validate(row)
+    return await _with_names(db, row)
 
 
 @router.post(
@@ -199,7 +218,7 @@ async def approve_account_request(
         )
     await db.commit()
     await db.refresh(row)
-    return AccountRequestOut.model_validate(row)
+    return await _with_names(db, row)
 
 
 @router.post(
@@ -241,4 +260,4 @@ async def reject_account_request(
         )
     await db.commit()
     await db.refresh(row)
-    return AccountRequestOut.model_validate(row)
+    return await _with_names(db, row)

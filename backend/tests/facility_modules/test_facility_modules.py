@@ -186,3 +186,23 @@ async def test_the_list_mixes_stored_rows_and_defaults(db):
     assert items["ot"].id is not None, "a stored decision"
     assert items["lab"].is_enabled is True
     assert items["lab"].id is None, "still a default"
+
+
+async def test_staff_are_told_why_a_module_is_off(db):
+    """The page said "Not offered at this facility" and kept the reason the
+    administrator had typed to itself (QA, 24 Dec 2026)."""
+    from app.common.capabilities_router import facility_capabilities
+
+    admin = _Admin(await _facility(db))
+    assert (await facility_capabilities(admin, db=db))["disabled_reasons"] == {}
+    await fm.update_facility_module(
+        "ot", fm.FacilityModuleUpdate(is_enabled=False, disabled_reason="Theatre under repair"), admin, db=db)
+    assert (await facility_capabilities(admin, db=db))["disabled_reasons"] == {"ot": "Theatre under repair"}
+
+    patient = _Admin(admin.facility_id)
+    patient.roles = ["patient"]
+    shown = await facility_capabilities(patient, db=db)
+    assert shown["modules"]["ot"] is False and shown["disabled_reasons"] == {}
+
+    await fm.update_facility_module("ot", fm.FacilityModuleUpdate(is_enabled=True), admin, db=db)
+    assert (await facility_capabilities(admin, db=db))["disabled_reasons"] == {}
