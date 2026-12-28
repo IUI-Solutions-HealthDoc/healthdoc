@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { useLocale } from "@/lib/i18n";
@@ -80,30 +80,45 @@ export function useResults() {
     [items],
   );
 
+  // Which opening of a result a reply belongs to. A slow reply for the
+  // previous patient must never fill the panel of the one now open.
+  const opening = useRef(0);
+
+  const close = useCallback(() => {
+    opening.current++;
+    setSelected(null);
+  }, []);
+
   const select = useCallback(async (item: ResultWorklistItem) => {
+    const request = ++opening.current;
+    const isOpen = () => request === opening.current;
     setSelected(item);
     setLabVersions([]);
     setRadVersions([]);
     setReviews([]);
     setViewingVersion(null);
+    setDetailLoading(false);
     if (!item.result_status) return; // nothing reported yet
 
     setDetailLoading(true);
     try {
       if (item.order_type === "lab") {
         const rows = await getLabResults(item.id);
+        if (!isOpen()) return;
         setLabVersions(rows);
         setViewingVersion((rows.find((r) => r.is_current) ?? rows[0])?.version ?? null);
       } else {
         const rows = await getRadiologyReports(item.id);
+        if (!isOpen()) return;
         setRadVersions(rows);
         setViewingVersion((rows.find((r) => r.is_current) ?? rows[0])?.version ?? null);
       }
-      setReviews(await getReviewsForItem(item.encounter_id, item.id, item.order_type));
+      const itemReviews = await getReviewsForItem(item.encounter_id, item.id, item.order_type);
+      if (isOpen()) setReviews(itemReviews);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("doctor.toast.loadResultFailed"));
+      if (isOpen()) toast.error(e instanceof Error ? e.message : t("doctor.toast.loadResultFailed"));
     } finally {
-      setDetailLoading(false);
+      if (isOpen()) setDetailLoading(false);
     }
   }, [t]);
 
@@ -133,6 +148,7 @@ export function useResults() {
   const advance = useCallback(
     async (status: Exclude<DoctorReviewStatus, "pending">, notes?: string) => {
       if (!selected) return;
+      const request = opening.current;
       setSigning(true);
       try {
         // The encounter the order was placed in, from the worklist row —
@@ -150,11 +166,11 @@ export function useResults() {
           ? await updateDoctorReview(existing.id, { status: "reviewed" })
           : existing;
         const updated = await updateDoctorReview(base.id, { status, notes });
-        setReviews([updated]);
+        if (request === opening.current) setReviews([updated]);
         setItems((prev) =>
           prev.map((i) => (i.id === selected.id ? { ...i, review_status: status } : i)),
         );
-        setSelected((prev) => (prev ? { ...prev, review_status: status } : prev));
+        setSelected((prev) => (prev?.id === selected.id ? { ...prev, review_status: status } : prev));
         // No localOnly() suffix: this write really persists now. Keeping it
         // would be a stale reassurance in the other direction — telling a
         // clinician a sign-off did NOT save when it did.
@@ -179,6 +195,7 @@ export function useResults() {
     setFilter,
     selected,
     select,
+    close,
     detailLoading,
     labResult,
     radReport,

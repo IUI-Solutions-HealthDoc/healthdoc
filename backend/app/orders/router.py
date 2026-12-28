@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi import status as http_status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.allergies.service import AllergyConflict
@@ -36,6 +37,7 @@ from app.orders.schemas import (
     ResultWorklistItemOut,
     ResultWorklistOut,
 )
+from app.users.models import User
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -259,8 +261,18 @@ async def get_external_results(
         raise HTTPException(
             status_code=http_status.HTTP_404_NOT_FOUND, detail="order_not_found"
         ) from None
+    ids = {row.recorded_by for row in rows}
+    names = (
+        dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))).all())
+        if ids else {}
+    )
     return ExternalResultListOut(
-        items=[ExternalResultOut.model_validate(row) for row in rows]
+        items=[
+            ExternalResultOut.model_validate(row).model_copy(
+                update={"recorded_by_name": names.get(row.recorded_by)}
+            )
+            for row in rows
+        ]
     )
 
 

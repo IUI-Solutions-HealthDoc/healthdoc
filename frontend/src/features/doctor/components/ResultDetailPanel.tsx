@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { meridian } from "@/styles/theme";
 import { formatDateTime } from "../lib/formatters";
-import { doctorPanelSx, doctorButtonSx } from "../panelSx";
+import { doctorButtonSx } from "../panelSx";
 import type {
   LabResult,
   RadiologyReport,
@@ -26,7 +26,7 @@ import { ResultSignOffModal } from "./ResultSignOffModal";
 import { useLocale } from "@/lib/i18n";
 
 export interface ResultDetailPanelProps {
-  item: ResultWorklistItem | null;
+  item: ResultWorklistItem;
   loading: boolean;
   labResult: LabResult | null;
   radReport: RadiologyReport | null;
@@ -58,35 +58,19 @@ export function ResultDetailPanel({
   const [signOpen, setSignOpen] = React.useState(false);
   const alreadySigned = review?.status === "signed_off";
 
-  if (!item) {
-    return (
-      <Box sx={doctorPanelSx}>
-        <Typography
-          sx={{ color: meridian.textSecondary, fontSize: "0.875rem", textAlign: "center", py: 3 }}
-        >{t("doctor.ui.selectAResultFromTheList")}</Typography>
-      </Box>
-    );
-  }
-
   const reported = labResult?.created_at ?? radReport?.created_at;
   const reporter = labResult?.created_by_name ?? radReport?.created_by_name;
   const status = labResult?.status ?? radReport?.status;
 
   return (
-    <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
-      <Stack direction="row" spacing={2} sx={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-        <Box>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", gap: 1 }}>
-            <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{item.test_name}</Typography>
-            <Badge variant="outline">
-              {item.order_type === "lab" ? t("doctor.orderType.lab") : (item.modality?.toUpperCase() ?? t("sidebar.radiology"))}
-            </Badge>
-            {status && <StatusChip status={status} />}
-            {(Boolean(labResult?.result_data?._has_critical) ||
-              Boolean((radReport as { is_critical?: boolean } | null)?.is_critical)) && <CriticalBadge />}
-          </Stack>
-          <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.5 }}>{t("doctor.ui.patientNameUhidUhidAccessionNumber", { patient_name: item.patient_name, uhid: item.uhid, accession_number: item.accession_number })}</Typography>
-        </Box>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", gap: 1 }}>
+        <Badge variant="outline">
+          {item.order_type === "lab" ? t("doctor.orderType.lab") : (item.modality?.toUpperCase() ?? t("sidebar.radiology"))}
+        </Badge>
+        {status && <StatusChip status={status} />}
+        {(Boolean(labResult?.result_data?._has_critical) ||
+          Boolean((radReport as { is_critical?: boolean } | null)?.is_critical)) && <CriticalBadge />}
       </Stack>
 
       {versions.length > 1 && (

@@ -13,6 +13,7 @@ export interface ExternalResult extends ExternalResultInput {
   order_id: string;
   result_file_id: string | null;
   recorded_by: string;
+  recorded_by_name?: string | null;
   recorded_at: string;
   created_at: string;
 }

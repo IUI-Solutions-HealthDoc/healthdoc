@@ -369,6 +369,8 @@ async def test_dynamic_forms_and_submissions(db):
     patient_subs = await list_patient_submissions(db, adult.id)
     assert len(patient_subs) >= 1
     assert patient_subs[0].id == sub.id
+    assert patient_subs[0].form_title and patient_subs[0].submitted_by_name == staff.full_name
+    assert {"npo_hours", "pac_fitness"} <= {field["id"] for field in patient_subs[0].fields_schema}
 
 
 async def test_clinical_order_sets_protocol_application(db):

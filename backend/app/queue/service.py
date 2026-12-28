@@ -1852,10 +1852,11 @@ async def get_pending_lab_orders(
 
     provider = User.__table__.alias("ordering_provider")
     result = await db.execute(
-        select(LabOrderItem)
+        select(LabOrderItem, Patient)
         .join(Order, Order.id == LabOrderItem.order_id)
         .join(Encounter, Encounter.id == Order.encounter_id)
         .join(Visit, Visit.id == Encounter.visit_id)
+        .join(Patient, Patient.id == Visit.patient_id)
         .outerjoin(provider, provider.c.id == Encounter.provider_user_id)
         .where(
             Order.facility_id == caller_facility_id,
@@ -1869,11 +1870,10 @@ async def get_pending_lab_orders(
         )
         .order_by(LabOrderItem.created_at)
     )
-    items = result.scalars().all()
- 
+
     now = datetime.now(UTC)
     out = []
-    for item in items:
+    for item, patient in result.all():
         created = item.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=UTC)
@@ -1882,6 +1882,8 @@ async def get_pending_lab_orders(
         out.append({
             "lab_order_item_id": item.id,
             "accession_number": item.accession_number,
+            "patient_name": patient.full_name,
+            "patient_identifier": patient.uhid or patient.thid,
             "test_name": item.test_name,
             "status": item.status,
             "estimated_minutes": item.estimated_minutes,

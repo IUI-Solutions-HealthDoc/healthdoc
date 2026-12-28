@@ -35,9 +35,11 @@ import { useAuth } from "@/providers/auth-provider";
 
 import { DynamicFormRenderer } from "./components/DynamicFormRenderer";
 
+import { SubmissionCard } from "./components/SubmissionCard";
+
 import type { ClinicalOrderSet, FormDefinition, FormSubmission } from "./types";
 
-import { api, formatDateTime } from "@/lib/api";
+import { api } from "@/lib/api";
 
 import { useLocale } from "@/lib/i18n";
 
@@ -491,9 +493,9 @@ export function FormsPage() {
 
                     <div className="font-bold text-foreground">{def.title}</div>
 
-                    <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
+                    <div className="text-xs text-muted-foreground mt-0.5">
 
-                      {def.code} • {t("forms.fieldsCount", { count: def.fields_schema.length })}
+                      {t("forms.fieldsCount", { count: def.fields_schema.length })}
 
                     </div>
 
@@ -509,9 +511,13 @@ export function FormsPage() {
 
                 <button
 
+                  type="button"
+
                   onClick={() => setActiveTab("history")}
 
-                  className={`w-full text-left p-3 rounded-xl border transition-all text-xs flex items-center gap-2 ${
+                  disabled={!activePatient}
+
+                  className={`w-full text-left p-3 rounded-xl border transition-all text-xs flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60 ${
 
                     activeTab === "history"
 
@@ -529,13 +535,17 @@ export function FormsPage() {
 
                     <div className="font-bold text-foreground">{t("forms.patientSubmissions")}</div>
 
-                    <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
+                    <div className="text-xs text-muted-foreground mt-0.5">
 
-                      {historyError
+                      {!activePatient
 
-                        ? t("forms.historyUnavailable")
+                        ? t("forms.findPatientFirst")
 
-                        : t("forms.completedRecords", { count: submissions.length })}
+                        : historyError
+
+                          ? t("forms.historyUnavailable")
+
+                          : t("forms.completedRecords", { count: submissions.length })}
 
                     </div>
 
@@ -579,7 +589,7 @@ export function FormsPage() {
 
                 <div className="rounded-2xl border border-dashed border-border p-12 text-center text-muted-foreground text-sm">
 
-                  {t("forms.selectFormPatient")}
+                  {formDefs.length === 0 ? t("forms.noForms") : t("forms.selectFormPatient")}
 
                 </div>
 
@@ -649,41 +659,7 @@ export function FormsPage() {
 
                     {submissions.map((sub) => (
 
-                      <div
-
-                        key={sub.id}
-
-                        className="p-4 rounded-xl border border-border bg-background space-y-2 text-xs"
-
-                      >
-
-                        <div className="flex items-center justify-between">
-
-                          <span className="font-bold text-foreground">
-
-                            {t("forms.submissionLabel", { id: sub.id.slice(0, 8) })}
-
-                          </span>
-
-                          <span className="text-[11px] text-muted-foreground font-mono">
-
-                            {formatDateTime(sub.submitted_at || sub.created_at)}
-
-                          </span>
-
-                        </div>
-
-                        <div className="bg-muted/30 p-3 rounded-lg font-mono text-[11px] max-h-40 overflow-y-auto">
-
-                          <pre className="whitespace-pre-wrap">
-
-                            {JSON.stringify(sub.form_data, null, 2)}
-
-                          </pre>
-
-                        </div>
-
-                      </div>
+                      <SubmissionCard key={sub.id} submission={sub} forms={formDefs} />
 
                     ))}
 
@@ -703,17 +679,11 @@ export function FormsPage() {
 
 
 
-      {activePatient && (
+      {/* Mounted only while open, so it starts on the first set of the list as loaded. */}
 
-        <ClinicalOrderSetsModal
+      {isOrderSetOpen && (
 
-          isOpen={isOrderSetOpen}
-
-          onClose={() => setIsOrderSetOpen(false)}
-
-          orderSets={orderSets}
-
-        />
+        <ClinicalOrderSetsModal onClose={() => setIsOrderSetOpen(false)} orderSets={orderSets} />
 
       )}
 

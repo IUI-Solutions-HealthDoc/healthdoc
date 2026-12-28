@@ -74,6 +74,7 @@ type NavItem = {
   icon: LucideIcon;
   area: NavArea;
   areaByRole?: Partial<Record<Role, NavArea>>;
+  labelKeyByRole?: Partial<Record<Role, MessageKey>>;
   roles: readonly Role[];
 };
 
@@ -263,10 +264,16 @@ const NAV_ITEMS: readonly NavItem[] = [
     areaByRole: { [ROLES.ADMIN]: "hospital_services" },
     roles: [ROLES.PHARMACIST, ROLES.ADMIN],
   },
-  { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical", roles: [ROLES.PHARMACIST, ROLES.HOD] },
+  { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical", roles: [ROLES.PHARMACIST, ROLES.HOD],
+    // A head of department gets only the indents there, and the page is titled so.
+    labelKeyByRole: { [ROLES.HOD]: "sidebar.departmentIndents" } },
   // Patient portal
   { href: "/patient-portal", labelKey: "sidebar.myHealthRecord", icon: UserRound, area: "patient", roles: [ROLES.PATIENT] },
 ];
+
+function itemLabelKey(item: NavItem, primaryRole: Role | null): MessageKey {
+  return (primaryRole && item.labelKeyByRole?.[primaryRole]) || item.labelKey;
+}
 
 function resolveItemArea(item: NavItem, primaryRole: Role | null): NavArea {
   if (primaryRole && item.areaByRole?.[primaryRole]) {
@@ -396,12 +403,12 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
         ...section,
         items: section.items.filter(
           (item) =>
-            t(item.labelKey).toLowerCase().includes(trimmedQuery) ||
+            t(itemLabelKey(item, role)).toLowerCase().includes(trimmedQuery) ||
             section.label.toLowerCase().includes(trimmedQuery),
         ),
       }))
       .filter((section) => section.items.length > 0);
-  }, [isSearching, sections, t, trimmedQuery]);
+  }, [isSearching, role, sections, t, trimmedQuery]);
 
   const renderLink = (item: NavItem) => {
     const Icon = item.icon;
@@ -434,7 +441,7 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
           }`}
           aria-hidden="true"
         />
-        <span className="truncate">{t(item.labelKey)}</span>
+        <span className="truncate">{t(itemLabelKey(item, role))}</span>
       </Link>
     );
   };

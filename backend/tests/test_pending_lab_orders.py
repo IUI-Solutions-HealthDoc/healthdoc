@@ -104,6 +104,9 @@ async def test_order_with_no_item_department_counts_for_the_ordering_doctors_dep
 
     result = await service.get_pending_lab_orders(db, gen_med, facility_id)
     assert [item["test_name"] for item in result] == ["Widal Test"]
+    # The head of department follows up a patient, not an accession number.
+    patient = await db.get(Patient, order.patient_id)
+    assert (result[0]["patient_name"], result[0]["patient_identifier"]) == ("Aastha", patient.uhid)
 
 
 async def test_visit_department_wins_over_the_doctors_home_department(db):

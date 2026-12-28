@@ -5,6 +5,7 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
+import { Drawer } from "@/components/ui/Drawer";
 import { useResults } from "../hooks/useResults";
 import { ResultDetailPanel } from "./ResultDetailPanel";
 import { ResultsWorklistPanel } from "./ResultsWorklistPanel";
@@ -26,11 +27,11 @@ export function ResultsWorkspace() {
 }
 
 /**
- * Week 5 — result viewers + doctor sign-off. Stacked single-purpose panels,
- * same treatment as the consultation screen: worklist on top, the opened
- * result below it.
+ * Result viewers and doctor sign-off. The opened result slides in beside the
+ * worklist: below it, it was out of sight after 200 rows (QA 25 Dec 2026).
  */
 function LocalResultsWorkspace() {
+  const { t } = useLocale();
   const {
     items,
     counts,
@@ -40,6 +41,7 @@ function LocalResultsWorkspace() {
     setFilter,
     selected,
     select,
+    close,
     detailLoading,
     labResult,
     radReport,
@@ -78,21 +80,35 @@ function LocalResultsWorkspace() {
         onSelect={select}
       />
 
-      <ResultDetailPanel
-        item={selected}
-        loading={detailLoading}
-        labResult={labResult}
-        radReport={radReport}
-        versions={versions}
-        viewingVersion={viewingVersion}
-        onVersionChange={setViewingVersion}
-        viewingIsCurrent={viewingIsCurrent}
-        review={review}
-        
-        signing={signing}
-        onSign={(notes?: string) => advance("signed_off", notes)}
-        onMarkReviewed={() => advance("reviewed")}
-      />
+      {selected ? (
+        <Drawer
+          open
+          onClose={close}
+          width={760}
+          title={selected.test_name}
+          subtitle={t("doctor.ui.patientNameUhidUhidAccessionNumber", {
+            patient_name: selected.patient_name,
+            uhid: selected.uhid,
+            accession_number: selected.accession_number,
+          })}
+        >
+          <ResultDetailPanel
+            key={selected.id}
+            item={selected}
+            loading={detailLoading}
+            labResult={labResult}
+            radReport={radReport}
+            versions={versions}
+            viewingVersion={viewingVersion}
+            onVersionChange={setViewingVersion}
+            viewingIsCurrent={viewingIsCurrent}
+            review={review}
+            signing={signing}
+            onSign={(notes?: string) => advance("signed_off", notes)}
+            onMarkReviewed={() => advance("reviewed")}
+          />
+        </Drawer>
+      ) : null}
     </Box>
   );
 }
