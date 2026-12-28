@@ -10,26 +10,15 @@ import {
   type Artefact, type ConsentRequest, type HiType, type Purpose, type Workspace,
 } from "./api";
 import { PageHeading } from "@/components/common/PageHeading";
+import { localToday } from "@/lib/dates";
+import { sexLabel } from "@/lib/sex-label";
 import { ExternalRecordViewer } from "./ExternalRecordViewer";
 import { DocumentSharing } from "./DocumentSharing";
+import { DELIVERY_LABELS, formatHiType, RECORD_LABELS, statusText, TRANSFER_LABELS } from "./labels";
 
 const inputClass = "w-full rounded-md border border-border bg-background px-3 py-2";
 const buttonClass = "rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50";
-
-const HI_TYPE_LABELS: Record<string, string> = {
-  OPConsultation: "OP Consultation",
-  HealthDocumentRecord: "Health Document",
-  DiagnosticReport: "Diagnostic Report",
-  DischargeSummary: "Discharge Summary",
-  ImmunizationRecord: "Immunization Record",
-  WellnessRecord: "Wellness Record",
-  Prescription: "Prescription",
-  Invoice: "Invoice",
-};
-
-function formatHiType(hiType: string): string {
-  return HI_TYPE_LABELS[hiType] ?? hiType;
-}
+const quietButtonClass = "rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50";
 
 const PURPOSE_LABELS: Record<string, MessageKey> = {
   CAREMGT: "doctor.abdm.purposeCareManagement",
@@ -56,7 +45,6 @@ function ConsentDetails({ request, patientName, abhaNumber }: {
 }) {
   const { t } = useLocale();
   const purpose = PURPOSE_LABELS[request.purpose_code];
-  const status = STATUS_LABELS[request.status];
   // Several hospitals may answer one request; the patient sets one permission
   // for all of them, so the first fetched grant describes it.
   const granted: Artefact | undefined = request.artefacts.find((artefact) => artefact.expires_at);
@@ -86,7 +74,7 @@ function ConsentDetails({ request, patientName, abhaNumber }: {
   return (
     <div className="space-y-2">
       <h3 className="font-medium">
-        {status ? t(status) : request.status}
+        {statusText(t, STATUS_LABELS, request.status)}
         {" · "}
         {request.status_at ? formatDateTime(request.status_at) : t("doctor.abdm.timeNotRecorded")}
       </h3>
@@ -113,8 +101,11 @@ export function AbdmWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function search() {
-    if (query.trim().length < 2 || !dob) {
-      setError(t("doctor.abdm.errSearchIncomplete"));
+    const missing = query.trim().length < 2 || !dob;
+    if (missing || dob > localToday()) {
+      setMatches([]);
+      setHasSearched(false);
+      setError(t(missing ? "doctor.abdm.errSearchIncomplete" : "doctor.abdm.errDobInFuture"));
       return;
     }
     setBusy(true);
@@ -134,62 +125,75 @@ export function AbdmWorkspace() {
   }
   return (
     <div className="space-y-6 p-5">
-      <PageHeading titleKey="doctor.abdmTitle" />
+      <PageHeading titleKey="doctor.abdmTitle" subtitleKey="doctor.abdmSubtitle" />
       <form
         className="surface-card space-y-3 p-5"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void search();
         }}
       >
-        <label className="block space-y-1">
-          <span>{t("doctor.abdm.findPatientByName")}</span>
-          <input
-            className={inputClass}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setHasSearched(false);
-            }}
-            required
-            minLength={2}
-            maxLength={120}
-            autoComplete="off"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span>{t("doctor.abdm.dateOfBirth")}</span>
-          <input
-            type="date"
-            className={inputClass}
-            value={dob}
-            onChange={(event) => {
-              setDob(event.target.value);
-              setHasSearched(false);
-            }}
-            required
-          />
-        </label>
+        <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+          <label className="block space-y-1">
+            <span className="text-sm font-medium">{t("doctor.abdm.findPatientByName")}</span>
+            <input
+              className={inputClass}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setHasSearched(false);
+              }}
+              maxLength={120}
+              autoComplete="off"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-sm font-medium">{t("doctor.abdm.dateOfBirth")}</span>
+            <input
+              type="date"
+              className={inputClass}
+              value={dob}
+              onChange={(event) => {
+                setDob(event.target.value);
+                setHasSearched(false);
+              }}
+              max={localToday()}
+            />
+          </label>
+        </div>
         <button className={buttonClass} disabled={busy}>
           {busy ? t("common.searching") : t("doctor.abdm.searchPatients")}
         </button>
         {error && <p role="alert" className="text-danger">{error}</p>}
         {hasSearched && !busy && !error && matches.length === 0 && (
           <p role="status" className="text-sm text-muted-foreground">
-            No patient found matching your search.
+            {t("doctor.abdm.noPatientFound")}
           </p>
         )}
-        <ul className="space-y-2">
+        {matches.length > 0 && <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
           {matches.map((patient) => (
             <li key={patient.id}>
-              <button type="button" className="text-left underline" onClick={() => setSelected(patient)}>
-                {patient.full_name} · {patient.uhid ?? t("doctor.abdm.noUhid")} ·{" "}
-                {patient.sex ? patient.sex.charAt(0).toUpperCase() + patient.sex.slice(1) : "Unknown"} ·{" "}
-                {patient.age_years != null ? `${patient.age_years} yrs` : t("doctor.abdm.unknownAge")}
+              <button
+                type="button"
+                aria-pressed={selected?.id === patient.id}
+                className={`block w-full px-4 py-3 text-left hover:bg-muted ${selected?.id === patient.id ? "bg-primary/5" : ""}`}
+                onClick={() => setSelected(patient)}
+              >
+                <span className="block font-medium text-primary">{patient.full_name}</span>
+                <span className="block text-sm text-muted-foreground">
+                  {[
+                    patient.uhid ?? t("doctor.abdm.noUhid"),
+                    sexLabel(t, patient.sex),
+                    patient.age_years != null
+                      ? t("receptionist.abha.ageYears", { years: patient.age_years })
+                      : t("doctor.abdm.unknownAge"),
+                  ].join(" · ")}
+                </span>
               </button>
             </li>
           ))}
-        </ul>
+        </ul>}
         {matches.length === 20 && (
           <p className="text-sm text-muted-foreground">{t("doctor.abdm.refineSearch")}</p>
         )}
@@ -205,6 +209,8 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** What is wrong with the request form, said next to its button. */
+  const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [from, setFrom] = useState("");
@@ -265,11 +271,11 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
     const end = new Date(to);
     const until = new Date(expiry);
     if (!workspace?.identity_verified || !workspace.abha_address) {
-      setError(t("doctor.abdm.errVerifyBeforeConsent"));
+      setFormError(t("doctor.abdm.errVerifyBeforeConsent"));
       return;
     }
     if (!workspace.requester_ready) {
-      setError(t("doctor.abdm.errRequesterNotReady"));
+      setFormError(t("doctor.abdm.errRequesterNotReady"));
       return;
     }
     if (
@@ -278,7 +284,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
       start > end ||
       until.getTime() <= Date.now()
     ) {
-      setError(t("doctor.abdm.errConsentFields"));
+      setFormError(t("doctor.abdm.errConsentFields"));
       return;
     }
     const body = {
@@ -294,6 +300,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
     if (retry.current?.signature !== signature) retry.current = { signature, key: newIdempotencyKey() };
     setBusy(true);
     setError(null);
+    setFormError(null);
     setNotice(null);
     try {
       await askConsent(body, retry.current.key);
@@ -302,7 +309,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
         setRefresh((value) => value + 1);
       }
     } catch (reason) {
-      if (active.current) setError(getUserFacingError(reason, t("doctor.abdm.errConsentQueue")));
+      if (active.current) setFormError(getUserFacingError(reason, t("doctor.abdm.errConsentQueue")));
     } finally {
       if (active.current) setBusy(false);
     }
@@ -362,6 +369,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
             )}
             <form
               className="space-y-4"
+              noValidate
               onSubmit={(event) => {
                 event.preventDefault();
                 void requestConsent();
@@ -390,7 +398,6 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                       <span className="text-sm">{label}</span>
                       <input
                         type="datetime-local"
-                        required
                         className={inputClass}
                         value={value}
                         onChange={(event) => setter(event.target.value)}
@@ -419,18 +426,19 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                     ))}
                   </div>
                 </fieldset>
-                <button className={buttonClass} disabled={busy || !types.length}>
+                {formError && <p role="alert" className="text-sm text-danger">{formError}</p>}
+                <button className={buttonClass} disabled={busy}>
                   {t("doctor.abdm.queueConsentRequest")}
                 </button>
               </fieldset>
             </form>
           </section>
           <section className="surface-card space-y-4 p-5" aria-label={t("doctor.ui.consentAndTransferStatus")}>
-            <div className="flex justify-between gap-3">
+            <div className="flex items-start justify-between gap-3">
               <h2 className="text-xl font-semibold">{t("doctor.abdm.consentAndDelivery")}</h2>
               <button
                 type="button"
-                className="underline"
+                className={quietButtonClass}
                 onClick={() => {
                   setViewId(null);
                   setRefresh((value) => value + 1);
@@ -439,7 +447,9 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                 {t("doctor.abdm.refreshStatus")}
               </button>
             </div>
-            {!workspace.requests.length && <p>{t("doctor.abdm.noConsentRequests")}</p>}
+            {!workspace.requests.length && (
+              <p className="text-sm text-muted-foreground">{t(offset > 0 ? "doctor.abdm.noConsentRequests" : "doctor.abdm.noConsentRequestsYet")}</p>
+            )}
             {workspace.requests.map((request) => (
               <article key={request.id} className="space-y-3 rounded border border-border p-4">
                 <ConsentDetails
@@ -449,7 +459,9 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                 />
                 <p className="text-sm">
                   {t("doctor.abdm.deliveryLabel", {
-                    delivery: request.delivery_status ?? t("doctor.abdm.deliveryNotQueued"),
+                    delivery: request.delivery_status
+                      ? statusText(t, DELIVERY_LABELS, request.delivery_status)
+                      : t("doctor.abdm.deliveryNotQueued"),
                   })}
                 </p>
                 {request.delivery_status === "dead" && (
@@ -462,9 +474,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                     <span>
                       {t("doctor.abdm.grantStatus", {
                         source: artefact.source_name ?? t("doctor.abdm.sourceNotYetKnown"),
-                        status: STATUS_LABELS[artefact.status]
-                          ? t(STATUS_LABELS[artefact.status])
-                          : artefact.status,
+                        status: statusText(t, STATUS_LABELS, artefact.status),
                         expiry: artefact.expires_at
                           ? formatDateTime(artefact.expires_at)
                           : t("doctor.abdm.expiryUnknown"),
@@ -484,8 +494,10 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                   <div key={transfer.id} className="space-y-2 border-t pt-2">
                     <p className="text-sm">
                       {t("doctor.abdm.transferStatus", {
-                        status: transfer.status,
-                        delivery: transfer.delivery_status ?? t("doctor.abdm.deliveryNotQueued"),
+                        status: statusText(t, TRANSFER_LABELS, transfer.status),
+                        delivery: transfer.delivery_status
+                          ? statusText(t, DELIVERY_LABELS, transfer.delivery_status)
+                          : t("doctor.abdm.deliveryNotQueued"),
                         received: transfer.received_pages,
                         expected: transfer.expected_pages ?? t("doctor.abdm.expiryUnknown"),
                       })}
@@ -498,12 +510,12 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                           {record.document_at
                             ? formatDateTime(record.document_at)
                             : t("doctor.abdm.unknownDate")}{" "}
-                          · {record.status}
+                          · {statusText(t, RECORD_LABELS, record.status)}
                         </span>
                         <button
                           type="button"
                           disabled={!record.available}
-                          className="underline disabled:opacity-50"
+                          className={quietButtonClass}
                           onClick={() => setViewId(record.id)}
                         >
                           {t("doctor.abdm.viewRecord")}
@@ -514,10 +526,10 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
                 ))}
               </article>
             ))}
-            <div className="flex gap-4">
+            {(offset > 0 || workspace.next_offset !== null) && <div className="flex gap-3">
               <button
                 type="button"
-                className="underline disabled:opacity-50"
+                className={quietButtonClass}
                 disabled={offset === 0}
                 onClick={() => {
                   setViewId(null);
@@ -528,7 +540,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
               </button>
               <button
                 type="button"
-                className="underline disabled:opacity-50"
+                className={quietButtonClass}
                 disabled={workspace.next_offset === null}
                 onClick={() => {
                   setViewId(null);
@@ -537,7 +549,7 @@ function PatientWorkspace({ patientId }: { patientId: string }) {
               >
                 {t("common.next")}
               </button>
-            </div>
+            </div>}
           </section>
         </>
       )}

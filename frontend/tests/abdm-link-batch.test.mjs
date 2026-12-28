@@ -10,6 +10,8 @@ test("mixed record types leave the browser in one explicit document-selection re
   ];
   const ui = componentHarness((runtime) => compile(new URL("../src/features/doctor/abdm/DocumentSharing.tsx", import.meta.url), {
     ...runtime,
+    "./labels": compile(new URL("../src/features/doctor/abdm/labels.ts", import.meta.url), {}),
+    "@/lib/dates": { formatDate: (value) => value, localToday: () => "2026-12-28" },
     "@/components/ui/toast": { toast: { success() {}, error() {}, info() {} } },
     "@/lib/api": {
       newIdempotencyKey: () => "test-batch-key",
@@ -30,5 +32,5 @@ test("mixed record types leave the browser in one explicit document-selection re
   assert.equal(writes[0].path, "/abdm/hip/patients/patient-a/links");
   assert.deepEqual(JSON.parse(writes[0].body), { context_ids: ["doc-a", "doc-b"] });
   assert.equal(writes[0].idempotencyKey, "test-batch-key");
-  assert.match(content(ui.render({ patientId: "patient-a", verified: true })), /grouped by record type in one request/);
+  assert.match(content(ui.render({ patientId: "patient-a", verified: true })), /being linked/);
 });

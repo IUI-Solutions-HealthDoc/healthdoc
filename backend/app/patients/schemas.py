@@ -390,6 +390,8 @@ class PatientSearchRequest(BaseModel):
             raise ValueError("At least one search criterion is required")
         if self.full_name and self.dob is None and self.age_years is None:
             raise ValueError("dob or age_years is required when searching by full_name")
+        if self.dob is not None and self.dob > latest_date_anywhere():
+            raise ValueError("dob cannot be in the future")
         if self.dob is not None and self.age_years is not None:
             raise ValueError("Search by dob or by age_years, not both")
         return self
