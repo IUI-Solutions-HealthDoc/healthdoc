@@ -3,7 +3,7 @@ import hashlib
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, Header
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -18,13 +18,17 @@ from app.common.client_address import client_address
 from app.common.db import get_db
 from app.common.patient_scope import facility_today
 from app.common.idempotency import (
-    check_idempotency, hash_request_body, record_idempotent_response,
+    check_idempotency,
+    hash_request_body,
+    require_idempotency_key,
+    RequiredIdempotencyKey,
+    record_idempotent_response,
 )
 from app.files import service as files_service
 from app.patients.models import Patient
 from app.patients.schemas import (
     MergeActionRequest, MergeLogOut, MergeRequestCreate,
-    PatientCreate, PatientDetailOut, PatientOut, PatientPhotoOut,
+    PatientCreate, PatientDetailOut, PatientPhotoOut,
     PatientSearchRequest, PatientSearchResponse, PatientSearchResult,
     PatientUpdate,
 )
@@ -49,15 +53,6 @@ class _NoBody(BaseModel):
     pass
 
 
-async def _require_idempotency_key(
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
-) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key",
-            "message": "Idempotency-Key header is required for this endpoint"})
-    return idempotency_key
-
-
 # Module-liveness stub. Gated on `admin` for the same reason ot/, outbox/,
 # blood_bank/, registration/ and security_audit/ already are: an
 # unauthenticated endpoint on a health system is a finding regardless of
@@ -77,14 +72,15 @@ async def ping() -> dict:
 @router.post(
     "",
     status_code=201,
-    response_model=PatientOut,
+    # The confirmation card prints the guardian and address the desk just typed.
+    response_model=PatientDetailOut,
     dependencies=[Depends(require_roles("receptionist", "admin"))],
 )
 async def register_patient(
     payload: PatientCreate,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
-    idempotency_key: str = Depends(_require_idempotency_key),
+    idempotency_key: str = Depends(require_idempotency_key),
 ) -> Patient:
     """Register a new patient.
 
@@ -262,7 +258,7 @@ async def register_patient(
     )
 
     # Store response so retries replay it without re-running registration
-    response = PatientOut.model_validate(patient).model_dump(mode="json")
+    response = PatientDetailOut.model_validate(patient).model_dump(mode="json")
     # user_id is REQUIRED here, not optional. check_idempotency() above reads
     # with user_id=current_db_user.id, and the uniqueness key is
     # (key, user_id, endpoint) per 0003a — so recording without it stores NULL,
@@ -334,24 +330,57 @@ async def search_patients_endpoint(
 
 @router.patch(
     "/{patient_id}",
-    response_model=PatientOut,
+    response_model=PatientDetailOut,
     dependencies=[Depends(require_roles("receptionist", "admin"))],
 )
 async def update_patient_endpoint(
     patient_id: uuid.UUID,
     payload: PatientUpdate,
     current_db_user: CurrentDbUser,
+    idempotency_key: RequiredIdempotencyKey,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
     actor: AuditActor = Depends(get_current_actor_dependency),
     db: AsyncSession = Depends(get_db),
-) -> Patient:
-    """Update a patient record.
+) -> PatientDetailOut:
+    """Correct a patient's details.
 
-    row_version is incremented on every mutation (optimistic concurrency §4A.2).
-    If-Match enforcement (reject stale writes) is staged for a follow-up — the
-    column and increment are wired; the header check is not yet implemented.
-    """
+    If-Match carries the row_version the desk read. Two desks correcting the
+    same chart would otherwise each save a whole form, and the second would put
+    the first one's typo back without either of them knowing."""
+    endpoint = "PATCH /patients"
+    patient = await db.get(Patient, patient_id, with_for_update=True)
+    if (
+        patient is None or patient.deleted_at is not None
+        or patient.facility_id != current_db_user.facility_id
+    ):
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
+    cached = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload, patient_id),
+        user_id=current_db_user.id,
+    )
+    if cached is not None:
+        return PatientDetailOut.model_validate(cached.response_body)
+
+    if if_match is None:
+        raise HTTPException(
+            428, {"code": "if_match_required", "message": "If-Match header is required"},
+        )
     try:
-        return await update_patient(
+        expected_version = int(if_match)
+    except ValueError:
+        raise HTTPException(400, {
+            "code": "invalid_if_match",
+            "message": "If-Match must be an integer row_version",
+        }) from None
+    if expected_version != patient.row_version:
+        raise HTTPException(409, {
+            "code": "stale_write",
+            "message": "Someone else changed this record after you opened it. Review it and save again.",
+            "current": PatientDetailOut.model_validate(patient).model_dump(mode="json"),
+        })
+
+    try:
+        updated = await update_patient(
             db,
             patient_id=patient_id,
             facility_id=current_db_user.facility_id,
@@ -362,18 +391,31 @@ async def update_patient_endpoint(
     except ValueError as e:
         code = str(e)
         if code == "patient_not_found":
-            raise HTTPException(404, {"code": "patient_not_found"})
+            raise HTTPException(404, _PATIENT_NOT_FOUND) from None
         if code == "cannot_update_merged_patient":
-            raise HTTPException(409, {"code": "cannot_update_merged_patient"})
+            raise HTTPException(409, {
+                "code": "cannot_update_merged_patient",
+                "message": "This record was merged into another one. Correct that record instead.",
+            }) from None
         if code in _PATIENT_UPDATE_REFUSALS:
-            raise HTTPException(422, {"code": code, "message": _PATIENT_UPDATE_REFUSALS[code]})
-        raise HTTPException(400, str(e))
+            raise HTTPException(422, {"code": code, "message": _PATIENT_UPDATE_REFUSALS[code]}) from None
+        raise HTTPException(400, str(e)) from None
+    result = PatientDetailOut.model_validate(updated)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 200, result.model_dump(mode="json"),
+        user_id=current_db_user.id,
+    )
+    return result
 
+
+_PATIENT_NOT_FOUND = {"code": "patient_not_found", "message": "Patient not found"}
 
 _PATIENT_UPDATE_REFUSALS = {
     "dob_in_future": "Date of birth cannot be after today",
     "age_out_of_range": "Date of birth gives an age above 130",
     "dob_or_age_required": "A patient needs either a date of birth or an age",
+    "guardian_required": "A patient under 18 needs a guardian's name and relationship",
+    "guardian_relationship_required": "Enter how the guardian is related to the patient",
 }
 
 
@@ -503,11 +545,11 @@ async def get_patient_endpoint(
     """
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
         # 404 not 403 — 403 confirms the id exists, which enumerates another
         # facility's patients.
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     # §3 0006 merge repointing rule: every patient read resolves the merge
     # pointer, the same as /history above. A caller holding a pre-merge id must
@@ -518,9 +560,9 @@ async def get_patient_endpoint(
         merged_from_id = patient.id
         canonical = await db.get(Patient, patient.merged_into_patient_id)
         if canonical is None or canonical.deleted_at is not None:
-            raise HTTPException(404, {"code": "patient_not_found"})
+            raise HTTPException(404, _PATIENT_NOT_FOUND)
         if canonical.facility_id != current_db_user.facility_id:
-            raise HTTPException(404, {"code": "patient_not_found"})
+            raise HTTPException(404, _PATIENT_NOT_FOUND)
         patient = canonical
 
     detail = PatientDetailOut.model_validate(patient)
@@ -550,9 +592,9 @@ async def get_patient_history_endpoint(
 ) -> dict:
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     # §3 0006 merge repointing rule: every patient read resolves the merge
     # pointer. Follow the chain to the canonical record.
@@ -561,9 +603,9 @@ async def get_patient_history_endpoint(
         merged_from_id = patient.id
         canonical = await db.get(Patient, patient.merged_into_patient_id)
         if canonical is None or canonical.deleted_at is not None:
-            raise HTTPException(404, {"code": "patient_not_found"})
+            raise HTTPException(404, _PATIENT_NOT_FOUND)
         if canonical.facility_id != current_db_user.facility_id:
-            raise HTTPException(404, {"code": "patient_not_found"})
+            raise HTTPException(404, _PATIENT_NOT_FOUND)
         patient_id = canonical.id
 
     access = await evaluate_clinical_access(
@@ -613,9 +655,9 @@ async def get_patient_access_history(
 ) -> dict:
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     rows = (
         await db.execute(
@@ -684,9 +726,9 @@ async def get_patient_abha(
     """
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     return {
         "patient_id": str(patient_id),
@@ -744,9 +786,9 @@ async def get_patient_consents(
     """
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     records = await _consent_service.list_consent_records_for_patient(
         db, patient_id, facility_id=current_db_user.facility_id
@@ -765,13 +807,13 @@ async def upload_patient_photo(
     request: Request,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
-    idempotency_key: str = Depends(_require_idempotency_key),
+    idempotency_key: str = Depends(require_idempotency_key),
 ) -> PatientPhotoOut:
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     data = await upload.read()
     await upload.seek(0)
@@ -829,9 +871,9 @@ async def get_patient_photo(
 ) -> PatientPhotoOut:
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.photo_file_id is None:
         raise HTTPException(404, {"code": "photo_not_found", "message": "Patient has no photo attached"})
 
@@ -854,13 +896,13 @@ async def delete_patient_photo(
     request: Request,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
-    idempotency_key: str = Depends(_require_idempotency_key),
+    idempotency_key: str = Depends(require_idempotency_key),
 ) -> dict:
     patient = await db.get(Patient, patient_id)
     if patient is None or patient.deleted_at is not None:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
     if patient.facility_id != current_db_user.facility_id:
-        raise HTTPException(404, {"code": "patient_not_found"})
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
 
     endpoint = f"DELETE /patients/{patient_id}/photo"
     existing = await check_idempotency(

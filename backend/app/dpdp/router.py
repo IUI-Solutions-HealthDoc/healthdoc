@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
@@ -14,6 +14,7 @@ from app.common.enums import GrievanceStatus, GrievanceType
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
+    missing_idempotency_key,
     record_idempotent_response,
 )
 from app.dpdp import service
@@ -34,10 +35,7 @@ IdempotencyHeader = Annotated[str | None, Header(alias="Idempotency-Key")]
 
 def _require_key(value: str | None) -> str:
     if not value:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Idempotency-Key header is required",
-        )
+        raise missing_idempotency_key()
     return value
 
 
@@ -143,7 +141,7 @@ async def deactivate_dpo(
     "/grievances",
     response_model=GrievanceOut,
     status_code=201,
-    dependencies=[Depends(require_roles("admin", "auditor", "receptionist"))],
+    dependencies=[Depends(require_roles("admin", "auditor"))],
 )
 async def create_grievance(
     payload: GrievanceCreate,

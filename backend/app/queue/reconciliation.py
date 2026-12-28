@@ -46,8 +46,10 @@ def _stale_visits_query(facility_id: uuid.UUID, today_business_date):
     return (
         select(Visit)
         .join(Facility, Facility.id == Visit.facility_id)
+        .join(Patient, Patient.id == Visit.patient_id)
         .where(
             Visit.facility_id == facility_id,
+            Patient.deleted_at.is_(None),
             Visit.visit_type.in_(RECONCILABLE_VISIT_TYPES),
             Visit.status.in_(tuple(RECONCILE_TARGET)),
             func.date(func.timezone(Facility.timezone, Visit.visit_date)) < today_business_date,
@@ -84,20 +86,32 @@ async def get_stale_visits_candidates(
     rows = (await db.execute(stmt)).all()
     candidates: list[StaleVisitCandidateOut] = []
 
-    for visit, patient_name, patient_uhid, patient_thid, department_name, department_name_hi in rows:
-        token = (
-            await db.execute(
-                select(QueueToken).where(
-                    QueueToken.visit_id == visit.id,
-                    QueueToken.status.in_(LIVE_TOKEN_STATUSES),
-                )
+    # One read each for tokens and notes, not one per visit: a desk that has not
+    # reconciled for a month has hundreds of rows here.
+    visit_ids = [row[0].id for row in rows]
+    tokens: dict[uuid.UUID, QueueToken] = {}
+    encounter_counts: dict[uuid.UUID, tuple[int, int]] = {}
+    if visit_ids:
+        for token in (await db.execute(
+            select(QueueToken).where(
+                QueueToken.visit_id.in_(visit_ids), QueueToken.status.in_(LIVE_TOKEN_STATUSES),
             )
-        ).scalars().first()
+        )).scalars():
+            tokens.setdefault(token.visit_id, token)
+        encounter_counts = {
+            visit_id: (total, still_open)
+            for visit_id, total, still_open in (await db.execute(
+                select(
+                    Encounter.visit_id,
+                    func.count(),
+                    func.count().filter(Encounter.ended_at.is_(None)),
+                ).where(Encounter.visit_id.in_(visit_ids)).group_by(Encounter.visit_id)
+            )).all()
+        }
 
-        encounters = (
-            await db.execute(select(Encounter).where(Encounter.visit_id == visit.id))
-        ).scalars().all()
-        has_active_encounter = any(e.ended_at is None for e in encounters)
+    for visit, patient_name, patient_uhid, patient_thid, department_name, department_name_hi in rows:
+        token = tokens.get(visit.id)
+        encounter_count, open_encounters = encounter_counts.get(visit.id, (0, 0))
 
         candidates.append(
             StaleVisitCandidateOut(
@@ -114,10 +128,10 @@ async def get_stale_visits_candidates(
                 live_token_id=token.id if token else None,
                 live_token_display=token.token_display if token else None,
                 live_token_status=token.status if token else None,
-                encounter_count=len(encounters),
-                has_active_encounter=has_active_encounter,
+                encounter_count=encounter_count,
+                has_active_encounter=open_encounters > 0,
                 recommended_visit_action=(
-                    "mark_lwbs" if _target_for(visit.status, len(encounters)) == "lwbs" else "mark_closed"
+                    "mark_lwbs" if _target_for(visit.status, encounter_count) == "lwbs" else "mark_closed"
                 ),
                 recommended_token_action="mark_no_show" if token is not None else None,
             )

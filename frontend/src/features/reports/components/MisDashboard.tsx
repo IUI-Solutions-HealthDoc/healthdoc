@@ -37,6 +37,7 @@ import { visibleKpiCodes } from "../lib/capabilitiesFilter";
 import {
   deltaVsPrior,
   downloadTextFile,
+  formatPeriodShort,
   formatWindowRange,
   inclusiveDayCount,
   latestByCode,
@@ -477,6 +478,9 @@ export function MisDashboard() {
                       label: t("reports.kpi.inWindow"),
                     }
                   : undefined
+              }
+              note={
+                snap ? t("reports.kpi.valueOf", { date: formatPeriodShort(snap.period_start) }) : undefined
               }
               loading={loading}
               onClick={() =>

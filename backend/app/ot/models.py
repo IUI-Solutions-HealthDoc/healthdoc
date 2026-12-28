@@ -21,6 +21,14 @@ class OtSchedule(Base, UUIDPk, Timestamps, Blame):
         CheckConstraint("scheduled_end > scheduled_start", name="time_order"),
     )
 
+    # Booking, WHO checklist, start, completion and cancellation all change this
+    # row, so each one reaches the audit trail with who did it.
+    __audit_resource_type__ = "ot_schedules"
+    __audit_facility_id_field__ = "facility_id"
+    __audit_patient_id_field__ = "patient_id"
+    __audit_visit_id_field__ = "visit_id"
+    __audit_department_id_field__ = "department_id"
+
     visit_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("visits.id"), nullable=False, index=True
     )

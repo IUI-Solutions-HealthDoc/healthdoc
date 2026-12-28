@@ -146,20 +146,27 @@ async def get_catalogue(db: AsyncSession) -> list[VaccineCatalogue]:
     return list(res.scalars().all())
 
 
+async def _patient_records(db: AsyncSession, patient_id: uuid.UUID) -> list[ImmunizationRecordOut]:
+    """Every recorded dose, oldest first, with the vaccine named as well as coded."""
+    rows = await db.execute(
+        select(ImmunizationRecord, VaccineCatalogue.name)
+        .join(VaccineCatalogue, VaccineCatalogue.id == ImmunizationRecord.vaccine_id)
+        .where(ImmunizationRecord.patient_id == patient_id)
+        .order_by(ImmunizationRecord.administered_at)
+    )
+    return [
+        ImmunizationRecordOut.model_validate(record).model_copy(update={"vaccine_name": name})
+        for record, name in rows.all()
+    ]
+
+
 async def get_patient_schedule(db: AsyncSession, patient_id: uuid.UUID) -> PatientImmunizationScheduleOut:
     pat_res = await db.execute(select(Patient).where(Patient.id == patient_id))
     patient = pat_res.scalar_one_or_none()
     if not patient:
         raise ValueError(f"Patient {patient_id} not found")
 
-    rec_res = await db.execute(
-        select(ImmunizationRecord)
-        .where(ImmunizationRecord.patient_id == patient_id)
-        .order_by(ImmunizationRecord.administered_at)
-    )
-    records = list(rec_res.scalars().all())
-
-    administered_outs = [ImmunizationRecordOut.model_validate(r) for r in records]
+    records = await _patient_records(db, patient_id)
     administered_map: dict[str, set[int]] = {}
     for r in records:
         administered_map.setdefault(r.vaccine_code.upper(), set()).add(r.dose_number)
@@ -215,7 +222,7 @@ async def get_patient_schedule(db: AsyncSession, patient_id: uuid.UUID) -> Patie
         patient_name=patient.full_name,
         dob=patient.dob,
         age_days=age_days,
-        administered=administered_outs,
+        administered=records,
         due=due_items,
     )
 
@@ -284,7 +291,7 @@ async def record_administration(
     # Offered to the patient's ABHA in the same transaction as the dose, like
     # a closed consultation; nothing is sent until the patient links it.
     await publish_immunization(db, rec, facility_id=facility_id, actor_id=user_id)
-    return ImmunizationRecordOut.model_validate(rec)
+    return ImmunizationRecordOut.model_validate(rec).model_copy(update={"vaccine_name": vaccine.name})
 
 
 async def generate_certificate(
@@ -296,12 +303,7 @@ async def generate_certificate(
     if not patient:
         raise ValueError(f"Patient {patient_id} not found")
 
-    rec_res = await db.execute(
-        select(ImmunizationRecord)
-        .where(ImmunizationRecord.patient_id == patient_id)
-        .order_by(ImmunizationRecord.administered_at)
-    )
-    records = [ImmunizationRecordOut.model_validate(r) for r in rec_res.scalars().all()]
+    records = await _patient_records(db, patient_id)
 
     facility_name = "HealthDoc General Hospital"
     if facility_id:
@@ -314,6 +316,7 @@ async def generate_certificate(
 
     return ImmunizationCertificateOut(
         patient_id=patient.id,
+        uhid=patient.uhid,
         patient_name=patient.full_name,
         dob=patient.dob,
         gender=getattr(patient, "sex", None),

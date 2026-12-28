@@ -94,7 +94,7 @@ async def _seed_wards_and_beds() -> None:
                 beds)
 
             for table in ("discharges", "patient_movement_log",
-                          "intake_output_records", "vitals"):
+                          "intake_output_records", "vitals", "housekeeping_tasks"):
                 await conn.execute(sa.text(
                     f"DELETE FROM {table} WHERE admission_id IN ({admissions_here})"),
                     beds)
@@ -198,7 +198,7 @@ class TestIPDCoreJourney:
         # Mandatory checklist items are still open, so the ward must confirm.
         refused = client.post(f"/api/v1/admissions/{admission_id}/discharge", json=discharge_body)
         assert refused.status_code == 422
-        assert refused.json()["error"]["message"]["code"] == "checklist_incomplete"
+        assert refused.json()["error"]["detail"]["code"] == "checklist_incomplete"
         discharge_resp = client.post(
             f"/api/v1/admissions/{admission_id}/discharge",
             json={**discharge_body, "acknowledge_incomplete_checklist": True},

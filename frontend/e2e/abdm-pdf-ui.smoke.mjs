@@ -78,10 +78,10 @@ try {
     errors.push(`Unexpected ABDM path ${route}`); return void request.abort();
   });
   await open(page, "/doctor/abdm");
-  await field(page, "Find patient by name", "Synthetic PDF Patient");
+  await field(page, "Patient's name", "Synthetic PDF Patient");
   await field(page, "Date of birth", "1996-01-01");
   await click(page, "Search patients");
-  await click(page, "Synthetic PDF Patient · SYNTH-PDF · Other · 30 yrs");
+  await click(page, "Synthetic PDF PatientSYNTH-PDF · Other · 30 years");
   await click(page, "View record");
   await click(page, "Preview PDF attachment 1");
   await page.waitForFunction(() => {

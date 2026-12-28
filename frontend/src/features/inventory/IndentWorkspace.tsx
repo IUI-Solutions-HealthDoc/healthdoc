@@ -20,9 +20,9 @@ import type { Department } from "@/features/admin/api/departments";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
-import { ApiError } from "@/lib/api";
+import { ApiError, formatDateTime } from "@/lib/api";
 import { formatQuantity } from "@/lib/format-quantity";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import { createIndent, decideIndent, issueIndent, listIndents } from "./api";
 import type { IndentListRow } from "./types";
@@ -30,8 +30,17 @@ import type { IndentListRow } from "./types";
 export interface DraftLine {
   item_id: string;
   item_name: string;
+  /** Tablet, vial, strip: what the quantity counts. */
+  unit?: string | null;
   quantity_requested: string;
 }
+
+const INDENT_STATUS: Record<string, MessageKey> = {
+  requested: "inventory.indent.status.requested",
+  approved: "inventory.indent.status.approved",
+  rejected: "inventory.indent.status.rejected",
+  issued: "inventory.indent.status.issued",
+};
 
 /**
  * `prefill`: lines handed over from the reorder alerts ("Raise indent for low
@@ -39,7 +48,7 @@ export interface DraftLine {
  * list and found none (QA 10 Oct 2026); the form below was a separate tab.
  */
 export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
-  const { t, localizeField } = useLocale();
+  const { t, locale, localizeField } = useLocale();
   const { user } = useCurrentUser();
   const roles = user?.roles ?? [];
   const isHod = roles.includes("hod");
@@ -244,6 +253,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                               {
                                 item_id: match.item_id,
                                 item_name: match.name,
+                                unit: match.form,
                                 quantity_requested: "",
                               },
                             ],
@@ -253,7 +263,15 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                       setMatches([]);
                     }}
                   >
-                    {match.name}
+                    <span className="block">{match.name}</span>
+                    <span className="block text-xs text-gray-600">
+                      {[
+                        [match.generic_name, match.strength].filter(Boolean).join(" "),
+                        t("inventory.indent.inStock", { qty: formatQuantity(match.total_available_quantity) }),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   </button>
                 </li>
               ))}
@@ -264,8 +282,8 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
         {lines.length > 0 ? (
           <ul className="mt-4 space-y-2">
             {lines.map((line, index) => (
-              <li key={line.item_id} className="flex items-center gap-3 text-sm">
-                <span className="flex-1">{line.item_name}</span>
+              <li key={line.item_id} className="flex flex-wrap items-center gap-3 text-sm">
+                <span className="w-full sm:w-72">{line.item_name}</span>
                 <input
                   type="number"
                   min="0"
@@ -281,6 +299,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     )
                   }
                 />
+                {line.unit ? <span className="w-20 text-xs text-gray-600">{line.unit}</span> : null}
                 <button
                   type="button"
                   className="text-xs text-blue-700 underline"
@@ -375,7 +394,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                             : "bg-amber-100 text-amber-900"
                     }`}
                   >
-                    {row.status}
+                    {t(INDENT_STATUS[row.status] ?? "inventory.indent.status.requested")}
                   </span>
                 </div>
 
@@ -389,14 +408,19 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                   </ul>
                 ) : null}
 
-                {row.created_by_name ? (
-                  <p className="mt-1 text-xs text-gray-600">Raised by {row.created_by_name}</p>
-                ) : null}
+                <p className="mt-1 text-xs text-gray-600">
+                  {row.created_by_name
+                    ? t("inventory.indent.raisedByOn", {
+                        name: row.created_by_name,
+                        date: formatDateTime(row.created_at, undefined, locale),
+                      })
+                    : t("inventory.indent.raisedOn", { date: formatDateTime(row.created_at, undefined, locale) })}
+                </p>
                 {row.status === "requested" ? (
                   isHod && row.created_by && meId && row.created_by === meId ? (
                     // Maker-checker: the server refuses a requester's own decision.
                     <p className="mt-2 text-xs text-gray-600">
-                      You raised this indent, so another approver must decide it.
+                      {t("inventory.indent.ownIndent")}
                     </p>
                   ) : isHod ? (
                     <div className="mt-2 flex gap-2">

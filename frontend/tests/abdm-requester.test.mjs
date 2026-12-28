@@ -7,6 +7,7 @@ import { translate } from "./helpers/i18n-stub.mjs";
 const { validateUserProfile } = compile(new URL("../src/features/admin/validation.ts", import.meta.url), {
   "./constants": {}, "./role-policy": {},
 });
+const labels = compile(new URL("../src/features/doctor/abdm/labels.ts", import.meta.url), {});
 const staff = { full_name: "Synthetic Test Clinician", registration_number: "TEST-ONLY", registration_identifier_type: "REGNO1", registration_identifier_system: "https://registry.test" };
 
 test("staff metadata must be complete and an explicit registry URI", () => {
@@ -41,7 +42,8 @@ for (const ready of [false, undefined, true]) {
       "@/lib/api": { getUserFacingError: (_, fallback) => fallback, newIdempotencyKey: () => "test-key", formatDateTime: (iso) => iso },
       "./api": { HI_TYPES: ["WellnessRecord"], PURPOSES: ["CAREMGT", "PATRQT", "BTG"], loadWorkspace: async () => workspace, askConsent: async (...args) => { calls.push(args); }, askRecords: async () => assert.fail("Unexpected records request") },
       "./ExternalRecordViewer": { ExternalRecordViewer: "viewer" },
-      "./DocumentSharing": { DocumentSharing: "sharing" },
+      "./DocumentSharing": { DocumentSharing: "sharing" }, "./labels": labels,
+      "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/sex-label": { sexLabel: (_t, value) => value ?? "—" },
     }).AbdmWorkspace);
     let tree = ui.render({});
     const inputs = nodes(tree).filter((n) => n.type === "input");
@@ -104,7 +106,8 @@ async function listed(t, request) {
     "@/lib/api": { getUserFacingError: (_, fallback) => fallback, newIdempotencyKey: () => "test-key", formatDateTime: (iso) => iso.slice(0, 10) },
     "./api": { HI_TYPES: ["Prescription"], PURPOSES: ["CAREMGT"], loadWorkspace: async () => workspace, askConsent: async () => {}, askRecords: async () => {} },
     "./ExternalRecordViewer": { ExternalRecordViewer: "viewer" },
-    "./DocumentSharing": { DocumentSharing: "sharing" },
+    "./DocumentSharing": { DocumentSharing: "sharing" }, "./labels": labels,
+      "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/sex-label": { sexLabel: (_t, value) => value ?? "—" },
   }).AbdmWorkspace);
   let tree = ui.render({});
   const inputs = nodes(tree).filter((n) => n.type === "input");
@@ -151,4 +154,30 @@ test("a consent the patient edited shows what they granted and says so", async (
 test("a decision made before times were kept is not given an invented one", async (t) => {
   const { heading } = await listed(t, { ...ASKED, status: "denied", status_at: null });
   assert.match(heading, /Denied.*time not recorded/);
+});
+
+test("the search refuses a missing or future date of birth itself, without a browser bubble", async () => {
+  const searches = [];
+  const ui = componentHarness((runtime) => compile(new URL("../src/features/doctor/abdm/AbdmWorkspace.tsx", import.meta.url), {
+    ...runtime,
+    "@/components/common/PageHeading": { PageHeading: "heading" },
+    "@/features/receptionist/api": { searchPatients: async (query) => { searches.push(query); return { items: [] }; } },
+    "@/lib/api": { getUserFacingError: (_, fallback) => fallback, newIdempotencyKey: () => "k", formatDateTime: (iso) => iso },
+    "./api": { HI_TYPES: [], PURPOSES: [] }, "./ExternalRecordViewer": {}, "./DocumentSharing": {}, "./labels": labels,
+    "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/sex-label": {},
+  }).AbdmWorkspace);
+  const submit = async () => {
+    const form = nodes(ui.render({})).find((n) => n.type === "form");
+    assert.equal(form.props.noValidate, true);
+    form.props.onSubmit({ preventDefault() {} }); await flush();
+    return content(ui.render({}));
+  };
+  const fill = (index, value) => nodes(ui.render({})).filter((n) => n.type === "input")[index].props.onChange({ target: { value } });
+  assert.match(await submit(), /Enter the patient’s name and date of birth/);
+  fill(0, "Synthetic Patient"); fill(1, "2030-01-01");
+  assert.match(await submit(), /can't be in the future/);
+  assert.equal(searches.length, 0);
+  fill(1, "2026-12-28");
+  assert.match(await submit(), /No patient has this name/);
+  assert.equal(searches.length, 1);
 });

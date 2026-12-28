@@ -105,7 +105,7 @@ function EncounterOrders({ encounter, patientLabel }: OrdersPanelProps) {
               </Box>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                 <Badge variant="outline">{typeLabel(order.order_type)}</Badge>
-                <Badge variant={PRIORITY_BADGE[order.priority]}>{order.priority}</Badge>
+                <Badge variant={PRIORITY_BADGE[order.priority]}>{t(`doctor.orderPriority.${order.priority}`)}</Badge>
                 <Badge variant="outline">{order.status}</Badge>
                 {order.fulfilment_mode === "external_referral" ? (
                   <Button size="small" onClick={() => setSelected(order)}>{t("doctor.outsideResults")}</Button>

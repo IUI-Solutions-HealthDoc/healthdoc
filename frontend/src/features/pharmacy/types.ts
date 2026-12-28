@@ -184,6 +184,27 @@ export interface PendingSubstitutionResponse {
   total: number;
 }
 
+/** GET /pharmacy/substitutions/decided: the signed-in doctor's past answers. */
+export interface DecidedSubstitution {
+  item_id: string;
+  patient_full_name: string;
+  uhid: string | null;
+  prescribed_medicine_name: string;
+  substitute_medicine_name: string;
+  substitute_strength: string | null;
+  substitute_form: string | null;
+  decision: "approved" | "rejected";
+  quantity_dispensed: string;
+  substitute_reason: string | null;
+  rejection_reason: string | null;
+  decided_at: string;
+}
+
+export interface DecidedSubstitutionResponse {
+  items: DecidedSubstitution[];
+  total: number;
+}
+
 /** GET /pharmacy/expiry-tracker?threshold_days=30 */
 export interface ExpiringBatch {
   batch_id: string;
@@ -241,7 +262,13 @@ export const BUCKET_LABELS: Record<ExpiryBucket, string> = {
 export interface PharmacyReturn {
   id: string;
   facility_id: string;
-  patient_id: string;
+  /** Exactly one of patient_id and ward_id is set: who gave the medicine back. */
+  patient_id: string | null;
+  patient_name?: string | null;
+  patient_uhid?: string | null;
+  ward_id?: string | null;
+  ward_name?: string | null;
+  ward_name_hi?: string | null;
   dispense_id: string | null;
   item_id: string;
   batch_id: string | null;
@@ -261,13 +288,34 @@ export interface PharmacyReturnListResponse {
 }
 
 export interface PharmacyReturnCreateInput {
-  patient_id: string;
+  patient_id?: string;
+  ward_id?: string;
   dispense_id?: string | null;
   item_id: string;
   batch_id?: string | null;
   quantity: number | string;
   return_reason: string;
   disposition: "resalable" | "quarantine" | "damaged" | "expired";
+}
+
+export interface ReturnWard {
+  id: string;
+  name: string;
+  name_hi: string | null;
+  department_name: string | null;
+  department_name_hi: string | null;
+}
+
+export interface WardIssuedItem {
+  item_id: string;
+  item_name: string;
+  batch_id: string;
+  batch_number: string;
+  expiry_date: string;
+  issued_quantity: string;
+  returned_quantity: string;
+  returnable_quantity: string;
+  last_issued_at: string;
 }
 
 export interface PatientDispensedItem {

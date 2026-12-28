@@ -4,14 +4,19 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.integrations.abdm.jobs import AbdmJob
 
 router = APIRouter(
@@ -20,14 +25,6 @@ router = APIRouter(
     dependencies=[Depends(require_roles("admin"))],
 )
 DbSession = Annotated[AsyncSession, Depends(get_db)]
-
-
-def require_idempotency_key(
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=200)] = None,
-) -> str:
-    if not idempotency_key or not idempotency_key.strip():
-        raise HTTPException(400, {"code": "idempotency_key_required"})
-    return idempotency_key
 
 
 IdempotencyKey = Annotated[str, Depends(require_idempotency_key)]

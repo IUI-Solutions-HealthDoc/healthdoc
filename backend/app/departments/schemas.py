@@ -7,6 +7,7 @@ class DepartmentCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     name_hi: str | None = Field(default=None, max_length=100)
     code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Za-z0-9_-]+$")
+    takes_appointments: bool = True
 
     @field_validator("name")
     @classmethod
@@ -37,6 +38,7 @@ class DepartmentOut(BaseModel):
     code: str
     facility_id: uuid.UUID
     is_active: bool
+    takes_appointments: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -48,6 +50,7 @@ class DepartmentUpdate(BaseModel):
         default=None, min_length=2, max_length=20, pattern=r"^[A-Za-z0-9_-]+$"
     )
     is_active: bool | None = None
+    takes_appointments: bool | None = None
 
     @field_validator("name")
     @classmethod

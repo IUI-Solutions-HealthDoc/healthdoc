@@ -235,6 +235,14 @@ do not merge out of order.**
 | 0114 | radiology_attachment_scan_status | ALTER radiology_attachments ADD scan_status varchar(50) NOT NULL DEFAULT 'skipped' | The malware scan result for radiology images and reports, with the same values as `files.scan_status`. Existing rows are `skipped`: they were never scanned. `python -m scripts.scan_stored_files` settles them once a scanner is configured. |
 | 0115 | linen_ward_pars | CREATE linen_ward_pars | How much linen each ward should have. With the open batches and what came back condemned or missing, it gives what should be in the ward and what to replace. |
 | 0116 | account_request_department | ALTER user_account_requests ADD department_id → departments (nullable) | The department a requested login is for. An HOD login works only with one, and a login made through a request had no way to carry it. Requests already filed have none; one that asks for `hod` is refused at approval and has to be raised again. |
+| 0117 | mch_pregnancy_closed_by | ALTER mch_pregnancies ADD closed_at timestamptz, closed_by → users (both nullable) | Who closed a pregnancy and when. Rows closed earlier stay null; the audit trail has them. |
+| 0118 | correct_vitals_time_zone | DATA vitals, audit_logs | Moves back by 5 h 30 min the ward vitals whose `measured_at` is later than their own `created_at`: the form had sent India time without its zone and the API read it as UTC. Each correction leaves an audit entry with both times, which the downgrade uses. |
+| 0119 | ward_medicine_returns | ALTER pharmacy_returns ADD ward_id → wards; patient_id nullable; CHECK exactly one; disposition also allows `damaged` and `expired` | A return names the patient or the ward it came from. What a ward returns is limited to what was issued to its department on indents. |
+| 0120 | departments_take_appointments | ALTER departments ADD takes_appointments boolean NOT NULL DEFAULT true | Reception and the patient portal offer only departments that take appointments. Set to false for existing pharmacy departments; an admin changes it under Departments & Rooms. |
+| 0121 | facility_block | ALTER facilities ADD block text NULL | The block (tehsil) a hospital is in. Set by the superadmin; the control room's hospital list filters on it. |
+| 0122 | monitor_record_access | CREATE monitor_record_access | A control-room officer's written reason for opening one hospital's patient records, valid for one hour. |
+| 0123 | visit_departments_backfill | DATA visits | Fills department_id on older visits saved without one: from the queue first joined, the ward admitted to, or the department of the first doctor seen. Visits with none of these stay NULL. |
+| 0124 | meal_corrections | ALTER meal_services ADD corrected_from, corrected_at, corrected_by → users, correction_reason; CHECK all or none | What a corrected meal record first said, who changed it, when and why. Earlier corrections are filled in from the audit log, and `recorded_by` goes back to the person who recorded the meal. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -334,6 +342,7 @@ name            text NOT NULL
 name_hi         text NULL                       -- optional Hindi label; 0086, English fallback
 state_code      varchar(5) NOT NULL              -- e.g. RJ
 district        text
+block           text NULL                        -- 0121: block (tehsil) within the district
 facility_type   varchar(50)                      -- phc | chc | district_hospital | medical_college
 hfr_facility_id varchar(50)                      -- ABDM Health Facility Registry id
 ownership       varchar(20) NULL                 -- government | private (0090); selects ABDM ABHA consent wording
@@ -538,6 +547,7 @@ name_hi     text NULL                            -- optional Hindi label; 0086, 
 code        varchar(20) NOT NULL                 -- used in token numbers, e.g. MED
 facility_id UUID NOT NULL → facilities
 is_active   boolean NOT NULL DEFAULT true
+takes_appointments boolean NOT NULL DEFAULT true  -- 0120; false = not offered for consultations (pharmacy)
 UNIQUE (facility_id, code)                       -- per facility, NOT global. Two facilities
                                                  -- both having a "MED" department is normal;
                                                  -- a global unique makes multi-facility
@@ -1984,7 +1994,8 @@ uploaded_at timestamptz NOT NULL
 **pharmacy_returns** (0077) — returned medicines with quarantine vs resalable disposition and ledger tracking
 ```
 facility_id UUID NOT NULL REFERENCES facilities(id)
-patient_id UUID NOT NULL REFERENCES patients(id)
+patient_id UUID NULL REFERENCES patients(id)
+ward_id UUID NULL REFERENCES wards(id)           -- 0119; exactly one of patient_id and ward_id (CHECK)
 dispense_id UUID NULL REFERENCES pharmacy_dispenses(id)
 item_id UUID NOT NULL REFERENCES inventory_items(id)
 batch_id UUID NULL REFERENCES inventory_batches(id)
@@ -2251,6 +2262,18 @@ UNIQUE (keycloak_sub, state_code, district); UNIQUE (keycloak_sub, state_code) W
 ```
 With no row, GET /monitor/board is refused (403 monitor_scope_missing), never shown empty.
 
+**monitor_record_access** (0122) — why and until when an officer may read one hospital's patient records
+```
+facility_id UUID NOT NULL → facilities ON DELETE RESTRICT · INDEX (facility_id)
+keycloak_sub varchar(64) NOT NULL · username varchar(100) NOT NULL   -- officers have no users row
+reason text NOT NULL                              -- CHECK (char_length(trim(reason)) >= 20)
+granted_at timestamptz NOT NULL · expires_at timestamptz NOT NULL    -- one hour; CHECK (expires_at > granted_at)
+INDEX (keycloak_sub, facility_id, expires_at)
+```
+GET /monitor/records answers 403 `record_access_reason_required` without an active row. Opening one also writes
+`break_glass_access` with the reason to that facility's audit log. The separate control-room server shows masked
+patients and never asks.
+
 **facility_pulse** (0097) — one 15-minute capture of a facility's counts
 ```
 facility_id UUID NOT NULL → facilities ON DELETE CASCADE · captured_at timestamptz NOT NULL
@@ -2297,8 +2320,9 @@ status varchar(50) NOT NULL DEFAULT 'active'      -- active|delivered|ended
 high_risk boolean NOT NULL DEFAULT false          -- a clinician's flag; reason required (CHECK)
 high_risk_reason text
 end_reason text                                   -- required when ended (CHECK)
+closed_at timestamptz · closed_by UUID → users    -- 0117; null on pregnancies closed before it
 created_by UUID NOT NULL → users
-UNIQUE (facility_id, patient_id) WHERE status = 'active'; INDEX (facility_id, status), (patient_id), (created_by)
+UNIQUE (facility_id, patient_id) WHERE status = 'active'; INDEX (facility_id, status), (patient_id), (created_by), (closed_by)
 ```
 
 **mch_anc_visits** (0103) — one antenatal visit
@@ -2418,7 +2442,9 @@ meal varchar(50) NOT NULL                          -- early_morning|breakfast|mi
 status varchar(50) NOT NULL                        -- served|refused|not_served
 notes text                                         -- required when not_served (CHECK)
 recorded_by UUID NOT NULL → users · recorded_at timestamptz NOT NULL DEFAULT now()
-UNIQUE (admission_id, service_date, meal); INDEX (facility_id, service_date), (diet_order_id), (recorded_by)
+corrected_from varchar(50)                         -- 0124: the outcome first recorded
+corrected_at timestamptz · corrected_by UUID → users · correction_reason text   -- 0124: the latest correction; all four or none (CHECK)
+UNIQUE (admission_id, service_date, meal); INDEX (facility_id, service_date), (diet_order_id), (recorded_by), (corrected_by)
 ```
 Audited. Recorded by nurse, admin, hod, supervisor. Served is refused while the active diet is npo.
 

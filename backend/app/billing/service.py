@@ -2037,14 +2037,33 @@ async def get_daily_revenue(
     )
 
 
-async def get_pending_invoices(db: AsyncSession, facility_id: uuid.UUID) -> PendingInvoicesResponse:
-    """Invoices with status in (issued, partially_paid) i.e. balance_due > 0."""
-    result = await db.execute(
-        sa.select(Invoice).where(
-            Invoice.facility_id == facility_id,
-            Invoice.status.in_(_PAYABLE_INVOICE_STATUSES),
-        ).order_by(Invoice.created_at.asc())
+async def get_pending_invoices(
+    db: AsyncSession,
+    facility_id: uuid.UUID,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> PendingInvoicesResponse:
+    """Invoices with status in (issued, partially_paid) i.e. balance_due > 0.
+
+    A day is the facility's own, as in get_scheme_breakdown. With no dates every
+    unpaid invoice counts, however old, which is what collections work from."""
+    query = sa.select(Invoice).where(
+        Invoice.facility_id == facility_id,
+        Invoice.status.in_(_PAYABLE_INVOICE_STATUSES),
     )
+    if date_from or date_to:
+        if date_from and date_to and date_from > date_to:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_period_range", "message": "date_from must be on or before date_to."},
+            )
+        raised_on = sa.cast(
+            sa.func.timezone(await _facility_timezone(db, facility_id), Invoice.created_at), sa.Date)
+        if date_from:
+            query = query.where(raised_on >= date_from)
+        if date_to:
+            query = query.where(raised_on <= date_to)
+    result = await db.execute(query.order_by(Invoice.created_at.asc()))
     invoices = result.scalars().all()
 
     invoice_ids = [inv.id for inv in invoices]

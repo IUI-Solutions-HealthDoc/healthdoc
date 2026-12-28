@@ -21,6 +21,12 @@ interface Props {
   onClear: () => void;
   /** The person already has a chart: carry on with that one. */
   onExisting: (chart: AbhaChart, linked: AbhaIdentityLinked | null) => void;
+  /** A verified ABHA whose person may already have a chart here. The form owns it,
+   *  because its own buttons must go while the desk is comparing the two. */
+  review: AbhaRegistrationOffer | null;
+  onReview: (offer: AbhaRegistrationOffer | null) => void;
+  /** Open the ABHA steps at once: the desk chose to register with ABHA. */
+  startOpen?: boolean;
   /** The registration form, withheld while a chart they may already have is shown. */
   children: ReactNode;
 }
@@ -84,12 +90,13 @@ function AbhaDetails({ offer, chart }: { offer: AbhaRegistrationOffer; chart?: A
  * M1 VRFY_ABHA_301-308 and CRT_ABHA_116: fill the registration form from an ABHA
  * the patient proves, unless they turn out to have a chart here already.
  */
-export function AbhaRegistrationStart({ offer, onFill, onClear, onExisting, children }: Props) {
+export function AbhaRegistrationStart({
+  offer, onFill, onClear, onExisting, review, onReview, startOpen = false, children,
+}: Props) {
   const { t } = useLocale();
   const { busy, run } = useDeskRequest();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [createLater, setCreateLater] = useState(false);
-  const [review, setReview] = useState<AbhaRegistrationOffer | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Kept per chart, so pressing the button again after a lost answer replays the
   // link instead of being told that the verification was already used.
@@ -99,13 +106,13 @@ export function AbhaRegistrationStart({ offer, onFill, onClear, onExisting, chil
     const proved = result.registration;
     if (!proved) return;
     setOpen(false);
-    if (proved.linked_charts.length || proved.returning_charts.length) setReview(proved);
+    if (proved.linked_charts.length || proved.returning_charts.length) onReview(proved);
     else onFill(proved);
   }
 
   function close() {
     setOpen(false);
-    setReview(null);
+    onReview(null);
     setError(null);
   }
 
@@ -121,7 +128,7 @@ export function AbhaRegistrationStart({ offer, onFill, onClear, onExisting, chil
 
   if (review) {
     return (
-      <section className="surface-card space-y-5 p-6">
+      <section className="space-y-5">
         {review.linked_charts.map((chart) => (
           <div key={chart.patient_id} className="space-y-3">
             <p role="alert" className="font-medium">{t("receptionist.abha.alreadyLinked", { uhid: chart.uhid ?? chart.thid ?? "" })}</p>
@@ -150,7 +157,7 @@ export function AbhaRegistrationStart({ offer, onFill, onClear, onExisting, chil
 
   return (
     <div className="space-y-5">
-      <section className="surface-card space-y-3 p-6">
+      <section className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
         <h3 className="font-medium">{t("receptionist.abha.fillTitle")}</h3>
         {offer ? (
           <>

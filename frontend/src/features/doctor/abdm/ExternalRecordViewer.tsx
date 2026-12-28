@@ -2,10 +2,26 @@
 
 import { useEffect, useState } from "react";
 import { getUserFacingError } from "@/lib/api";
-import { useLocale, translate } from "@/lib/i18n";
+import { useLocale, translate, type MessageKey } from "@/lib/i18n";
 import { loadRecord } from "./api";
 import { EmbeddedPdfPreview } from "./EmbeddedPdfPreview";
 import { embeddedPdfs, type EmbeddedPdf } from "./pdfAttachments";
+
+/** FHIR's names for the parts of a record, in words a doctor uses. */
+const PART_LABELS: Record<string, MessageKey> = {
+  Composition: "doctor.abdm.partSummary",
+  Patient: "common.patient",
+  Practitioner: "common.doctor",
+  Organization: "doctor.abdm.partHospital",
+  Encounter: "doctor.ui.visit",
+  Condition: "doctor.abdm.partDiagnosis",
+  Observation: "doctor.abdm.partMeasurement",
+  DiagnosticReport: "doctor.abdm.partReport",
+  MedicationRequest: "doctor.abdm.partMedicine",
+  Immunization: "doctor.abdm.partVaccine",
+  DocumentReference: "doctor.abdm.partDocument",
+  Binary: "doctor.abdm.partDocument",
+};
 
 /** Narratives remain escaped text; PDF bytes are rendered separately to canvas. */
 function Value({ value, depth = 0 }: { value: unknown; depth?: number }) {
@@ -60,7 +76,7 @@ function ExternalRecordBody({ id, close }: { id: string; close: () => void }) {
   return <section className="surface-card space-y-4 p-5" aria-label={t("doctor.abdm.externalRecordTitle")}>
     <div className="flex justify-between gap-4">
       <h2 className="text-xl font-semibold">{t("doctor.abdm.externalRecordTitle")}</h2>
-      <button type="button" className="underline" onClick={close}>
+      <button type="button" className="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted" onClick={close}>
         {t("doctor.abdm.closeRecord")}
       </button>
     </div>
@@ -74,7 +90,8 @@ function ExternalRecordBody({ id, close }: { id: string; close: () => void }) {
     </div>)}
     {entries.map((entry: unknown, index) => {
       const resource = typeof entry === "object" && entry !== null && "resource" in entry ? entry.resource : entry;
-      const title = typeof resource === "object" && resource !== null && "resourceType" in resource ? String(resource.resourceType) : translate("consent.resource");
+      const type = typeof resource === "object" && resource !== null && "resourceType" in resource ? String(resource.resourceType) : null;
+      const title = type === null ? t("consent.resource") : PART_LABELS[type] ? t(PART_LABELS[type]) : type;
       return <details key={index} open={index === 0} className="rounded border border-border p-3"><summary className="cursor-pointer font-medium">{title}</summary><div className="mt-3 text-sm"><Value value={resource} /></div></details>;
     })}
   </section>;

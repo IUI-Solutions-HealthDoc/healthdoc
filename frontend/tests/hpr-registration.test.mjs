@@ -51,6 +51,7 @@ function form(overrides = {}) {
     [name, async (...args) => { calls.push({ name, args }); return impl(...args); }]));
   const h = componentHarness((runtime) => compile(source, {
     ...runtime,
+    "@/lib/dates": { localToday: () => new Date().toISOString().slice(0, 10) },
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
     "./api/hpr": api,
     "./hprDocument": { HPR_DOCUMENT_ACCEPT: "application/pdf", readHprDocument: async () => PDF },

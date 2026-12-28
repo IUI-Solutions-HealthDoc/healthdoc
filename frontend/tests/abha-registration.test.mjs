@@ -21,6 +21,8 @@ const find = (tree, predicate) => nodes(tree).find(predicate);
 const text = (tree) => content(tree).replace(/\s+/g, " ").trim();
 const button = (tree, label) => find(tree, (n) => n.type === "button" && text(n).startsWith(label));
 const alerts = (tree) => nodes(tree).filter((n) => n.props?.role === "alert").map(text).join(" ");
+/** The shared dialog with its footer in the tree, so its buttons can be found. */
+const Modal = ({ title, children, actions }) => ({ type: "dialog", props: { title, children: [children, actions] } });
 const typed = (value) => ({ target: { value } });
 
 const PROFILES = [
@@ -59,8 +61,10 @@ function reception(stubs = {}) {
   const h = componentHarness((runtime) => {
     const shared = {
       ...runtime,
-      react: { ...runtime.react, useMemo: (compute) => compute(), useSyncExternalStore: (_subscribe, read) => read() },
-      "lucide-react": { Printer: "svg" },
+      react: { ...runtime.react, useMemo: (compute) => compute(), useSyncExternalStore: (_subscribe, read) => read(), useId: () => "id" },
+      "next/link": { default: "a" },
+      "lucide-react": { Printer: "svg", ChevronDown: "svg", ChevronRight: "svg" },
+      "@/components/ui/Modal": { Modal },
       "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => `key-${++keys}` },
       "@/lib/api-error-policy.mjs": errorPolicy,
       "@/lib/dates": compile(at("lib/dates.ts"), {}),
@@ -72,13 +76,16 @@ function reception(stubs = {}) {
       "./PatientCardModal": { PatientCardModal: () => null },
       "./AbhaIdentityPanel": { AbhaIdentityPanel: ({ patient, linkedAbha }) => ({ type: "abha-panel", props: { patient, linkedAbha } }) },
     };
+    shared["./BirthField"] = compile(desk("BirthField.tsx"), shared);
+    shared["./ageText"] = compile(desk("ageText.ts"), shared);
+    shared["./relationships"] = compile(desk("relationships.ts"), shared);
     shared["./useDeskRequest"] = compile(desk("useDeskRequest.ts"), shared);
     shared["./OtpResend"] = compile(desk("OtpResend.tsx"), shared);
     shared["./AbhaLogin"] = compile(desk("AbhaLogin.tsx"), shared);
     shared["./AbhaRegistrationStart"] = compile(desk("AbhaRegistrationStart.tsx"), shared);
     return compile(desk("RegistrationForm.tsx"), shared).RegistrationForm;
   });
-  const props = { onExisting: (patient, linked) => existing.push({ patient, linked }) };
+  const props = { open: true, onClose() {}, onBack() {}, onAnother() {}, onExisting: (patient, linked) => existing.push({ patient, linked }) };
   const render = () => { const tree = h.render(props); h.effects(); return tree; };
   const settle = async () => { render(); await flush(); return render(); };
   const press = async (label) => {

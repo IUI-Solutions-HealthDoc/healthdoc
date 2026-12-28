@@ -4,6 +4,7 @@ export default function DateTimeField({
   label,
   registration,
   error,
+  required = false,
   max,
 }: DateTimeFieldProps) {
 
@@ -14,12 +15,14 @@ export default function DateTimeField({
     <div className="space-y-2">
       <label htmlFor={fieldId} className="text-sm font-medium">
         {label}
+        {required ? <span aria-hidden="true" className="text-danger"> *</span> : null}
       </label>
 
       <input
         id={fieldId}
         type="datetime-local"
         max={max}
+        aria-required={required || undefined}
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className="

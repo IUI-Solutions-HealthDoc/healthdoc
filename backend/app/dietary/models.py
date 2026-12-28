@@ -102,6 +102,13 @@ class MealService(Base, UUIDPk, Timestamps):
         Index("ix_meal_services_facility_day", "facility_id", "service_date"),
         Index("ix_meal_services_diet_order_id", "diet_order_id"),
         Index("ix_meal_services_recorded_by", "recorded_by"),
+        Index("ix_meal_services_corrected_by", "corrected_by"),
+        CheckConstraint(
+            "(corrected_at IS NULL AND corrected_by IS NULL AND corrected_from IS NULL AND correction_reason IS NULL)"
+            " OR (corrected_at IS NOT NULL AND corrected_by IS NOT NULL AND correction_reason IS NOT NULL"
+            f" AND corrected_from IN ({_in(MEAL_STATUSES)}))",
+            name="ck_meal_services_correction",
+        ),
     )
 
     facility_id: Mapped[uuid.UUID] = mapped_column(
@@ -123,3 +130,11 @@ class MealService(Base, UUIDPk, Timestamps):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    #: The outcome first recorded, kept through later corrections; the other
+    #: three describe the latest correction (migration 0124).
+    corrected_from: Mapped[str | None] = mapped_column(String(50))
+    corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    corrected_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    correction_reason: Mapped[str | None] = mapped_column(Text)

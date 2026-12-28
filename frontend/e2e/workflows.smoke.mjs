@@ -8,6 +8,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer from "puppeteer";
 
+import { fillNamed, fillNewPatient, searchPatientByName } from "./patient-desk.mjs";
+
 const baseUrl = process.env.E2E_BASE_URL ?? "https://localhost";
 assert(["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname));
 assert.equal(process.env.E2E_ALLOW_MUTATIONS, "1", "Set E2E_ALLOW_MUTATIONS=1 for synthetic local records");
@@ -325,14 +327,7 @@ const workflows = {
     };
     await withRole("dev.receptionist", async (page, auth) => {
       await open(page, "/receptionist/registration");
-      await click(page, "No existing record — register new");
-      await field(page, "Full name *", name);
-      await field(page, "Sex *", "female");
-      await page.evaluate(() => {
-        const input = [...document.querySelectorAll('#main-content input[type="date"]')].at(-1);
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "1990-01-01");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
+      await fillNewPatient(page, name);
       await responseTo(page, "POST", "/patients", () => click(page, "Register patient"), 201);
       await field(page, "Visit type", "day_care");
       visit = await responseTo(page, "POST", "/visits", () => click(page, "Create visit"), 201);
@@ -398,26 +393,30 @@ const workflows = {
     });
   },
   async maintenance() {
+    // Service is recorded against a machine in the equipment register, which
+    // only an administrator adds to.
+    const machine = `E2E-${randomUUID().slice(0, 8)}`.toUpperCase(); // The register keeps names in capitals.
+    await withRole("dev.admin", async (page, auth) => {
+      await open(page, "/admin/maintenance");
+      const status = await page.evaluate(async ({ token, name }) => (await fetch("/api/v1/equipment", {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ name, category: "other" }),
+      })).status, { token: auth.token(), name: machine });
+      assert.equal(status, 201);
+    });
+    let earlier = 0;
     for (const username of ["dev.labtech", "dev.radiology", "dev.admin"]) {
       await withRole(username, async (page) => {
         await open(page, "/admin/maintenance");
-        const machine = `E2E-${randomUUID().slice(0, 8)}`;
-        // Wait for the Department select specifically. `select:first-of-type`
-        // matched every select on the page, because each one is the only
-        // select inside its own label — so this wait was satisfied by the
-        // static "Type" dropdown while departments were still loading, and
-        // the read below raced it.
-        await page.waitForFunction(() => {
-          const label = [...document.querySelectorAll("#main-content label")]
-            .find((l) => l.querySelector("span")?.textContent?.trim() === "Department");
-          return (label?.querySelectorAll('option[value]:not([value=""])').length ?? 0) > 0;
-        }, { timeout: 30_000 });
-        const department = await page.evaluate(() => [...document.querySelectorAll("label")].find((l) => l.querySelector("span")?.textContent === "Department")?.querySelector('option[value]:not([value=""])')?.value);
-        assert.ok(department, "Seeded department required");
-        await field(page, "Machine", machine);
-        await field(page, "Department", department);
-        await field(page, "Performed at", localDateTime());
-        await field(page, "Notes", "Synthetic browser verification — no real equipment service.");
+        // Wait for the options themselves: both lists load after the page.
+        await page.waitForFunction((wanted) => [...document.querySelectorAll('select[name="machine_id"] option')].some((o) => o.value === wanted)
+          && document.querySelectorAll('select[name="department_id"] option:not([value=""])').length > 0, { timeout: 30_000 }, machine);
+        const department = await page.$eval('select[name="department_id"] option:not([value=""])', (option) => option.value);
+        await fillNamed(page, "#main-content", "machine_id", machine);
+        await fillNamed(page, "#main-content", "department_id", department);
+        await fillNamed(page, "#main-content", "performed_at", localDateTime());
+        await fillNamed(page, "#main-content", "performed_by_vendor", "Synthetic vendor");
+        await fillNamed(page, "#main-content", "notes", "Synthetic browser verification — no real equipment service.");
         const saved = await responseTo(page, "POST", "/maintenance/logs", () => click(page, "Record service"), 201);
         assert.equal(saved.machine_id, machine);
         assert.equal(saved.downtime_minutes, null);
@@ -425,10 +424,11 @@ const workflows = {
         await page.reload({ waitUntil: "domcontentloaded" });
         await text(page, machine);
         await page.type('input[placeholder="Filter by machine…"]', machine);
-        await page.waitForFunction((wanted) => {
+        earlier += 1;
+        await page.waitForFunction((wanted, count) => {
           const rows = [...document.querySelectorAll("#main-content li")];
-          return rows.length === 1 && rows[0].textContent.includes(wanted) && rows[0].textContent.includes("Downtime: not recorded");
-        }, {}, machine);
+          return rows.length === count && rows.every((row) => row.textContent.includes(wanted) && row.textContent.includes("Downtime: not recorded"));
+        }, { timeout: 30_000 }, machine, earlier);
         await record(page, { role: username.replace("dev.", "").replace("labtech", "lab_tech").replace("radiology", "radiology_tech"), name: "Equipment maintenance — record service", detail: `Created service log \`${machine}\`, confirmed it survived a full page reload, filtered to exactly that row, and confirmed unrecorded downtime is stored as null rather than zero.` });
         console.log(`PASS ${username}: create, persisted reload, exact filter, null downtime`);
       });
@@ -522,7 +522,8 @@ const workflows = {
       // MUI renders each row as a button carrying this test id; there is no
       // table to count.
       await page.waitForFunction(() => document.querySelectorAll('[data-testid="audit-log-row"]').length > 0, { timeout: 30_000 });
-      const unfiltered = await page.$$eval('[data-testid="audit-log-row"]', (rows) => rows.length);
+      const matching = () => page.evaluate(() => Number(/(\d+) entries match/.exec(document.querySelector("#main-content").textContent)?.[1] ?? 0));
+      const unfiltered = await matching();
       assert.ok(unfiltered > 0, "The audit trail must show rows before any filter is applied");
       await record(page, { role: "auditor", name: "Audit trail — the default view", detail: `${unfiltered} row(s) render before any filter is touched. This view used to open empty until a filter was applied.` });
 
@@ -550,11 +551,13 @@ const workflows = {
       // Wait for a settled result, not merely a changed one: the list empties
       // for a moment while it refetches, and counting during that window reads
       // zero and looks exactly like a filter that matches nothing.
+      // The count is the matching total, not the rows drawn: a busy facility
+      // fills the first page before and after filtering.
       await page.waitForFunction((before) => {
-        const rows = document.querySelectorAll('[data-testid="audit-log-row"]').length;
-        return rows > 0 && rows !== before;
+        const total = Number(/(\d+) entries match/.exec(document.querySelector("#main-content").textContent)?.[1] ?? 0);
+        return total > 0 && total !== before && document.querySelectorAll('[data-testid="audit-log-row"]').length > 0;
       }, { timeout: 30_000 }, unfiltered);
-      const filtered = await page.$$eval('[data-testid="audit-log-row"]', (rows) => rows.length);
+      const filtered = await matching();
       assert.notEqual(filtered, unfiltered, `Filtering by ${resourceValue} left the row count unchanged — the filter is wired to nothing`);
       assert.ok(filtered > 0, `The Resource filter offered ${resourceValue}, which matches nothing — the options must come from the data`);
       await record(page, { role: "auditor", name: "Audit trail — filtering narrows the result", detail: `Filtering to \`${resourceValue}\` moved the row count from ${unfiltered} to ${filtered}, and still matched rows. A filter wired to nothing renders identically to one that matched everything, so the count has to move and stay non-zero.` });
@@ -626,15 +629,8 @@ const workflows = {
 
     await withRole("dev.receptionist", async (page) => {
       await open(page, "/receptionist/registration");
-      await click(page, "No existing record — register new");
       patientName = `Ward Test ${randomUUID().replace(/[0-9-]/g, "a")}`;
-      await field(page, "Full name *", patientName);
-      await field(page, "Sex *", "female");
-      await page.evaluate(() => {
-        const input = [...document.querySelectorAll('#main-content input[type="date"]')].at(-1);
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "1990-01-01");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
+      await fillNewPatient(page, patientName);
       await responseTo(page, "POST", "/patients", () => click(page, "Register patient"), 201);
       await field(page, "Visit type", "ipd");
       const visit = await responseTo(page, "POST", "/visits", () => click(page, "Create visit"), 201);
@@ -648,7 +644,13 @@ const workflows = {
     await withRole("dev.nurse", async (page) => {
       await open(page, "/ipd");
       await click(page, "Admit");
-      await setById(page, "field-visit_id", visitId);
+      // The visit is found by the patient's name, not by typing its id.
+      await page.type('#main-content input[type="search"]', patientName);
+      await click(page, "Search");
+      await page.waitForFunction((wanted) => [...document.querySelectorAll("#main-content li button")].some((b) => b.textContent.includes(wanted)), { timeout: 30_000 }, patientName);
+      await page.evaluate((wanted) => [...document.querySelectorAll("#main-content li button")].find((b) => b.textContent.includes(wanted)).click(), patientName);
+      // Nothing is chosen for the nurse: the ward box stays empty until asked.
+      assert.equal(await page.$eval("#field-ward_id", (select) => select.value), "", "No ward may look chosen before it is");
 
       await page.waitForFunction(() => (document.getElementById("field-ward_id")?.options?.length ?? 0) > 0, { timeout: 30_000 });
       const wardId = await page.evaluate(() => {
@@ -726,17 +728,23 @@ const workflows = {
         const option = [...(select?.options ?? [])].find((o) => o.value && o.value !== "__manual__");
         return option ? { value: option.value, label: option.textContent.trim() } : null;
       });
-      assert.ok(receiver, "A colleague must be offerable as the receiving nurse");
-      await setById(page, "field-handed_over_to", receiver.value);
-      await setById(page, "field-situation", "Post-operative day one, stable.");
-      await setById(page, "field-background", "Admitted for elective procedure.");
-      await setById(page, "field-assessment", "Vitals within range, pain controlled.");
-      await setById(page, "field-recommendation", "Continue observations four-hourly.");
-      await responseTo(page, "POST", "/nursing/handover-notes", () => click(page, "Complete Handover"), 201);
-      // Read it back on the board, by the receiver's NAME — the list used to
-      // print a truncated uuid because no endpoint resolved one.
-      await text(page, receiver.label.split(" · ")[0]);
-      await record(page, { role: "nurse", name: "Ward dashboard — record a shift handover", detail: `Recorded an SBAR handover to \`${receiver.label}\` and read it back on the ward board by name. The table has existed since migration 0050 with no model, service or route behind it, so this could not be done at all before.` });
+      if (receiver) {
+        await setById(page, "field-handed_over_to", receiver.value);
+        await setById(page, "field-situation", "Post-operative day one, stable.");
+        await setById(page, "field-background", "Admitted for elective procedure.");
+        await setById(page, "field-assessment", "Vitals within range, pain controlled.");
+        await setById(page, "field-recommendation", "Continue observations four-hourly.");
+        await responseTo(page, "POST", "/nursing/handover-notes", () => click(page, "Complete Handover"), 201);
+        // Read it back on the board, by the receiver's NAME — the list used to
+        // print a truncated uuid because no endpoint resolved one.
+        await text(page, receiver.label.split(" · ")[0]);
+        await record(page, { role: "nurse", name: "Ward dashboard — record a shift handover", detail: `Recorded an SBAR handover to \`${receiver.label}\` and read it back on the ward board by name. The table has existed since migration 0050 with no model, service or route behind it, so this could not be done at all before.` });
+      } else {
+        // Handover goes to another nurse, and the seed has only one. The form
+        // has to say so instead of showing an empty list.
+        await text(page, "No other nurse has a login at this hospital.");
+        console.log("SKIP nurse handover: this facility has no second nurse account");
+      }
 
       await record(page, { role: "nurse", name: "Ward dashboard — record vitals", detail: "Charted a set of observations against the admission and confirmed they appear on the patient's vitals timeline, not merely that the POST returned 201." });
     });
@@ -748,24 +756,28 @@ const workflows = {
       await open(page, "/ipd");
       await click(page, "Discharge");
       assert.ok(createdAdmissionId, "Only discharge the synthetic admission created by this run");
-      await page.waitForFunction((wanted) => [...document.querySelectorAll("#main-content option")]
-        .some((o) => o.value === wanted), { timeout: 30_000 }, createdAdmissionId);
-      const admissionId = await page.evaluate((wanted) => {
-        const select = [...document.querySelectorAll("#main-content select")]
-          .find((sel) => [...sel.options].some((o) => o.value === wanted));
-        const option = [...select.options].find((o) => o.value === wanted);
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
-        setter.call(select, option.value);
-        select.dispatchEvent(new Event("input", { bubbles: true }));
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-        return option.value;
-      }, createdAdmissionId);
-      assert.equal(admissionId, createdAdmissionId, "Never select a different admission by a reusable bed label");
+      // Chosen by the patient's name, which is unique to this run; a bed label
+      // is reused by the next patient.
+      await page.waitForSelector("#ipd-admission-search", { timeout: 30_000 });
+      await page.type("#ipd-admission-search", patientName);
+      await page.waitForFunction((wanted) => {
+        const rows = [...document.querySelectorAll("#main-content li button")];
+        return rows.length === 1 && rows[0].textContent.includes(wanted);
+      }, { timeout: 30_000 }, patientName);
+      await page.$eval("#main-content li button", (button) => button.click());
+      const admissionId = createdAdmissionId;
 
       await setById(page, "field-discharge_type", "discharged");
       await setById(page, "field-discharged_at", localDateTime());
       await setById(page, "field-discharge_summary", "Synthetic browser verification. No clinical content.");
       await click(page, "Preview Discharge");
+      // Nobody ticked this patient's admission checklist, so the first answer is
+      // a refusal that names the open items and asks for a deliberate yes.
+      const refused = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/v1/admissions/${admissionId}/discharge`, { timeout: 30_000 });
+      await click(page, "Confirm Discharge");
+      assert.equal((await refused).status(), 422, "Open checklist items must stop an unconfirmed discharge");
+      await text(page, "I confirm discharging this patient");
+      await page.evaluate(() => [...document.querySelectorAll("#main-content label")].find((l) => l.textContent.includes("I confirm discharging this patient")).querySelector("input").click());
       await responseTo(page, "POST", `/admissions/${admissionId}/discharge`, () => click(page, "Confirm Discharge"));
       await record(page, { role: "nurse", name: "IPD — discharge and free the bed", detail: `Discharged the admission through the two-step preview/confirm flow, returning bed \`${bedNumber}\` to the vacant pool.` });
       console.log(`PASS ipd_and_nursing: admitted to ${bedNumber}, charted vitals, discharged`);
@@ -826,15 +838,14 @@ const workflows = {
         }, DOCTOR);
         assert.ok(staffId, `${DOCTOR} must be rosterable by their HOD`);
         await field(page, "Staff member", staffId);
-        // 409 means this doctor is already on today's roster, which is the
-        // state this step exists to reach. Re-running the journey against the
-        // same stack must not fail on work a previous run already did.
-        const responsePromise = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/queue/rosters", { timeout: 30_000 });
-        await click(page, "Add to roster");
-        const response = await responsePromise;
-        assert.ok([201, 409].includes(response.status()), `POST /queue/rosters returned ${response.status()}`);
-        if (response.status() === 201) {
-          assert.equal((await response.json()).data?.staff_user_id ?? (await response.json()).staff_user_id, staffId);
+        // A doctor already on today's roster is the state this step exists to
+        // reach, and the screen says so without asking the server. Re-running
+        // the journey must not fail on work a previous run already did.
+        const already = await page.evaluate(() => [...document.querySelectorAll("#main-content select")]
+          .some((select) => select.selectedOptions[0]?.textContent.includes("(already rostered)")));
+        if (!already) {
+          const entry = await responseTo(page, "POST", "/queue/rosters", () => click(page, "Add to roster"), 201);
+          assert.equal(entry.staff_user_id, staffId);
         }
         await record(page, { role: "hod", name: "Department roster — add a doctor", detail: `Rostered ${DOCTOR} for today. Reception cannot open an OPD queue until a department head has done this, so this is the first step of the clinical day.` });
       });
@@ -872,17 +883,8 @@ const workflows = {
     const diagnosticItems = {};
     await withRole("dev.receptionist", async (page) => {
       await open(page, "/receptionist/registration");
-      // The desk searches for an existing record before creating one; the new
-      // patient form only appears once that search has been declined.
-      await click(page, "No existing record — register new");
       patientName = `Journey Test ${randomUUID().replace(/[0-9-]/g, "a")}`;
-      await field(page, "Full name *", patientName);
-      await field(page, "Sex *", "female");
-      await page.evaluate(() => {
-        const input = [...document.querySelectorAll('#main-content input[type="date"]')].at(-1);
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "1990-01-01");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
+      await fillNewPatient(page, patientName);
       patientId = (await responseTo(page, "POST", "/patients", () => click(page, "Register patient"), 201)).id;
       await field(page, "Visit type", "opd");
       // The doctor list is fetched after mount, so the select does not exist
@@ -914,15 +916,7 @@ const workflows = {
     //    journey records the consent the desk would take at registration.
     await withRole("dev.receptionist", async (page) => {
       await open(page, "/consent");
-      await page.waitForSelector("#main-content form input", { timeout: 30_000 });
-      await page.type("#main-content form input", patientName);
-      await page.evaluate(() => {
-        const date = document.querySelector("#main-content form input[type='date']");
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(date, "1990-01-01");
-        date.dispatchEvent(new Event("input", { bubbles: true }));
-        date.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      await click(page, "Search");
+      await searchPatientByName(page, patientName);
       // Name search is deliberately fuzzy, so every earlier synthetic patient
       // matches too. Pick the row for this exact patient rather than the only
       // button, which is not unique here.
@@ -1007,7 +1001,9 @@ const workflows = {
         await record(page, { role: "doctor", name: `Consultation — place ${kind} order`, detail: `Created the order header and its department item, then displayed accession ${item.accession_number}. Synthetic test order only.` });
       }
 
-      await responseTo(page, "PATCH", `/encounters/${encounter.id}`, () => click(page, "Complete consultation"));
+      await click(page, "Complete consultation");
+      await page.waitForSelector('[role="dialog"]', { timeout: 30_000 });
+      await responseTo(page, "PATCH", `/encounters/${encounter.id}`, () => click(page, "Complete consultation", '[role="dialog"]'));
       await text(page, "Completed");
       await record(page, { role: "doctor", name: "Consultation — complete", detail: "Closed the encounter. The queue token must close with it." });
 
@@ -1041,7 +1037,7 @@ const workflows = {
       const rejected = page.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === `/api/v1/pathology/order-items/${lab.id}/results/verify`);
       await click(page, "Verify and release");
       assert.equal((await rejected).status(), 403, "The author must not release their own result");
-      await text(page, "Maker–checker blocked this action.");
+      await text(page, "Another lab professional must verify this result.");
       await page.reload({ waitUntil: "domcontentloaded" });
       await openAccession(page, lab.accession_number);
       await text(page, "Version 1 · preliminary");
@@ -1061,7 +1057,7 @@ const workflows = {
       await field(page, "Reason", "Synthetic rescheduling verification");
       await transitionResponse(page, "PUT", `/radiology/order-items/${scan.id}/reschedule`, () => click(page, "Save new slot"), "scheduled");
       await transitionResponse(page, "PUT", `/radiology/order-items/${scan.id}/scan-complete`, () => click(page, "Mark scan complete"), "scanned");
-      await text(page, "scanned");
+      await text(page, "Awaiting a doctor's report and sign-off.");
       assert.equal(await page.$$eval("button", (buttons) => buttons.filter((b) => ["Save preliminary", "Sign off as final"].includes(b.textContent?.trim())).length), 0, "A technician must not be offered doctor-only report actions");
       await record(page, { role: "radiology_tech", name: "Radiology — schedule, reschedule, complete scan", detail: "Booked and moved a synthetic scan with a reason, marked it scanned, and verified doctor-only reporting controls are not offered to the technician." });
     });
@@ -1113,7 +1109,8 @@ const workflows = {
     const streamRequests = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
-      if (url.pathname.startsWith("/api/v1/queue/display/")) {
+      // The board also reads a snapshot now and then; only the stream stays open.
+      if (/^\/api\/v1\/queue\/display\/[^/]+\/stream$/.test(url.pathname)) {
         streamRequests.push({ path: url.pathname, authorization: request.headers().authorization ?? null });
       }
     });
@@ -1121,7 +1118,7 @@ const workflows = {
       await page.goto(`${baseUrl}/queue-display?department=${departmentId}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
       assert.equal(new URL(page.url()).pathname, "/queue-display", "A corridor screen must not be bounced to /login");
       await page.waitForFunction(() => document.body.textContent?.includes("Live"), { timeout: 30_000 });
-      assert.equal(streamRequests.length, 1, "Expected exactly one display stream subscription");
+      assert.equal(streamRequests.length, 1, `Expected exactly one display stream subscription, saw ${streamRequests.length}`);
       assert.equal(streamRequests[0].authorization, null, "The wall display stream must not require a credential");
       await record(page, { role: "public", name: "Queue display — corridor wall screen", detail: `Opened \`/queue-display\` in a browser with no session, reached the board without a login redirect, and the department stream went \`Live\` over a request carrying no Authorization header.` });
       console.log("PASS queue_display: anonymous browser reached a live, credential-free board");
@@ -1133,16 +1130,8 @@ const workflows = {
     await withRole("dev.receptionist", async (page) => {
       for (const kind of ["ipd", "day_care", "emergency", "teleconsult"]) {
         await open(page, "/receptionist/registration");
-        await click(page, "No existing record — register new");
         const name = `Browser Test ${randomUUID().replace(/[0-9-]/g, "a")}`;
-        await field(page, "Full name *", name);
-        await field(page, "Sex *", "female");
-        await page.evaluate(() => {
-          const inputs = [...document.querySelectorAll('#main-content input[type="date"]')];
-          const input = inputs.at(-1);
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "1990-01-01");
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-        });
+        await fillNewPatient(page, name);
         const patient = await responseTo(page, "POST", "/patients", () => click(page, "Register patient"), 201);
         await field(page, "Visit type", kind);
         let tokens = 0;

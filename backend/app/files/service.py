@@ -51,17 +51,16 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.actions import AuditAction
 from app.audit.service import audited_mutation
 from app.common.config import get_settings
 from app.common.enums import FileAction, ScanStatus
+from app.common.patient_scope import require_current_patient
 from app.files.minio_client import ensure_bucket, get_download_client, get_minio_client
 from app.files.models import FileAccessLog, FileRecord
 from app.files.scanner import require_clean
-from app.patients.models import Patient
 
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # §4A.4: matches nginx client_max_body_size
 PRESIGNED_URL_EXPIRY_SECONDS = 300  # short-lived, per schema doc §7
@@ -133,24 +132,10 @@ async def upload_file(
         )
 
     if patient_id is not None:
-        # files.patient_id is a real FK (RESTRICT) -- without this check
-        # a bad id surfaces as an unhandled IntegrityError/500, and a
-        # valid patient from a DIFFERENT facility would be silently
-        # linked (the FK alone can't express "same facility").
-        #
-        # A column-scoped select, not db.get(Patient, ...): a full ORM
-        # load selects every mapped column, including row_version (from
-        # Patient's Versioned mixin) -- which 0006_patients.py never
-        # actually creates. That drift is in app/patients/, not this
-        # module; selecting only what this check needs avoids it rather
-        # than fixing someone else's migration.
-        patient_row = (
-            await db.execute(
-                select(Patient.facility_id).where(Patient.id == patient_id)
-            )
-        ).first()
-        if patient_row is None or patient_row.facility_id != facility_id:
-            raise HTTPException(404, "Patient not found")
+        # files.patient_id is a real FK (RESTRICT), so a bad id would surface as
+        # a 500, and the FK alone can't express "same facility", "not deleted"
+        # or "not merged away".
+        await require_current_patient(db, patient_id, facility_id)
 
     scan_status = await require_clean(data, facility_id=facility_id, user_id=uploaded_by)
     sha256 = hashlib.sha256(data).hexdigest()
@@ -228,6 +213,18 @@ _READERS_BY_SENSITIVITY: dict[str, frozenset[str]] = {
 }
 
 
+#: What the front desk files: identity papers, photos and signed consent.
+_DESK_MODULES = frozenset({"patients", "consent"})
+
+
+def may_use_module(owner_module: str | None, roles: Collection[str]) -> bool:
+    """Whether these roles handle files of this kind. An order's attachment is a
+    clinical report, whatever sensitivity it was saved with."""
+    if owner_module in _DESK_MODULES:
+        return True
+    return bool(set(roles) & (_READERS_BY_SENSITIVITY["normal"] - {"receptionist"}))
+
+
 def may_read_sensitivity(sensitivity: str, roles: Collection[str]) -> bool:
     return bool(_READERS_BY_SENSITIVITY.get(sensitivity, frozenset()) & set(roles))
 
@@ -251,7 +248,10 @@ async def get_file_record(
         # Same "don't leak a different facility's row exists" shape as
         # consent's get_consent_record -- 404 either way.
         raise HTTPException(404, "File not found")
-    if reader_roles is not None and not may_read_sensitivity(record.sensitivity, reader_roles):
+    if reader_roles is not None and not (
+        may_read_sensitivity(record.sensitivity, reader_roles)
+        and may_use_module(record.owner_module, reader_roles)
+    ):
         raise HTTPException(404, "File not found")
     return record
 

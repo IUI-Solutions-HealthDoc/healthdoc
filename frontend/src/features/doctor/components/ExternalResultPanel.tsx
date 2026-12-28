@@ -10,6 +10,7 @@ import OutlinedInput from "@mui/material/OutlinedInput";
 import Typography from "@mui/material/Typography";
 import { Button } from "@/components/ui/Button";
 import { ApiError, formatDateTime, getUserFacingError, newIdempotencyKey } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
 import { listExternalResults, recordExternalResult, type ExternalResult, type ExternalResultInput } from "../api/externalResults";
 import { externalResultSchema } from "../lib/external-result-form";
 import type { PlacedOrder } from "../types";
@@ -50,7 +51,7 @@ export function ExternalResultPanel(props: Props) {
 }
 
 function ResultSession({ order, patientId, patientLabel, onSaved }: Props) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [rows, setRows] = useState<ExternalResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState<string | null>(null);
@@ -125,18 +126,20 @@ function ResultSession({ order, patientId, patientLabel, onSaved }: Props) {
     <Typography>{patientLabel || translate("doctor.msg.patientRecordPatientid", undefined, { patientId })}</Typography>
     <Alert severity="info">{t("doctor.ui.recordingAnOutsideReportCompletesThe")}</Alert>
     <Box>
-      <Button disabled={loading || saving} onClick={() => void refresh()}>{t("doctor.ui.refreshResultHistory")}</Button>
+      <Button variant="outlined" size="small" disabled={loading || saving} onClick={() => void refresh()}>{t("doctor.ui.refreshResultHistory")}</Button>
       {loading ? <p role="status">{t("doctor.ui.loadingOutsideResults")}</p> : readError ? <Alert severity="error">{readError}</Alert> : rows.length === 0 ? <p>{attempt ? t("doctor.ui.historyMayPredateThisSubmissionRefresh") : t("doctor.ui.noOutsideResultsRecorded")}</p> :
         <ol>{rows.map((row) => <li key={row.id} className="my-3 border-b pb-3">
-          <p><strong>{row.provider_name || t("doctor.ui.providerNotRecorded")}</strong>{" "}{t("doctor.ui.observed")}{" "}{row.observed_on || t("receptionist.scanShare.notRecorded")}</p>
+          <p><strong>{row.provider_name || t("doctor.ui.providerNotRecorded")}</strong>{" "}{t("doctor.ui.observed")}{" "}{(row.observed_on && formatDate(row.observed_on, locale)) || t("receptionist.scanShare.notRecorded")}</p>
           <p className="whitespace-pre-wrap break-words">{row.summary}</p>
-          <p>{t("doctor.ui.recordedRecordedAtStaffIdRecorded", { recorded_at: formatDateTime(row.recorded_at), recorded_by: row.recorded_by })}</p>
+          <p className="text-xs text-muted-foreground">{row.recorded_by_name
+            ? t("doctor.ui.recordedAtByName", { at: formatDateTime(row.recorded_at), name: row.recorded_by_name })
+            : t("doctor.ui.recordedAt", { at: formatDateTime(row.recorded_at) })}</p>
           {row.result_file_id && <ExternalResultDownload key={`${patientId}:${row.result_file_id}`} fileId={row.result_file_id} patientId={patientId} />}
         </li>)}</ol>}
     </Box>
     {order.status === "cancelled" ? <Alert severity="warning">{t("doctor.ui.thisOrderIsCancelledHistoryIs")}</Alert> : receipt ? <>
-      <Alert severity="success">{t("doctor.ui.resultRecordedForOrderNumberEntry", { order_number: order.order_number, id: receipt.id })}</Alert>
-      <Button onClick={() => { setReceipt(null); setAttempt(null); setConfirmed(false); setAttachment({ fileId: null, blocked: false }); setForm({ provider_name: "", observed_on: "", summary: "" }); }}>{t("doctor.ui.recordAnotherResultCorrection")}</Button>
+      <Alert severity="success">{t("doctor.ui.resultRecordedForOrderNumberEntry", { order_number: order.order_number })}</Alert>
+      <Button variant="outlined" onClick={() => { setReceipt(null); setAttempt(null); setConfirmed(false); setAttachment({ fileId: null, blocked: false }); setForm({ provider_name: "", observed_on: "", summary: "" }); }}>{t("doctor.ui.recordAnotherResultCorrection")}</Button>
     </> : <Box component="form" noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <Stack spacing={2}>
         {writeError && <Alert severity="error">{writeError}{attempt && translate("doctor.msg.theOriginalEntryIsLockedFor")}</Alert>}
@@ -146,7 +149,7 @@ function ResultSession({ order, patientId, patientLabel, onSaved }: Props) {
         <ExternalResultUpload patientId={patientId} disabled={!!attempt || loading || !!readError} onChange={setAttachment} />
         <label><input type="checkbox" checked={confirmed} disabled={!!attempt} onChange={(e) => setConfirmed(e.target.checked)} />{" "}{t("doctor.ui.iConfirmThisResultBelongsTo")}</label>
         {errors.confirmed && <Alert severity="error">{errors.confirmed}</Alert>}
-        <Button type="submit" variant="contained" disabled={saving || loading || !!readError || attachment.blocked}>{saving ? "Recording…" : attempt ? t("doctor.ui.retrySameResult") : t("doctor.ui.recordOutsideResult")}</Button>
+        <Button type="submit" variant="contained" disabled={saving || loading || !!readError || attachment.blocked}>{saving ? t("doctor.ui.recording") : attempt ? t("doctor.ui.retrySameResult") : t("doctor.ui.recordOutsideResult")}</Button>
       </Stack>
     </Box>}
   </Stack>;

@@ -8,7 +8,8 @@
  * The board reads 15-minute captures and refreshes every minute; a failed
  * refresh keeps the last good board on screen and says it is stale rather than
  * blanking a wall display. Analytics and operations read clinical tables, so
- * they load when the filter or window changes, not on a timer.
+ * they load when the filter or window changes or the officer presses refresh,
+ * not on a timer. Tabs that load their own data follow `refreshKey`.
  */
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -49,6 +50,12 @@ interface ControlRoomState {
   board: Loaded<MonitorBoard>;
   analytics: Loaded<MonitorAnalytics>;
   operations: Loaded<MonitorOperations>;
+  /** Reload what is on screen now, keeping the old figures until the new ones arrive. */
+  refresh: () => void;
+  refreshing: boolean;
+  refreshKey: number;
+  /** A facility's name in the chosen language, wherever only its id and English name are known. */
+  facilityName: (facilityId: string | null | undefined, name: string) => string;
 }
 
 const Ctx = createContext<ControlRoomState | null>(null);
@@ -60,7 +67,7 @@ export function useControlRoom(): ControlRoomState {
 }
 
 export function ControlRoomProvider({ children }: { children: ReactNode }) {
-  const { t } = useLocale();
+  const { localizeField, t } = useLocale();
   const pathname = usePathname() ?? "/monitor";
   const [district, setDistrictState] = useState<string | null>(null);
   const [facilityId, setFacilityId] = useState<string | null>(null);
@@ -68,6 +75,9 @@ export function ControlRoomProvider({ children }: { children: ReactNode }) {
   const [board, setBoard] = useState<Loaded<MonitorBoard>>({ data: null, error: null });
   const [analytics, setAnalytics] = useState<Loaded<MonitorAnalytics>>({ data: null, error: null });
   const [operations, setOperations] = useState<Loaded<MonitorOperations>>({ data: null, error: null });
+
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   const setDistrict = useCallback((value: string | null) => {
     setDistrictState(value);
@@ -92,6 +102,19 @@ export function ControlRoomProvider({ children }: { children: ReactNode }) {
     const timer = window.setInterval(() => void loadBoard(), REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [loadBoard]);
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    setRefreshKey((key) => key + 1);
+    void loadBoard().finally(() => setRefreshing(false));
+  }, [loadBoard]);
+
+  const facilities = board.data?.facilities;
+  const facilityName = useCallback(
+    (id: string | null | undefined, name: string) =>
+      localizeField(name, facilities?.find((row) => (id ? row.facility_id === id : row.name === name))?.name_hi),
+    [facilities, localizeField],
+  );
 
   // Keep facilityId valid against the active district's facility list.
   useEffect(() => {
@@ -120,46 +143,62 @@ export function ControlRoomProvider({ children }: { children: ReactNode }) {
   const needsAnalytics = ANALYTICS_PATHS.has(pathname);
   const needsOperations = OPERATIONS_PATHS.has(pathname);
 
+  // A read cut short (another tab, another language) must be allowed to run
+  // again: its key is dropped, or the tab would say "Loading" for good.
+  const analyticsLoad = `${analyticsKey}|${refreshKey}`;
   useEffect(() => {
-    if (!needsAnalytics || analyticsKeyRef.current === analyticsKey) return;
+    if (!needsAnalytics || analyticsKeyRef.current === analyticsLoad) return;
     let current = true;
-    analyticsKeyRef.current = analyticsKey;
+    let settled = false;
+    analyticsKeyRef.current = analyticsLoad;
     getMonitorAnalytics(district, days, effectiveAnalyticsFacilityId)
       .then((data) => {
+        settled = true;
         if (current) setAnalytics({ data, error: null });
       })
       .catch((reason) => {
-        if (current) {
-          analyticsKeyRef.current = null;
-          setAnalytics({ data: null, error: formatMonitorError(reason, t("monitor.an.errLoad"), t) });
-        }
+        settled = true;
+        if (!current) return;
+        analyticsKeyRef.current = null;
+        // Figures of this same filter stay; the shell says they are not fresh.
+        setAnalytics((prev) => ({ data: prev.data, error: formatMonitorError(reason, t("monitor.an.errLoad"), t) }));
       });
     return () => {
       current = false;
+      if (!settled) analyticsKeyRef.current = null;
     };
-  }, [needsAnalytics, analyticsKey, district, days, effectiveAnalyticsFacilityId, t]);
+  }, [needsAnalytics, analyticsLoad, district, days, effectiveAnalyticsFacilityId, t]);
 
+  const operationsLoad = `${operationsKey}|${refreshKey}`;
   useEffect(() => {
-    if (!needsOperations || operationsKeyRef.current === operationsKey) return;
+    if (!needsOperations || operationsKeyRef.current === operationsLoad) return;
     let current = true;
-    operationsKeyRef.current = operationsKey;
+    let settled = false;
+    operationsKeyRef.current = operationsLoad;
     getMonitorOperations(district, days, facilityId)
       .then((data) => {
+        settled = true;
         if (current) setOperations({ data, error: null });
       })
       .catch((reason) => {
-        if (current) {
-          operationsKeyRef.current = null;
-          setOperations({ data: null, error: formatMonitorError(reason, t("monitor.ops.errLoad"), t) });
-        }
+        settled = true;
+        if (!current) return;
+        operationsKeyRef.current = null;
+        setOperations((prev) => ({ data: prev.data, error: formatMonitorError(reason, t("monitor.ops.errLoad"), t) }));
       });
     return () => {
       current = false;
+      if (!settled) operationsKeyRef.current = null;
     };
-  }, [needsOperations, operationsKey, district, days, facilityId, t]);
+  }, [needsOperations, operationsLoad, district, days, facilityId, t]);
 
   return (
-    <Ctx.Provider value={{ district, setDistrict, facilityId, setFacilityId, days, setDays, board, analytics, operations }}>
+    <Ctx.Provider
+      value={{
+        district, setDistrict, facilityId, setFacilityId, days, setDays, board, analytics, operations,
+        refresh, refreshing, refreshKey, facilityName,
+      }}
+    >
       {children}
     </Ctx.Provider>
   );

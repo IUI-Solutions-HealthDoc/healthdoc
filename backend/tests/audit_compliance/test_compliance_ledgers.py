@@ -11,6 +11,7 @@ INNER JOIN that silently discards rows. Silently discarding entries from the
 ledger of who-looked-at-what is the one thing this table must never do.
 """
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
@@ -185,3 +186,51 @@ async def test_archives_report_verification_status(db):
     assert len(result.items) == 1
     assert result.items[0].verification_status == "pending"
     assert result.items[0].row_count == 42
+
+
+async def test_older_entries_are_counted_and_found(db):
+    """Only the newest 100 could be reached or searched (auditor report, 26 Dec 2026)."""
+    ours = await _facility(db)
+    patient, user = await _patient(db, ours), await _user(db, ours)
+    rows = [await _access_row(db, patient_id=patient, user_id=user) for _ in range(3)]
+
+    first = await cr.list_data_access_logs(_Auditor(ours), patient_id=patient, db=db, page=1, page_size=2)
+    second = await cr.list_data_access_logs(_Auditor(ours), patient_id=patient, db=db, page=2, page_size=2)
+
+    assert first.total == second.total == 3
+    assert {i.id for i in first.items} | {i.id for i in second.items} == set(rows)
+
+
+async def test_access_log_filters_by_period_flag_and_words(db):
+    ours = await _facility(db)
+    patient, user = await _patient(db, ours), await _user(db, ours)
+    now = datetime.now(timezone.utc)
+
+    async def row(*, days_ago, purpose, emergency=False, required=True, verified=True):
+        rid = uuid.uuid4()
+        await db.execute(sa.text(
+            "INSERT INTO data_access_log (id, patient_id, user_id, role, resource_type, purpose_code,"
+            " access_channel, accessed_at, emergency_access, consent_required, consent_verified) "
+            "VALUES (:id, :p, :u, 'doctor', 'patients', :pc, 'ui', :at, :e, :r, :v)"),
+            {"id": rid, "p": patient, "u": user, "pc": purpose, "e": emergency, "r": required,
+             "v": verified, "at": now - timedelta(days=days_ago)})
+        await db.flush()
+        return rid
+
+    ok = await row(days_ago=0, purpose="treatment")
+    glass = await row(days_ago=1, purpose="treatment", emergency=True, verified=False)
+    not_needed = await row(days_ago=9, purpose="billing_check", required=False, verified=False)
+
+    async def found(**filters):
+        page = await cr.list_data_access_logs(
+            _Auditor(ours), patient_id=patient, db=db, **_PAGING, **filters)
+        return {i.id for i in page.items}
+
+    assert await found(flag="emergency") == {glass}
+    assert await found(flag="consent_ok") == {ok}
+    assert await found(flag="missing") == {glass}
+    assert await found(flag="not_required") == {not_needed}
+    assert await found(date_from=now - timedelta(days=7)) == {ok, glass}
+    assert await found(search="billing_ch") == {not_needed}
+    assert await found(search="Audited Pat") == {ok, glass, not_needed}
+    assert await found(access_channel="api") == set()

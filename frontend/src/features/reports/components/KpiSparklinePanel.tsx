@@ -8,10 +8,10 @@ import {
 
 import { ChartWrapper } from "@/components/ui/ChartWrapper";
 import { useLocale } from "@/lib/i18n";
-import { kpiLabel, kpiUnit } from "@/lib/kpi";
+import { formatKpiValue, kpiLabel, kpiUnit } from "@/lib/kpi";
 
 import { KPI_SERIES_COLORS } from "../constants";
-import type { ChartRow } from "../lib/kpiView";
+import { formatPeriodShort, type ChartRow } from "../lib/kpiView";
 import type { CoreKpiCode } from "../types";
 
 type Props = {
@@ -23,7 +23,10 @@ type Props = {
 export function KpiSparklineCard({ code, data, loading }: Props) {
   const { t } = useLocale();
   const color = KPI_SERIES_COLORS[code];
-  const last = data.length ? data[data.length - 1]?.[code] : undefined;
+  // The other measures' days are in `data` too; only this one's count here.
+  const points = data.filter((row) => row[code] != null);
+  const lastPoint = points[points.length - 1];
+  const last = lastPoint?.[code];
   const unit = kpiUnit(code);
   const gradId = `spark-g-${code}`;
 
@@ -32,15 +35,19 @@ export function KpiSparklineCard({ code, data, loading }: Props) {
       title={kpiLabel(code)}
       description={
         last != null
-          ? t("reports.kpi.spark.latest", { value: String(last), unit: unit ? ` ${unit}` : "" })
+          ? t("reports.kpi.spark.latest", { value: formatKpiValue(last), unit: unit ? ` ${unit}` : "", date: formatPeriodShort(lastPoint!.period_start) })
           : t("reports.kpi.spark.noPoints")
       }
       height={112}
       loading={loading}
       empty={
-        !loading && data.length === 0
-          ? { title: t("reports.kpi.spark.noDataTitle"), description: t("reports.kpi.spark.noDataDesc") }
-          : false
+        loading
+          ? false
+          : points.length === 0
+            ? { title: t("reports.kpi.spark.noDataTitle"), description: t("reports.kpi.spark.noDataDesc") }
+            : points.length === 1
+              ? { title: t("reports.kpi.notEnoughTitle"), description: "" }
+              : false
       }
       actions={
         <Box

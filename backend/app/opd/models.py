@@ -76,6 +76,10 @@ class VisitNumberCounter(Base, UUIDPk, Timestamps):
     seq = Column(Integer, nullable=False, server_default="0")
 
 
+#: Statuses a visit does not leave. Anything else is still being cared for.
+VISIT_CLOSED_STATUSES = ("completed", "cancelled", "lwbs", "closed")
+
+
 class Visit(Base, UUIDPk, Timestamps, Blame):
     __tablename__ = "visits"
 

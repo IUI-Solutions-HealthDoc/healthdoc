@@ -15,7 +15,12 @@ from app.audit.deps import AuditActor, get_current_actor_dependency
 from app.auth.deps import CurrentDbUser, CurrentUser, DbUser, require_roles
 from app.common.business_date import get_business_date
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    missing_idempotency_key,
+    record_idempotent_response,
+)
 from app.common.redis import publish_event, queue_channel, subscribe
 from app.common.sse import HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream
 from app.queue import reconciliation, service
@@ -169,7 +174,7 @@ async def create_queue(
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
 
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
@@ -310,7 +315,7 @@ async def create_token(
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
  
     caller_user_id, caller_facility_id, _caller_department_id = await service.resolve_caller_full_context(
         db, user.sub
@@ -402,7 +407,7 @@ async def elevate_priority(
     # A retried change would otherwise answer 422 "already <priority>" after
     # the first attempt succeeded, which the desk reads as a failure.
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     endpoint = f"PATCH /queue/tokens/{token_id}/priority"
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
@@ -459,12 +464,7 @@ async def queue_display_snapshot(department_id: uuid.UUID, db: AsyncSession = De
     so a display shows the board on load instead of waiting for the next call."""
     items = await service.display_snapshot(db, department_id)
     context = await service.display_board_context(db, department_id)
-    return {
-        "items": items,
-        "department_name": context["department_name"],
-        "department_name_hi": context["department_name_hi"],
-        "waiting_by_queue": context["waiting_by_queue"],
-    }
+    return {"items": items, **context}
 
 
 @router.get("/display/{department_id}/stream")
@@ -884,7 +884,7 @@ async def reconcile_stale_visits(
     """Safely reconcile stale visits (e.g. mark LWBS, close consultations, cancel live tokens)."""
     endpoint = "POST /queue/reconcile-stale-visits"
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     cached = await check_idempotency(
         db,
         idempotency_key,

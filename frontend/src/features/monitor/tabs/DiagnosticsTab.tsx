@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
+import { formatDateRange } from "@/lib/dates";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import { C, Loading, Panel, Stat, StatGrid, shortDay, whole } from "../charts";
@@ -21,21 +22,26 @@ const MODALITY: Record<string, MessageKey> = {
 };
 
 export function DiagnosticsTab() {
-  const { t } = useLocale();
-  const { district, facilityId, days } = useControlRoom();
+  const { locale, t } = useLocale();
+  const { district, facilityId, days, refreshKey, facilityName } = useControlRoom();
   const [data, setData] = useState<MonitorDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const hours = (v: number | null | undefined): string => (v == null ? "—" : t("monitor.unitHours", { n: v }));
 
+  // Another filter starts from nothing; a refresh keeps the figures on screen.
+  useEffect(() => {
+    setData(null);
+    setError(null);
+  }, [district, facilityId, days]);
+
   useEffect(() => {
     let current = true;
-    setData(null);
     getMonitorDiagnostics(district, days, facilityId)
       .then((out) => { if (current) { setData(out); setError(null); } })
       .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.dx.errLoad"), t)));
     return () => { current = false; };
-  }, [district, facilityId, days, t]);
+  }, [district, facilityId, days, refreshKey, t]);
 
   if (!data) return <Loading error={error} loading={t("common.loading")} />;
   const tt = data.totals;
@@ -44,7 +50,8 @@ export function DiagnosticsTab() {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{data.start} – {data.end}</p>
+      {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+      <p className="text-xs text-muted-foreground">{formatDateRange(data.start, data.end, locale)}</p>
       <StatGrid>
         <Stat label={t("diagnostics.pathology")} value={whole.format(tt.pathology)} />
         <Stat label={t("diagnostics.radiology")} value={whole.format(tt.imaging)} />
@@ -63,7 +70,7 @@ export function DiagnosticsTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.dx.daily")} wide>
           <ResponsiveContainer>
-            <BarChart data={data.daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={data.daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="day" tickFormatter={shortDay} tick={{ fontSize: 11 }} minTickGap={24} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -76,7 +83,7 @@ export function DiagnosticsTab() {
         </Panel>
         <Panel title={t("monitor.dx.byModality")}>
           <ResponsiveContainer>
-            <BarChart data={modalities} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={modalities} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="name" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -87,7 +94,7 @@ export function DiagnosticsTab() {
         </Panel>
         <Panel title={t("monitor.dx.byPartner")} note={t("monitor.dx.byPartnerNote")}>
           <ResponsiveContainer>
-            <BarChart data={partners} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
+            <BarChart maxBarSize={40} data={partners} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
               <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={170} />
@@ -128,7 +135,7 @@ export function DiagnosticsTab() {
             <tbody>
               {data.facilities.map((f) => (
                 <tr key={f.facility_id} className="border-b border-border">
-                  <td className="py-1">{f.name}</td>
+                  <td className="py-1">{facilityName(f.facility_id, f.name)}</td>
                   <td className="py-1 text-right tabular-nums">{whole.format(f.pathology)}</td>
                   <td className="py-1 text-right tabular-nums">{whole.format(f.imaging)}</td>
                   <td className="py-1 text-right tabular-nums">{whole.format(f.outsourced)}</td>

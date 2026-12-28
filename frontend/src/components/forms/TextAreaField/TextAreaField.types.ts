@@ -16,4 +16,7 @@ export interface TextAreaFieldProps {
   registration: UseFormRegisterReturn;
 
   error?: FieldError;
+
+  /** Marks the label with * and tells screen readers. Validation stays in the schema. */
+  required?: boolean;
 }

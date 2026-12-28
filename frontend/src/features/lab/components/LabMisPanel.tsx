@@ -6,6 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { getLabMisSummary } from "@/features/lab/api";
 import type { LabMisSummary } from "@/features/lab/types";
 import { ApiError, formatDateTime } from "@/lib/api";
+import { localToday } from "@/lib/dates";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
 import { toast } from "@/components/ui/toast";
 import { useLocale, type MessageKey } from "@/lib/i18n";
@@ -15,8 +16,8 @@ function defaultRange(): { from: string; to: string } {
   const from = new Date();
   from.setDate(from.getDate() - 30);
   return {
-    from: from.toISOString().slice(0, 10),
-    to: to.toISOString().slice(0, 10),
+    from: localToday(from),
+    to: localToday(to),
   };
 }
 

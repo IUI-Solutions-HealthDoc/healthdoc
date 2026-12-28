@@ -30,6 +30,7 @@ from app.forms.schemas import (
 from app.immunization.models import VaccineCatalogue
 from app.opd.models import Visit
 from app.patients.models import Patient
+from app.users.models import User
 
 DEFAULT_FORMS = [
     {
@@ -204,12 +205,23 @@ async def create_submission(
 async def list_patient_submissions(
     db: AsyncSession, patient_id: uuid.UUID
 ) -> list[FormSubmissionOut]:
-    res = await db.execute(
-        select(FormSubmission)
+    rows = await db.execute(
+        select(FormSubmission, FormDefinition.title, FormDefinition.fields_schema, User.full_name, User.username)
+        .join(FormDefinition, FormDefinition.id == FormSubmission.form_id)
+        .join(User, User.id == FormSubmission.submitted_by)
         .where(FormSubmission.patient_id == patient_id)
         .order_by(FormSubmission.submitted_at.desc())
     )
-    return [FormSubmissionOut.model_validate(s) for s in res.scalars().all()]
+    return [
+        FormSubmissionOut.model_validate(submission).model_copy(
+            update={
+                "form_title": title,
+                "fields_schema": fields_schema,
+                "submitted_by_name": full_name or username,
+            }
+        )
+        for submission, title, fields_schema, full_name, username in rows.all()
+    ]
 
 
 async def list_order_sets(

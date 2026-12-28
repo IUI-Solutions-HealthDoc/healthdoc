@@ -23,6 +23,15 @@ export interface WaitingQueueSummary {
   next_tokens: string[];
 }
 
+/** Whose screen it is, and which clock it keeps. */
+export interface BoardHeading {
+  hospital_name: string | null;
+  hospital_name_hi: string | null;
+  timezone: string | null;
+  department_name: string | null;
+  department_name_hi: string | null;
+}
+
 export interface QueueDisplayEvent {
   event_type: string;
   payload: TokenCalledPayload;

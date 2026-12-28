@@ -40,6 +40,9 @@ export interface FormSubmission {
   submitted_by: string;
   submitted_at: string;
   created_at: string;
+  form_title?: string | null;
+  fields_schema?: FormFieldDef[] | null;
+  submitted_by_name?: string | null;
 }
 
 export interface OrderItem {

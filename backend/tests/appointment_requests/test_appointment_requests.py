@@ -121,6 +121,16 @@ async def test_a_request_is_refused_before_anything_is_stored(db, case, status, 
     assert (refused.value.status_code, refused.value.detail["code"]) == (status, code)
 
 
+async def test_the_portal_does_not_offer_a_department_that_takes_no_appointments(db):
+    w = await _world(db)
+    assert [d.id for d in await portal.my_appointment_departments(w.binding, db)] == [w.dept]
+    await db.execute(sa.text("UPDATE departments SET takes_appointments = :no WHERE id = :d"), {"no": False, "d": w.dept})
+    assert await portal.my_appointment_departments(w.binding, db) == []
+    with pytest.raises(HTTPException) as refused:
+        await _ask(db, w)
+    assert refused.value.status_code == 422
+
+
 async def test_open_requests_are_capped_and_a_retry_does_not_add_one(db):
     w = await _world(db)
     first = await _ask(db, w, key="same-key")

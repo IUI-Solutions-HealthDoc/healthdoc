@@ -12,7 +12,8 @@ import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { RefreshButton } from "@/components/common/RefreshButton";
-import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { ApiError, newIdempotencyKey } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 import { getWardLocations } from "@/lib/wardLocations";
 import { useAuth } from "@/providers/auth-provider";
@@ -22,25 +23,18 @@ import {
   MEAL_STATUSES,
   bulkRecordMeals,
   correctMeal,
-  getDietHistory,
   getKitchenBoard,
   orderDiet,
   recordMeal,
   stopDiet,
   type BoardRow,
-  type DietOrder,
   type DietType,
   type KitchenBoard as Board,
   type Meal,
   type MealRecord,
   type MealStatus,
 } from "./api";
-
-const MEAL_BADGE: Record<MealStatus, string> = {
-  served: "bg-emerald-100 text-emerald-800",
-  refused: "bg-amber-100 text-amber-900",
-  not_served: "bg-red-100 text-red-800",
-};
+import { DietHistoryPanel, MEAL_BADGE, stayProblems } from "./DietHistoryPanel";
 
 function istToday(): string {
   // The ward's calendar day, not UTC's: en-CA formats as YYYY-MM-DD.
@@ -74,6 +68,7 @@ export function KitchenBoard() {
   const [notice, setNotice] = useState<string | null>(null);
   const [showTally, setShowTally] = useState(true);
   const [showPrintSheet, setShowPrintSheet] = useState(false);
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
 
   // Bulk meal marking state
   const [bulkWardId, setBulkWardId] = useState<string>("");
@@ -111,6 +106,7 @@ export function KitchenBoard() {
   }, [wardId, wards, bulkWardId]);
 
   const rows = board?.rows ?? [];
+  const historyRow = rows.find((row) => row.admission_id === historyOf);
   const noOrder = rows.filter((row) => !row.diet).length;
   const npo = rows.filter((row) => row.diet?.diet_type === "npo").length;
   const dietTally = board?.diet_tally ?? {};
@@ -128,9 +124,14 @@ export function KitchenBoard() {
       );
       setBulkKey(newIdempotencyKey());
       const mealName = t(`kitchen.meal.${bulkMeal}` as "kitchen.meal.lunch");
-      const wardName = wards.find((w) => w.id === bulkWardId)?.name ?? "ward";
       setNotice(
-        `${mealName} in ${wardName}: ${result.recorded} served, ${result.skipped_npo} skipped (NPO), ${result.already_recorded} already recorded.`,
+        t("kitchen.bulk.result", {
+          meal: mealName,
+          ward: wards.find((w) => w.id === bulkWardId)?.name ?? "",
+          served: result.recorded,
+          npo: result.skipped_npo,
+          already: result.already_recorded,
+        }),
       );
       await load();
     } catch (cause) {
@@ -156,14 +157,14 @@ export function KitchenBoard() {
                     onClick={() => setShowTally((v) => !v)}
                     className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs font-medium hover:bg-muted"
                   >
-                    {showTally ? "Hide production tally" : "Show production tally"}
+                    {showTally ? t("kitchen.tally.hide") : t("kitchen.tally.show")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowPrintSheet((v) => !v)}
                     className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs font-medium hover:bg-muted"
                   >
-                    {showPrintSheet ? "Back to board" : "Printable tally & tray cards"}
+                    {showPrintSheet ? t("kitchen.print.back") : t("kitchen.print.open")}
                   </button>
                   {showPrintSheet ? (
                     <button
@@ -171,7 +172,7 @@ export function KitchenBoard() {
                       onClick={() => window.print()}
                       className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-xs font-medium text-white hover:opacity-95"
                     >
-                      Print
+                      {t("common.print")}
                     </button>
                   ) : null}
                 </>
@@ -211,7 +212,7 @@ export function KitchenBoard() {
 
       {canServe && board && wards.length > 0 && !showPrintSheet ? (
         <div className="flex flex-wrap items-end gap-2 rounded border border-border bg-muted/30 p-3 text-xs print:hidden">
-          <span className="w-full font-medium text-sm">Bulk meal service</span>
+          <span className="w-full font-medium text-sm">{t("kitchen.bulk.title")}</span>
           <label>
             <span className="block text-muted-foreground">{t("kitchen.ward")}</span>
             <select
@@ -219,7 +220,7 @@ export function KitchenBoard() {
               onChange={(e) => setBulkWardId(e.target.value)}
               className="mt-1 rounded-md border border-border px-2 py-1.5"
             >
-              <option value="">Choose ward…</option>
+              <option value="">{t("kitchen.bulk.chooseWard")}</option>
               {wards.map((ward) => (
                 <option key={ward.id} value={ward.id}>
                   {ward.name}
@@ -247,9 +248,9 @@ export function KitchenBoard() {
             onClick={() => void handleBulkServe()}
             className="rounded-md bg-primary px-3 py-1.5 font-medium text-white disabled:opacity-50"
           >
-            Mark all eligible in ward as Served
+            {t("kitchen.bulk.serve")}
           </button>
-          <span className="text-muted-foreground">Skips NPO patients and meals already recorded.</span>
+          <span className="text-muted-foreground">{t("kitchen.bulk.hint")}</span>
         </div>
       ) : null}
 
@@ -287,11 +288,16 @@ export function KitchenBoard() {
                   meals={board.meals}
                   canOrder={canOrder}
                   canServe={canServe}
+                  historyOpen={row.admission_id === historyOf}
+                  onHistory={() => setHistoryOf(row.admission_id)}
                   onChanged={() => void load()}
                 />
               ))}
             </ul>
           )}
+          {historyRow ? (
+            <DietHistoryPanel key={historyRow.admission_id} row={historyRow} onClose={() => setHistoryOf(null)} />
+          ) : null}
         </>
       ) : null}
     </PageShell>
@@ -310,7 +316,7 @@ function ProductionTallyCard({
 
   return (
     <div className="space-y-3 rounded border border-border p-4 text-xs">
-      <p className="text-sm font-medium">Kitchen production sheet — active diet tally</p>
+      <p className="text-sm font-medium">{t("kitchen.tally.title")}</p>
       <div className="flex flex-wrap gap-2">
         {dietEntries.map(([key, count]) => (
           <span
@@ -332,11 +338,11 @@ function ProductionTallyCard({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border text-muted-foreground">
-                <th className="py-1.5 pr-3 font-medium">Ward</th>
-                <th className="py-1.5 pr-3 font-medium">Patients</th>
-                <th className="py-1.5 pr-3 font-medium">NPO</th>
-                <th className="py-1.5 pr-3 font-medium">No order</th>
-                <th className="py-1.5 font-medium">Diet breakdown</th>
+                <th className="py-1.5 pr-3 font-medium">{t("kitchen.ward")}</th>
+                <th className="py-1.5 pr-3 font-medium">{t("kitchen.tally.patients")}</th>
+                <th className="py-1.5 pr-3 font-medium">{t("kitchen.tally.npo")}</th>
+                <th className="py-1.5 pr-3 font-medium">{t("kitchen.tally.noOrder")}</th>
+                <th className="py-1.5 font-medium">{t("kitchen.tally.breakdown")}</th>
               </tr>
             </thead>
             <tbody>
@@ -363,12 +369,12 @@ function ProductionTallyCard({
 }
 
 function PrintableKitchenSheet({ board }: { board: Board }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold">Kitchen Production Sheet &amp; Tray Cards</h2>
-        <p className="text-xs text-muted-foreground">Service date: {board.service_date}</p>
+        <h2 className="text-lg font-semibold">{t("kitchen.print.title")}</h2>
+        <p className="text-xs text-muted-foreground">{t("kitchen.print.day", { day: formatDate(board.service_date, locale) })}</p>
       </div>
       <ProductionTallyCard
         dietTally={board.diet_tally ?? {}}
@@ -406,7 +412,7 @@ function PrintableKitchenSheet({ board }: { board: Board }) {
                 </span>
               </div>
               {row.diet?.instructions ? (
-                <p className="mt-1.5 font-medium">Notes: {row.diet.instructions}</p>
+                <p className="mt-1.5 font-medium">{t("kitchen.notes")}: {row.diet.instructions}</p>
               ) : null}
               {row.diet?.food_allergies ? (
                 <p className="mt-1 font-semibold text-red-700">
@@ -415,7 +421,7 @@ function PrintableKitchenSheet({ board }: { board: Board }) {
               ) : null}
               {allergies.length > 0 ? (
                 <p className="mt-1 font-semibold text-red-700">
-                  Recorded allergies:{" "}
+                  {t("kitchen.recordedAllergies")}:{" "}
                   {allergies
                     .map((a) => `${a.substance_text} (${a.allergen_type}, ${a.severity})`)
                     .join("; ")}
@@ -438,6 +444,8 @@ function PatientRow({
   meals,
   canOrder,
   canServe,
+  historyOpen,
+  onHistory,
   onChanged,
 }: {
   row: BoardRow;
@@ -445,13 +453,13 @@ function PatientRow({
   meals: Meal[];
   canOrder: boolean;
   canServe: boolean;
+  /** Its history is open beside the board, so the card says whose it is. */
+  historyOpen: boolean;
+  onHistory: () => void;
   onChanged: () => void;
 }) {
   const { t } = useLocale();
   const [editing, setEditing] = useState(false);
-  const [history, setHistory] = useState<DietOrder[] | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
   const [correctingMeal, setCorrectingMeal] = useState<MealRecord | null>(null);
 
   const isNpo = row.diet?.diet_type === "npo";
@@ -460,35 +468,12 @@ function PatientRow({
   const foodAllergiesFromChart = recordedAllergies.filter((a) => a.allergen_type === "food");
   const otherAllergiesFromChart = recordedAllergies.filter((a) => a.allergen_type !== "food");
 
-  async function toggleHistory() {
-    if (history !== null) {
-      setHistory(null);
-      setHistoryError(null);
-      return;
-    }
-    setHistoryLoading(true);
-    setHistoryError(null);
-    try {
-      setHistory(await getDietHistory(row.admission_id));
-    } catch (cause) {
-      setHistoryError(cause instanceof ApiError ? cause.message : t("kitchen.errLoad"));
-    } finally {
-      setHistoryLoading(false);
-    }
-  }
-
-  async function refreshHistoryIfOpen() {
-    if (history !== null) {
-      try {
-        setHistory(await getDietHistory(row.admission_id));
-      } catch {
-        // Ignore silent refresh errors; main board reload reports errors.
-      }
-    }
-  }
+  const problems = stayProblems(row.stay, t);
 
   return (
-    <li className={`rounded border p-3 text-sm ${isNpo ? "border-red-300" : "border-border"}`}>
+    <li
+      className={`rounded border p-3 text-sm ${isNpo ? "border-red-300" : "border-border"} ${historyOpen ? "bg-primary/5 ring-2 ring-primary" : ""}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="font-medium">{row.patient_name ?? row.uhid ?? "—"}</p>
@@ -496,6 +481,7 @@ function PatientRow({
             {row.ward_name} · {t("kitchen.bed", { bed: row.bed_number })}
             {row.uhid ? ` · ${row.uhid}` : ""}
           </p>
+          {problems ? <p className="mt-0.5 text-xs text-amber-900">{t("kitchen.stay.line", { text: problems })}</p> : null}
         </div>
         <div className="text-right">
           {row.diet ? (
@@ -519,7 +505,7 @@ function PatientRow({
           ) : null}
           {foodAllergiesFromChart.length > 0 ? (
             <p className="text-xs font-semibold text-red-700">
-              Chart food allergies:{" "}
+              {t("kitchen.chartFoodAllergies")}:{" "}
               {foodAllergiesFromChart
                 .map((a) => `${a.substance_text} (${a.severity})`)
                 .join(", ")}
@@ -527,7 +513,7 @@ function PatientRow({
           ) : null}
           {otherAllergiesFromChart.length > 0 ? (
             <p className="text-xs text-amber-900">
-              Other allergies:{" "}
+              {t("kitchen.otherAllergies")}:{" "}
               {otherAllergiesFromChart
                 .map((a) => `${a.substance_text} [${a.allergen_type}, ${a.severity}]`)
                 .join(", ")}
@@ -561,7 +547,7 @@ function PatientRow({
                       }
                       className="ml-1 underline opacity-80 hover:opacity-100"
                     >
-                      Correct
+                      {t("kitchen.correct")}
                     </button>
                   ) : null}
                 </span>
@@ -599,11 +585,10 @@ function PatientRow({
         ) : null}
         <button
           type="button"
-          onClick={() => void toggleHistory()}
-          disabled={historyLoading}
-          className="text-xs underline disabled:opacity-50"
+          onClick={onHistory}
+          className="text-xs underline"
         >
-          {history !== null ? "Hide diet history" : "Diet history"}
+          {t("kitchen.history.open")}
         </button>
       </div>
 
@@ -612,37 +597,9 @@ function PatientRow({
           row={row}
           onSaved={() => {
             setEditing(false);
-            void refreshHistoryIfOpen();
             onChanged();
           }}
         />
-      ) : null}
-
-      {historyError ? (
-        <p className="mt-1 text-xs text-danger" role="alert">
-          {historyError}
-        </p>
-      ) : null}
-      {history !== null ? (
-        <div className="mt-2 border-t border-border pt-2 text-xs text-muted-foreground">
-          {history.length === 0 ? (
-            <p>No diet orders recorded for this admission.</p>
-          ) : (
-            <ul className="space-y-1">
-              {history.map((order) => (
-                <li key={order.id}>
-                  <span className="font-medium text-foreground">
-                    {t(`kitchen.diet.${order.diet_type}` as "kitchen.diet.normal")}
-                  </span>{" "}
-                  ({order.status}) · started {formatDateTime(order.starts_at)}
-                  {order.stopped_at ? ` · stopped ${formatDateTime(order.stopped_at)}` : ""}
-                  {order.stop_reason ? ` · ${order.stop_reason}` : ""}
-                  {order.instructions ? ` · ${order.instructions}` : ""}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       ) : null}
     </li>
   );
@@ -698,11 +655,11 @@ function MealCorrectionForm({
   return (
     <div className="mt-2 space-y-2 rounded border border-border bg-muted/20 p-2.5 text-xs">
       <p className="font-medium">
-        Correct {t(`kitchen.meal.${record.meal}` as "kitchen.meal.lunch")} entry
+        {t("kitchen.correctMeal", { meal: t(`kitchen.meal.${record.meal}` as "kitchen.meal.lunch") })}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label="Corrected outcome"
+          aria-label={t("kitchen.correctedOutcome")}
           value={status}
           onChange={(e) => setStatus(e.target.value as MealStatus)}
           className="rounded-md border border-border px-2 py-1"
@@ -724,7 +681,7 @@ function MealCorrectionForm({
           value={correctionReason}
           onChange={(e) => setCorrectionReason(e.target.value)}
           maxLength={500}
-          placeholder="Reason for correction (required)"
+          placeholder={t("kitchen.correctionReason")}
           className="min-w-52 flex-1 rounded-md border border-border px-2 py-1"
         />
         <button
@@ -736,7 +693,7 @@ function MealCorrectionForm({
           {t("common.save")}
         </button>
         <button type="button" onClick={onCancel} className="underline">
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
       {error ? (

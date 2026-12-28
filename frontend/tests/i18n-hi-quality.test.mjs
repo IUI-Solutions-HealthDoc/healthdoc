@@ -86,6 +86,7 @@ const ALLOW_SAME = new Set([
   "ABC",
   "AB",
   "HPR ID",
+  "HbA1c",
   "HbA1c (%)",
   "PID :",
   "UHID:",

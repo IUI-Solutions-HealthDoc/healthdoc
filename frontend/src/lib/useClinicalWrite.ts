@@ -32,9 +32,12 @@ export function useClinicalWrite() {
     } catch (error) {
       // Only explicit pre-write refusals allow a new draft/key. Network errors,
       // proxy failures, malformed success bodies and 409 ambiguity keep the key.
+      // A 409 that names its reason ("this dose is already recorded") rolled
+      // back; only the idempotency ones leave the first save's outcome open.
+      const reason = error instanceof ApiError ? apiErrorCode(error.payload) : null;
       const refused = error instanceof ApiError && (
         [400, 401, 403, 404, 422].includes(error.code) ||
-        (error.code === 409 && apiErrorCode(error.payload) === "clinical_write_rejected")
+        (error.code === 409 && Boolean(reason) && !reason!.startsWith("idempotency_key"))
       );
       if (refused) attempt.current = null;
       if (mounted.current) setRetryPending(!refused);

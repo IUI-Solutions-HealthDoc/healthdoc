@@ -120,8 +120,10 @@ export type UserAccountRequest = {
   mobile: string | null;
   justification: string;
   requested_by: string;
+  requested_by_name?: string | null;
   status: ApprovalStatus;
   decided_by: string | null;
+  decided_by_name?: string | null;
   decided_at: string | null;
   rejection_reason: string | null;
   created_user_id: string | null;
@@ -176,5 +178,7 @@ export type UpdateFacilityModuleInput = {
 /** GET /facility/capabilities mock shape (§4.4). */
 export type FacilityCapabilities = {
   modules: Record<ModuleCode, boolean>;
+  /** Why each switched-off module is off, as the administrator wrote it. */
+  disabled_reasons?: Partial<Record<ModuleCode, string>>;
   config: Record<ModuleCode, Record<string, unknown>>;
 };

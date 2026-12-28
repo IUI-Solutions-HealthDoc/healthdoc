@@ -4,8 +4,11 @@ import { useCallback, useRef, useState } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
+import { PageHeader } from "@/components/common/PageHeader";
 import { PatientSearch } from "@/features/receptionist/PatientSearch";
+import { workspaceRoles } from "@/lib/auth";
 import { useLocale } from "@/lib/i18n";
+import { useAuth } from "@/providers/auth-provider";
 import { meridian } from "@/styles/theme";
 import { takeConsentHandoff, type ConsentHandoff } from "../handoff";
 import { useConsentDetail } from "../hooks/useConsentDetail";
@@ -16,6 +19,8 @@ import { ConsentGrantForm } from "./ConsentGrantForm";
 
 export function ConsentDashboard() {
   const { t } = useLocale();
+  const { user } = useAuth();
+  const canDecide = workspaceRoles(user).some((role) => role === "doctor" || role === "admin");
   /**
    * Consent is read per patient, not per facility.
    *
@@ -41,37 +46,11 @@ export function ConsentDashboard() {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-      <Box>
-        <Typography
-          component="h1"
-          sx={{
-            m: 0,
-            fontSize: "1.5rem",
-            fontWeight: 700,
-            letterSpacing: "-0.03em",
-            color: meridian.textPrimary,
-          }}
-        >
-          {t("consent.title")}
-        </Typography>
-        <Typography sx={{ m: 0, mt: 0.5, fontSize: "0.875rem", color: meridian.textSecondary }}>
-          {t("consent.subtitle")}
-        </Typography>
-      </Box>
+      <PageHeader title={t("consent.title")} subtitle={t("consent.subtitle")} />
 
-      <Box
-        sx={{
-          px: 2,
-          py: 1.25,
-          borderRadius: "12px",
-          backgroundColor: "#e8eef5",
-          color: meridian.brandPrimary,
-          fontSize: "0.875rem",
-          fontWeight: 600,
-        }}
-      >
+      <p className="rounded-md bg-primary/10 px-4 py-2.5 text-sm font-medium text-primary">
         {t("consent.auditBanner")}
-      </Box>
+      </p>
 
       {!patient ? (
         <Box sx={{ mt: 2 }}>
@@ -150,6 +129,7 @@ export function ConsentDashboard() {
               record={detail.record}
               loading={detail.loading}
               onRecordUpdated={handleRecordUpdated}
+              canDecide={canDecide}
               patientName={patient.full_name}
               patientUhid={patient.uhid ?? null}
             />

@@ -24,7 +24,7 @@ import logging
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -41,18 +41,19 @@ from app.consent.models import (
     ConsentRenewalReminder,
     ConsentWithdrawal,
 )
-from app.common.patient_scope import require_patient_scope, require_visit_scope
+from app.common.patient_scope import facility_today, require_patient_scope, require_visit_scope
 from app.dpdp.models import ConsentManager
 from app.patients.models import Patient
 
 log = logging.getLogger(__name__)
 
 
-def _age_years(patient: Patient | None) -> int | None:
+def _age_years(patient: Patient | None, today: date) -> int | None:
+    """Age on the hospital's own date. The UTC date is still yesterday in India
+    until 05:30, which made someone turning 18 a minor for the morning."""
     if patient is None:
         return None
     if patient.dob is not None:
-        today = datetime.now(UTC).date()
         return today.year - patient.dob.year - ((today.month, today.day) < (patient.dob.month, patient.dob.day))
     return patient.age_years
 
@@ -94,7 +95,7 @@ async def list_consent_records_for_patient(
     )
     if facility_id is not None:
         q = q.join(Patient, Patient.id == ConsentRecord.patient_id).where(
-            Patient.facility_id == facility_id
+            Patient.facility_id == facility_id, Patient.deleted_at.is_(None)
         )
     q = q.order_by(ConsentRecord.granted_at.desc())
     result = await db.execute(q)
@@ -228,7 +229,7 @@ async def get_consent_record(
     )
     if facility_id is not None:
         q = q.join(Patient, Patient.id == ConsentRecord.patient_id).where(
-            Patient.facility_id == facility_id
+            Patient.facility_id == facility_id, Patient.deleted_at.is_(None)
         )
     row = (await db.execute(q)).first()
     if row is None:
@@ -267,7 +268,7 @@ async def create_consent_record(
     # does too. ABDM consent-manager grants carry their own decision-maker.
     if channel != ConsentChannel.ABDM_CONSENT_MANAGER.value:
         patient = await db.get(Patient, patient_id)
-        age = _age_years(patient)
+        age = _age_years(patient, await facility_today(db, facility_id))
         if age is not None and age < 18 and granted_by_type == "patient":
             raise HTTPException(
                 422,

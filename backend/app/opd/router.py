@@ -20,7 +20,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi import status as http_status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.actions import AuditAction
@@ -36,11 +35,12 @@ from app.common.db import get_db
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
+    missing_idempotency_key,
     record_idempotent_response,
 )
+from app.common.patient_scope import facility_code_and_timezone
 from app.opd import service
 from app.opd.schemas import VisitCreate, VisitOut, VisitStatusUpdate, VisitTypeUpdate
-from app.users.models import Facility
 
 router = APIRouter(prefix="/visits", tags=["visits"])
 
@@ -60,10 +60,7 @@ async def create_visit(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     if not idempotency_key:
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "idempotency_key_required", "message": "Idempotency-Key header is required"},
-        )
+        raise missing_idempotency_key()
 
     endpoint = "POST /visits"
     cached = await check_idempotency(
@@ -93,7 +90,7 @@ async def create_visit(
             },
         )
 
-    facility_code, facility_timezone = await _get_facility_code_and_timezone(db, facility_id)
+    facility_code, facility_timezone = await facility_code_and_timezone(db, facility_id)
 
     visit = await service.create_visit(
         db=db,
@@ -311,14 +308,3 @@ async def update_visit_status(
     return visit
 
 
-async def _get_facility_code_and_timezone(db: AsyncSession, facility_id: UUID) -> tuple[str, str]:
-    """Look up facilities.code + facilities.timezone (§3-0002). Timezone
-    is required so service.create_visit() can compute the business date
-    correctly instead of defaulting to UTC (§3 blanket rule)."""
-    result = await db.execute(
-        select(Facility.code, Facility.timezone).where(Facility.id == facility_id)
-    )
-    row = result.one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Facility not found")
-    return row.code, row.timezone

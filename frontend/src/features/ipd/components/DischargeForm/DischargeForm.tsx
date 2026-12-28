@@ -28,6 +28,7 @@ export default function DischargeForm({
   notificationPreview,
   isSubmitting = false,
   onSubmit,
+  onReset,
 }: DischargeFormProps) {
   const { t } = useLocale();
   const [showPreview, setShowPreview] = useState(false);
@@ -180,7 +181,10 @@ export default function DischargeForm({
           isSubmitting={isSubmitting}
           submitLabel={showPreview ? t("ipd.confirmDischarge") : t("ipd.previewDischarge")}
           resetLabel={t("common.reset")}
-          onReset={handleReset}
+          onReset={() => {
+            handleReset();
+            onReset?.();
+          }}
         />
       </form>
     </FormSection>

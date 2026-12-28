@@ -9,7 +9,7 @@ import { useLocale } from "@/lib/i18n";
 import type { MonitorBoard } from "./api";
 
 export function MaternalCare({ board }: { board: MonitorBoard }) {
-  const { t } = useLocale();
+  const { localizeField, t } = useLocale();
   const rows = board.facilities.filter((row) => row.mch && Object.values(row.mch).some((n) => (n ?? 0) > 0));
   const totals = board.totals.mch;
   if (!totals || rows.length === 0) return null;
@@ -37,9 +37,11 @@ export function MaternalCare({ board }: { board: MonitorBoard }) {
             </tr>
             {rows.map((row) => (
               <tr key={row.facility_id} className="border-t border-border">
-                <td className="px-3 py-2">{row.name}</td>
+                <td className="px-3 py-2">{localizeField(row.name, row.name_hi)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{row.mch?.active_pregnancies ?? 0}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{row.mch?.high_risk ?? 0}</td>
+                <td className={`px-3 py-2 text-right tabular-nums ${row.mch?.high_risk ? "font-semibold text-red-700" : ""}`}>
+                  {row.mch?.high_risk ?? 0}
+                </td>
                 <td className="px-3 py-2 text-right tabular-nums">{row.mch?.anc_visits_today ?? 0}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{row.mch?.deliveries_today ?? 0}</td>
               </tr>

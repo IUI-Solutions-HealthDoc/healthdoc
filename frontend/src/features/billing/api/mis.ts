@@ -35,8 +35,14 @@ export function getDailyRevenue(range: MisDateRange = {}): Promise<DailyRevenueR
  *
  * `days_pending` is computed from the facility's business date, so an invoice
  * raised late on the 1st is one day old on the 2nd regardless of UTC offset.
+ * With a range, only invoices raised in it; without one, every unpaid invoice.
  */
-export function getPendingInvoices(): Promise<PendingInvoicesResponse> {
+export function getPendingInvoices(range: MisDateRange = {}): Promise<PendingInvoicesResponse> {
+  const params = new URLSearchParams();
+  if (range.date_from) params.set("date_from", range.date_from);
+  if (range.date_to) params.set("date_to", range.date_to);
+  const qs = params.toString();
+  if (qs) return api<PendingInvoicesResponse>(`/billing/mis/pending-invoices?${qs}`);
   return api<PendingInvoicesResponse>("/billing/mis/pending-invoices");
 }
 

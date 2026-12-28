@@ -25,7 +25,7 @@ import json
 import logging
 import uuid
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, text
@@ -265,6 +265,26 @@ async def seal_unsealed_logs(
     if sealed_total:
         db.expire_all()
     return {"sealed_count": sealed_total, "facilities_processed": len(facility_ids)}
+
+
+async def verify_overdue_chains(
+    db: AsyncSession, *, older_than: timedelta = timedelta(hours=20)
+) -> list[AuditIntegrityCheck]:
+    """Check each facility whose chain nobody has checked lately.
+
+    Read from the stored checks, not from the caller's memory, so a restart or a
+    second worker does not check the whole trail again."""
+    recently = select(AuditIntegrityCheck.facility_id).where(
+        AuditIntegrityCheck.checked_at > datetime.now(timezone.utc) - older_than)
+    due = (await db.execute(
+        select(AuditLog.facility_id)
+        .where(AuditLog.sealed_at.is_not(None), AuditLog.facility_id.not_in(recently))
+        .distinct()
+    )).scalars().all()
+    checks: list[AuditIntegrityCheck] = []
+    for fid in due:
+        checks.extend(await verify_facility_chains(db, facility_id=fid))
+    return checks
 
 
 async def verify_facility_chains(

@@ -2,6 +2,8 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import type { useLocale } from "@/lib/i18n";
+
 export const AUTHORIZED_COUNTERS = [
   "Counter 1",
   "Counter 2",
@@ -11,6 +13,13 @@ export const AUTHORIZED_COUNTERS = [
 ] as const;
 
 export type AuthorizedCounter = (typeof AUTHORIZED_COUNTERS)[number];
+
+/** The stored value stays English: the server records it on every check-in. */
+export function deskCounterLabel(t: ReturnType<typeof useLocale>["t"], counter: string): string {
+  const desk = /^(Counter|Registration Desk) (\S+)$/.exec(counter);
+  if (!desk) return counter;
+  return t(desk[1] === "Counter" ? "counter.numbered" : "counter.registrationDesk", { name: desk[2] });
+}
 
 const STORAGE_KEY = "healthdoc_desk_counter";
 let currentCounter: AuthorizedCounter = "Counter 1";

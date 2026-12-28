@@ -11,14 +11,23 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { useLocale } from "@/lib/i18n";
 
 import { C, Loading, Panel, Stat, StatGrid, compactRupees, rupees, whole } from "../charts";
-import { stockUrl } from "../ControlRoom";
+import type { MonitorAnalytics } from "../api";
 import { useControlRoom } from "../ControlRoomContext";
 import { formatDosageForm, formatExpiryBucket } from "../formatters";
+import { stockUrl } from "../HospitalTable";
+import { ShortStockControls, useShortStock } from "../ShortStock";
+
+type ShortItem = NonNullable<MonitorAnalytics["pharmacy"]["short_items"]>[number];
+
+const NO_ITEMS: ShortItem[] = [];
+const readShort = (item: ShortItem) => ({ name: item.name, out: item.status === "out" });
 
 export function PharmacyTab() {
   const { t } = useLocale();
-  const { analytics, board, facilityId } = useControlRoom();
+  const { analytics, board, facilityId, facilityName } = useControlRoom();
   const an = analytics.data;
+  const shortItems = an?.pharmacy.short_items ?? NO_ITEMS;
+  const short = useShortStock(shortItems, readShort);
   if (!an) return <Loading error={analytics.error} loading={t("common.loading")} />;
   const ph = an.pharmacy;
   const soon = ph.expiry
@@ -28,7 +37,6 @@ export function PharmacyTab() {
   const published = (board.data?.facilities ?? []).filter(
     (f) => f.publish_pharmacy_stock && (!facilityId || f.facility_id === facilityId),
   );
-  const shortItems = ph.short_items ?? [];
   const showFacilityCol = !facilityId && shortItems.some((item) => Boolean(item.facility_name));
   const currencyUnits = { lakh: t("monitor.unitLakh"), crore: t("monitor.unitCrore") };
   const byFormLocalized = ph.by_form.map((row) => ({ ...row, formLabel: formatDosageForm(row.form, t) }));
@@ -58,7 +66,7 @@ export function PharmacyTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.an.stockFormTitle")}>
           <ResponsiveContainer>
-            <BarChart data={byFormLocalized} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
+            <BarChart maxBarSize={40} data={byFormLocalized} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="formLabel" interval={0} angle={-25} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => compactRupees(v, currencyUnits)} width={72} />
@@ -70,7 +78,7 @@ export function PharmacyTab() {
 
         <Panel title={t("monitor.an.expiryTitle")} note={t("monitor.an.expiryNote")}>
           <ResponsiveContainer>
-            <BarChart data={expiryLocalized} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
+            <BarChart maxBarSize={40} data={expiryLocalized} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="bucketLabel" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -83,9 +91,20 @@ export function PharmacyTab() {
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">{t("monitor.ph.shortTitle")}</h2>
-        <div className="overflow-x-auto rounded border border-border">
+        {shortItems.length > 0 ? (
+          <ShortStockControls
+            id="monitor-short"
+            query={short.query}
+            setQuery={short.setQuery}
+            filter={short.filter}
+            setFilter={short.setFilter}
+            shown={short.shown.length}
+            total={shortItems.length}
+          />
+        ) : null}
+        <div className="max-h-96 overflow-auto rounded border border-border">
           <table className="min-w-full text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+            <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-3 py-2">{t("monitor.ph.medicine")}</th>
                 {showFacilityCol ? <th className="px-3 py-2">{t("monitor.colFacility")}</th> : null}
@@ -96,17 +115,17 @@ export function PharmacyTab() {
               </tr>
             </thead>
             <tbody>
-              {shortItems.length === 0 ? (
+              {short.shown.length === 0 ? (
                 <tr>
                   <td colSpan={showFacilityCol ? 6 : 5} className="px-3 py-6 text-center text-muted-foreground">
-                    {t("monitor.ph.noneShort")}
+                    {shortItems.length === 0 ? t("monitor.ph.noneShort") : t("monitor.ph.noneMatch")}
                   </td>
                 </tr>
               ) : (
-                shortItems.map((item) => (
+                short.shown.map((item) => (
                   <tr key={`${item.facility_id ?? ""}-${item.name}-${item.form}`} className="border-t border-border">
                     <td className="px-3 py-2 font-medium">{item.name}</td>
-                    {showFacilityCol ? <td className="px-3 py-2 text-muted-foreground">{item.facility_name || "—"}</td> : null}
+                    {showFacilityCol ? <td className="px-3 py-2 text-muted-foreground">{item.facility_name ? facilityName(item.facility_id, item.facility_name) : "—"}</td> : null}
                     <td className="px-3 py-2">{formatDosageForm(item.form, t)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{whole.format(item.available)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{item.reorder_level === null ? "—" : whole.format(item.reorder_level)}</td>
@@ -142,7 +161,7 @@ export function PharmacyTab() {
                   rel="noreferrer"
                   className="flex w-48 flex-col items-center gap-2 rounded-lg border border-border bg-white p-3 text-center text-black hover:border-primary"
                 >
-                  <span className="text-sm font-semibold">{f.name}</span>
+                  <span className="text-sm font-semibold">{facilityName(f.facility_id, f.name)}</span>
                   <QRCode value={url} size={140} />
                   <span className="text-xs underline">{t("monitor.ph.openStock")}</span>
                 </a>

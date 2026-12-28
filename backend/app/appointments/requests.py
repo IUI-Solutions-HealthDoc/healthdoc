@@ -42,7 +42,10 @@ async def bookable_departments(db: AsyncSession, facility_id: uuid.UUID) -> list
         (
             await db.execute(
                 select(Department)
-                .where(Department.facility_id == facility_id, Department.is_active.is_(True))
+                .where(
+                    Department.facility_id == facility_id, Department.is_active.is_(True),
+                    Department.takes_appointments.is_(True),
+                )
                 .order_by(Department.name)
             )
         ).scalars()
@@ -59,6 +62,8 @@ async def create_request(
     department = await db.get(Department, department_id)
     if department is None or department.facility_id != facility_id or not department.is_active:
         raise RequestError("department_not_found", "Department not found", 404)
+    if not department.takes_appointments:
+        raise RequestError("department_not_bookable", f"{department.name} does not take appointments", 422)
     open_count = (
         await db.execute(
             select(func.count(AppointmentRequest.id)).where(

@@ -8,7 +8,8 @@ import { PageShell } from "@/components/common/PageShell";
 import { getMyProfile, type MyProfile } from "@/features/session/api";
 import { ApiError } from "@/lib/api";
 import { changePasswordWithKeycloak, isKeycloakConfigured } from "@/lib/auth/keycloak";
-import { useLocale } from "@/lib/i18n";
+import { roleLabel } from "@/lib/auth/role-labels";
+import { translate, useLocale } from "@/lib/i18n";
 
 export default function ProfilePage() {
   const { t, localizeField } = useLocale();
@@ -29,7 +30,7 @@ export default function ProfilePage() {
         })
         .catch((err) => {
           if (active) {
-            setError(err instanceof ApiError ? err.message : t("profile.errLoad"));
+            setError(err instanceof ApiError ? err.message : translate("profile.errLoad"));
           }
         })
         .finally(() => {
@@ -42,7 +43,8 @@ export default function ProfilePage() {
       active = false;
       window.removeEventListener("healthdoc:me-updated", load);
     };
-  }, [t]);
+    // Not on `t`: applying the saved language changes it and read the profile twice.
+  }, []);
 
   return (
     <PageShell>
@@ -117,9 +119,9 @@ export default function ProfilePage() {
                   {profile.roles.map((r) => (
                     <span
                       key={r}
-                      className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium capitalize text-foreground"
+                      className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground"
                     >
-                      {r.replaceAll("_", " ")}
+                      {roleLabel(t, r)}
                     </span>
                   ))}
                 </dd>

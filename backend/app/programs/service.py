@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.patients.models import Patient
+from app.users.models import User
 from app.common.patient_scope import facility_today, require_patient_scope
 from app.programs.models import CareProgram, ProgramEnrolment, ProgramVisit
 from app.programs.schemas import (
@@ -393,11 +394,12 @@ async def get_enrolment_timeline(
 
     visits = (
         await db.execute(
-            select(ProgramVisit)
+            select(ProgramVisit, User.full_name)
+            .outerjoin(User, User.id == ProgramVisit.conducted_by)
             .where(ProgramVisit.enrolment_id == enrolment_id)
             .order_by(ProgramVisit.scheduled_date.asc())
         )
-    ).scalars().all()
+    ).all()
 
     enrolment_out = ProgramEnrolmentOut(
         id=enr.id,
@@ -418,5 +420,8 @@ async def get_enrolment_timeline(
 
     return ProgramTimelineOut(
         enrolment=enrolment_out,
-        visits=[ProgramVisitOut.model_validate(v) for v in visits],
+        visits=[
+            ProgramVisitOut.model_validate(visit).model_copy(update={"conducted_by_name": name})
+            for visit, name in visits
+        ],
     )

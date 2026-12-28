@@ -3,28 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { api, getUserFacingError, newIdempotencyKey } from "@/lib/api";
+import { formatDate, localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
+import { formatHiType, LINK_LABELS, readableDates, statusText } from "./labels";
 
 interface Context { id: string; reference: string; display: string; hi_type: string }
 interface LinkStatus { id: string; status: string; care_context_references: string[] }
 interface UploadedFile { id: string; patient_id: string | null; erased_at: string | null }
 
 const MAX_RELEASE_BYTES = 1024 * 1024;
+/** Documents read at a time. */
+const PAGE = 50;
 
-const HI_TYPE_LABELS: Record<string, string> = {
-  OPConsultation: "OP Consultation",
-  HealthDocumentRecord: "Health Document",
-  DiagnosticReport: "Diagnostic Report",
-  DischargeSummary: "Discharge Summary",
-  ImmunizationRecord: "Immunization Record",
-  WellnessRecord: "Wellness Record",
-  Prescription: "Prescription",
-  Invoice: "Invoice",
-};
-
-function formatHiType(hiType: string): string {
-  return HI_TYPE_LABELS[hiType] ?? hiType;
-}
+const quietButtonClass = "rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50";
 
 /** One uploaded PDF released as a HealthDocumentRecord. The upload alone
  * shares nothing; the release offers it for linking. */
@@ -40,6 +31,8 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
   // An upload that succeeded is reused if the release then fails, so a retry
   // does not leave a second copy on the chart.
   const uploaded = useRef<{ source: File; id: string } | null>(null);
+  // One key per chosen file: a retry after a lost reply returns the same upload.
+  const uploadKey = useRef<{ source: File; key: string } | null>(null);
   const retry = useRef<{ signature: string; key: string } | null>(null);
   const valid = !!file && /\.pdf$/i.test(file.name) && file.size > 0 && file.size <= MAX_RELEASE_BYTES;
   async function release() {
@@ -57,8 +50,12 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
         body.append("patient_id", patientId);
         body.append("owner_module", "patients");
         body.append("sensitivity", "sensitive");
-        // /files/upload has no idempotency protocol; never auto-retry it.
-        const saved = await api<UploadedFile>("/files/upload", { method: "POST", body, idempotencyKey: null });
+        if (uploadKey.current?.source !== file) uploadKey.current = { source: file, key: newIdempotencyKey() };
+        const saved = await api<UploadedFile>("/files/upload", {
+          method: "POST",
+          body,
+          idempotencyKey: uploadKey.current.key,
+        });
         if (saved.patient_id !== patientId || saved.erased_at) throw new Error(t("doctor.abdm.releaseFailed"));
         uploaded.current = { source: file, id: saved.id };
       }
@@ -112,12 +109,12 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
             }}
           />
           <span className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white shadow-sm">
-            {file ? "Change PDF File" : "Choose PDF File"}
+            {file ? t("doctor.abdm.changePdf") : t("doctor.abdm.choosePdf")}
           </span>
           <span className="mt-2 text-xs text-muted-foreground">
             {file
               ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`
-              : "PDF document up to 1 MB"}
+              : t("doctor.abdm.pdfLimit")}
           </span>
         </label>
       </div>
@@ -136,6 +133,7 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
         <input
           type="date"
           className="mt-1 block rounded border border-border px-2 py-1"
+          max={localToday()}
           value={documentDate}
           disabled={busy}
           onChange={(event) => setDocumentDate(event.target.value)}
@@ -154,7 +152,7 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
 }
 
 export function DocumentSharing({ patientId, verified }: { patientId: string; verified: boolean }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [contexts, setContexts] = useState<Context[]>([]);
   const [links, setLinks] = useState<LinkStatus[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -167,7 +165,7 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
-      api<Context[]>(`/abdm/hip/patients/${patientId}/care-contexts?limit=50&offset=${offset}`, { signal: controller.signal }),
+      api<Context[]>(`/abdm/hip/patients/${patientId}/care-contexts?limit=${PAGE}&offset=${offset}`, { signal: controller.signal }),
       api<LinkStatus[]>(`/abdm/hip/patients/${patientId}/links`, { signal: controller.signal }),
     ])
       .then(([documents, states]) => {
@@ -239,9 +237,11 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
                   }
                 />
                 <span>
-                  {context.display} · {formatHiType(context.hi_type)}
+                  {readableDates(context.display, (date) => formatDate(date, locale))} · {formatHiType(context.hi_type)}
                   <span className="block text-sm text-muted-foreground">
-                    {states.length ? [...new Set(states)].join(", ") : t("doctor.abdm.notLinked")}
+                    {states.length
+                      ? [...new Set(states)].map((state) => statusText(t, LINK_LABELS, state)).join(", ")
+                      : t("doctor.abdm.notLinked")}
                   </span>
                 </span>
               </label>
@@ -249,11 +249,11 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
           );
         })}
       </ul>
-      {!contexts.length && <p>{t("doctor.abdm.noShareableDocuments")}</p>}
-      <div className="flex flex-wrap gap-4">
+      {!contexts.length && !error && <p className="text-sm text-muted-foreground">{t("doctor.abdm.noShareableDocuments")}</p>}
+      <div className="flex flex-wrap gap-3">
         <button
           type="button"
-          className="rounded bg-primary px-4 py-2 text-white disabled:opacity-50"
+          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           disabled={busy || !verified || !selected.length}
           onClick={() => void link()}
         >
@@ -261,7 +261,7 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
         </button>
         <button
           type="button"
-          className="underline"
+          className={quietButtonClass}
           onClick={() => {
             setError(null);
             setRefresh((value) => value + 1);
@@ -269,28 +269,31 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
         >
           {t("doctor.abdm.refreshLinkStatus")}
         </button>
-        <button
-          type="button"
-          className="underline disabled:opacity-50"
-          disabled={offset === 0 || busy}
-          onClick={() => {
-            setSelected([]);
-            setOffset(Math.max(0, offset - 50));
-          }}
-        >
-          {t("doctor.abdm.previous50")}
-        </button>
-        <button
-          type="button"
-          className="underline disabled:opacity-50"
-          disabled={busy || contexts.length < 50}
-          onClick={() => {
-            setSelected([]);
-            setOffset(offset + 50);
-          }}
-        >
-          {t("doctor.abdm.next50")}
-        </button>
+        {/* Only when there is another page to go to. */}
+        {(offset > 0 || contexts.length === PAGE) && <>
+          <button
+            type="button"
+            className={quietButtonClass}
+            disabled={offset === 0 || busy}
+            onClick={() => {
+              setSelected([]);
+              setOffset(Math.max(0, offset - PAGE));
+            }}
+          >
+            {t("doctor.abdm.previous50")}
+          </button>
+          <button
+            type="button"
+            className={quietButtonClass}
+            disabled={busy || contexts.length < PAGE}
+            onClick={() => {
+              setSelected([]);
+              setOffset(offset + PAGE);
+            }}
+          >
+            {t("doctor.abdm.next50")}
+          </button>
+        </>}
       </div>
     </section>
   );

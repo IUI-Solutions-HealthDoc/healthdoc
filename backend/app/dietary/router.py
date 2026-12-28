@@ -12,17 +12,21 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.common.patient_scope import facility_today
 from app.dietary import service
-from app.dietary.models import DIET_TYPES, MEAL_STATUSES, MEALS, DietOrder
+from app.dietary.models import DIET_TYPES, MEAL_STATUSES, MEALS
 from app.wards.scope import ensure_ward_in_scope, ward_filter
 
 _VIEW = ("doctor", "nurse", "admin", "hod", "supervisor")
@@ -34,12 +38,6 @@ router = APIRouter(prefix="/dietary", tags=["dietary"], dependencies=[Depends(re
 DietType = Literal[DIET_TYPES]  # type: ignore[valid-type]
 Meal = Literal[MEALS]  # type: ignore[valid-type]
 MealStatus = Literal[MEAL_STATUSES]  # type: ignore[valid-type]
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 def _refused(exc: service.DietError) -> HTTPException:
@@ -69,6 +67,11 @@ class DietOrderOut(BaseModel):
     starts_at: datetime
     stopped_at: datetime | None
     stop_reason: str | None
+
+
+class DietHistoryOut(DietOrderOut):
+    ordered_by_name: str | None
+    stopped_by_name: str | None
 
 
 class MealCreate(BaseModel):
@@ -111,6 +114,21 @@ class MealOut(BaseModel):
     recorded_at: datetime
 
 
+class MealHistoryOut(MealOut):
+    recorded_by_name: str | None
+    #: The outcome first recorded, when the record was corrected; the rest is the latest correction.
+    corrected_from: str | None
+    corrected_at: datetime | None
+    corrected_by_name: str | None
+    correction_reason: str | None
+
+
+class StayMealCounts(BaseModel):
+    refused: int
+    not_served: int
+    corrected: int
+
+
 class PatientAllergyOut(BaseModel):
     substance_text: str
     allergen_type: str
@@ -124,8 +142,11 @@ class BoardRow(BaseModel):
     bed_number: str
     patient_name: str | None
     uhid: str | None
+    admitted_at: datetime
     diet: DietOrderOut | None
     meals: list[MealOut]
+    #: Meals refused, not served or corrected since admission.
+    stay: StayMealCounts
     recorded_allergies: list[PatientAllergyOut] = Field(default_factory=list)
 
 
@@ -212,28 +233,50 @@ async def production_sheet(
     )
 
 
-@router.get("/admissions/{admission_id}/orders", response_model=list[DietOrderOut])
-async def diet_history(
-    admission_id: uuid.UUID, current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db),
-) -> list[DietOrderOut]:
+async def _readable_admission(db: AsyncSession, admission_id: uuid.UUID, current_db_user: CurrentDbUser) -> None:
     try:
         admission = await service.scoped_admission(db, admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
     await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
-    rows = (
-        await db.execute(
-            select(DietOrder).where(DietOrder.admission_id == admission_id).order_by(DietOrder.starts_at.desc())
+
+
+@router.get("/admissions/{admission_id}/orders", response_model=list[DietHistoryOut])
+async def diet_history(
+    admission_id: uuid.UUID, current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db),
+) -> list[DietHistoryOut]:
+    await _readable_admission(db, admission_id, current_db_user)
+    return [
+        DietHistoryOut(
+            **DietOrderOut.model_validate(row["order"]).model_dump(),
+            ordered_by_name=row["ordered_by_name"], stopped_by_name=row["stopped_by_name"],
         )
-    ).scalars().all()
-    return [DietOrderOut.model_validate(r) for r in rows]
+        for row in await service.diet_history(db, admission_id)
+    ]
+
+
+@router.get("/admissions/{admission_id}/meals", response_model=list[MealHistoryOut])
+async def meal_history(
+    admission_id: uuid.UUID, current_db_user: CurrentDbUser, db: AsyncSession = Depends(get_db),
+) -> list[MealHistoryOut]:
+    """Every meal recorded in this stay, with who recorded it and what a correction changed."""
+    await _readable_admission(db, admission_id, current_db_user)
+    return [
+        MealHistoryOut(
+            **MealOut.model_validate(row["meal"]).model_dump(),
+            recorded_by_name=row["recorded_by_name"],
+            corrected_from=row["meal"].corrected_from, corrected_at=row["meal"].corrected_at,
+            corrected_by_name=row["corrected_by_name"], correction_reason=row["meal"].correction_reason,
+        )
+        for row in await service.meal_history(db, admission_id)
+    ]
 
 
 @router.post("/orders", status_code=201, response_model=DietOrderOut, dependencies=[Depends(require_roles(*_ORDER))])
 async def order_diet(
     payload: DietOrderCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> DietOrderOut:
     endpoint, request_hash = "POST /dietary/orders", hash_request_body(payload)
@@ -261,7 +304,7 @@ async def stop_diet(
     order_id: uuid.UUID,
     payload: DietStop,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> DietOrderOut:
     endpoint, request_hash = f"POST /dietary/orders/{order_id}/stop", hash_request_body(payload)
@@ -290,7 +333,7 @@ async def stop_diet(
 async def record_meal(
     payload: MealCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> MealOut:
     endpoint, request_hash = "POST /dietary/meals", hash_request_body(payload)
@@ -345,7 +388,7 @@ async def correct_meal(
 async def bulk_record_meals(
     payload: BulkMealCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> BulkMealResult:
     endpoint, request_hash = "POST /dietary/meals/bulk", hash_request_body(payload)

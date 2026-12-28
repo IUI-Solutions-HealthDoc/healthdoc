@@ -8,9 +8,9 @@ docs/database-schema.md §4.4: `/audit/logs` GET (auditor, admin) —
 items[]: {id, user_id, role, action, resource_type, resource_id,
 patient_id, old_value, new_value, created_at, entry_hash} — filters:
 user_id, patient_id, resource_type, date range. Only those roles and
-only those filters — anything else (an `action` filter, cross-facility
-visibility) is a product decision for Tech Lead, not something to add
-silently.
+only those filters. `action` and a text search were added when auditors
+reported them missing (October and December 2026); cross-facility
+visibility stays a product decision for Tech Lead.
 
 Both new endpoints take `user: CurrentDbUser` and scope every query to
 `user.facility_id` — never a facility_id from the request. Trusting a
@@ -80,6 +80,7 @@ async def list_audit_logs(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     action: Annotated[str | None, Query(max_length=50)] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     items, total = await service.list_audit_logs(
@@ -93,6 +94,7 @@ async def list_audit_logs(
         page=page,
         page_size=page_size,
         action=action,
+        search=search,
     )
     # Local imports: app.audit sits under every module, so it must not import
     # their models at load time (see app/audit/deps.py).
@@ -158,6 +160,8 @@ async def export_audit_logs_csv(
     resource_type: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    action: Annotated[str | None, Query(max_length=50)] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     filter_bits = [
@@ -165,6 +169,7 @@ async def export_audit_logs_csv(
         for name, value in (
             ("user_id", user_id), ("patient_id", patient_id),
             ("resource_type", resource_type),
+            ("action", action), ("search", search),
             ("date_from", date_from), ("date_to", date_to),
         )
         if value is not None
@@ -177,6 +182,8 @@ async def export_audit_logs_csv(
         resource_type=resource_type,
         date_from=date_from,
         date_to=date_to,
+        action=action,
+        search=search,
     )
 
     # Recorded via the request's own session/commit cycle — this is the
@@ -206,6 +213,8 @@ async def export_audit_logs_csv(
             resource_type=resource_type,
             date_from=date_from,
             date_to=date_to,
+            action=action,
+            search=search,
         ),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},

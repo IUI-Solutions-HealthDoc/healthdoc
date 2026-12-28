@@ -10,7 +10,7 @@ import Typography from "@mui/material/Typography";
 
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
-import { kpiLabel, kpiUnit } from "@/lib/kpi";
+import { formatKpiValue, kpiLabel, kpiUnit } from "@/lib/kpi";
 import type { KpiSnapshot } from "@/types/kpi";
 
 import { CORE_KPI_CODES, KPI_SERIES_COLORS } from "../constants";
@@ -113,13 +113,13 @@ export function KpiLatestTable({ latest, codes = CORE_KPI_CODES, loading }: Prop
                 <TableCell sx={{ fontSize: "0.875rem", fontWeight: 700, color: meridian.textPrimary }}>
                   {loading || !row
                     ? "—"
-                    : `${row.value}${unit ? ` ${unit}` : ""}`}
+                    : `${formatKpiValue(row.value)}${unit ? ` ${unit}` : ""}`}
                 </TableCell>
                 <TableCell sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                  {row?.numerator ?? "—"}
+                  {row?.numerator != null ? formatKpiValue(row.numerator) : "—"}
                 </TableCell>
                 <TableCell sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                  {row?.denominator ?? "—"}
+                  {row?.denominator != null ? formatKpiValue(row.denominator) : "—"}
                 </TableCell>
               </TableRow>
             );

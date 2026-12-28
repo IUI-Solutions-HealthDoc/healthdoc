@@ -93,7 +93,7 @@ class TestEmergencyRegistrationRetry:
     def test_a_key_is_required(self, client_as, seeded_patient_id):
         response = client_as(NURSE).post(_EMERGENCY, json={"sex": "unknown", "age_years": 40})
         assert response.status_code == 422, response.text
-        assert response.json()["error"]["message"][0]["loc"] == ["header", "Idempotency-Key"]
+        assert response.json()["error"]["detail"][0]["loc"] == ["header", "Idempotency-Key"]
 
     def test_an_unreachable_mobile_is_refused(self, client_as, seeded_patient_id):
         response = client_as(NURSE).post(
@@ -101,7 +101,7 @@ class TestEmergencyRegistrationRetry:
             json={"sex": "unknown", "age_years": 40, "mobile": "12345"},
         )
         assert response.status_code == 422, response.text
-        assert response.json()["error"]["message"][0]["loc"] == ["body", "mobile"]
+        assert response.json()["error"]["detail"][0]["loc"] == ["body", "mobile"]
 
     def test_a_valid_mobile_is_stored_normalised(self, client_as, seeded_patient_id):
         response = client_as(NURSE).post(
@@ -125,7 +125,7 @@ class TestPatientPhotoRetry:
             receptionist, patient_id, b"%PDF-1.4\n" + b"\x00" * 64, _key(), name="p.pdf",
         )
         assert response.status_code == 422, response.text
-        assert response.json()["error"]["message"]["code"] == "photo_must_be_image"
+        assert response.json()["error"]["detail"]["code"] == "photo_must_be_image"
 
     def test_a_resent_upload_stores_one_file(self, receptionist):
         patient_id = _new_patient(receptionist)

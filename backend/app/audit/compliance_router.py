@@ -35,14 +35,18 @@ rather than filtered away. See list_data_access_logs.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import String, cast, or_, select
+from sqlalchemy import func as sa_func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.search import escape_like
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -73,6 +77,8 @@ class DataAccessLogListOut(BaseModel):
     items: list[DataAccessLogOut]
     page: int
     page_size: int
+    #: Every matching row, not only this page.
+    total: int
     #: Rows in this page with no patient_id, which therefore could not be
     #: facility-attributed. Reported, never silently dropped.
     unattributed_in_page: int
@@ -95,6 +101,7 @@ class FileAccessLogListOut(BaseModel):
     items: list[FileAccessLogOut]
     page: int
     page_size: int
+    total: int
 
 
 class IntegrityCheckOut(BaseModel):
@@ -140,6 +147,24 @@ class ArchiveListOut(BaseModel):
     items: list[ArchiveOut]
 
 
+#: What the Flags column shows, so the filter and the column cannot disagree.
+ConsentFlag = Literal["consent_ok", "not_required", "missing", "emergency"]
+_FLAG_CONDITIONS = {
+    "emergency": lambda log: log.emergency_access.is_(True),
+    "not_required": lambda log: log.consent_required.is_(False),
+    "consent_ok": lambda log: log.consent_required.is_not(False) & log.consent_verified.is_(True),
+    "missing": lambda log: log.consent_required.is_not(False) & log.consent_verified.is_not(True),
+}
+
+
+def _staff_named(like: str):
+    """Users whose name or login matches; `like` is already escaped."""
+    from app.users.models import User
+
+    return select(User.id).where(
+        or_(User.full_name.ilike(like, escape="\\"), User.username.ilike(like, escape="\\")))
+
+
 def _iso(value) -> str | None:
     return value.isoformat() if value is not None else None
 
@@ -149,6 +174,11 @@ async def list_data_access_logs(
     current_db_user: CurrentDbUser,
     patient_id: uuid.UUID | None = None,
     consent_id: uuid.UUID | None = None,
+    access_channel: Annotated[str | None, Query(max_length=50)] = None,
+    flag: ConsentFlag | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -164,8 +194,6 @@ async def list_data_access_logs(
     auditor has to interpret. `unattributed_in_page` counts them so the screen
     can say so out loud.
     """
-    from sqlalchemy import func as sa_func
-
     from app.consent.models import DataAccessLog
     from app.patients.models import Patient
     from app.users.models import User
@@ -184,6 +212,29 @@ async def list_data_access_logs(
         q = q.where(DataAccessLog.patient_id == patient_id)
     if consent_id is not None:
         q = q.where(DataAccessLog.consent_id == consent_id)
+    if access_channel is not None:
+        q = q.where(DataAccessLog.access_channel == access_channel)
+    if flag is not None:
+        q = q.where(_FLAG_CONDITIONS[flag](DataAccessLog))
+    if date_from is not None:
+        q = q.where(DataAccessLog.accessed_at >= date_from)
+    if date_to is not None:
+        q = q.where(DataAccessLog.accessed_at <= date_to)
+    if search and search.strip():
+        like = f"%{escape_like(search)}%"
+        q = q.where(or_(
+            DataAccessLog.user_id.in_(_staff_named(like)),
+            DataAccessLog.patient_id.in_(scoped_patient_ids.where(or_(
+                Patient.uhid.ilike(like, escape="\\"), Patient.thid.ilike(like, escape="\\"),
+                Patient.full_name.ilike(like, escape="\\"),
+            ))),
+            DataAccessLog.role.ilike(like, escape="\\"),
+            DataAccessLog.resource_type.ilike(like, escape="\\"),
+            DataAccessLog.purpose_code.ilike(like, escape="\\"),
+            cast(DataAccessLog.id, String).ilike(like, escape="\\"),
+            cast(DataAccessLog.resource_id, String).ilike(like, escape="\\"),
+        ))
+    total = (await db.execute(select(sa_func.count()).select_from(q.subquery()))).scalar_one()
 
     q = (
         q.order_by(DataAccessLog.accessed_at.desc())
@@ -241,6 +292,7 @@ async def list_data_access_logs(
         ],
         page=page,
         page_size=page_size,
+        total=total,
         unattributed_in_page=sum(1 for r in rows if r.patient_id is None),
     )
 
@@ -249,6 +301,10 @@ async def list_data_access_logs(
 async def list_file_access_logs(
     current_db_user: CurrentDbUser,
     file_id: uuid.UUID | None = None,
+    action: Annotated[str | None, Query(max_length=50)] = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -268,6 +324,23 @@ async def list_file_access_logs(
     )
     if file_id is not None:
         q = q.where(FileAccessLog.file_id == file_id)
+    if action is not None:
+        q = q.where(FileAccessLog.action == action)
+    if date_from is not None:
+        q = q.where(FileAccessLog.accessed_at >= date_from)
+    if date_to is not None:
+        q = q.where(FileAccessLog.accessed_at <= date_to)
+    if search and search.strip():
+        like = f"%{escape_like(search)}%"
+        q = q.where(or_(
+            FileAccessLog.user_id.in_(_staff_named(like)),
+            FileRecord.original_name.ilike(like, escape="\\"),
+            cast(FileAccessLog.ip_address, String).ilike(like, escape="\\"),
+            cast(FileAccessLog.file_id, String).ilike(like, escape="\\"),
+        ))
+    total = (await db.execute(
+        select(sa_func.count()).select_from(q.with_only_columns(FileAccessLog.id).subquery())
+    )).scalar_one()
 
     q = (
         q.order_by(FileAccessLog.accessed_at.desc())
@@ -301,6 +374,7 @@ async def list_file_access_logs(
         ],
         page=page,
         page_size=page_size,
+        total=total,
     )
 
 

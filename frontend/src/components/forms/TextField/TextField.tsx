@@ -5,6 +5,7 @@ export default function TextField({
   placeholder,
   registration,
   error,
+  required = false,
   type = "text",
 }: TextFieldProps) {
   const fieldId = `field-${registration.name}`;
@@ -14,12 +15,14 @@ export default function TextField({
     <div className="space-y-2">
       <label htmlFor={fieldId} className="text-sm font-medium">
         {label}
+        {required ? <span aria-hidden="true" className="text-danger"> *</span> : null}
       </label>
 
       <input
         id={fieldId}
         type={type}
         placeholder={placeholder}
+        aria-required={required || undefined}
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className="

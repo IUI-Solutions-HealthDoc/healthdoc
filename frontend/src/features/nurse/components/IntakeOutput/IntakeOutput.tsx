@@ -1,4 +1,5 @@
 import { IntakeOutputProps, EntryType } from "./IntakeOutput.types";
+import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 const ENTRY_TYPE_LABELS: Record<EntryType, string> = {
@@ -17,7 +18,7 @@ export default function IntakeOutput({
   admissionId,
   records,
 }: IntakeOutputProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!admissionId) {
     return (
       <div className="surface-card p-6">
@@ -76,7 +77,7 @@ export default function IntakeOutput({
             {records.map((record) => (
               <tr key={record.id} className="border-t border-border">
                 <td className="px-4 py-4" suppressHydrationWarning>
-                  {new Date(record.recorded_at).toLocaleString()}
+                  {formatDateTime(record.recorded_at, undefined, locale)}
                 </td>
 
                 <td className="px-4 py-4">

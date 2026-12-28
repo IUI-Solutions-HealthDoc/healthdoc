@@ -21,6 +21,7 @@ from app.auth.deps import CurrentDbUser, DbSession, require_roles
 from app.common.clinical_write import ClinicalWriteKey, clinical_write
 from app.common.patient_scope import facility_today, require_patient_access
 from app.mch.models import AncVisit, Delivery, Newborn, Pregnancy
+from app.users.models import User
 
 _WRITE = ("doctor", "nurse")
 router = APIRouter(prefix="/mch", tags=["mch"], dependencies=[Depends(require_roles("doctor", "nurse", "admin"))])
@@ -123,6 +124,8 @@ class PregnancyOut(BaseModel):
     high_risk: bool
     high_risk_reason: str | None
     end_reason: str | None
+    closed_at: datetime | None = None
+    closed_by_name: str | None = None
     created_at: datetime
     anc_visits: list[AncVisitOut] = []
     delivery: DeliveryOut | None = None
@@ -144,8 +147,17 @@ async def _full(db: AsyncSession, pregnancy: Pregnancy) -> PregnancyOut:
         delivery_out = DeliveryOut.model_validate(delivery).model_copy(
             update={"newborns": [NewbornOut.model_validate(b) for b in babies]}
         )
+    # A delivery has always named who recorded it, so pregnancies delivered
+    # before `closed_by` existed can still say it.
+    closer_id = pregnancy.closed_by or (delivery.recorded_by if delivery is not None else None)
+    closer = await db.scalar(select(User.full_name).where(User.id == closer_id)) if closer_id else None
     return PregnancyOut.model_validate(pregnancy).model_copy(
-        update={"anc_visits": [AncVisitOut.model_validate(v) for v in visits], "delivery": delivery_out}
+        update={
+            "anc_visits": [AncVisitOut.model_validate(v) for v in visits],
+            "delivery": delivery_out,
+            "closed_at": pregnancy.closed_at or (delivery.created_at if delivery is not None else None),
+            "closed_by_name": closer,
+        }
     )
 
 
@@ -303,6 +315,7 @@ async def end_pregnancy(
     async def write() -> PregnancyOut:
         _require_active(pregnancy)
         pregnancy.status, pregnancy.end_reason = "ended", payload.reason.strip()
+        pregnancy.closed_at, pregnancy.closed_by = datetime.now(UTC), current_user.id
         await db.flush()
         return await _full(db, pregnancy)
 
@@ -374,7 +387,7 @@ async def record_delivery(
                 raise _refuse(
                     "delivery_too_early",
                     f"By the last menstrual period this is {int(weeks)} weeks. A loss before 20 weeks is recorded "
-                    "with End pregnancy, not as a delivery.",
+                    "with Close pregnancy, not as a delivery.",
                 )
         delivery = Delivery(
             id=uuid.uuid4(), pregnancy_id=pregnancy.id, facility_id=current_user.facility_id,
@@ -387,6 +400,7 @@ async def record_delivery(
             for baby in payload.newborns
         )
         pregnancy.status = "delivered"
+        pregnancy.closed_at, pregnancy.closed_by = datetime.now(UTC), current_user.id
         await db.flush()
         return await _full(db, pregnancy)
 

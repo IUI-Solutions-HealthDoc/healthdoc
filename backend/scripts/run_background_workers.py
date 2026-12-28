@@ -3,8 +3,9 @@
 Runs the three scheduled maintenance loops required for production readiness:
   1. Audit hash-chain sealing (every cycle) + monthly partition pre-creation
      (+3 months ahead) + daily hash-chain integrity verification.
-  2. Facility KPI snapshot computation (yesterday + today in each facility's
-     local timezone) every 15 minutes so `/reports` Facility KPIs stay populated.
+  2. Facility KPI snapshot computation (yesterday, today and any missed day, in
+     each facility's local timezone) every 15 minutes so `/reports` Facility
+     KPIs stay populated.
   3. Transactional outbox stranded-event reaping (`reap_stranded`) and, when
      `OUTBOX_CLOUD_ENDPOINT` is configured, cloud delivery (`ship_pending`) with
      automatic redacted dead-letter capture on retry exhaustion.
@@ -22,7 +23,6 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
 
 from app.audit.sealer import (
     ensure_audit_partitions,
@@ -32,10 +32,8 @@ from app.audit.sealer import (
 )
 from app.common.config import get_settings
 from app.common.db import SessionLocal
-from app.common.patient_scope import facility_today
 from app.outbox.service import reap_stranded, ship_pending
-from app.reports.service import produce_kpi_snapshots
-from app.users.models import Facility
+from app.reports.service import refresh_recent_kpis
 
 log = logging.getLogger("healthdoc.workers")
 
@@ -91,24 +89,10 @@ async def run_audit_cycle(*, verify_integrity: bool, ensure_partitions: bool) ->
 
 
 async def run_kpi_cycle() -> int:
-    total_snapshots = 0
     async with SessionLocal() as db:
-        facilities = list(
-            (await db.execute(select(Facility).where(Facility.is_active.is_(True)))).scalars().all()
-        )
-        for fac in facilities:
-            today = await facility_today(db, fac.id)
-            yesterday = today - timedelta(days=1)
-            for target_day in (yesterday, today):
-                snaps = await produce_kpi_snapshots(
-                    db=db,
-                    facility_id=fac.id,
-                    period_start=target_day,
-                    period_end=target_day,
-                )
-                total_snapshots += len(snaps)
+        stored = await refresh_recent_kpis(db)
         await db.commit()
-    return total_snapshots
+    return stored
 
 
 async def run_outbox_cycle() -> dict[str, int]:

@@ -42,6 +42,8 @@ class ImmunizationRecordOut(BaseModel):
     patient_id: uuid.UUID
     vaccine_id: uuid.UUID
     vaccine_code: str
+    #: The catalogue's name for the code; None on replies stored before it was sent.
+    vaccine_name: str | None = None
     dose_number: int
     administered_at: datetime
     batch_number: str
@@ -76,6 +78,7 @@ class PatientImmunizationScheduleOut(BaseModel):
 
 class ImmunizationCertificateOut(BaseModel):
     patient_id: uuid.UUID
+    uhid: str | None = None
     patient_name: str
     dob: date | None
     gender: str | None

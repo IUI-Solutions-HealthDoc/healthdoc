@@ -2,6 +2,8 @@
 DB-integration tests for search_patients() itself are pending a shared
 async-DB test fixture — see note at bottom of file.
 """
+from datetime import date, timedelta
+
 import pytest
 from pydantic import ValidationError
 
@@ -29,6 +31,11 @@ def test_search_request_requires_at_least_one_criterion():
 def test_search_request_requires_dob_with_name():
     with pytest.raises(ValidationError):
         PatientSearchRequest(full_name="Ramesh Kumar")
+
+
+def test_search_refuses_a_date_of_birth_in_the_future():
+    with pytest.raises(ValidationError, match="future"):
+        PatientSearchRequest(full_name="Ramesh Kumar", dob=date.today() + timedelta(days=30))
 
 
 def test_search_request_accepts_name_with_dob():

@@ -24,12 +24,15 @@ export function ModuleCapabilityGate({
 }) {
   const { t } = useLocale();
   const [state, setState] = useState<GateState>("loading");
+  const [reason, setReason] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     getFacilityCapabilities()
       .then((caps) => {
-        if (!cancelled) setState(caps.modules[module] ? "enabled" : "disabled");
+        if (cancelled) return;
+        setReason(caps.disabled_reasons?.[module] ?? null);
+        setState(caps.modules[module] ? "enabled" : "disabled");
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -57,6 +60,7 @@ export function ModuleCapabilityGate({
       <main style={{ padding: "2rem" }}>
         <h1>{MODULE_CODE_LABELS[module]}</h1>
         <p>{t("common.ui.notOfferedAtThisFacility")}</p>
+        {reason ? <p style={{ marginTop: "0.5rem" }}>{t("common.ui.moduleOffReason", { reason })}</p> : null}
       </main>
     );
   }

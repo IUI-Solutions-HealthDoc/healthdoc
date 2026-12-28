@@ -273,7 +273,14 @@ def _client_for(sub: str, roles: list[str], session_factory) -> httpx.AsyncClien
         sub=sub, username="tester", roles=roles
     )
     app.dependency_overrides[get_db] = _override_get_db
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+    async def _fresh_key(request: httpx.Request) -> None:
+        request.headers.setdefault("Idempotency-Key", str(uuid.uuid4()))
+
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        event_hooks={"request": [_fresh_key]},
+    )
 
 
 class TestFilesRouterHTTP:
@@ -355,7 +362,7 @@ class TestFilesRouterHTTP:
             response = await client.post(
                 "/files/upload",
                 files={"upload": ("test.jpg", _JPEG_BYTES, "image/jpeg")},
-                data={"owner_module": "orders", "sensitivity": "sensitive"},
+                data={"owner_module": "patients", "sensitivity": "sensitive"},
             )
         assert response.status_code == 403
         assert response.json()["detail"]["code"] == "sensitivity_not_permitted"

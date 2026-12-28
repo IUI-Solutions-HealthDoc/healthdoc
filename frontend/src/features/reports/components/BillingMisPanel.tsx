@@ -35,7 +35,7 @@ const TILES = {
   due: { bg: "#ffebee", border: "#ffcdd2", text: "#c62828" },
 };
 
-function KpiTile({ label, value, tint }: { label: string; value: string; tint: (typeof TILES)["due"] }) {
+function KpiTile({ label, value, note, tint }: { label: string; value: string; note?: string; tint: (typeof TILES)["due"] }) {
   return (
     <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: tint.bg, border: `1px solid ${tint.border}`, textAlign: "center" }}>
       <Typography variant="caption" sx={{ color: tint.text, fontWeight: 600, textTransform: "uppercase" }}>
@@ -44,6 +44,9 @@ function KpiTile({ label, value, tint }: { label: string; value: string; tint: (
       <Typography variant="h5" sx={{ mt: 0.5, color: tint.text, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
         {value}
       </Typography>
+      {note ? (
+        <Typography variant="caption" sx={{ display: "block", mt: 0.25, color: tint.text }}>{note}</Typography>
+      ) : null}
     </Box>
   );
 }
@@ -59,6 +62,7 @@ export function BillingMisPanel() {
   const { t } = useLocale();
   const [revenue, setRevenue] = useState<DailyRevenueResponse | null>(null);
   const [pending, setPending] = useState<PendingInvoicesResponse | null>(null);
+  const [allPending, setAllPending] = useState<PendingInvoicesResponse | null>(null);
   const [schemes, setSchemes] = useState<SchemeBreakdownResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,10 +91,14 @@ export function BillingMisPanel() {
       getPendingInvoices(),
       getSchemeBreakdown(applied),
     ])
-      .then(([rev, pen, sch]) => {
+      .then(async ([rev, allPending, sch]) => {
+        // The first response names the facility's own business day, so the
+        // invoices of the period can only be asked for once it is known.
+        const pen = await getPendingInvoices({ date_from: rev.date_from, date_to: rev.date_to });
         if (cancelled) return;
         setRevenue(rev);
         setPending(pen);
+        setAllPending(allPending);
         setSchemes(sch);
         setDateFrom(rev.date_from);
         setDateTo(rev.date_to);
@@ -213,11 +221,17 @@ export function BillingMisPanel() {
           <KpiTile
             label={t("reports.billingMis.pendingInvoices")}
             value={pending ? String(pending.count) : "—"}
+            note={allPending ? t("reports.billingMis.allDates", { value: String(allPending.count) }) : undefined}
             tint={TILES.pending}
           />
           <KpiTile
             label={t("reports.billingMis.balanceDue")}
             value={pending ? formatINR(fromMoney(pending.total_balance_due)) : "—"}
+            note={
+              allPending
+                ? t("reports.billingMis.allDates", { value: formatINR(fromMoney(allPending.total_balance_due)) })
+                : undefined
+            }
             tint={TILES.due}
           />
         </Box>

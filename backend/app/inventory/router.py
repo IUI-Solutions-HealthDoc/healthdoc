@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, TypeVar
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,7 @@ from app.common.db import get_db
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
+    missing_idempotency_key,
     record_idempotent_response,
 )
 from app.inventory import service
@@ -52,7 +53,7 @@ async def _idempotent(
     operation: Callable[[], Awaitable[ResponseT]],
 ) -> ResponseT:
     if not key:
-        raise HTTPException(status_code=400, detail="Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload)
     cached = await check_idempotency(db, key, endpoint, request_hash, actor_id)
     if cached is not None:

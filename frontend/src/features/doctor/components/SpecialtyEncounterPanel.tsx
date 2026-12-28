@@ -146,7 +146,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
   const renderField = (field: SpecialtyTemplateField) => {
     const raw = formData[field.name];
     const isMissing = missingFields.has(field.name);
-    const label = field.label + (field.unit ? ` (${field.unit})` : "") + (field.required ? " *" : "");
+    const label = field.label + (field.unit ? ` (${field.unit})` : "");
     const helper = isMissing ? "This field is required" : field.help_text;
 
     if (field.type === "boolean") {

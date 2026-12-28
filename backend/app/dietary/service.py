@@ -12,16 +12,17 @@ import uuid
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Admission, Bed, Ward
 from app.allergies.models import Allergy
 from app.audit.service import write_audit_log
 from app.common.patient_scope import facility_timezone
-from app.dietary.models import DietOrder, MealService
+from app.dietary.models import MEALS, DietOrder, MealService
 from app.opd.models import Visit
 from app.patients.models import Patient
+from app.users.models import User
 
 IST = ZoneInfo("Asia/Kolkata")
 _SEVERITY_RANK = {"anaphylaxis": 0, "severe": 1, "moderate": 2, "mild": 3}
@@ -201,9 +202,11 @@ async def correct_meal(
     if status == "served" and order is not None and order.diet_type == "npo":
         raise DietError("patient_is_npo", "This patient is nil by mouth. A meal cannot be recorded as served.")
     old_value = {"status": record.status, "notes": record.notes}
+    # Who recorded the meal stays; the correction names its own author.
+    record.corrected_from = record.corrected_from or record.status
+    record.corrected_at, record.corrected_by, record.correction_reason = datetime.now(UTC), user_id, reason
     record.status = status
     record.notes = cleaned_notes
-    record.recorded_by = user_id
     await db.flush()
     await write_audit_log(
         db,
@@ -301,6 +304,60 @@ async def bulk_record_meals(
     return {"recorded": recorded, "skipped_npo": skipped_npo, "already_recorded": already_recorded}
 
 
+async def _names(db: AsyncSession, user_ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
+    wanted = {user_id for user_id in user_ids if user_id is not None}
+    if not wanted:
+        return {}
+    return dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(wanted)))).tuples().all())
+
+
+async def diet_history(db: AsyncSession, admission_id: uuid.UUID) -> list[dict]:
+    """Every diet of the stay, newest first, with who ordered and who stopped it."""
+    orders = (
+        await db.execute(
+            select(DietOrder).where(DietOrder.admission_id == admission_id).order_by(DietOrder.starts_at.desc())
+        )
+    ).scalars().all()
+    names = await _names(db, {o.ordered_by for o in orders} | {o.stopped_by for o in orders})
+    return [
+        {"order": o, "ordered_by_name": names.get(o.ordered_by), "stopped_by_name": names.get(o.stopped_by)}
+        for o in orders
+    ]
+
+
+async def meal_history(db: AsyncSession, admission_id: uuid.UUID) -> list[dict]:
+    """Every meal of the stay, latest day first and in the day's own order."""
+    meals = (
+        await db.execute(select(MealService).where(MealService.admission_id == admission_id))
+    ).scalars().all()
+    meals = sorted(meals, key=lambda m: (-m.service_date.toordinal(), MEALS.index(m.meal)))
+    names = await _names(db, {m.recorded_by for m in meals} | {m.corrected_by for m in meals})
+    return [
+        {"meal": m, "recorded_by_name": names.get(m.recorded_by), "corrected_by_name": names.get(m.corrected_by)}
+        for m in meals
+    ]
+
+
+async def _stay_counts(db: AsyncSession, admission_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, int]]:
+    """What went wrong with each stay's meals so far, for one line on the card."""
+    if not admission_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            MealService.admission_id,
+            func.count().filter(MealService.status == "refused").label("refused"),
+            func.count().filter(MealService.status == "not_served").label("not_served"),
+            func.count().filter(MealService.corrected_at.is_not(None)).label("corrected"),
+        )
+        .where(MealService.admission_id.in_(admission_ids))
+        .group_by(MealService.admission_id)
+    )
+    return {
+        row.admission_id: {"refused": row.refused, "not_served": row.not_served, "corrected": row.corrected}
+        for row in rows
+    }
+
+
 async def kitchen_board(
     db: AsyncSession, facility_id: uuid.UUID, service_date: date, ward_id: uuid.UUID | None = None,
     ward_clause=None,
@@ -338,6 +395,7 @@ async def kitchen_board(
             )
         ).scalars():
             meals.setdefault(m.admission_id, []).append(m)
+    stays = await _stay_counts(db, ids)
     allergies_by_patient: dict[uuid.UUID, list[dict[str, str]]] = {}
     if patient_ids:
         allergy_rows = (
@@ -367,6 +425,8 @@ async def kitchen_board(
             "ward_id": admission.ward_id,
             "ward_name": ward_name,
             "bed_number": bed_number,
+            "admitted_at": admission.admitted_at,
+            "stay": stays.get(admission.id, {"refused": 0, "not_served": 0, "corrected": 0}),
             "patient_name": full_name,
             "uhid": uhid,
             "diet": orders.get(admission.id),

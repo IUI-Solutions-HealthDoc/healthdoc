@@ -41,10 +41,10 @@ async def _two_wards(db, seed):
     other = Department(id=uuid.uuid4(), code="ORTH", name="Ortho", facility_id=dept.facility_id, is_active=True)
     db.add(other)
     await db.flush()
-    await wards.set_ward_department(ward_a.id, wards.WardDepartmentChange(department_id=dept.id),
-                                    current_db_user=admin, db=db)
-    await wards.set_ward_department(ward_b.id, wards.WardDepartmentChange(department_id=other.id),
-                                    current_db_user=admin, db=db)
+    await wards.set_ward_department(ward_a.id, wards.WardDepartmentChange(department_id=dept.id, reason="Set up"),
+                                    current_db_user=admin, idempotency_key=_key(), db=db)
+    await wards.set_ward_department(ward_b.id, wards.WardDepartmentChange(department_id=other.id, reason="Set up"),
+                                    current_db_user=admin, idempotency_key=_key(), db=db)
     hod = _Caller(dept.facility_id, doctor.id, ["doctor", "hod"], dept.id)
     return admin, hod, (ward_a, bed_a, admission_a), (ward_b, bed_b, admission_b), other
 
@@ -112,11 +112,11 @@ async def test_a_ward_cannot_be_given_another_facilitys_department(db, seed):
     db.add(foreign)
     await db.flush()
     with pytest.raises(HTTPException) as refused:
-        await wards.set_ward_department(ward_a.id, wards.WardDepartmentChange(department_id=foreign.id),
-                                        current_db_user=admin, db=db)
+        await wards.set_ward_department(ward_a.id, wards.WardDepartmentChange(department_id=foreign.id, reason="Set up"),
+                                        current_db_user=admin, idempotency_key=_key(), db=db)
     assert refused.value.status_code == 404
-    cleared = await wards.set_ward_department(ward_a.id, wards.WardDepartmentChange(department_id=None),
-                                              current_db_user=admin, db=db)
+    cleared = await wards.set_ward_department(ward_a.id, wards.WardDepartmentChange(department_id=None, reason="Shared ward"),
+                                              current_db_user=admin, idempotency_key=_key(), db=db)
     assert cleared.department_id is None
 
 

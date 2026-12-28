@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Printer } from "lucide-react";
+import { Pencil, Printer } from "lucide-react";
 
-import { PageHeading } from "@/components/common/PageHeading";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PageShell } from "@/components/common/PageShell";
+import { EditPatientModal } from "@/features/receptionist/EditPatientModal";
 import { PatientSearch } from "@/features/receptionist/PatientSearch";
 import { StartVisit } from "@/features/receptionist/StartVisit";
 import { PatientCardModal } from "@/features/receptionist/PatientCardModal";
@@ -14,13 +16,11 @@ export default function Page() {
   const { t } = useLocale();
   const [selected, setSelected] = useState<PatientSearchResult | null>(null);
   const [showCard, setShowCard] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   return (
-    <div className="space-y-6">
-      <PageHeading
-        titleKey="receptionist.patientSearchTitle"
-        subtitleKey="receptionist.patientSearchSubtitle"
-      />
+    <PageShell>
+      <PageHeader title={t("receptionist.patientSearchTitle")} subtitle={t("receptionist.patientSearchSubtitle")} />
 
       <PatientSearch onSelect={setSelected} selectLabel={t("common.startVisit")} />
 
@@ -34,6 +34,14 @@ export default function Page() {
               </p>
             </div>
             <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+              >
+                <Pencil size={14} aria-hidden="true" />
+                {t("receptionist.edit.button")}
+              </button>
               <button
                 type="button"
                 onClick={() => setShowCard(true)}
@@ -57,6 +65,21 @@ export default function Page() {
             }}
           />
 
+          {editing ? (
+            <EditPatientModal
+              key={`edit-${selected.id}`}
+              patientId={selected.id}
+              onClose={() => setEditing(false)}
+              onSaved={(saved) =>
+                setSelected((current) =>
+                  current?.id === saved.id
+                    ? { ...current, full_name: saved.full_name, sex: saved.sex, dob: saved.dob, age_years: saved.age_years }
+                    : current,
+                )
+              }
+            />
+          ) : null}
+
           {showCard && (
             <PatientCardModal
               open={showCard}
@@ -74,6 +97,6 @@ export default function Page() {
           )}
         </div>
       ) : null}
-    </div>
+    </PageShell>
   );
 }

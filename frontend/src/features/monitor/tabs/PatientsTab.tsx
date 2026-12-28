@@ -21,6 +21,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { formatDateRange } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 import type { MchKey, MonitorBoard } from "../api";
@@ -34,8 +35,8 @@ function minutes(value: number | null, unit: string): string {
 }
 
 export function PatientsTab() {
-  const { t } = useLocale();
-  const { analytics, operations, board, facilityId } = useControlRoom();
+  const { locale, t } = useLocale();
+  const { analytics, operations, board, facilityId, facilityName } = useControlRoom();
   const an = analytics.data;
   const ops = operations.data;
 
@@ -92,7 +93,7 @@ export function PatientsTab() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">{t("monitor.an.window", { start: an.start, end: an.end })}</p>
+      <p className="text-xs text-muted-foreground">{formatDateRange(an.start, an.end, locale)}</p>
       <StatGrid>
         <Stat label={t("monitor.an.admissions")} value={whole.format(an.totals.admissions)} />
         <Stat label={t("monitor.an.discharges")} value={whole.format(an.totals.discharges)} />
@@ -137,7 +138,7 @@ export function PatientsTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.an.flowTitle")} note={t("monitor.an.flowNote")} wide>
           <ResponsiveContainer>
-            <ComposedChart data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <ComposedChart maxBarSize={40} data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
               <YAxis yAxisId="ipd" tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -168,7 +169,7 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.ops.byHourTitle")} note={t("monitor.ops.byHourNote")}>
           <ResponsiveContainer>
-            <ComposedChart data={timing?.by_hour ?? []} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <ComposedChart maxBarSize={40} data={timing?.by_hour ?? []} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} />
               <YAxis yAxisId="n" tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -183,7 +184,7 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.ops.waitDistTitle")} note={t("monitor.ops.waitDistNote")}>
           <ResponsiveContainer>
-            <BarChart data={waitDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={waitDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -195,7 +196,7 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.an.censusTitle")} note={t("monitor.an.censusNote")}>
           <ResponsiveContainer>
-            <ComposedChart data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <ComposedChart maxBarSize={40} data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
               <YAxis yAxisId="n" tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -210,7 +211,7 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.ops.stayTitle")} note={timing?.median_stay_days != null ? t("monitor.ops.stayNote", { n: timing.median_stay_days }) : undefined}>
           <ResponsiveContainer>
-            <BarChart data={stayDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={stayDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={0} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -236,7 +237,7 @@ export function PatientsTab() {
 
         <Panel title={t("monitor.an.wardsTitle")} note={t("monitor.an.wardsNote")}>
           <ResponsiveContainer>
-            <BarChart data={an.wards} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 24 }}>
+            <BarChart maxBarSize={40} data={an.wards} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 24 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
               <YAxis type="category" dataKey="ward" width={130} tick={{ fontSize: 11 }} />
@@ -248,9 +249,12 @@ export function PatientsTab() {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title={t("monitor.an.ageTitle")}>
+        <Panel
+          title={t("monitor.an.ageTitle")}
+          footnote={withheld ? t("monitor.smallCell", { n: an.small_cell_below }) : undefined}
+        >
           <ResponsiveContainer>
-            <BarChart data={an.age_sex} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={an.age_sex} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="band" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -262,12 +266,13 @@ export function PatientsTab() {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title={t("monitor.an.deptTitle")}>
+        <Panel title={t("monitor.an.deptTitle")} height={Math.max(256, departments.length * 40 + 72)}>
           <ResponsiveContainer>
-            <BarChart data={departments} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            {/* Names run along the side: slanted under the bars they overlapped and were cut (QA Dec 2026). */}
+            <BarChart maxBarSize={40} data={departments} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="department" tick={{ fontSize: 10 }} interval={0} angle={-20} textAnchor="end" height={56} />
-              <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+              <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
+              <YAxis type="category" dataKey="department" width={150} tick={{ fontSize: 11 }} interval={0} />
               <Tooltip />
               <Legend wrapperStyle={{ fontSize: 12 }} />
               <Bar dataKey="opd" name={t("monitor.an.opd")} fill={C.sky} />
@@ -293,7 +298,7 @@ export function PatientsTab() {
             <tbody>
               {an.facilities.map((f) => (
                 <tr key={f.facility_id} className="border-t border-border">
-                  <td className="px-3 py-2 font-medium">{f.name}</td>
+                  <td className="px-3 py-2 font-medium">{facilityName(f.facility_id, f.name)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{whole.format(f.admissions)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{whole.format(f.discharges)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
@@ -311,8 +316,6 @@ export function PatientsTab() {
       ) : null}
 
       {maternalBoard ? <MaternalCare board={maternalBoard} /> : null}
-
-      {withheld ? <p className="text-xs text-muted-foreground">{t("monitor.smallCell", { n: an.small_cell_below })}</p> : null}
     </div>
   );
 }

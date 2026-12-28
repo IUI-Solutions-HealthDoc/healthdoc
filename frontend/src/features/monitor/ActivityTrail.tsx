@@ -9,7 +9,7 @@
 import { useState } from "react";
 
 import { formatDateTime } from "@/lib/api";
-import { localToday } from "@/lib/dates";
+import { formatDate, localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 import { getMonitorActivity, type MonitorActivity } from "./api";
@@ -96,7 +96,9 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
       {data ? (
         <>
           <p className="text-sm">
-            {t("monitor.activitySummary", { day: data.day, patients: data.patients })}
+            {data.patients === 1
+              ? t("monitor.activitySummaryOne", { day: formatDate(data.day, locale) })
+              : t("monitor.activitySummary", { day: formatDate(data.day, locale), patients: data.patients })}
             {data.first_patient && data.first_at ? ` · ${t("monitor.firstPatient")} ${data.first_patient} (${formatDateTime(data.first_at, "Asia/Kolkata", locale)})` : ""}
             {data.last_patient && data.last_at ? ` · ${t("monitor.lastPatient")} ${data.last_patient} (${formatDateTime(data.last_at, "Asia/Kolkata", locale)})` : ""}
           </p>

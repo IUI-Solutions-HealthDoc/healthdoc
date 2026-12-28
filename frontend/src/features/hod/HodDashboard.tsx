@@ -26,9 +26,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { useCurrentUser } from "@/features/session/useCurrentUser";
-import { ApiError, formatDateTime } from "@/lib/api";
-import { formatDurationMinutes } from "@/lib/format-duration";
-import { useLocale, type MessageKey, translate } from "@/lib/i18n";
+import { ApiError } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { humanizeCode } from "@/lib/format-age";
+import { useLocale, translate } from "@/lib/i18n";
 
 import {
   getOverview,
@@ -37,6 +38,7 @@ import {
   listPendingApprovals,
   listPendingLabOrders,
 } from "./api";
+import { OutstandingLabWork } from "./OutstandingLabWork";
 import { QueueHandOver } from "./QueueHandOver";
 import { RosterManager } from "./RosterManager";
 import type {
@@ -64,24 +66,6 @@ function facilityToday(timezone: string): string {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-}
-
-function formatLabStatus(
-  status: string,
-  t: (key: MessageKey) => string,
-): { label: string; tone: string } {
-  switch (status) {
-    case "placed":
-      return { label: t("hod.labStatus.ordered"), tone: "bg-slate-100 text-slate-800" };
-    case "accepted":
-      return { label: t("hod.labStatus.accepted"), tone: "bg-sky-100 text-sky-900" };
-    case "in_progress":
-      return { label: t("hod.labStatus.inProgress"), tone: "bg-amber-100 text-amber-900" };
-    case "completed":
-      return { label: t("hod.labStatus.awaitingVerification"), tone: "bg-indigo-100 text-indigo-900" };
-    default:
-      return { label: status.replaceAll("_", " "), tone: "bg-muted text-muted-foreground" };
-  }
 }
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
@@ -173,7 +157,7 @@ export function HodDashboard() {
           <h1 className="text-3xl font-semibold">
             {localizeField(department.name, department.name_hi)}
           </h1>
-          <p className="mt-2 text-sm text-muted-foreground">{t("hod.ui.queuesWorkloadAndApprovalsForTimezone", { timezone: facilityToday(user!.facility.timezone), name_hi: localizeField(user!.facility.name, user!.facility.name_hi) })}</p>
+          <p className="mt-2 text-sm text-muted-foreground">{t("hod.ui.queuesWorkloadAndApprovalsForTimezone", { timezone: formatDate(facilityToday(user!.facility.timezone), locale), name_hi: localizeField(user!.facility.name, user!.facility.name_hi) })}</p>
         </div>
         <div className="flex items-baseline gap-4">
           {/* The waiting-room wall screen for this department. It opens in a
@@ -227,7 +211,7 @@ export function HodDashboard() {
                 <span className="font-medium">{e.token_display}</span>
                 <span className="text-muted-foreground">
                   {" "}
-                  · {e.status}
+                  · {humanizeCode(e.status)}
                   {e.doctor_name ? ` · ${e.doctor_name}` : ` · ${t("hod.noDoctorAssigned")}`}
                 </span>
               </li>
@@ -307,62 +291,7 @@ export function HodDashboard() {
         )}
       </section>
 
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">{t("hod.ui.outstandingLabWorkCount", { count: labOrders.length })}</h2>
-        {labOrders.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {t("hod.nothingOutstanding")}
-          </p>
-        ) : (
-          <div className="surface-card overflow-hidden">
-            <table className="min-w-full border-collapse text-sm">
-              <thead className="bg-muted">
-                <tr>
-                  <th className="px-4 py-3 text-left">{t("lab.col.accession")}</th>
-                  <th className="px-4 py-3 text-left">{t("lab.col.test")}</th>
-                  <th className="px-4 py-3 text-left">{t("common.status")}</th>
-                  <th className="px-4 py-3 text-left">{t("hod.col.ordered")}</th>
-                  <th className="px-4 py-3 text-right">{t("hod.ui.estMinutes")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {labOrders.map((o) => {
-                  const badge = formatLabStatus(o.status, t);
-                  const elapsed = o.elapsed_minutes ?? Math.max(0, Math.floor((nowMs - new Date(o.created_at).getTime()) / 60_000));
-                  const overdue = o.is_overdue ?? elapsed > (o.estimated_minutes ?? 24 * 60);
-                  return (
-                    <tr
-                      key={o.lab_order_item_id}
-                      className={`border-b border-border last:border-none ${overdue ? "bg-red-50/50" : ""}`}
-                    >
-                      <td className="px-4 py-3 font-mono text-xs">{o.accession_number}</td>
-                      <td className="px-4 py-3">{o.test_name}</td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${badge.tone}`}>
-                          {badge.label}
-                        </span>
-                        {overdue ? (
-                          <span className="ml-2 inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
-                            {t("hod.overdueWithDuration", {
-                              duration: formatDurationMinutes(elapsed, locale),
-                            })}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground">
-                        {formatDateTime(o.created_at, user!.facility.timezone)}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums">
-                        {o.estimated_minutes ?? "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <OutstandingLabWork orders={labOrders} nowMs={nowMs} timezone={user!.facility.timezone} />
 
         </>
       ) : null}

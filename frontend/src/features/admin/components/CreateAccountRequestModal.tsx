@@ -204,18 +204,6 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
             helperText={errors.justification ?? t("admin.ui.atLeast10CharactersForThe")}
           />
           <TextField
-            label={t("admin.ui.designation")}
-            size="small"
-            value={designation}
-            onChange={(e) => {
-              setDesignation(e.target.value);
-              clearError("designation");
-            }}
-            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.designation } }}
-            error={Boolean(errors.designation)}
-            helperText={errors.designation}
-          />
-          <TextField
             label={t("admin.ui.employeeId")}
             size="small"
             value={employee_id}
@@ -288,6 +276,11 @@ export function CreateAccountRequestModal({ open, onClose, onCreated }: Props) {
             onDepartmentChange={(next) => {
               setDepartmentId(next);
               clearError("departmentId");
+            }}
+            designation={designation}
+            onDesignationChange={(next) => {
+              setDesignation(next);
+              clearError("designation");
             }}
             errors={errors}
             disabled={busy}

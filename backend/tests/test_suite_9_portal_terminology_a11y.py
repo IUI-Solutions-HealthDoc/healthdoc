@@ -625,6 +625,7 @@ async def test_abdm_m1_scan_and_share_reception_ticket_flow(db, suite_9_seed):
         payload=ScanShareCheckInPayload(counter="Counter 4"),
         current_user=receptionist,
         db=db,
+        idempotency_key=str(uuid.uuid4()),
     )
     assert check_in_resp.counter == "Counter 4"
     assert check_in_resp.token_number == "009988"

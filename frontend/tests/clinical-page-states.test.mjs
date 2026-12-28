@@ -37,6 +37,7 @@ function formsPage({ definitions, orderSets, submissions, search }) {
     "./api": { fetchFormDefinitions: definitions, fetchOrderSets: orderSets, fetchPatientSubmissions: submissions },
     "./components/ClinicalOrderSetsModal": { ClinicalOrderSetsModal() { return null; } },
     "./components/CsvAdministrationModal": { CsvAdministrationModal(props) { modals.csv = props; return null; } },
+    "./components/SubmissionCard": { SubmissionCard: "submission" },
     "./components/DynamicFormRenderer": { DynamicFormRenderer(props) { editors.push(props); return { type: "editor", props: { patient: props.patientId, form: props.formDef } }; } },
     "@/lib/api": { api: search, formatDateTime: (iso) => iso },
     "@/providers/auth-provider": { useAuth: () => ({ user: { role: "admin" } }) },
@@ -114,11 +115,11 @@ test("forms page: a failed history read is reported and never rendered as an emp
   let tree = page.render(); page.h.effects(); await flush(); tree = page.render();
   tree = await page.searchFor(tree, "UHID-A"); page.h.effects(); await flush(); tree = page.render();
   assert.match(flat(tree), /history unavailable/);
-  assert.doesNotMatch(flat(tree), /0 completed records/);
-  find(tree, (n) => n.type === "button" && content(n).includes("Patient Submissions")).props.onClick();
+  assert.doesNotMatch(flat(tree), /0 filled/);
+  find(tree, (n) => n.type === "button" && content(n).includes("Forms already filled")).props.onClick();
   tree = page.render();
-  assert.match(alerts(tree), /Previous submissions could not be loaded: history unavailable \(502\)/);
-  assert.doesNotMatch(flat(tree), /No form submissions recorded/);
+  assert.match(alerts(tree), /The forms already filled could not be loaded: history unavailable \(502\)/);
+  assert.doesNotMatch(flat(tree), /No form has been filled/);
 });
 
 test("forms page: a refresh after CSV import keeps the open editor and its definition mounted", async () => {
@@ -143,7 +144,7 @@ test("forms page: a refresh after CSV import keeps the open editor and its defin
   loads[1].resolve([{ ...original }, { id: "f2", code: "F2", title: "Form two", version: 1, fields_schema: [] }]); await flush();
   tree = page.render();
   assert.equal(find(tree, (n) => n.type === "editor").props.form, original, "a refresh must not swap the definition under a draft");
-  assert.match(flat(tree), /Available Clinical Forms \(2\)/);
+  assert.match(flat(tree), /Clinical forms \(2\)/);
 });
 
 test("forms page: a failed definitions read is a failure with retry, not zero forms", async () => {
@@ -154,11 +155,11 @@ test("forms page: a failed definitions read is a failure with retry, not zero fo
   });
   let tree = page.render(); page.h.effects(); await flush(); tree = page.render();
   assert.match(alerts(tree), /Clinical forms could not be loaded: forms service down/);
-  assert.doesNotMatch(flat(tree), /Available Clinical Forms \(0\)/);
+  assert.doesNotMatch(flat(tree), /Clinical forms \(0\)/);
   await button(tree, "Retry loading forms").props.onClick(); await flush();
   tree = page.render();
   assert.equal(alerts(tree), "");
-  assert.match(flat(tree), /Available Clinical Forms \(1\)/);
+  assert.match(flat(tree), /Clinical forms \(1\)/);
 });
 
 test("forms page: a late receipt for the previous patient does not enter the current patient's history", async () => {
@@ -173,9 +174,9 @@ test("forms page: a late receipt for the previous patient does not enter the cur
   tree = await page.searchFor(tree, "B"); page.h.effects(); await flush(); tree = page.render();
   onSuccessForA({ id: "sub-a", patient_id: "A", form_id: "f1", form_data: {} });
   tree = page.render();
-  assert.match(flat(tree), /0 completed records/);
+  assert.match(flat(tree), /0 filled/);
   page.editors.at(-1).onSuccess({ id: "sub-b", patient_id: "B", form_id: "f1", form_data: {} });
-  assert.match(flat(page.render()), /1 completed records/);
+  assert.match(flat(page.render()), /1 filled/);
 });
 
 function csvModal({ validate, doImport }) {
@@ -310,6 +311,7 @@ test("immunization: a failed catalogue read blocks dose entry with a retry, and 
     "./components/RecordImmunizationModal": { RecordImmunizationModal() { return { type: "record-modal", props: {} }; } },
     "@/lib/api": { api: async () => { const next = responses.shift(); if (next instanceof Error) throw next; return next; } },
     "@/lib/format-age": { formatScheduleAge: (days) => `${days} days`, humanizeCode: (value) => value ?? "—" },
+    "./labels": { routeLabel: (v) => v, siteLabel: (v) => v },
   }).ImmunizationPage);
   let tree = h.render({}); h.effects(); await flush(); tree = h.render({});
   assert.match(alerts(tree), /vaccine catalogue could not be loaded: catalogue unavailable \(500\)/);

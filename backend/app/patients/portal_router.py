@@ -17,12 +17,25 @@ from app.audit.deps import get_current_actor_dependency
 from app.audit.service import audited_mutation
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.idempotency import (
+    RequiredIdempotencyKey,
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+)
 from app.patients.models import Patient, PatientPortalBinding
+from app.users.directory import realm_role_members
 from app.users.models import User
 
 router = APIRouter(prefix="/patient-portal", tags=["patient-portal"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 AuditActorDependency = Annotated[AuditActor, Depends(get_current_actor_dependency)]
+
+
+_ALREADY_BOUND = {
+    "code": "active_patient_binding_exists",
+    "message": "This patient or portal login is already linked. Revoke the old link first.",
+}
 
 
 class BindingCreate(BaseModel):
@@ -92,7 +105,15 @@ async def create_binding(
     caller: CurrentDbUser,
     db: DbSession,
     _actor: AuditActorDependency,
-) -> PatientPortalBinding:
+    idempotency_key: RequiredIdempotencyKey,
+) -> BindingOut:
+    endpoint = "POST /patient-portal/bindings"
+    cached = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload), caller.id
+    )
+    if cached is not None:
+        return BindingOut.model_validate(cached.response_body)
+
     target_user = await db.get(User, payload.user_id)
     patient = await db.get(Patient, payload.patient_id)
     if (
@@ -104,7 +125,18 @@ async def create_binding(
         or patient.deleted_at is not None
         or patient.status != "active"
     ):
-        raise HTTPException(404, {"code": "binding_subject_not_found"})
+        raise HTTPException(404, {
+            "code": "binding_subject_not_found",
+            "message": "Patient or portal account not found",
+        })
+    # Only a portal login may be bound. Without this any staff account in the
+    # facility could be joined to a chart, and that person would then read it as
+    # the patient.
+    if target_user.keycloak_sub not in await realm_role_members("patient"):
+        raise HTTPException(422, {
+            "code": "not_a_patient_account",
+            "message": "This login is a staff account. Choose the patient's own portal login.",
+        })
 
     conflict = (
         await db.execute(
@@ -118,7 +150,7 @@ async def create_binding(
         )
     ).first()
     if conflict:
-        raise HTTPException(409, {"code": "active_patient_binding_exists"})
+        raise HTTPException(409, _ALREADY_BOUND)
 
     binding = PatientPortalBinding(
         id=uuid.uuid4(),
@@ -147,9 +179,14 @@ async def create_binding(
             audit.reason = "verified_patient_portal_activation"
             db.add(binding)
             await db.flush()
+            await db.refresh(binding)
     except IntegrityError as exc:
-        raise HTTPException(409, {"code": "active_patient_binding_exists"}) from exc
-    return binding
+        raise HTTPException(409, _ALREADY_BOUND) from exc
+    result = BindingOut.model_validate(binding)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 201, result.model_dump(mode="json"), caller.id
+    )
+    return result
 
 
 @router.get(

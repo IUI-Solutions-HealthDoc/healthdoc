@@ -93,7 +93,7 @@ function StatusChip({ status }: { status: string }) {
           ? "bg-info-muted text-info"
           : "bg-muted text-muted-foreground";
   return (
-    <span className={`rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
+    <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
       {LAB_STATUS_LABELS[status] ?? status.replaceAll("_", " ")}
     </span>
   );
@@ -117,7 +117,7 @@ function SpecimenStatusChip({ status, itemStatus }: { status?: string | null; it
             ? "bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-300"
             : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300";
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>
+    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>
       {SPECIMEN_STATUS_LABELS[s] ?? s.replaceAll("_", " ")}
     </span>
   );

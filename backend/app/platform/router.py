@@ -50,6 +50,7 @@ class PlatformFacilityOut(BaseModel):
     name_hi: str | None = None
     state_code: str
     district: str | None
+    block: str | None = None
     facility_type: str | None
     hfr_facility_id: str | None
     ownership: Literal["government", "private"] | None = None
@@ -202,6 +203,7 @@ class PlatformFacilityCreate(BaseModel):
     state_code: str = Field(min_length=2, max_length=5)
     timezone: str = "Asia/Kolkata"
     district: str | None = Field(default=None, max_length=100)
+    block: str | None = Field(default=None, max_length=100)
     facility_type: str | None = Field(default=None, max_length=50)
     ownership: Literal["government", "private"] | None = None
     hfr_facility_id: str | None = None
@@ -218,6 +220,7 @@ class PlatformFacilityUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     name_hi: str | None = Field(default=None, max_length=200)
     district: str | None = Field(default=None, max_length=100)
+    block: str | None = Field(default=None, max_length=100)
     facility_type: str | None = Field(default=None, max_length=50)
     ownership: Literal["government", "private"] | None = None
     hfr_facility_id: str | None = None

@@ -287,7 +287,7 @@ async def test_incomplete_reservation_does_not_run_the_mutation(pg_tariffs):
     async with pg_tariffs.client() as http:
         result = await create(http, key="incomplete")
         assert result.status_code == 409
-        assert result.json()["error"]["message"]["code"] == "idempotency_key_in_progress"
+        assert result.json()["error"]["detail"]["code"] == "idempotency_key_in_progress"
     assert await catalogue(pg_tariffs) == []
 
 

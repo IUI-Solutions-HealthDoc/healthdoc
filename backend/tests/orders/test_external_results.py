@@ -390,4 +390,5 @@ async def test_external_result_attachment_receipt_and_erasure_guard(db, seed, en
             retry = await client.post(f"/orders/{order.id}/external-results", json=payload, headers=headers)
             assert retry.status_code == 201 and retry.json()["id"] == response.json()["id"]
             history = (await client.get(f"/orders/{order.id}/external-results")).json()["items"]
+            assert history[0]["recorded_by_name"] == doctor.full_name
             assert len(history) == 1 and history[0]["result_file_id"] == str(attachment.id)

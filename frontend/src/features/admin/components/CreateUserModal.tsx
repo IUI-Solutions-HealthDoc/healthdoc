@@ -360,20 +360,6 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             helperText={errors.mobile ?? t("admin.ui.phoneFormatHint")}
           />
           <TextField
-            label={t("common.ui.designation")}
-            size="small"
-            value={designation}
-            onChange={(e) => {
-              setDesignation(e.target.value);
-              clearError("designation");
-            }}
-            disabled={busy}
-            sx={fieldSx}
-            slotProps={{ htmlInput: { maxLength: PROFILE_FIELD_LIMITS.designation } }}
-            error={Boolean(errors.designation)}
-            helperText={errors.designation}
-          />
-          <TextField
             label={t("admin.ui.employeeId2")}
             size="small"
             value={employee_id}
@@ -442,6 +428,11 @@ export function CreateUserModal({ open, onClose, onCreated }: Props) {
             onDepartmentChange={(next) => {
               setDepartmentId(next);
               clearError("departmentId");
+            }}
+            designation={designation}
+            onDesignationChange={(next) => {
+              setDesignation(next);
+              clearError("designation");
             }}
             errors={errors}
             disabled={busy}

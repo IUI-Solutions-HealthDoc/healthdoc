@@ -9,6 +9,7 @@ import { PatientAvatar } from "@/components/ui/PatientAvatar";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
+import { formatDate, localToday } from "@/lib/dates";
 import { deriveAgeFromDob } from "./patientValidation";
 
 import "./patient-card-print.css";
@@ -32,7 +33,7 @@ interface PatientCardModalProps {
 
 export function PatientCardModal({ open, onClose, patient }: PatientCardModalProps) {
   const { user: currentUser } = useCurrentUser();
-  const { localizeField, t } = useLocale();
+  const { locale, localizeField, t } = useLocale();
 
   const identifier = patient.uhid || patient.thid || "";
   const isEmergencyThid = Boolean(patient.thid && !patient.uhid);
@@ -42,8 +43,8 @@ export function PatientCardModal({ open, onClose, patient }: PatientCardModalPro
     ? localizeField(currentUser.facility.name, currentUser.facility.name_hi)
     : t("receptionist.card.facilityUnavailable");
 
-  const derivedAge = patient.dob ? deriveAgeFromDob(patient.dob)?.displayText : null;
-  const ageDisplay = derivedAge || (patient.age_years !== null && patient.age_years !== undefined ? `${patient.age_years}y` : "");
+  const derivedAge = patient.dob ? deriveAgeFromDob(patient.dob, undefined, locale)?.displayText : null;
+  const ageDisplay = derivedAge || (patient.age_years !== null && patient.age_years !== undefined ? t("patient.ageShort", { years: patient.age_years }) : "");
 
   const handlePrint = () => {
     window.print();
@@ -78,7 +79,7 @@ export function PatientCardModal({ open, onClose, patient }: PatientCardModalPro
         {/* The Card View — Printable Root */}
         <div
           id="patient-card-print-root"
-          className={`relative overflow-hidden rounded-xl border-2 bg-gradient-to-br from-white to-slate-50 p-5 shadow-sm ${
+          className={`relative overflow-hidden rounded-xl border-2 bg-white p-5 shadow-sm ${
             isEmergencyThid ? "border-amber-400" : "border-primary/40"
           }`}
         >
@@ -117,7 +118,7 @@ export function PatientCardModal({ open, onClose, patient }: PatientCardModalPro
               <p className="truncate text-lg font-bold text-foreground">{patient.full_name}</p>
               <p className="text-xs text-muted-foreground capitalize">
                 {sexLabel(t, patient.sex)} {ageDisplay ? ` · ${ageDisplay}` : ""}
-                {patient.dob ? ` (DOB: ${patient.dob})` : ""}
+                {patient.dob ? ` (${t("patient.dobShown", { date: formatDate(patient.dob, locale) })})` : ""}
               </p>
               <p className="mt-2 font-mono text-sm font-extrabold tracking-wide text-foreground">
                 {identifier}
@@ -148,7 +149,7 @@ export function PatientCardModal({ open, onClose, patient }: PatientCardModalPro
           {/* Card footer */}
           <div className="mt-3 flex items-center justify-between text-[9px] text-muted-foreground border-t pt-2">
             <span>{t("receptionist.ui.nonTransferableMedicalIdentityCard")}</span>
-            <span>{t("receptionist.ui.issued")}{" "}{new Date().toLocaleDateString("en-IN")}</span>
+            <span>{t("receptionist.ui.issued")}{" "}{formatDate(localToday(), locale)}</span>
           </div>
         </div>
 

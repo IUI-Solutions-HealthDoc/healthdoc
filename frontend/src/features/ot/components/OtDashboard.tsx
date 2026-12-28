@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import AddIcon from "@mui/icons-material/Add";
 import CheckIcon from "@mui/icons-material/Check";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import StopIcon from "@mui/icons-material/Stop";
@@ -35,10 +36,23 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
-import { api, getUserFacingError } from "@/lib/api";
+import { getUserFacingError } from "@/lib/api";
 import { localDateTimeNow } from "@/lib/dates";
-import { formatAgeSexShort } from "@/lib/format-age";
 import { useLocale } from "@/lib/i18n";
+import { getMe } from "@/features/session/api";
+
+import {
+  cancelOtCase,
+  completeOtCase,
+  createOtSchedule,
+  listOtSchedules,
+  listOtSurgeons,
+  startOtCase,
+  updateWhoChecklist,
+} from "../api";
+import type { OtSchedule, OtSurgeon } from "../types";
+import { OperativeRecordDrawer } from "./OperativeRecordDrawer";
+import { TheatrePatientSearch, type OtCandidate } from "./TheatrePatientSearch";
 
 function istDateKey(iso: string | Date): string {
   const d = typeof iso === "string" ? new Date(iso) : iso;
@@ -67,21 +81,6 @@ function formatSlotDateTime(startIso: string, endIso: string): string {
   });
   return `${datePart}, ${startTime} – ${endTime}`;
 }
-import { getMe } from "@/features/session/api";
-import type { AdmittableVisit } from "@/features/ipd/api/ipd";
-
-import {
-  cancelOtCase,
-  completeOtCase,
-  createOtSchedule,
-  listOtSchedules,
-  listOtSurgeons,
-  startOtCase,
-  updateWhoChecklist,
-} from "../api";
-import type { OtSchedule, OtSurgeon } from "../types";
-
-type OtCandidate = AdmittableVisit & { admission_id?: string | null };
 
 // Suggestions only: there is no approved procedure catalogue yet, so the name
 // stays free text (QA 17 Oct 2026: "no option inside procedure name").
@@ -137,9 +136,6 @@ export function OtDashboard() {
   const [me, setMe] = useState<{ id: string; full_name?: string | null } | null>(null);
   const [surgeons, setSurgeons] = useState<OtSurgeon[]>([]);
   const [patient, setPatient] = useState<OtCandidate | null>(null);
-  const [patientQuery, setPatientQuery] = useState("");
-  const [patientResults, setPatientResults] = useState<OtCandidate[] | null>(null);
-  const [patientError, setPatientError] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [completeError, setCompleteError] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -152,6 +148,7 @@ export function OtDashboard() {
   const [completeModalOpen, setCompleteModalOpen] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [activeSchedule, setActiveSchedule] = useState<OtSchedule | null>(null);
+  const [recordOf, setRecordOf] = useState<OtSchedule | null>(null);
 
   // Form states
   const [newSchedule, setNewSchedule] = useState(emptySchedule);
@@ -192,26 +189,9 @@ export function OtDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once
   }, []);
 
-  async function searchPatients() {
-    if (patientQuery.trim().length < 2) {
-      setPatientError(t("ot.searchMinChars"));
-      return;
-    }
-    setPatientError(null);
-    try {
-      setPatientResults(await api<OtCandidate[]>(`/ot/candidate-visits?q=${encodeURIComponent(patientQuery.trim())}`));
-    } catch (err) {
-      setPatientResults(null);
-      setPatientError(getUserFacingError(err, t("ot.errSearch")));
-    }
-  }
-
   function openScheduleDialog() {
     setNewSchedule(emptySchedule());
     setPatient(null);
-    setPatientQuery("");
-    setPatientResults(null);
-    setPatientError(null);
     setScheduleError(null);
     setScheduleModalOpen(true);
   }
@@ -302,7 +282,7 @@ export function OtDashboard() {
       return;
     }
     if (completeForm.ended_at && new Date(completeForm.ended_at) <= new Date(completeForm.started_at)) {
-      setCompleteError("The surgery end time must be after the start time.");
+      setCompleteError(t("ot.errTimes"));
       return;
     }
     if (new Date(completeForm.started_at).getTime() > Date.now() + 5 * 60_000) {
@@ -527,6 +507,9 @@ export function OtDashboard() {
                 Number(Boolean(sch.pre_op_checklist?.sign_in)) +
                 Number(Boolean(sch.pre_op_checklist?.time_out)) +
                 Number(Boolean(sch.pre_op_checklist?.sign_out));
+              // The server refuses the record until all three phases are done,
+              // which used to surface only after the whole form was filled.
+              const signOutPending = sch.status === "in_progress" && phasesDone < 3;
               const defaultSurgeonId =
                 me?.id && surgeons.some((doc) => doc.id === me.id) ? me.id : "";
 
@@ -603,11 +586,21 @@ export function OtDashboard() {
 
                   <TableCell align="right">
                     <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
-                      <Button
+                      {sch.status === "completed" && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<DescriptionOutlinedIcon />}
+                          onClick={() => setRecordOf(sch)}
+                        >
+                          {t("ot.action.viewRecord")}
+                        </Button>
+                      )}
+
+                      {!isFrozen && <Button
                         size="small"
                         variant="outlined"
                         startIcon={<FactCheckOutlinedIcon />}
-                        disabled={isFrozen}
                         onClick={() => {
                           setActiveSchedule(sch);
                           setChecklist({
@@ -620,7 +613,7 @@ export function OtDashboard() {
                         }}
                       >
                         {t("ot.action.whoChecklist")}
-                      </Button>
+                      </Button>}
 
                       {sch.status === "scheduled" && (
                         <Button
@@ -640,6 +633,8 @@ export function OtDashboard() {
                           variant="contained"
                           color="success"
                           startIcon={<StopIcon />}
+                          disabled={signOutPending}
+                          aria-describedby={signOutPending ? `ot-sign-out-${sch.id}` : undefined}
                           onClick={() => {
                             setActiveSchedule(sch);
                             const startIso = sch.actual_started_at ?? sch.scheduled_start;
@@ -668,6 +663,16 @@ export function OtDashboard() {
                         </Button>
                       )}
                     </Box>
+                    {signOutPending && (
+                      <Typography
+                        id={`ot-sign-out-${sch.id}`}
+                        variant="caption"
+                        color="warning.dark"
+                        sx={{ display: "block", mt: 0.5 }}
+                      >
+                        {t("ot.signOutFirst")}
+                      </Typography>
+                    )}
                   </TableCell>
                 </TableRow>
               );
@@ -681,58 +686,11 @@ export function OtDashboard() {
         <DialogTitle sx={{ fontWeight: 800 }}>{t("ot.scheduleDialogTitle")}</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 1 }}>
           {scheduleError && <Alert severity="error">{scheduleError}</Alert>}
-          {patient ? (
-            <Box sx={{ p: 1.5, border: 1, borderColor: "primary.light", borderRadius: 1.5, display: "flex", justifyContent: "space-between", gap: 1 }}>
-              <Box>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{patient.patient_name}</Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {[patient.patient_identifier, formatAgeSexShort(patient.patient_age, patient.patient_sex ?? "unknown"), patient.visit_number]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  {patient.admission_id ? ` · ${t("ot.admitted")}` : ""}
-                </Typography>
-              </Box>
-              <Button size="small" onClick={() => setPatient(null)}>{t("common.changePatient")}</Button>
-            </Box>
-          ) : (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              <Box sx={{ display: "flex", gap: 1 }}>
-                <TextField
-                  label={t("ot.patientSearchLabel")}
-                  placeholder={t("ot.patientSearchPlaceholder")}
-                  value={patientQuery}
-                  onChange={(e) => setPatientQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void searchPatients();
-                    }
-                  }}
-                  error={Boolean(patientError) || Boolean(scheduleError && !patient)}
-                  helperText={patientError ?? undefined}
-                  fullWidth
-                  size="small"
-                />
-                <Button variant="outlined" onClick={() => void searchPatients()}>{t("common.search")}</Button>
-              </Box>
-              {patientResults && patientResults.length === 0 && (
-                <Typography variant="caption" color="text.secondary">{t("ot.noCandidates")}</Typography>
-              )}
-              {(patientResults ?? []).map((row) => (
-                <Button
-                  key={row.visit_id}
-                  variant="text"
-                  sx={{ justifyContent: "flex-start", textTransform: "none" }}
-                  onClick={() => {
-                    setPatient(row);
-                    setPatientResults(null);
-                  }}
-                >
-                  {row.patient_name} · {[row.patient_identifier, row.visit_number].filter(Boolean).join(" · ")}
-                </Button>
-              ))}
-            </Box>
-          )}
+          <TheatrePatientSearch
+            selected={patient}
+            onSelect={setPatient}
+            missing={Boolean(scheduleError && !patient)}
+          />
           <TextField
             label={t("ot.theatreRoom")}
             select
@@ -1042,6 +1000,10 @@ export function OtDashboard() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {recordOf && (
+        <OperativeRecordDrawer key={recordOf.id} schedule={recordOf} onClose={() => setRecordOf(null)} />
+      )}
     </PageShell>
   );
 }

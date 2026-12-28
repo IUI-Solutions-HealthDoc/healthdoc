@@ -59,8 +59,8 @@ async function exercise(page, role) {
       waitUntil: "domcontentloaded",
       timeout: 30_000,
     });
-    await page.waitForSelector("form input", { timeout: 30_000 });
-    await page.type("form input", "Demo Patient 251", { delay: 70 });
+    await page.waitForSelector('form input[name="mobile"]', { timeout: 30_000 });
+    await page.type('form input[name="mobile"]', "9000000251", { delay: 70 });
     await page.click('form button[type="submit"]');
     await page.waitForFunction(
       () => document.body.textContent?.includes("DEMO251"),

@@ -36,6 +36,11 @@ export function componentHarness(build) {
       if (!old || deps.some((v, n) => !Object.is(v, old.deps[n]))) fiber.hooks[i] = { value: callback, deps };
       return fiber.hooks[i].value;
     },
+    useMemo(make, deps) {
+      const i = cursor++, old = fiber.hooks[i];
+      if (!old || deps.some((v, n) => !Object.is(v, old.deps[n]))) fiber.hooks[i] = { value: make(), deps };
+      return fiber.hooks[i].value;
+    },
   };
   const jsx = (type, props, key) => ({ type, props, key });
   const component = build({ react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "fragment" } });

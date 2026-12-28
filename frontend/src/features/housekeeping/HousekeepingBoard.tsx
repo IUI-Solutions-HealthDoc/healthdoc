@@ -59,6 +59,10 @@ export function HousekeepingBoard() {
   const [state, setState] = useState<"open" | "closed">("open");
   const [wards, setWards] = useState<WardLocation[]>([]);
   const [wardFilterId, setWardFilterId] = useState<string>("");
+  const [bedText, setBedText] = useState("");
+  // Searched on the server: the finished list is paged, so a bed on page 3
+  // could not be found by filtering what is on screen.
+  const [bed, setBed] = useState("");
   const [closedPage, setClosedPage] = useState(1);
   const [hasMoreClosed, setHasMoreClosed] = useState(false);
   const [tasks, setTasks] = useState<HousekeepingTask[] | null>(null);
@@ -69,11 +73,21 @@ export function HousekeepingBoard() {
     getWardLocations().then(setWards).catch(() => setWards([]));
   }, []);
 
+  useEffect(() => {
+    if (bedText.trim() === bed) return;
+    const timer = setTimeout(() => {
+      setBed(bedText.trim());
+      setClosedPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [bedText, bed]);
+
   const load = useCallback(async () => {
     try {
       if (state === "closed") {
         const fetched = await listTasks("closed", {
           wardId: wardFilterId || undefined,
+          bed: bed || undefined,
           limit: CLOSED_PAGE_SIZE + 1,
           offset: (closedPage - 1) * CLOSED_PAGE_SIZE,
         });
@@ -84,6 +98,7 @@ export function HousekeepingBoard() {
         setTasks(
           await listTasks("open", {
             wardId: wardFilterId || undefined,
+            bed: bed || undefined,
           }),
         );
       }
@@ -94,7 +109,7 @@ export function HousekeepingBoard() {
       setNotice(null);
       setError(reason instanceof ApiError ? reason.message : t("housekeeping.errLoad"));
     }
-  }, [state, wardFilterId, closedPage, t]);
+  }, [state, wardFilterId, bed, closedPage, t]);
 
   useEffect(() => {
     void load();
@@ -150,6 +165,16 @@ export function HousekeepingBoard() {
             {t("housekeeping.closedTab")}
           </button>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          value={bedText}
+          onChange={(e) => setBedText(e.target.value)}
+          maxLength={30}
+          placeholder={t("housekeeping.searchBed")}
+          aria-label={t("housekeeping.searchBed")}
+          className="h-9 w-44 rounded-md border border-border bg-card px-2.5 text-sm"
+        />
         {wards.length > 0 ? (
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>{t("housekeeping.filterWard")}</span>
@@ -170,12 +195,13 @@ export function HousekeepingBoard() {
             </select>
           </label>
         ) : null}
+        </div>
       </div>
       {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
       {notice ? <p className="text-sm text-success" role="status">{notice}</p> : null}
       {tasks === null && !error ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
       {tasks && state === "open" ? <p className="text-sm">{t("housekeeping.summary", { total: tasks.length, beds })}</p> : null}
-      {tasks && tasks.length === 0 ? <p className="text-sm text-muted-foreground">{t("housekeeping.empty")}</p> : null}
+      {tasks && tasks.length === 0 ? <p className="text-sm text-muted-foreground">{bed ? t("housekeeping.noneForBed", { bed }) : t("housekeeping.empty")}</p> : null}
       {tasks && tasks.length ? (
         <ul className="space-y-2">
           {tasks.map((task) => (
@@ -454,7 +480,7 @@ function TaskRow({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="font-medium">
-            {task.ward_name}{task.bed_number ? ` · ${t("housekeeping.bedLabel", { bed: task.bed_number })}` : ""}
+            {task.ward_name} · {task.bed_number ? t("housekeeping.bedLabel", { bed: task.bed_number }) : t("housekeeping.wholeWardShort")}
           </p>
           <p className="text-xs text-muted-foreground">
             {t(`housekeeping.type.${task.task_type}` as "housekeeping.type.other")}
@@ -463,7 +489,7 @@ function TaskRow({
               ? t("housekeeping.raisedBy", { name: task.requested_by_name })
               : t(`housekeeping.source.${task.source}` as "housekeeping.source.manual")}
             {" · "}
-            {t("housekeeping.requested", { when: formatDateTime(task.requested_at) })}
+            {t("housekeeping.requested", { when: formatDateTime(task.requested_at, undefined, locale) })}
           </p>
           {task.notes ? <p className="mt-1 whitespace-pre-line text-xs">{task.notes}</p> : null}
           {task.source !== "manual" && task.requested_by_name ? (
@@ -481,7 +507,7 @@ function TaskRow({
           ) : null}
           {task.status === "done" && task.completed_at ? (
             <p className="text-xs text-muted-foreground">
-              {t("housekeeping.done", { when: formatDateTime(task.completed_at) })}
+              {t("housekeeping.done", { when: formatDateTime(task.completed_at, undefined, locale) })}
               {task.linen_batch_id ? (
                 <>
                   {" · "}
@@ -496,7 +522,7 @@ function TaskRow({
             <p className="text-xs text-emerald-700">
               {t("housekeeping.verifiedBy", {
                 name: task.verified_by_name ?? "—",
-                when: formatDateTime(task.verified_at),
+                when: formatDateTime(task.verified_at, undefined, locale),
               })}
             </p>
           ) : null}

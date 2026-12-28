@@ -23,4 +23,6 @@ export interface DischargeFormProps {
   isSubmitting?: boolean;
 
   onSubmit: (data: AddDischargeSchema) => Promise<DischargeOutcome>;
+  /** After the form clears itself: the page lets go of the chosen patient too. */
+  onReset?: () => void;
 }

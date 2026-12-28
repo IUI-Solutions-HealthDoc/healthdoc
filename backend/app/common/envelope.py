@@ -1,7 +1,7 @@
 """Response envelope middleware — B1-W1-06.
 
 Every JSON API response is wrapped as:
-  {"success": bool, "data": ..., "error": null | {"code", "message"}, "meta": {...}}
+  {"success": bool, "data": ..., "error": null | {"code", "message", "detail"?}, "meta": {...}}
 Handlers just return their payload; this middleware wraps it.
 Docs/openapi/health endpoints pass through untouched.
 
@@ -39,6 +39,23 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SKIP_PATHS = ("/docs", "/openapi.json", "/redoc")
 MAX_JSON_REQUEST_BYTES = 1024 * 1024
+
+
+def _error(status: int, detail: object) -> dict:
+    """`message` is always a sentence. The machine-readable part (a code, the
+    fields that failed, the current record) is `detail`.
+
+    The whole refusal used to be put in `message`, so a client that printed
+    error.message showed "[object Object]"."""
+    if detail is None or isinstance(detail, str):
+        return {"code": status, "message": detail}
+    if isinstance(detail, dict):
+        message = detail.get("message") or detail.get("detail")
+        if not isinstance(message, str):
+            message = str(detail.get("code") or "Request refused").replace("_", " ").capitalize()
+    else:
+        message = "Some of the values were not accepted. Check them and try again."
+    return {"code": status, "message": message, "detail": detail}
 
 
 class EnvelopeMiddleware:
@@ -230,7 +247,7 @@ class EnvelopeMiddleware:
             envelope = {
                 "success": False,
                 "data": None,
-                "error": {"code": status, "message": detail},
+                "error": _error(status, detail),
                 "meta": {"request_id": request_id},
             }
         else:

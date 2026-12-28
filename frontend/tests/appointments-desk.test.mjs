@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { compile } from "./helpers/component-harness.mjs";
 
-const { localToday } = compile(new URL("../src/lib/dates.ts", import.meta.url), {});
+const { localToday, FACILITY_TIME_ZONE } = compile(new URL("../src/lib/dates.ts", import.meta.url), {});
 
 const validation = compile(
   new URL("../src/features/receptionist/patientValidation.ts", import.meta.url),
@@ -12,6 +12,7 @@ const validation = compile(
 let keyCounter = 0;
 const desk = compile(new URL("../src/features/appointments/deskLogic.ts", import.meta.url), {
   "@/lib/api": { newIdempotencyKey: () => `key-${++keyCounter}` },
+  "@/lib/dates": { localToday, FACILITY_TIME_ZONE },
   "@/features/receptionist/patientValidation": validation,
 });
 
@@ -42,6 +43,24 @@ test("patient search is routed by what was typed", () => {
   for (const junk of ["", "   ", "Asha", "12345", "5876543210"]) {
     assert.deepEqual(desk.classifyPatientQuery(junk), { kind: "invalid" }, junk);
   }
+});
+
+test("a booking for today starts at the next quarter-hour, on the hospital's clock", () => {
+  // 09:20 IST on 26 Dec. A fixed 09:00 opened the form already refused.
+  const now = new Date("2026-12-26T03:50:00Z");
+  assert.equal(desk.defaultStartTime("2026-12-26", now), "09:30");
+  assert.equal(desk.defaultStartTime("2026-12-27", now), "09:00");
+  assert.equal(desk.defaultStartTime("2026-12-26", new Date("2026-12-26T04:00:00Z")), "09:45");
+  // 23:50: no quarter-hour is left today, so the desk types one or picks another day.
+  assert.equal(desk.defaultStartTime("2026-12-26", new Date("2026-12-26T18:20:00Z")), "");
+});
+
+test("a start time is refused only once the server would refuse it", () => {
+  const now = new Date("2026-12-26T03:50:00Z");
+  assert.equal(desk.startTimeHasPassed("2026-12-26", "09:00", now), true);
+  assert.equal(desk.startTimeHasPassed("2026-12-26", "09:10", now), false, "ten minutes of grace");
+  assert.equal(desk.startTimeHasPassed("2026-12-27", "09:00", now), false);
+  assert.equal(desk.startTimeHasPassed("2026-12-26", "", now), false);
 });
 
 test("desk actions follow the server's transition table", () => {

@@ -3,6 +3,7 @@ import { api, downloadBlob } from "@/lib/api";
 import type {
   Patient,
   PatientCreate,
+  PatientRecord,
   PatientSearchRequest,
   PatientSearchResponse,
   AbhaDeclaration,
@@ -540,15 +541,26 @@ export function deletePatientPhoto(
   });
 }
 
-/** Correct demographics on an existing patient record. */
+/** The full record, for correcting it. */
+export function getPatientRecord(patientId: string): Promise<PatientRecord> {
+  return api<PatientRecord>(`/patients/${patientId}`);
+}
+
+/**
+ * Correct demographics on an existing patient record. `rowVersion` is the
+ * version the desk read: if the record has changed since, the server refuses
+ * with `stale_write` and the current record instead of overwriting it.
+ */
 export function updatePatientDemographics(
   patientId: string,
   payload: Partial<PatientCreate> & { reason?: string },
+  rowVersion: number,
   idempotencyKey: string,
-): Promise<Patient> {
-  return api<Patient>(`/patients/${patientId}`, {
+): Promise<PatientRecord> {
+  return api<PatientRecord>(`/patients/${patientId}`, {
     method: "PATCH",
     idempotencyKey,
+    ifMatch: rowVersion,
     body: JSON.stringify(payload),
   });
 }
@@ -579,6 +591,8 @@ export interface ScanShareTicketItem {
   counter: string | null;
   patient_id: string | null;
   patient_uhid: string | null;
+  /** Set while an emergency patient's identity is unconfirmed. */
+  patient_thid: string | null;
   patient_name: string | null;
   mobile: string | null;
   abha_number: string | null;

@@ -28,6 +28,11 @@ export interface DietOrder {
   stop_reason: string | null;
 }
 
+export interface DietHistoryEntry extends DietOrder {
+  ordered_by_name: string | null;
+  stopped_by_name: string | null;
+}
+
 export interface MealRecord {
   id: string;
   admission_id: string;
@@ -37,6 +42,15 @@ export interface MealRecord {
   status: MealStatus;
   notes: string | null;
   recorded_at: string;
+}
+
+export interface MealHistoryEntry extends MealRecord {
+  recorded_by_name: string | null;
+  /** What the record first said, when it was corrected; the rest is the latest correction. */
+  corrected_from: MealStatus | null;
+  corrected_at: string | null;
+  corrected_by_name: string | null;
+  correction_reason: string | null;
 }
 
 export interface PatientAllergy {
@@ -52,8 +66,11 @@ export interface BoardRow {
   bed_number: string;
   patient_name: string | null;
   uhid: string | null;
+  admitted_at: string;
   diet: DietOrder | null;
   meals: MealRecord[];
+  /** Meals refused, not served or corrected since admission. */
+  stay: { refused: number; not_served: number; corrected: number };
   recorded_allergies?: PatientAllergy[];
 }
 
@@ -102,8 +119,12 @@ export function getProductionSheet(date: string, wardId: string | null): Promise
   return api<ProductionSheet>(`/dietary/production-sheet?${params.toString()}`);
 }
 
-export function getDietHistory(admissionId: string): Promise<DietOrder[]> {
-  return api<DietOrder[]>(`/dietary/admissions/${admissionId}/orders`);
+export function getDietHistory(admissionId: string): Promise<DietHistoryEntry[]> {
+  return api<DietHistoryEntry[]>(`/dietary/admissions/${admissionId}/orders`);
+}
+
+export function getMealHistory(admissionId: string): Promise<MealHistoryEntry[]> {
+  return api<MealHistoryEntry[]>(`/dietary/admissions/${admissionId}/meals`);
 }
 
 export function orderDiet(

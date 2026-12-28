@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError, newIdempotencyKey } from "@/lib/api";
+import { localDateTimeNow } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 import type { MedicationRecord, MedicationStatus } from "@/components/tables/EMARTable";
 
@@ -81,7 +82,9 @@ export default function MedicationAdministrationModal({
       setRoute(normalizeEmarRoute(correctionRecord.route));
       setScheduledAt(
         correctionRecord.scheduled_at
-          ? new Date(correctionRecord.scheduled_at).toISOString().slice(0, 16)
+          // Local time, as the field reads it. Filled in as UTC, every
+          // correction moved the scheduled time back by 5½ hours.
+          ? localDateTimeNow(new Date(correctionRecord.scheduled_at))
           : ""
       );
       setReason(correctionRecord.reason ?? "");
@@ -227,7 +230,7 @@ export default function MedicationAdministrationModal({
 
         {isCorrection && (
           <div className="mt-4 rounded-md bg-blue-500/10 border border-blue-500/30 p-3 text-xs text-blue-800 dark:text-blue-300">
-            <strong>{t("nurse.ui.correctingPriorRecord")}</strong> {correctionRecord?.medicine_name ?? t("nurse.actionMedication")}{" "}{t("nurse.ui.id")}{" "}{correctionRecord?.id})
+            <strong>{t("nurse.ui.correctingPriorRecord")}</strong> {correctionRecord?.medicine_name ?? t("nurse.actionMedication")}
           </div>
         )}
 
@@ -259,17 +262,7 @@ export default function MedicationAdministrationModal({
               </select>
             </label>
           ) : !isCorrection ? (
-            <label className="block space-y-1">
-              <span className="font-medium text-foreground">{t("nurse.ui.prescriptionItemId")}</span>
-              <input
-                type="text"
-                required
-                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-foreground"
-                placeholder={t("nurse.ui.uuidOfPrescriptionItem")}
-                value={prescriptionItemId}
-                onChange={(e) => setPrescriptionItemId(e.target.value)}
-              />
-            </label>
+            <p role="note" className="rounded-md border border-border bg-muted p-3">{t("nurse.medicationModal.nothingPrescribed")}</p>
           ) : null}
 
           <div className="grid grid-cols-2 gap-4">
@@ -383,7 +376,7 @@ export default function MedicationAdministrationModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (!isCorrection && prescriptionItems.length === 0)}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
             >
               {submitting

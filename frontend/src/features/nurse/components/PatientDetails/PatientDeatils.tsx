@@ -1,5 +1,6 @@
 import { PatientAvatar } from "@/components/ui";
 import { PatientDetailsProps } from "./PatientDetails.types";
+import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 const SEX_LABELS: Record<string, string> = {
@@ -10,7 +11,7 @@ const SEX_LABELS: Record<string, string> = {
 };
 
 export default function PatientDetails({ patient }: PatientDetailsProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!patient) {
     return (
       <div className="surface-card p-6">
@@ -80,7 +81,7 @@ export default function PatientDetails({ patient }: PatientDetailsProps) {
           <p className="text-sm text-muted-foreground">{t("nurse.ui.admissionDate")}</p>
           <p className="mt-1 font-semibold" suppressHydrationWarning>
             {patient.admitted_at
-              ? new Date(patient.admitted_at).toLocaleDateString()
+              ? formatDateTime(patient.admitted_at, undefined, locale)
               : "-"}
           </p>
         </div>
