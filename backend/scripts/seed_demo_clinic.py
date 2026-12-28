@@ -46,6 +46,7 @@ from app.billing.service import create_registration_invoice
 from app.common.db import SessionLocal
 from app.opd.models import Visit
 from app.patients.models import Patient
+from app.patients.service import compute_check_digit
 from app.users.models import Facility, User
 
 #: Every row this script creates carries it, so --reset finds its own work and
@@ -83,6 +84,12 @@ SCANS = [("xray", "Chest PA view"), ("ct", "CT head plain"),
          ("usg", "Ultrasound abdomen"), ("mri", "MRI lumbar spine")]
 THEATRE = [("Upper GI endoscopy", 30), ("Arteriovenous fistula check", 45),
            ("Wound debridement", 60)]
+
+
+def demo_uhid(number: int) -> str:
+    """A number that the patient search accepts; it checks the shape and last digit."""
+    body = f"IN-DL-DEV001-2026-{900000 + number}"
+    return f"{body}-{compute_check_digit(body)}"
 
 
 async def _reset(db: AsyncSession) -> dict[str, int]:
@@ -211,7 +218,7 @@ async def main() -> int:
             patient = Patient(
                 id=uuid.uuid4(), facility_id=facility.id, full_name=name, sex=sex,
                 age_years=age, mobile=f"98{rng.randint(10**8, 10**9 - 1)}",
-                address_line=DEMO_TAG, uhid=f"IN-DL-DEV001-2026-9{i:04d}-0",
+                address_line=DEMO_TAG, uhid=demo_uhid(i),
                 identity_path="demographics_only", identity_status="identity_unverified",
                 created_by=reception.id,
             )

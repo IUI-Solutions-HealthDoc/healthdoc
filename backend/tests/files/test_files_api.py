@@ -60,7 +60,7 @@ async def _audit_row_for(engine: AsyncEngine, *, resource_id: uuid.UUID):
     async with engine.begin() as conn:
         result = await conn.execute(
             text(
-                "SELECT action, resource_type, new_value FROM audit_logs "
+                "SELECT action, resource_type, new_value, user_id, host(ip_address) AS ip FROM audit_logs "
                 "WHERE resource_type = 'files' AND resource_id = :rid "
                 "ORDER BY created_at DESC LIMIT 1"
             ),
@@ -138,6 +138,7 @@ class TestUploadFile:
         audit_row = await _audit_row_for(engine, resource_id=record.id)
         assert audit_row is not None
         assert audit_row.action == "create"
+        assert (audit_row.user_id, audit_row.ip) == (user_id, "10.0.0.1")
 
         # file_access_log row (the ticket's own "+ access log")
         assert await _access_log_rows(engine, file_id=record.id) == ["upload"]
