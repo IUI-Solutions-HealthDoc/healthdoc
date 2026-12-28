@@ -41,6 +41,7 @@ from app.pharmacy.schemas import (
     MedicineAlternativesResponse,
     MedicineSearchResponse,
     PharmacyMisReport,
+    DecidedSubstitutionResponse,
     PendingSubstitutionResponse,
     PrescriptionDispenseHistoryOut,
     PrescriptionQueueResponse,
@@ -80,6 +81,7 @@ from app.pharmacy.service import (
     get_pharmacy_mis_report,
     get_expiry_tracker,
     get_prescription_queue,
+    get_decided_substitutions,
     get_pending_substitutions,
     list_medicine_alternatives,
     search_medicines,
@@ -320,6 +322,30 @@ async def pending_substitutions_endpoint(
         db,
         facility_id=current_user.facility_id,
         doctor_user_id=current_user.id,
+    )
+
+
+@router.get(
+    "/substitutions/decided",
+    response_model=DecidedSubstitutionResponse,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("doctor")),
+    ],
+)
+async def decided_substitutions_endpoint(
+    current_user: CurrentDbUser,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DecidedSubstitutionResponse:
+    """The signed-in doctor's own past substitution decisions."""
+    return await get_decided_substitutions(
+        db,
+        facility_id=current_user.facility_id,
+        doctor_user_id=current_user.id,
+        limit=limit,
+        offset=offset,
     )
 
 

@@ -63,6 +63,8 @@ from app.pharmacy.schemas import (
     MedicineSearchResult,
     PatientDispensedItemListOut,
     PatientDispensedItemOut,
+    DecidedSubstitutionOut,
+    DecidedSubstitutionResponse,
     PendingSubstitutionOut,
     PendingSubstitutionResponse,
     PrescriptionDispenseHistoryItem,
@@ -1725,6 +1727,65 @@ async def get_pending_substitutions(
     ).mappings().all()
     items = [PendingSubstitutionOut(**dict(row)) for row in rows]
     return PendingSubstitutionResponse(items=items, total=len(items))
+
+
+async def get_decided_substitutions(
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    doctor_user_id: UUID,
+    limit: int,
+    offset: int,
+) -> DecidedSubstitutionResponse:
+    """The doctor's own past answers, newest first.
+
+    An approval filled from several batches is several rows with one answer
+    (same dispense, item, medicine and moment), so the rows are added up.
+    """
+    rows = (
+        await db.execute(
+            text("""
+                SELECT
+                    (array_agg(pdi.id ORDER BY pdi.created_at, pdi.id))[1] AS item_id,
+                    pt.full_name AS patient_full_name,
+                    pt.uhid,
+                    pi.medicine_name AS prescribed_medicine_name,
+                    si.name AS substitute_medicine_name,
+                    si.strength AS substitute_strength,
+                    si.form AS substitute_form,
+                    pdi.approval_status AS decision,
+                    COALESCE(SUM(pdi.quantity_dispensed), 0) AS quantity_dispensed,
+                    MAX(pdi.substitute_reason) AS substitute_reason,
+                    MAX(pdi.rejection_reason) AS rejection_reason,
+                    pdi.approved_at AS decided_at,
+                    COUNT(*) OVER () AS total
+                FROM pharmacy_dispense_items pdi
+                JOIN pharmacy_dispenses pd ON pd.id = pdi.dispense_id
+                JOIN prescriptions p ON p.id = pd.prescription_id
+                JOIN patients pt ON pt.id = p.patient_id
+                JOIN prescription_items pi ON pi.id = pdi.prescription_item_id
+                JOIN inventory_items si ON si.id = pdi.substitute_item_id
+                WHERE pdi.approved_by = :doctor_user_id
+                  AND pdi.approval_status IN ('approved', 'rejected')
+                  AND pdi.approved_at IS NOT NULL
+                  AND p.facility_id = :facility_id
+                GROUP BY pdi.dispense_id, pdi.prescription_item_id, pdi.approval_status,
+                         pdi.approved_at, pt.id, pi.id, si.id
+                ORDER BY pdi.approved_at DESC, item_id
+                LIMIT :limit OFFSET :offset
+            """),
+            {
+                "facility_id": str(facility_id),
+                "doctor_user_id": str(doctor_user_id),
+                "limit": limit,
+                "offset": offset,
+            },
+        )
+    ).mappings().all()
+    return DecidedSubstitutionResponse(
+        items=[DecidedSubstitutionOut(**dict(row)) for row in rows],
+        total=rows[0]["total"] if rows else 0,
+    )
 
 
 async def _recompute_dispense_status(db: AsyncSession, dispense_id: str) -> None:

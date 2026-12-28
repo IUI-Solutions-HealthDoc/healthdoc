@@ -252,6 +252,28 @@ class PendingSubstitutionOut(BaseModel):
 class PendingSubstitutionResponse(BaseModel):
     items: list[PendingSubstitutionOut]
     total: int
+
+
+class DecidedSubstitutionOut(BaseModel):
+    """One answer the doctor gave, whatever number of batches filled it."""
+
+    item_id: UUID
+    patient_full_name: str
+    uhid: str | None = None
+    prescribed_medicine_name: str
+    substitute_medicine_name: str
+    substitute_strength: str | None = None
+    substitute_form: str | None = None
+    decision: Literal["approved", "rejected"]
+    quantity_dispensed: Decimal
+    substitute_reason: str | None = None
+    rejection_reason: str | None = None
+    decided_at: datetime
+
+
+class DecidedSubstitutionResponse(BaseModel):
+    items: list[DecidedSubstitutionOut]
+    total: int
 # ---------------------------------------------------------------------------
 # Pharmacy MIS report (GET /pharmacy/mis)
 # ---------------------------------------------------------------------------

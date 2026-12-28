@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
 import { PageHeading } from "@/components/common/PageHeading";
+import { RefreshButton } from "@/components/common/RefreshButton";
+import { SubstitutionHistory } from "@/features/pharmacy/SubstitutionHistory";
 import { useLocale, translate } from "@/lib/i18n";
 import {
   decideSubstitution,
@@ -19,6 +21,8 @@ function Approvals() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** Changes when the history below has to be read again. */
+  const [decisions, setDecisions] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -46,6 +50,7 @@ function Approvals() {
     try {
       const result = await decideSubstitution(item.item_id, approved, rejectionReason);
       setItems((current) => current?.filter((entry) => entry.item_id !== item.item_id) ?? []);
+      setDecisions((count) => count + 1);
       setMessage(
         approved
           ? translate("doctor.msg.approvedSubstituteMedicineNameQuantityDispensed", undefined, { substitute_medicine_name: item.substitute_medicine_name, quantity_dispensed: result.quantity_dispensed })
@@ -60,11 +65,9 @@ function Approvals() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-4">
-        <PageHeading titleKey="doctor.pharmacyApprovalsTitle" />
-        <button type="button" className="text-sm underline" onClick={() => void load()}>
-          {t("common.refresh")}
-        </button>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <PageHeading titleKey="doctor.pharmacyApprovalsTitle" subtitleKey="doctor.pharmacyApprovals.subtitle" />
+        <RefreshButton onClick={() => { void load(); setDecisions((count) => count + 1); }} />
       </div>
 
       {error ? (
@@ -78,7 +81,7 @@ function Approvals() {
         </p>
       ) : null}
 
-      {items === null ? (
+      {items === null && !error ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : null}
       {items?.length === 0 ? (
@@ -135,7 +138,7 @@ function Approvals() {
                 onClick={() => void decide(item, true)}
                 className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
               >
-                {busyId === item.item_id ? "Saving…" : t("doctor.ui.approveAndIssueStock")}
+                {busyId === item.item_id ? t("forms.saving") : t("doctor.ui.approveAndIssueStock")}
               </button>
               <button
                 type="button"
@@ -147,6 +150,8 @@ function Approvals() {
           </article>
         ))}
       </div>
+
+      <SubstitutionHistory reload={decisions} />
     </div>
   );
 }

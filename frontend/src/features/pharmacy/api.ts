@@ -6,6 +6,7 @@ import type {
   DispenseResult,
   ExpiryTrackerResponse,
   MedicineSearchResponse,
+  DecidedSubstitutionResponse,
   PendingSubstitutionResponse,
   PrescriptionDetail,
   PrescriptionDispenseHistory,
@@ -65,6 +66,10 @@ export function createDispense(
 
 export function listPendingSubstitutions(): Promise<PendingSubstitutionResponse> {
   return api<PendingSubstitutionResponse>("/pharmacy/substitutions/pending");
+}
+
+export function listDecidedSubstitutions(limit: number, offset: number): Promise<DecidedSubstitutionResponse> {
+  return api<DecidedSubstitutionResponse>(`/pharmacy/substitutions/decided?limit=${limit}&offset=${offset}`);
 }
 
 export function decideSubstitution(

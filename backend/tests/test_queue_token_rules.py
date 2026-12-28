@@ -22,7 +22,7 @@ from app.departments.models import Department
 from app.queue import router as queue_router
 from app.queue import service
 from app.queue.models import Queue, QueueTokenPriorityChange
-from app.users.models import User
+from app.users.models import Facility, User
 from tests.business_day import FACILITY_TZ, business_today
 
 pytestmark = pytest.mark.asyncio
@@ -267,3 +267,13 @@ async def test_display_snapshot_shows_the_current_call_without_patient_details(d
     assert set(row) == {"department_id", "queue_id", "doctor_name", "room_number", "token_display",
                         "now_serving", "called_at"}
     assert await service.display_snapshot(db, uuid.uuid4()) == []
+
+
+async def test_display_heading_names_the_hospital_and_its_clock(db, queue):
+    facility = await db.get(Facility, queue.facility_id)
+    board = await service.display_board_context(db, queue.department_id)
+    assert board["hospital_name"] == facility.name
+    assert board["timezone"] == facility.timezone
+    assert set(board) == {"hospital_name", "hospital_name_hi", "timezone", "department_name",
+                          "department_name_hi", "waiting_by_queue"}
+    assert (await service.display_board_context(db, uuid.uuid4()))["hospital_name"] is None

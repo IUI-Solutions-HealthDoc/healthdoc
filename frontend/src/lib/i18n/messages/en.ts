@@ -6457,6 +6457,20 @@ export const en = {
   "doctor.ui.recordedAtByName": "Recorded {at} by {name}",
   "doctor.ui.recordedAt": "Recorded {at}",
   "doctor.ui.recording": "Recording…",
+  "doctor.pharmacyApprovals.subtitle": "When a prescribed medicine is out of stock, the pharmacist asks you here before giving a different one.",
+  "doctor.pharmacyApprovals.history": "Your past decisions",
+  "doctor.pharmacyApprovals.historyEmpty": "You haven't approved or rejected a substitute yet.",
+  "doctor.pharmacyApprovals.historyFailed": "Your past decisions could not be loaded.",
+  "doctor.pharmacyApprovals.decidedOn": "Decided on",
+  "doctor.pharmacyApprovals.decision": "Decision",
+  "doctor.pharmacyApprovals.approved": "Approved",
+  "doctor.pharmacyApprovals.rejected": "Rejected",
+  "doctor.pharmacyApprovals.quantityIssued": "{quantity} issued",
+  "queueDisplay.nextTokens": "Next ({count} waiting):",
+  "queueDisplay.chimeOn": "Sound on",
+  "queueDisplay.chimeOff": "Sound off",
+  "queueDisplay.pleaseWait": "Please be seated",
+  "queueDisplay.tokenAppearsHere": "Your token number will appear here when the doctor is ready for you.",
 } as const;
 
 export type MessageKey = keyof typeof en;

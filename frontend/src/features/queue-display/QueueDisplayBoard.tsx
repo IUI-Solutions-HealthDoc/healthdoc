@@ -40,6 +40,68 @@ function playChime() {
   }
 }
 
+/** The tokens after the one being served, so patients can see how close they are. */
+function NextTokens({ waiting }: { waiting: WaitingQueueSummary }) {
+  const { t } = useLocale();
+  return (
+    <div
+      style={{
+        marginTop: "0.75rem",
+        paddingTop: "0.75rem",
+        borderTop: "1px solid rgba(255,255,255,0.12)",
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "0.5rem",
+      }}
+    >
+      <span style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.72)" }}>
+        {t("queueDisplay.nextTokens", { count: waiting.waiting_count })}
+      </span>
+      {waiting.next_tokens.map((token) => (
+        <span
+          key={token}
+          style={{
+            padding: "0.2rem 0.65rem",
+            borderRadius: 999,
+            background: "rgba(255,255,255,0.12)",
+            fontSize: "0.95rem",
+            fontWeight: 600,
+            fontVariantNumeric: "tabular-nums",
+            color: "#f8fafc",
+          }}
+        >
+          {token}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** The hospital's own time, whatever the screen's computer is set to. */
+function WallClock({ timeZone }: { timeZone: string }) {
+  const { locale } = useLocale();
+  // Filled in after the page loads: the server's minute is not the screen's.
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    setNow(new Date());
+    const timer = window.setInterval(() => setNow(new Date()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!now) return null;
+  const language = locale === "hi" ? "hi-IN" : "en-IN";
+  return (
+    <time dateTime={now.toISOString()} style={{ display: "block", textAlign: "right" }}>
+      <span style={{ display: "block", fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 700, lineHeight: 1.1, fontVariantNumeric: "tabular-nums" }}>
+        {new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit", hour12: true, timeZone }).format(now)}
+      </span>
+      <span style={{ display: "block", fontSize: "clamp(0.9rem, 1.2vw, 1.25rem)", color: "rgba(255,255,255,0.72)" }}>
+        {new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long", timeZone }).format(now)}
+      </span>
+    </time>
+  );
+}
+
 function CounterCard({
   entry,
   waiting,
@@ -104,39 +166,7 @@ function CounterCard({
         {entry.doctor_name ?? t("common.doctor")}
       </p>
 
-      {waiting && waiting.waiting_count > 0 ? (
-        <div
-          style={{
-            marginTop: "0.75rem",
-            paddingTop: "0.75rem",
-            borderTop: "1px solid rgba(255,255,255,0.12)",
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
-        >
-          <span style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.6)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            Next ({waiting.waiting_count}):
-          </span>
-          {waiting.next_tokens.map((tok) => (
-            <span
-              key={tok}
-              style={{
-                padding: "0.2rem 0.65rem",
-                borderRadius: 999,
-                background: "rgba(255,255,255,0.12)",
-                fontSize: "0.95rem",
-                fontWeight: 600,
-                fontVariantNumeric: "tabular-nums",
-                color: "#f8fafc",
-              }}
-            >
-              {tok}
-            </span>
-          ))}
-        </div>
-      ) : null}
+      {waiting && waiting.waiting_count > 0 ? <NextTokens waiting={waiting} /> : null}
     </div>
   );
 }
@@ -193,37 +223,7 @@ function WaitingCounterCard({ waiting }: { waiting: WaitingQueueSummary }) {
         {waiting.doctor_name ?? t("common.doctor")}
       </p>
 
-      <div
-        style={{
-          marginTop: "0.75rem",
-          paddingTop: "0.75rem",
-          borderTop: "1px solid rgba(255,255,255,0.12)",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: "0.5rem",
-        }}
-      >
-        <span style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.6)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-          Next ({waiting.waiting_count}):
-        </span>
-        {waiting.next_tokens.map((tok) => (
-          <span
-            key={tok}
-            style={{
-              padding: "0.2rem 0.65rem",
-              borderRadius: 999,
-              background: "rgba(255,255,255,0.12)",
-              fontSize: "0.95rem",
-              fontWeight: 600,
-              fontVariantNumeric: "tabular-nums",
-              color: "#f8fafc",
-            }}
-          >
-            {tok}
-          </span>
-        ))}
-      </div>
+      <NextTokens waiting={waiting} />
     </div>
   );
 }
@@ -234,9 +234,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
     status,
     serving,
     waitingByQueue,
-    departmentName,
-    departmentNameHi,
-    receivedAny,
+    heading,
     lastCallToken,
   } = useQueueStream(departmentId);
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -278,7 +276,12 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
 
   const hasAnyQueue = counters.length > 0 || idleWaiting.length > 0;
 
-  const deptHeading = departmentName ? localizeField(departmentName, departmentNameHi) : null;
+  const hospitalName = heading?.hospital_name
+    ? localizeField(heading.hospital_name, heading.hospital_name_hi)
+    : null;
+  const departmentName = heading?.department_name
+    ? localizeField(heading.department_name, heading.department_name_hi)
+    : null;
 
   return (
     <main
@@ -297,27 +300,29 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
           <HealthDocBrand
             size={64}
             preload
+            showName={!hospitalName}
             subtitle={t("common.ui.hims")}
             nameClassName="text-xl sm:text-2xl text-white"
             className="text-white"
             imageClassName="bg-white"
           />
           <div>
-            <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 700, color: "#ffffff" }}>
-              {t("queueDisplay.nowServing")}
-            </h1>
-            {deptHeading ? (
-              <p style={{ margin: "0.25rem 0 0", fontSize: "clamp(1rem, 1.5vw, 1.4rem)", color: "rgba(255,255,255,0.72)" }}>
-                {deptHeading}
+            {hospitalName ? (
+              <p style={{ margin: 0, fontSize: "clamp(1.25rem, 2.4vw, 2.5rem)", fontWeight: 700, color: "#ffffff" }}>
+                {hospitalName}
               </p>
             ) : null}
+            <h1 style={{ margin: "0.25rem 0 0", fontSize: "clamp(1.1rem, 1.8vw, 1.75rem)", fontWeight: 600, color: "rgba(255,255,255,0.85)" }}>
+              {departmentName ? `${departmentName} · ${t("queueDisplay.nowServing")}` : t("queueDisplay.nowServing")}
+            </h1>
           </div>
         </div>
 
         {departmentId ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
             <button
               type="button"
+              aria-pressed={soundEnabled}
               onClick={() => setSoundEnabled((prev) => !prev)}
               style={{
                 background: soundEnabled ? "rgba(34,197,94,0.2)" : "rgba(255,255,255,0.08)",
@@ -329,7 +334,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
                 cursor: "pointer",
               }}
             >
-              {soundEnabled ? "Chime: On" : "Chime: Off"}
+              {soundEnabled ? t("queueDisplay.chimeOn") : t("queueDisplay.chimeOff")}
             </button>
             <p
               aria-live="polite"
@@ -341,6 +346,7 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
               />
               {t(STATUS_KEYS[status])}
             </p>
+            {heading?.timezone ? <WallClock timeZone={heading.timezone} /> : null}
           </div>
         ) : null}
       </header>
@@ -351,16 +357,10 @@ export function QueueDisplayBoard({ departmentId }: { departmentId: string | nul
         </p>
       ) : !hasAnyQueue ? (
         <div style={{ display: "flex", flex: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: "1.5rem" }}>
-          <div>
-            <p style={{ fontSize: "clamp(1.25rem, 2.5vw, 2.25rem)", margin: 0 }}>
-              {receivedAny ? t("queueDisplay.noTokenCalled") : t("queueDisplay.waitingForCall")}
-            </p>
-            {!receivedAny && (
-              <p style={{ marginTop: "0.75rem", fontSize: "clamp(0.85rem, 1.2vw, 1.1rem)", color: "rgba(255,255,255,0.55)" }}>
-                {t("queueDisplay.boardFromConnect")}
-              </p>
-            )}
-          </div>
+          <p style={{ fontSize: "clamp(1.5rem, 3vw, 3rem)", fontWeight: 600, margin: 0 }}>{t("queueDisplay.pleaseWait")}</p>
+          <p style={{ fontSize: "clamp(1rem, 1.8vw, 1.75rem)", margin: 0, color: "rgba(255,255,255,0.72)" }}>
+            {t("queueDisplay.tokenAppearsHere")}
+          </p>
         </div>
       ) : (
         <div

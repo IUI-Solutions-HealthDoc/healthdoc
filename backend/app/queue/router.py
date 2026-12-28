@@ -464,12 +464,7 @@ async def queue_display_snapshot(department_id: uuid.UUID, db: AsyncSession = De
     so a display shows the board on load instead of waiting for the next call."""
     items = await service.display_snapshot(db, department_id)
     context = await service.display_board_context(db, department_id)
-    return {
-        "items": items,
-        "department_name": context["department_name"],
-        "department_name_hi": context["department_name_hi"],
-        "waiting_by_queue": context["waiting_by_queue"],
-    }
+    return {"items": items, **context}
 
 
 @router.get("/display/{department_id}/stream")

@@ -184,6 +184,27 @@ export interface PendingSubstitutionResponse {
   total: number;
 }
 
+/** GET /pharmacy/substitutions/decided: the signed-in doctor's past answers. */
+export interface DecidedSubstitution {
+  item_id: string;
+  patient_full_name: string;
+  uhid: string | null;
+  prescribed_medicine_name: string;
+  substitute_medicine_name: string;
+  substitute_strength: string | null;
+  substitute_form: string | null;
+  decision: "approved" | "rejected";
+  quantity_dispensed: string;
+  substitute_reason: string | null;
+  rejection_reason: string | null;
+  decided_at: string;
+}
+
+export interface DecidedSubstitutionResponse {
+  items: DecidedSubstitution[];
+  total: number;
+}
+
 /** GET /pharmacy/expiry-tracker?threshold_days=30 */
 export interface ExpiringBatch {
   batch_id: string;

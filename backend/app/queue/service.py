@@ -854,13 +854,25 @@ async def display_snapshot(db: AsyncSession, department_id: uuid.UUID) -> list[d
 
 
 async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> dict:
-    """PII-free department heading and upcoming token numbers for the wall board.
+    """PII-free hospital and department heading, the hospital's time zone for the
+    board's clock, and upcoming token numbers.
 
     Strictly token numbers only — never patient name, UHID or visit id.
     """
     department = await db.get(Department, department_id)
     if department is None:
-        return {"department_name": None, "department_name_hi": None, "waiting_by_queue": []}
+        return {
+            "hospital_name": None, "hospital_name_hi": None, "timezone": None,
+            "department_name": None, "department_name_hi": None, "waiting_by_queue": [],
+        }
+    facility = await db.get(Facility, department.facility_id)
+    heading = {
+        "hospital_name": facility.name if facility else None,
+        "hospital_name_hi": facility.name_hi if facility else None,
+        "timezone": facility.timezone if facility else None,
+        "department_name": department.name,
+        "department_name_hi": department.name_hi,
+    }
     business_date = await get_business_date(db, department.facility_id)
     open_queues = (
         await db.execute(
@@ -875,11 +887,7 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
         )
     ).all()
     if not open_queues:
-        return {
-            "department_name": department.name,
-            "department_name_hi": department.name_hi,
-            "waiting_by_queue": [],
-        }
+        return {**heading, "waiting_by_queue": []}
 
     queue_ids = [q.id for q, _d, _r in open_queues]
     waiting_tokens = (
@@ -906,11 +914,7 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
             "next_tokens": [t.token_display for t in q_tokens[:5]],
         })
 
-    return {
-        "department_name": department.name,
-        "department_name_hi": department.name_hi,
-        "waiting_by_queue": waiting_by_queue,
-    }
+    return {**heading, "waiting_by_queue": waiting_by_queue}
 
 
 # ---------------- ADMIN MANUAL OVERRIDE: CALL NEXT ----------------
