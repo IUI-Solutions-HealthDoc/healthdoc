@@ -40,16 +40,6 @@ export function isValidUhidInput(value: string): boolean {
   return UHID_PATTERN.test(norm) || THID_PATTERN.test(norm);
 }
 
-/**
- * Today on this machine's calendar as YYYY-MM-DD. `toISOString()` is the UTC
- * date, which is still yesterday in India until 05:30 — a baby born after
- * midnight could not have their date of birth entered.
- */
-export function localToday(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
 /** India Post PIN codes are six digits and never start with 0. */
 export function isValidPincodeInput(value: string): boolean {
   return /^[1-9]\d{5}$/.test(value.trim());

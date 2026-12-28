@@ -232,7 +232,7 @@ function departmentsPage({ departments = DEPARTMENTS, rooms = ROOMS } = {}) {
   const ui = componentHarness((runtime) => {
     const form = (name) => compile(source(`features/admin/components/${name}.tsx`), {
       ...runtime,
-      ...mui("Alert", "Button", "MenuItem", "Stack", "TextField", "Typography"),
+      ...mui("Alert", "Button", "Checkbox", "FormControlLabel", "FormHelperText", "MenuItem", "Stack", "TextField", "Typography"),
       "@/components/ui/Modal": { Modal },
       "@/lib/api": { ApiError },
       "../api/departments": api,
@@ -248,6 +248,7 @@ function departmentsPage({ departments = DEPARTMENTS, rooms = ROOMS } = {}) {
       "@/features/admin/components/DepartmentFormModal": form("DepartmentFormModal"),
       "@/features/admin/components/RoomFormModal": form("RoomFormModal"),
       "@/lib/api": { ApiError },
+      "@/lib/dates": compile(source("lib/dates.ts"), {}),
     }).default;
   });
   const page = driver(ui, {});
@@ -328,8 +329,17 @@ test("the department form checks its fields before anything is sent", async () =
   page.type(code, "neuro");
   await page.submit();
   await flush();
-  assert.deepEqual(page.calls, [["department", "Neurology", "NEURO", null]]);
+  assert.deepEqual(page.calls, [["department", "Neurology", "NEURO", null, true]]);
   assert.equal(page.rows().length, 4);
+
+  page.press("Create department");
+  page.type(name, "Main pharmacy");
+  page.type(code, "PHARM");
+  const booking = page.all().find((node) => node.type === "FormControlLabel").props.control;
+  booking.props.onChange({ target: { checked: false } });
+  await page.submit();
+  await flush();
+  assert.equal(page.calls[1].at(-1), false, "a pharmacy is not offered for appointments");
 });
 
 test("a hospital with no departments is told so, and a failed load is not that", async () => {

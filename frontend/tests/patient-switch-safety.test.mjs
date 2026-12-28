@@ -58,7 +58,7 @@ function harness(kind) {
     dependencies["./api"] = Object.fromEntries([
       "requestAbhaLoginOtp", "requestAbhaEnrolmentOtp", "verifyAbhaLoginOtp", "verifyAbhaEnrolmentOtp",
     ].map((name) => [name, request(name)]));
-    dependencies["./patientValidation"] = compile("../src/features/receptionist/patientValidation.ts", {});
+    dependencies["./patientValidation"] = compile("../src/features/receptionist/patientValidation.ts", dependencies);
     dependencies["./AbhaConsentDeclaration"] = compile("../src/features/receptionist/AbhaConsentDeclaration.tsx", dependencies);
     // Not exercised here: the demographic route has no OTP session to switch away from.
     dependencies["./DemographicAbhaEnrolment"] = { DemographicAbhaEnrolment: () => null };

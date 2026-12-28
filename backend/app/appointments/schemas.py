@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 #: 00:00-23:59. `\d{2}:\d{2}` let "25:00" through to a 500 in calc_end_time.
 TIME_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
@@ -65,6 +65,12 @@ class AppointmentCreate(BaseModel):
     is_teleconsult: bool = False
     notes: str | None = None
     follow_up_from_visit_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _walk_in_is_here(self) -> AppointmentCreate:
+        if self.is_walk_in and self.is_teleconsult:
+            raise ValueError("a walk-in patient is at the hospital, so the booking cannot also be a teleconsultation")
+        return self
 
 
 class AppointmentUpdate(BaseModel):

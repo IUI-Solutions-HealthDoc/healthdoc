@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, Printer } from "lucide-react";
 import { ApiError, newIdempotencyKey } from "@/lib/api";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
 import { sexLabel } from "@/lib/sex-label";
+import { localToday } from "@/lib/dates";
 import { useLocale, translate, type MessageKey } from "@/lib/i18n";
 import { Modal } from "@/components/ui/Modal";
 import { PatientAvatar } from "@/components/ui/PatientAvatar";
@@ -28,7 +29,6 @@ import {
   isValidPatientName,
   isValidPincodeInput,
   isValidStateCode,
-  localToday,
   normaliseIndianMobileInput,
   stateName,
 } from "./patientValidation";

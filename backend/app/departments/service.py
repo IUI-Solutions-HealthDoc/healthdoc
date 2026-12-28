@@ -26,6 +26,7 @@ def _clamp_page_size(page_size: int) -> int:
 async def create_department(
     db: AsyncSession, name: str, code: str, facility_id: uuid.UUID,
     name_hi: str | None = None,
+    takes_appointments: bool = True,
 ) -> Department:
     facility = await db.get(Facility, facility_id)
     if facility is None:
@@ -43,6 +44,7 @@ async def create_department(
         name_hi=name_hi,
         code=code,
         facility_id=facility_id,
+        takes_appointments=takes_appointments,
     )
     db.add(dept)
     try:
@@ -103,6 +105,7 @@ async def update_department(
     name_hi: str | None = None,
     *,
     update_name_hi: bool = False,
+    takes_appointments: bool | None = None,
 ) -> Department:
     dept = await get_department(db, department_id, facility_id)
 
@@ -120,6 +123,8 @@ async def update_department(
         dept.name_hi = name_hi
     if is_active is not None:
         dept.is_active = is_active
+    if takes_appointments is not None:
+        dept.takes_appointments = takes_appointments
 
     try:
         await db.flush()

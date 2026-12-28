@@ -26,6 +26,7 @@ import type {
 } from "@/features/receptionist/types";
 import { ScanShareDeskModal } from "@/features/receptionist/ScanShareDeskModal";
 import { PageHeading } from "@/components/common/PageHeading";
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { workflowStatusLabel } from "@/lib/workflow-status";
 
@@ -329,7 +330,7 @@ export default function Page() {
         {/* Manual refresh, not a poll. The live board is /queue-display, which
             is push-based; polling here would add load for a screen someone
             looks at when a patient asks, not continuously. */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => setShowStaleVisits((shown) => !shown)}
@@ -376,9 +377,7 @@ export default function Page() {
           >
             {showOpenQueue ? t("common.close") : t("receptionist.openQueue")}
           </button>
-          <button type="button" onClick={() => void load()} className="text-sm underline">
-            {t("common.refresh")}
-          </button>
+          <RefreshButton onClick={() => void load()} />
         </div>
       </div>
 

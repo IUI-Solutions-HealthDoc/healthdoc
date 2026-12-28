@@ -36,6 +36,15 @@ async def test_a_department_is_renamed_and_its_hindi_name_cleared(db, seed):
     assert len(await _log(db, dept.id)) == 1, "a save that changed nothing is not a change"
 
 
+async def test_turning_appointments_off_is_saved_and_recorded(db, seed):
+    dept, _room, admin = seed
+    out = await departments.update_department(
+        dept.id, DepartmentUpdate(takes_appointments=False), current_db_user=admin, db=db)
+    assert (out["takes_appointments"], out["is_active"]) == (False, True)
+    [entry] = await _log(db, dept.id)
+    assert entry.new_value == {"takes_appointments": False}
+
+
 async def test_a_room_is_renamed(db, seed):
     _dept, room, admin = seed
     out = await departments.update_room(

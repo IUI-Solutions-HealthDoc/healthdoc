@@ -133,11 +133,13 @@ async def _refuse_past_start(
 
 
 async def _require_department(db: AsyncSession, department_id: uuid.UUID, facility_id: uuid.UUID) -> None:
-    found = (await db.execute(select(Department.id).where(
+    found = (await db.execute(select(Department.name, Department.takes_appointments).where(
         Department.id == department_id, Department.facility_id == facility_id,
-    ))).scalar_one_or_none()
+    ))).one_or_none()
     if found is None:
         raise AppointmentNotFoundError("Department not found")
+    if not found.takes_appointments:
+        raise AppointmentValidationError(f"{found.name} does not take appointments; choose another department")
 
 
 async def _lock_doctor(

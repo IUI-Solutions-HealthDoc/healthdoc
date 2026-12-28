@@ -65,6 +65,7 @@ async def create_department(
         name_hi=payload.name_hi,
         code=payload.code,
         facility_id=current_db_user.facility_id,
+        takes_appointments=payload.takes_appointments,
     )
     await _audit(db, current_db_user, "departments", None, _department_dict(dept))
     return DepartmentOut.model_validate(dept).model_dump(mode="json")
@@ -199,6 +200,7 @@ async def update_department(
         update_name_hi="name_hi" in payload.model_fields_set,
         code=payload.code,
         is_active=payload.is_active,
+        takes_appointments=payload.takes_appointments,
         facility_id=current_db_user.facility_id,
     )
     await _audit(db, current_db_user, "departments", before, _department_dict(dept))

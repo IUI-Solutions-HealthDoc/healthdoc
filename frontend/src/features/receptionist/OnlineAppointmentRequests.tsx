@@ -9,51 +9,20 @@ import { useCallback, useEffect, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { listBookableProviders } from "@/features/appointments/api";
+import {
+  SESSION_HOURS,
+  confirmAppointmentRequest,
+  declineAppointmentRequest,
+  listAppointmentRequests,
+  type AppointmentRequest,
+} from "@/features/appointments/requests";
 import type { BookableProvider } from "@/features/appointments/types";
-import { ApiError, api } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
 import { formatDate } from "@/lib/dates";
 import { formatAge } from "@/lib/format-age";
 import { useLocale, translate } from "@/lib/i18n";
 import { useRetryKey } from "@/lib/useRetryKey";
-
-interface AppointmentRequest {
-  id: string;
-  patient_name: string | null;
-  patient_uhid: string | null;
-  patient_age_years?: number | null;
-  patient_mobile_masked?: string | null;
-  department_id: string;
-  department_name: string | null;
-  preferred_date: string;
-  session: "morning" | "afternoon";
-  is_teleconsult: boolean;
-  reason: string | null;
-  status: string;
-  created_at: string;
-}
-
-function listRequests(): Promise<AppointmentRequest[]> {
-  return api<AppointmentRequest[]>("/appointments/requests?status=requested");
-}
-
-interface ConfirmBody {
-  start_time: string;
-  appointment_date: string | null;
-  doctor_user_id: string;
-  outside_session_agreed?: boolean;
-}
-
-// Matches requests.SESSION_HOURS on the server; 12:00-12:59 is both, 13:00 is afternoon.
-const SESSION_HOURS = { morning: ["00:00", "12:59"], afternoon: ["12:00", "23:59"] } as const;
-
-function confirmRequest(id: string, body: ConfirmBody, key: string) {
-  return api(`/appointments/requests/${id}/confirm`, { method: "POST", idempotencyKey: key, body: JSON.stringify(body) });
-}
-
-function declineRequest(id: string, reason: string, key: string) {
-  return api(`/appointments/requests/${id}/decline`, { method: "POST", idempotencyKey: key, body: JSON.stringify({ reason }) });
-}
 
 export function OnlineAppointmentRequests({ onBooked }: { onBooked: () => void }) {
   const { t } = useLocale();
@@ -62,7 +31,7 @@ export function OnlineAppointmentRequests({ onBooked }: { onBooked: () => void }
 
   const load = useCallback(async () => {
     try {
-      setItems(await listRequests());
+      setItems(await listAppointmentRequests());
       setError(null);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("receptionist.requests.errLoad"));
@@ -161,7 +130,7 @@ function RequestRow({ item, onDone }: { item: AppointmentRequest; onDone: () => 
           <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder={t("receptionist.requests.declineReason")}
             className="min-w-64 flex-1 rounded-md border border-border px-2 py-1 text-xs" />
           <button type="button" disabled={busy || !reason.trim()}
-            onClick={() => void act({ decline: reason.trim() }, (body, key) => declineRequest(item.id, body.decline, key), translate("receptionist.msg.declinedValueWillSeeTheReason", undefined, { value: item.patient_name ?? t("common.patient") }))}
+            onClick={() => void act({ decline: reason.trim() }, (body, key) => declineAppointmentRequest(item.id, body.decline, key), translate("receptionist.msg.declinedValueWillSeeTheReason", undefined, { value: item.patient_name ?? t("common.patient") }))}
             className="rounded-md border border-red-300 px-3 py-1 text-xs font-medium text-red-700 disabled:opacity-50">
             {t("receptionist.requests.decline")}
           </button>
@@ -190,7 +159,7 @@ function RequestRow({ item, onDone }: { item: AppointmentRequest; onDone: () => 
                 doctor_user_id: doctor,
                 ...(outsideSession ? { outside_session_agreed: agreed } : {}),
               },
-              (body, key) => confirmRequest(item.id, body, key),
+              (body, key) => confirmAppointmentRequest(item.id, body, key),
               translate("receptionist.msg.bookedValueOnDayAtTime", undefined, { value: item.patient_name ?? t("common.patient"), day: formatDate(day, locale), time }),
             )}
             className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50">

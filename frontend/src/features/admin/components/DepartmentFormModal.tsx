@@ -3,6 +3,9 @@
 import { useState } from "react";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import FormHelperText from "@mui/material/FormHelperText";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 
@@ -29,6 +32,7 @@ export function DepartmentFormModal({ department, onClose, onSaved }: {
     nameHi: department?.name_hi ?? "",
     code: department?.code ?? "",
   });
+  const [takesAppointments, setTakesAppointments] = useState(department?.takes_appointments ?? true);
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,8 +61,10 @@ export function DepartmentFormModal({ department, onClose, onSaved }: {
       onSaved(
         department
           // null clears the Hindi name; leaving it out would keep the old one.
-          ? await updateDepartment(department.id, { name, name_hi: nameHi, ...(code === department.code ? {} : { code }) })
-          : await createDepartment(name, code, nameHi),
+          ? await updateDepartment(department.id, {
+              name, name_hi: nameHi, takes_appointments: takesAppointments, ...(code === department.code ? {} : { code }),
+            })
+          : await createDepartment(name, code, nameHi, takesAppointments),
       );
     } catch (reason) {
       setSaveError(reason instanceof ApiError
@@ -115,6 +121,19 @@ export function DepartmentFormModal({ department, onClose, onSaved }: {
             helperText={errors.code ?? t("admin.departments.codeHelp")}
             slotProps={{ ...SHRUNK, htmlInput: { maxLength: Math.max(12, department?.code.length ?? 0), autoCapitalize: "characters" } }}
           />
+          <div>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  name="takes_appointments"
+                  checked={takesAppointments}
+                  onChange={(event) => setTakesAppointments(event.target.checked)}
+                />
+              }
+              label={t("admin.departments.takesAppointments")}
+            />
+            <FormHelperText>{t("admin.departments.takesAppointmentsHelp")}</FormHelperText>
+          </div>
         </Stack>
       </form>
     </Modal>

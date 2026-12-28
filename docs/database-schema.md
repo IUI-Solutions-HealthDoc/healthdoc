@@ -238,6 +238,7 @@ do not merge out of order.**
 | 0117 | mch_pregnancy_closed_by | ALTER mch_pregnancies ADD closed_at timestamptz, closed_by → users (both nullable) | Who closed a pregnancy and when. Rows closed earlier stay null; the audit trail has them. |
 | 0118 | correct_vitals_time_zone | DATA vitals, audit_logs | Moves back by 5 h 30 min the ward vitals whose `measured_at` is later than their own `created_at`: the form had sent India time without its zone and the API read it as UTC. Each correction leaves an audit entry with both times, which the downgrade uses. |
 | 0119 | ward_medicine_returns | ALTER pharmacy_returns ADD ward_id → wards; patient_id nullable; CHECK exactly one; disposition also allows `damaged` and `expired` | A return names the patient or the ward it came from. What a ward returns is limited to what was issued to its department on indents. |
+| 0120 | departments_take_appointments | ALTER departments ADD takes_appointments boolean NOT NULL DEFAULT true | Reception and the patient portal offer only departments that take appointments. Set to false for existing pharmacy departments; an admin changes it under Departments & Rooms. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -541,6 +542,7 @@ name_hi     text NULL                            -- optional Hindi label; 0086, 
 code        varchar(20) NOT NULL                 -- used in token numbers, e.g. MED
 facility_id UUID NOT NULL → facilities
 is_active   boolean NOT NULL DEFAULT true
+takes_appointments boolean NOT NULL DEFAULT true  -- 0120; false = not offered for consultations (pharmacy)
 UNIQUE (facility_id, code)                       -- per facility, NOT global. Two facilities
                                                  -- both having a "MED" department is normal;
                                                  -- a global unique makes multi-facility

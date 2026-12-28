@@ -11,13 +11,6 @@ const validation = compile(
 const source = (file) =>
   readFileSync(new URL(`../src/features/receptionist/${file}`, import.meta.url), "utf8");
 
-test("localToday is the machine's calendar day, not the UTC one", () => {
-  // 01:30 local on 1 October; in IST that instant is still 30 September in UTC.
-  const lateNight = new Date(2026, 9, 1, 1, 30);
-  assert.equal(validation.localToday(lateNight), "2026-10-01");
-  assert.equal(validation.localToday(new Date(2026, 0, 5, 12)), "2026-01-05");
-});
-
 test("PIN codes are six digits that do not start with 0", () => {
   for (const ok of ["110070", "560100", " 400001 "]) assert.equal(validation.isValidPincodeInput(ok), true, ok);
   for (const bad of ["011007", "11007", "1100701", "11OO70", ""]) {

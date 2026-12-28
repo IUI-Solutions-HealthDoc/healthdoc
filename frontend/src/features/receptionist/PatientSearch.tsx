@@ -5,6 +5,7 @@ import { Check, Printer } from "lucide-react";
 
 import { PatientAvatar } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { localToday } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
 
@@ -19,7 +20,6 @@ import {
   isValidAbhaInput,
   isValidPatientName,
   isValidUhidInput,
-  localToday,
   normaliseIndianMobileInput,
 } from "./patientValidation";
 import { BIRTH_INPUT, BirthField } from "./BirthField";

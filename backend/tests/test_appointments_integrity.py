@@ -6,8 +6,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from fastapi import HTTPException
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
@@ -141,6 +140,24 @@ def test_start_time_outside_the_day_is_rejected_by_the_schema(value):
     with pytest.raises(ValidationError):
         AppointmentCreate(patient_id=uuid.uuid4(), department_id=uuid.uuid4(),
                           appointment_date=date(2026, 10, 1), start_time=value)
+
+
+def test_a_walk_in_cannot_also_be_a_teleconsultation():
+    with pytest.raises(ValidationError, match="walk-in patient is at the hospital"):
+        AppointmentCreate(patient_id=uuid.uuid4(), department_id=uuid.uuid4(), appointment_date=date(2026, 10, 1),
+                          start_time="10:00", is_walk_in=True, is_teleconsult=True)
+
+
+@pytest.mark.asyncio
+async def test_a_department_without_consultations_takes_no_booking_and_no_service(db, world):
+    """Reception could book a patient with the Pharmacy."""
+    world["dept"].takes_appointments = False
+    await db.flush()
+    with pytest.raises(service.AppointmentValidationError, match="does not take appointments"):
+        await _book(db, world)
+    with pytest.raises(service.AppointmentValidationError, match="does not take appointments"):
+        await service.create_service(
+            db, world["facility_id"], AppointmentServiceCreate(name="Counselling", department_id=world["dept"].id))
 
 
 def test_last_minute_of_the_day_is_accepted():

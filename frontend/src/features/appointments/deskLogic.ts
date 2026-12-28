@@ -1,4 +1,5 @@
 import { newIdempotencyKey } from "@/lib/api";
+import { FACILITY_TIME_ZONE, localToday } from "@/lib/dates";
 import {
   isValidUhidInput,
   normaliseIndianMobileInput,
@@ -24,6 +25,42 @@ export function classifyPatientQuery(term: string): PatientQuery {
   if (mobile) return { kind: "mobile", criteria: { mobile } };
   if (isValidUhidInput(raw)) return { kind: "identifier", criteria: { uhid: normaliseUhidInput(raw) } };
   return { kind: "invalid" };
+}
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** As many minutes as the server allows a start time to be in the past. */
+const PAST_START_GRACE_MINUTES = 10;
+
+/** Minutes since midnight at the hospital, whatever the computer's own zone is. */
+function facilityMinutes(now: Date): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: FACILITY_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return part("hour") * 60 + part("minute");
+}
+
+/**
+ * The next quarter-hour at the hospital for a booking today, 09:00 for a later
+ * day. A fixed 09:00 opened the form with "that time has already passed" on
+ * every booking after 09:10. Blank when no quarter is left today.
+ */
+export function defaultStartTime(date: string, now: Date = new Date()): string {
+  if (date !== localToday(now)) return "09:00";
+  const next = (Math.floor(facilityMinutes(now) / 15) + 1) * 15;
+  if (next >= 24 * 60) return "";
+  return `${String(Math.floor(next / 60)).padStart(2, "0")}:${String(next % 60).padStart(2, "0")}`;
+}
+
+/** True when the time can no longer be booked today. */
+export function startTimeHasPassed(date: string, time: string, now: Date = new Date()): boolean {
+  if (date !== localToday(now) || !CLOCK.test(time)) return false;
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes < facilityMinutes(now) - PAST_START_GRACE_MINUTES;
+}
+
+export function isStartTime(time: string): boolean {
+  return CLOCK.test(time);
 }
 
 export interface AppointmentActions {

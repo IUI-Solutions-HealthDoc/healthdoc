@@ -7,6 +7,7 @@ import { PatientAvatar } from "@/components/ui/PatientAvatar";
 import { toast } from "@/components/ui/toast";
 import { ApiError, newIdempotencyKey } from "@/lib/api";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
+import { localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
 import { useRetryKey } from "@/lib/useRetryKey";
@@ -20,7 +21,6 @@ import {
   digitsOnly,
   isValidPatientName,
   isValidPincodeInput,
-  localToday,
   normaliseIndianMobileInput,
 } from "./patientValidation";
 import { RELATIONSHIPS, relationshipLabel } from "./relationships";
