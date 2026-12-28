@@ -36,11 +36,14 @@ async def _insert_audit_row(engine: AsyncEngine, facility_id: uuid.UUID, **overr
         return result.one()
 
 
-def test_background_worker_imports_facility_model() -> None:
-    """scripts.run_background_workers must import Facility from app.users.models."""
-    from scripts import run_background_workers
+def test_both_workers_refresh_kpis_through_one_function() -> None:
+    """A server that runs only one of the two still gets its KPI figures."""
+    from app.reports import service as reports_service
+    from scripts import run_background_workers, run_monitor_capture
 
-    assert run_background_workers.Facility is Facility
+    assert reports_service.Facility is Facility
+    assert run_background_workers.refresh_recent_kpis is reports_service.refresh_recent_kpis
+    assert run_monitor_capture.refresh_recent_kpis is reports_service.refresh_recent_kpis
 
 
 @pytest.mark.asyncio

@@ -33,7 +33,7 @@ export function kpiSnapshotToMetricCardProps(
 ): Pick<MetricCardProps, "label" | "value" | "unit"> {
   return {
     label: kpiLabel(snapshot.kpi_code),
-    value: formatKpiValue(Number(snapshot.value), snapshot.kpi_code),
+    value: formatKpiValue(snapshot.value),
     unit: kpiUnit(snapshot.kpi_code),
   };
 }
@@ -45,13 +45,10 @@ export function kpiSnapshotsToChartPoints(rows: KpiSnapshot[]): KpiChartPoint[] 
     .map((r) => ({ period_start: r.period_start, value: Number(r.value) }));
 }
 
-function formatKpiValue(value: number, kpi_code: string): string {
-  if (kpi_code.endsWith("_pct") || kpi_code.endsWith("_RATE")) {
-    return Number(value).toFixed(1);
-  }
-  if (kpi_code === "REVENUE_COLLECTED") {
-    return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Number(value));
-  }
-  if (Number.isInteger(value)) return String(value);
-  return Number(value).toFixed(1);
+/**
+ * A KPI figure as people read it: 137, 0, 37.3 or 12,500. The stored value has
+ * four decimals and a numerator can have twenty.
+ */
+export function formatKpiValue(value: string | number): string {
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 }).format(Number(value));
 }

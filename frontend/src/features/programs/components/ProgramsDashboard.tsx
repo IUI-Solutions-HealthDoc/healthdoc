@@ -32,7 +32,7 @@ import { toast } from "@/components/ui/toast";
 import { api, getUserFacingError } from "@/lib/api";
 import { formatDate, localToday } from "@/lib/dates";
 import { formatAgeSexShort } from "@/lib/format-age";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 interface CandidatePatient {
   patient_id: string;
@@ -52,6 +52,32 @@ const emptyVisit = () => ({
   weight_kg: "",
   clinical_summary: "",
 });
+
+const COHORTS: { label: MessageKey; code: string | null; color: string }[] = [
+  { label: "programs.metric.active", code: null, color: "#2e7d32" },
+  { label: "programs.metric.diabetes", code: "DIABETES_T2", color: "#1565c0" },
+  { label: "programs.metric.hypertension", code: "HYPERTENSION", color: "#e65100" },
+  { label: "programs.metric.anc", code: "ANC_MATERNAL", color: "#8e24aa" },
+  { label: "programs.metric.ckd", code: "CKD_RENAL", color: "#00695c" },
+];
+
+/** Stored metric names, and the words and unit a reader expects. */
+const METRIC_LABELS: Record<string, { label: MessageKey; unit?: string }> = {
+  hba1c: { label: "programs.metricName.hba1c", unit: "%" },
+  target_hba1c: { label: "programs.metricName.hba1c", unit: "%" },
+  bp: { label: "programs.metricName.bp", unit: "mmHg" },
+  target_bp: { label: "programs.metricName.bp", unit: "mmHg" },
+  weight_kg: { label: "programs.metricName.weight", unit: "kg" },
+};
+
+function metricText(name: string, value: unknown, t: (key: MessageKey) => string): string {
+  const known = METRIC_LABELS[name];
+  const text = String(value);
+  if (!known) return `${name.replaceAll("_", " ")}: ${text}`;
+  // Targets are free text and often carry their own unit ("< 7.0%").
+  const unit = known.unit && /^[\d./]+$/.test(text) ? ` ${known.unit}` : "";
+  return `${t(known.label)}: ${text}${unit}`;
+}
 
 import {
   enrolPatient,
@@ -92,6 +118,8 @@ export function ProgramsDashboard() {
   const [visitForm, setVisitForm] = useState(emptyVisit);
 
   const [exitReason, setExitReason] = useState("");
+  const [exitError, setExitError] = useState<string | null>(null);
+  const [exiting, setExiting] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -250,7 +278,13 @@ export function ProgramsDashboard() {
   };
 
   const handleExit = async () => {
-    if (!activeEnrolment || !exitReason.trim()) return;
+    if (!activeEnrolment || exiting) return;
+    if (!exitReason.trim()) {
+      setExitError(t("programs.errExitReasonRequired"));
+      return;
+    }
+    setExitError(null);
+    setExiting(true);
     try {
       await exitEnrolment(activeEnrolment.id, {
         exit_date: localToday(),
@@ -260,7 +294,9 @@ export function ProgramsDashboard() {
       setExitModalOpen(false);
       void loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : t("programs.toast.exitFailed"));
+      setExitError(getUserFacingError(e, t("programs.toast.exitFailed")));
+    } finally {
+      setExiting(false);
     }
   };
 
@@ -293,60 +329,20 @@ export function ProgramsDashboard() {
           mb: 3,
         }}
       >
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-              {t("programs.metric.active")}
-            </Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#2e7d32" }}>
-              {enrolments.filter((e) => e.status === "active").length}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-              {t("programs.metric.diabetes")}
-            </Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#1565c0" }}>
-              {enrolments.filter((e) => e.program_code === "DIABETES_T2").length}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-              {t("programs.metric.hypertension")}
-            </Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#e65100" }}>
-              {enrolments.filter((e) => e.program_code === "HYPERTENSION").length}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-              {t("programs.metric.anc")}
-            </Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#8e24aa" }}>
-              {enrolments.filter((e) => e.program_code === "ANC_MATERNAL").length}
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
-            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-              {t("programs.metric.ckd")}
-            </Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: "#00695c" }}>
-              {enrolments.filter((e) => e.program_code === "CKD_RENAL").length}
-            </Typography>
-          </CardContent>
-        </Card>
+        {/* Active patients only: with the exited ones counted, the cohorts added
+            up to more than "Active enrolments" beside them (QA 24 Dec 2026). */}
+        {COHORTS.map((cohort) => (
+          <Card key={cohort.label} variant="outlined" sx={{ borderRadius: 2 }}>
+            <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                {t(cohort.label)}
+              </Typography>
+              <Typography variant="h4" sx={{ fontWeight: 800, mt: 0.5, color: cohort.color }}>
+                {enrolments.filter((e) => e.status === "active" && (!cohort.code || e.program_code === cohort.code)).length}
+              </Typography>
+            </CardContent>
+          </Card>
+        ))}
       </Box>
 
       {/* Enrolments Table */}
@@ -394,7 +390,7 @@ export function ProgramsDashboard() {
                       {Object.entries(enr.target_outcomes).map(([k, v]) => (
                         <Chip
                           key={k}
-                          label={`${k.replace("target_", "")}: ${v}`}
+                          label={metricText(k, v, t)}
                           size="small"
                           variant="outlined"
                           sx={{ fontSize: "0.7rem" }}
@@ -410,7 +406,17 @@ export function ProgramsDashboard() {
                   {enr.status === "active" ? (
                     <Chip label={t("programs.status.activeChip")} color="success" size="small" sx={{ fontWeight: 700 }} />
                   ) : (
-                    <Chip label={enr.status.toUpperCase()} size="small" />
+                    <>
+                      <Chip
+                        label={t(enr.status === "completed" ? "programs.status.completed" : "programs.status.exited")}
+                        size="small"
+                      />
+                      {enr.exit_date || enr.exit_reason ? (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5, maxWidth: 220 }}>
+                          {[enr.exit_date && formatDate(enr.exit_date, locale), enr.exit_reason].filter(Boolean).join(" · ")}
+                        </Typography>
+                      ) : null}
+                    </>
                   )}
                 </TableCell>
 
@@ -446,6 +452,8 @@ export function ProgramsDashboard() {
                         color="error"
                         onClick={() => {
                           setActiveEnrolment(enr);
+                          setExitReason("");
+                          setExitError(null);
                           setExitModalOpen(true);
                         }}
                       >
@@ -456,6 +464,13 @@ export function ProgramsDashboard() {
                 </TableCell>
               </TableRow>
             ))}
+            {!loading && !loadError && enrolments.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} align="center" sx={{ py: 5, color: "text.secondary" }}>
+                  {t("programs.noEnrolments")}
+                </TableCell>
+              </TableRow>
+            ) : null}
           </TableBody>
         </Table>
       </TableContainer>
@@ -667,7 +682,7 @@ export function ProgramsDashboard() {
                     {Object.entries(v.metrics).map(([mk, mv]) => (
                       <Chip
                         key={mk}
-                        label={`${mk.toUpperCase()}: ${mv}`}
+                        label={metricText(mk, mv, t)}
                         size="small"
                         color="primary"
                         sx={{ fontWeight: 700 }}
@@ -679,6 +694,11 @@ export function ProgramsDashboard() {
                 <Typography variant="body2" color="text.primary">
                   {v.clinical_summary || t("programs.noClinicalNarrative")}
                 </Typography>
+                {v.conducted_by_name ? (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                    {t("programs.recordedBy", { name: v.conducted_by_name })}
+                  </Typography>
+                ) : null}
               </Card>
             ))}
           </Box>
@@ -692,20 +712,32 @@ export function ProgramsDashboard() {
       <Dialog open={exitModalOpen} onClose={() => setExitModalOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 800 }}>{t("programs.ui.exitDischargeFromProgram")}</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 1 }}>
+          <Box>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+              {[activeEnrolment?.patient_name, activeEnrolment?.patient_uhid].filter(Boolean).join(" · ")}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">{activeEnrolment?.program_name}</Typography>
+          </Box>
           <TextField
+            sx={{ mt: 1 }}
             label={t("programs.ui.exitReason")}
+            error={Boolean(exitError)}
+            helperText={exitError ?? undefined}
             multiline
             rows={3}
             placeholder={t("programs.ui.eGClinicalTargetsAchievedTransferred")}
             value={exitReason}
-            onChange={(e) => setExitReason(e.target.value)}
+            onChange={(e) => {
+              setExitReason(e.target.value);
+              setExitError(null);
+            }}
             fullWidth
             required
           />
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
           <Button onClick={() => setExitModalOpen(false)}>{t("common.cancel")}</Button>
-          <Button variant="contained" color="error" onClick={handleExit} sx={{ fontWeight: 700 }}>{t("programs.ui.confirmExit")}</Button>
+          <Button variant="contained" color="error" disabled={exiting} onClick={handleExit} sx={{ fontWeight: 700 }}>{t("programs.ui.confirmExit")}</Button>
         </DialogActions>
       </Dialog>
     </PageShell>

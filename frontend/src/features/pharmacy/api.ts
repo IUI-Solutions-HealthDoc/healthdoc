@@ -14,6 +14,8 @@ import type {
   PharmacyReturn,
   PharmacyReturnListResponse,
   PharmacyReturnCreateInput,
+  ReturnWard,
+  WardIssuedItem,
   PatientDispensedItemListResponse,
 } from "./types";
 
@@ -103,9 +105,21 @@ export function listPharmacyReturns(params: {
   return api<PharmacyReturnListResponse>(`/pharmacy/returns?${qStr}`);
 }
 
-export function createPharmacyReturn(payload: PharmacyReturnCreateInput): Promise<PharmacyReturn> {
+export function listReturnWards(): Promise<ReturnWard[]> {
+  return api<ReturnWard[]>("/pharmacy/return-wards");
+}
+
+export function listWardIssuedItems(wardId: string): Promise<{ items: WardIssuedItem[] }> {
+  return api<{ items: WardIssuedItem[] }>(`/pharmacy/wards/${wardId}/issued-items`);
+}
+
+export function createPharmacyReturn(
+  payload: PharmacyReturnCreateInput,
+  idempotencyKey: string,
+): Promise<PharmacyReturn> {
   return api<PharmacyReturn>("/pharmacy/returns", {
     method: "POST",
+    idempotencyKey,
     body: JSON.stringify(payload),
   });
 }

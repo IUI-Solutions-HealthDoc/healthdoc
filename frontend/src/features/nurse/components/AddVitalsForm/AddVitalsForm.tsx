@@ -13,9 +13,10 @@ import FormActions from "../../../../components/forms/FormActions";
 
 import { AddVitalsFormProps } from "./AddVitalsForm.types";
 
-import { DEFAULT_VALUES, nowForDateTimeLocal, PAIN_SCORE_OPTIONS } from "./constants";
+import { DEFAULT_VALUES, PAIN_SCORE_OPTIONS } from "./constants";
 
 import { addVitalsSchema, type AddVitalsSchema } from "./validation";
+import { localDateTimeNow } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 
 /**
@@ -47,7 +48,7 @@ export default function AddVitalsForm({
 
     defaultValues: {
       ...DEFAULT_VALUES,
-      measured_at: nowForDateTimeLocal(),
+      measured_at: localDateTimeNow(),
       patient_id: patientId,
       admission_id: admissionId,
       encounter_id: encounterId,
@@ -65,7 +66,7 @@ export default function AddVitalsForm({
   const handleReset = () => {
     reset({
       ...DEFAULT_VALUES,
-      measured_at: nowForDateTimeLocal(),
+      measured_at: localDateTimeNow(),
       patient_id: patientId,
       admission_id: admissionId,
       encounter_id: encounterId,
@@ -102,6 +103,8 @@ export default function AddVitalsForm({
               not when they were typed. */}
           <DateTimeField
             label={t("nurse.vitalsMeasuredAt")}
+            required
+            max={localDateTimeNow()}
             registration={register("measured_at")}
             error={errors.measured_at}
           />

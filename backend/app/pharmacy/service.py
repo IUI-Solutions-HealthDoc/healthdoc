@@ -9,13 +9,16 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from sqlalchemy import func as sa_func
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admissions.models import Ward
 from app.allergies.service import AllergyConflict, check_prescription_item
 from app.audit.service import write_audit_log
 from app.common.enums import DispenseStatus, NotificationStatus
 from app.common.redis import publish_event, stock_alert_channel
+from app.departments.models import Department
 from app.inventory.formulary import extract_brand_stem, infer_medicine_metadata
 from app.inventory.models import InventoryBatch, InventoryItem, StockLedger, StockLocation
 from app.common.patient_scope import require_patient_scope
@@ -24,7 +27,7 @@ from app.pharmacy.models import PharmacyDispense
 from app.patients.models import Patient
 from app.pharmacy.course import course_quantity
 from app.pharmacy.interactions import DrugInteractionConflict, check_against_existing
-from app.pharmacy.models import PharmacyReturn
+from app.pharmacy.models import Indent, PharmacyReturn
 from app.pharmacy.schemas import (
     AdjustmentApprovalRequest,
     AdjustmentCreate,
@@ -76,6 +79,9 @@ from app.pharmacy.schemas import (
     PharmacyReturnCreate,
     PharmacyReturnListOut,
     PharmacyReturnOut,
+    ReturnWardOut,
+    WardIssuedItemListOut,
+    WardIssuedItemOut,
 )
 from app.pharmacy.schemas import PharmacyMisReport as _PharmacyMisReport
 
@@ -3335,7 +3341,6 @@ async def list_patient_dispensed_items(
     remaining returnable quantity so the Medicine Returns UI binds returns to
     real dispense records rather than arbitrary catalogue items."""
     await require_patient_scope(db, patient_id, facility_id)
-    from sqlalchemy import func as sa_func
     from app.orders.models import PrescriptionItem
     from app.pharmacy.models import PharmacyDispenseItem
 
@@ -3452,25 +3457,8 @@ async def list_patient_dispensed_items(
     return PatientDispensedItemListOut(items=out)
 
 
-async def create_pharmacy_return(
-    db: AsyncSession,
-    *,
-    facility_id: UUID,
-    user_id: UUID,
-    payload: PharmacyReturnCreate,
-) -> PharmacyReturnOut:
-    """Process a patient/ward medicine return with resalable vs quarantine/damaged disposition."""
-    await require_patient_scope(db, payload.patient_id, facility_id)
-    if payload.disposition == "resalable" and payload.batch_id is None:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "batch_required_for_resalable",
-                "message": "Select a batch to restock a resalable return.",
-            },
-        )
-
-    from sqlalchemy import func as sa_func
+async def _check_patient_return(db: AsyncSession, *, facility_id: UUID, payload: PharmacyReturnCreate) -> None:
+    """A patient can return no more than the pharmacy gave them."""
     from app.orders.models import PrescriptionItem
     from app.pharmacy.models import PharmacyDispenseItem
 
@@ -3580,14 +3568,167 @@ async def create_pharmacy_return(
                 ),
             },
         )
-    # 1. Validate patient
-    patient_res = await db.execute(
-        select(Patient.id).where(Patient.id == payload.patient_id)
-    )
-    if not patient_res.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Patient not found")
 
-    # 2. Validate inventory item
+
+async def list_return_wards(db: AsyncSession, *, facility_id: UUID) -> list[ReturnWardOut]:
+    rows = (
+        await db.execute(
+            select(Ward.id, Ward.name, Ward.name_hi, Department.name.label("department_name"),
+                   Department.name_hi.label("department_name_hi"))
+            .outerjoin(Department, Department.id == Ward.department_id)
+            .where(Ward.facility_id == facility_id, Ward.is_active.is_(True))
+            .order_by(Ward.name)
+        )
+    ).mappings().all()
+    return [ReturnWardOut(**dict(r)) for r in rows]
+
+
+async def _ward_department(db: AsyncSession, *, facility_id: UUID, ward_id: UUID) -> UUID | None:
+    ward = (
+        await db.execute(select(Ward.id, Ward.department_id).where(Ward.id == ward_id, Ward.facility_id == facility_id))
+    ).first()
+    if ward is None:
+        raise HTTPException(status_code=404, detail="Ward not found")
+    return ward.department_id
+
+
+async def list_ward_issued_items(db: AsyncSession, *, facility_id: UUID, ward_id: UUID) -> WardIssuedItemListOut:
+    """What the pharmacy issued to this ward's department and has not had back.
+
+    Indents are raised by department, so wards that share one share the total.
+    """
+    department_id = await _ward_department(db, facility_id=facility_id, ward_id=ward_id)
+    if department_id is None:
+        return WardIssuedItemListOut(items=[])
+    issued = (
+        await db.execute(
+            select(
+                StockLedger.item_id,
+                InventoryItem.name.label("item_name"),
+                StockLedger.batch_id,
+                InventoryBatch.batch_number,
+                InventoryBatch.expiry_date,
+                sa_func.sum(-StockLedger.quantity).label("issued"),
+                sa_func.max(StockLedger.created_at).label("last_issued_at"),
+            )
+            .join(Indent, Indent.id == StockLedger.reference_id)
+            .join(InventoryItem, InventoryItem.id == StockLedger.item_id)
+            .join(InventoryBatch, InventoryBatch.id == StockLedger.batch_id)
+            .where(
+                StockLedger.reference_type == "indent",
+                StockLedger.transaction_type == "issue",
+                Indent.facility_id == facility_id,
+                Indent.department_id == department_id,
+            )
+            .group_by(StockLedger.item_id, InventoryItem.name, StockLedger.batch_id,
+                      InventoryBatch.batch_number, InventoryBatch.expiry_date)
+            .order_by(InventoryItem.name, InventoryBatch.expiry_date)
+        )
+    ).mappings().all()
+    returned = dict(
+        (
+            await db.execute(
+                select(PharmacyReturn.batch_id, sa_func.sum(PharmacyReturn.quantity))
+                .join(Ward, Ward.id == PharmacyReturn.ward_id)
+                .where(PharmacyReturn.facility_id == facility_id, Ward.department_id == department_id)
+                .group_by(PharmacyReturn.batch_id)
+            )
+        ).tuples().all()
+    )
+    items = []
+    for row in issued:
+        back = returned.get(row["batch_id"], Decimal("0"))
+        if row["issued"] <= back:
+            continue
+        items.append(WardIssuedItemOut(
+            item_id=row["item_id"], item_name=row["item_name"], batch_id=row["batch_id"],
+            batch_number=row["batch_number"], expiry_date=row["expiry_date"], issued_quantity=row["issued"],
+            returned_quantity=back, returnable_quantity=row["issued"] - back, last_issued_at=row["last_issued_at"],
+        ))
+    return WardIssuedItemListOut(items=items)
+
+
+async def _check_ward_return(db: AsyncSession, *, facility_id: UUID, payload: PharmacyReturnCreate) -> UUID | None:
+    """A ward can return no more than was issued to its department.
+
+    Returns the batch on the department's own shelf that the units leave, when
+    the department has one.
+    """
+    assert payload.ward_id is not None
+    department_id = await _ward_department(db, facility_id=facility_id, ward_id=payload.ward_id)
+    if department_id is None:
+        raise HTTPException(422, detail={
+            "code": "ward_has_no_department",
+            "message": "This ward has no department, so no stock was issued to it. Ask an administrator to set it.",
+        })
+    # One return at a time for a department, for the same reason as for a patient.
+    await db.execute(select(Department.id).where(Department.id == department_id).with_for_update(key_share=True))
+    issued = await list_ward_issued_items(db, facility_id=facility_id, ward_id=payload.ward_id)
+    line = next((i for i in issued.items if (i.item_id, i.batch_id) == (payload.item_id, payload.batch_id)), None)
+    if line is None:
+        raise HTTPException(422, detail={
+            "code": "item_not_issued_to_ward",
+            "message": "This batch was not issued to the ward's department, or all of it has already come back.",
+        })
+    if payload.quantity > line.returnable_quantity:
+        raise HTTPException(422, detail={
+            "code": "return_exceeds_issued",
+            "message": (
+                f"The ward can return at most {line.returnable_quantity.normalize():f} of this batch: "
+                f"{line.issued_quantity.normalize():f} issued, {line.returned_quantity.normalize():f} already returned."
+            ),
+        })
+    shelf = (
+        await db.execute(
+            select(InventoryBatch.id, (InventoryBatch.quantity - InventoryBatch.reserved_quantity).label("free"))
+            .join(StockLocation, StockLocation.id == InventoryBatch.stock_location_id)
+            .where(
+                StockLocation.facility_id == facility_id,
+                StockLocation.department_id == department_id,
+                InventoryBatch.item_id == payload.item_id,
+                InventoryBatch.batch_number == line.batch_number,
+                InventoryBatch.id != payload.batch_id,
+            )
+            .order_by(StockLocation.created_at)
+            .limit(1)
+            .with_for_update(of=InventoryBatch)
+        )
+    ).first()
+    if shelf is None:
+        return None
+    if payload.quantity > shelf.free:
+        raise HTTPException(409, detail={
+            "code": "not_on_ward_shelf",
+            "message": f"Only {shelf.free.normalize():f} of this batch is left in the department's stock.",
+        })
+    return shelf.id
+
+
+async def create_pharmacy_return(
+    db: AsyncSession,
+    *,
+    facility_id: UUID,
+    user_id: UUID,
+    payload: PharmacyReturnCreate,
+) -> PharmacyReturnOut:
+    """Process a patient/ward medicine return with resalable vs quarantine/damaged disposition."""
+    if payload.disposition == "resalable" and payload.batch_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "batch_required_for_resalable",
+                "message": "Select a batch to restock a resalable return.",
+            },
+        )
+
+    ward_shelf_batch_id = None
+    if payload.ward_id is not None:
+        ward_shelf_batch_id = await _check_ward_return(db, facility_id=facility_id, payload=payload)
+    else:
+        await require_patient_scope(db, payload.patient_id, facility_id)
+        await _check_patient_return(db, facility_id=facility_id, payload=payload)
+
+    # 1. Validate inventory item
     item_res = (
         await db.execute(
             select(InventoryItem.id, InventoryItem.name).where(InventoryItem.id == payload.item_id)
@@ -3597,7 +3738,7 @@ async def create_pharmacy_return(
         raise HTTPException(status_code=404, detail="Inventory item not found")
     item_name = item_res.name
 
-    # 3. Validate batch if provided
+    # 2. Validate batch if provided
     batch_number = None
     if payload.batch_id:
         batch_res = (
@@ -3613,12 +3754,13 @@ async def create_pharmacy_return(
             raise HTTPException(status_code=404, detail="Inventory batch not found")
         batch_number = batch_res.batch_number
 
-    # 4. Insert into pharmacy_returns
+    # 3. Insert into pharmacy_returns
     return_id = uuid4()
     return_obj = PharmacyReturn(
         id=return_id,
         facility_id=facility_id,
         patient_id=payload.patient_id,
+        ward_id=payload.ward_id,
         dispense_id=payload.dispense_id,
         item_id=payload.item_id,
         batch_id=payload.batch_id,
@@ -3631,7 +3773,7 @@ async def create_pharmacy_return(
     db.add(return_obj)
     await db.flush()
 
-    # 5. Stock Ledger & Batch Update:
+    # 4. Stock Ledger & Batch Update:
     # A returned medicine must NEVER automatically become usable stock unless explicitly verified resalable!
     # On PostgreSQL, trg_stock_ledger_apply_to_batch updates inventory_batches.quantity when
     # stock_ledger.batch_id IS NOT NULL, and trg_inventory_batches_guard_quantity forbids
@@ -3651,6 +3793,20 @@ async def create_pharmacy_return(
             reason=f"Returned to stock (resalable): {payload.return_reason}",
         )
         db.add(ledger_entry)
+        if ward_shelf_batch_id is not None:
+            # The indent moved this stock onto the ward's own shelf, so it
+            # leaves there as it comes back to the pharmacy.
+            db.add(StockLedger(
+                id=uuid4(),
+                item_id=payload.item_id,
+                batch_id=ward_shelf_batch_id,
+                transaction_type="transfer",
+                quantity=-payload.quantity,
+                reference_type="pharmacy_return",
+                reference_id=return_id,
+                performed_by=user_id,
+                reason=f"Returned by the ward: {payload.return_reason}",
+            ))
         if not is_postgres and payload.batch_id:
             await db.execute(
                 update(InventoryBatch)
@@ -3660,12 +3816,13 @@ async def create_pharmacy_return(
     else:
         # Quarantine / damaged / expired: Isolated write-off. batch_id MUST be NULL on
         # stock_ledger so the trigger does not double-deduct good shelf stock from a batch
-        # whose units were already deducted at dispense time.
+        # whose units were already deducted at dispense time. A ward with its own shelf
+        # still holds the units there, so that is where they are written off.
         batch_tag = f" [batch {batch_number}]" if batch_number else ""
         ledger_entry = StockLedger(
             id=ledger_id,
             item_id=payload.item_id,
-            batch_id=None,
+            batch_id=ward_shelf_batch_id,
             transaction_type="write_off",
             quantity=-payload.quantity,
             reference_type="pharmacy_return",
@@ -3675,7 +3832,7 @@ async def create_pharmacy_return(
         )
         db.add(ledger_entry)
 
-    # 6. Audit log
+    # 5. Audit log
     await write_audit_log(
         db,
         facility_id=facility_id,
@@ -3684,7 +3841,7 @@ async def create_pharmacy_return(
         resource_type="pharmacy_returns",
         resource_id=return_id,
         new_value={
-            "patient_id": str(payload.patient_id),
+            **({"patient_id": str(payload.patient_id)} if payload.patient_id else {"ward_id": str(payload.ward_id)}),
             "item_id": str(payload.item_id),
             "quantity": str(payload.quantity),
             "disposition": payload.disposition,
@@ -3697,6 +3854,7 @@ async def create_pharmacy_return(
         id=return_obj.id,
         facility_id=return_obj.facility_id,
         patient_id=return_obj.patient_id,
+        ward_id=return_obj.ward_id,
         dispense_id=return_obj.dispense_id,
         item_id=return_obj.item_id,
         batch_id=return_obj.batch_id,
@@ -3724,6 +3882,11 @@ async def list_pharmacy_returns(
             PharmacyReturn.id,
             PharmacyReturn.facility_id,
             PharmacyReturn.patient_id,
+            Patient.full_name.label("patient_name"),
+            Patient.uhid.label("patient_uhid"),
+            PharmacyReturn.ward_id,
+            Ward.name.label("ward_name"),
+            Ward.name_hi.label("ward_name_hi"),
             PharmacyReturn.dispense_id,
             PharmacyReturn.item_id,
             PharmacyReturn.batch_id,
@@ -3738,6 +3901,8 @@ async def list_pharmacy_returns(
         )
         .join(InventoryItem, InventoryItem.id == PharmacyReturn.item_id)
         .outerjoin(InventoryBatch, InventoryBatch.id == PharmacyReturn.batch_id)
+        .outerjoin(Patient, Patient.id == PharmacyReturn.patient_id)
+        .outerjoin(Ward, Ward.id == PharmacyReturn.ward_id)
         .where(PharmacyReturn.facility_id == facility_id)
     )
     if disposition:

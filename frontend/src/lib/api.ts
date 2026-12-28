@@ -206,7 +206,11 @@ export function formatDateTime(
     dateStyle: "medium",
     timeStyle: "short",
     timeZone,
-  }).format(new Date(iso));
+  })
+    .format(new Date(iso))
+    // Hindi month names come with an abbreviation mark ("दिस॰") that many
+    // readers took for a stray degree sign.
+    .replaceAll("॰", "");
 }
 
 /** Generate once when a form opens — stable across retries of the same user action. */

@@ -127,7 +127,9 @@ export default function Page() {
 
   const [vitals, setVitals] = useState<VitalRecord[]>([]);
   const [handovers, setHandovers] = useState<HandoverNote[]>([]);
-  const [handoverCandidates, setHandoverCandidates] = useState<HandoverRecipientOption[]>([]);
+  // null until read. An empty list and a failed read are said differently.
+  const [handoverCandidates, setHandoverCandidates] = useState<HandoverRecipientOption[] | null>(null);
+  const [handoverCandidatesFailed, setHandoverCandidatesFailed] = useState(false);
   const [fluidBalance, setFluidBalance] = useState<FluidBalance | null>(null);
   const [medications, setMedications] = useState<MedicationRecord[]>([]);
   const [summary, setSummary] = useState<DischargeSummary | null>(null);
@@ -222,6 +224,17 @@ export default function Page() {
   const occupant = selectedBed?.occupant ?? null;
   const wardBeds = allBeds.filter((bed) => bed.ward_id === selectedWard);
 
+  const loadHandoverCandidates = useCallback(async () => {
+    setHandoverCandidatesFailed(false);
+    try {
+      setHandoverCandidates(await listHandoverCandidates(""));
+    } catch (reason) {
+      console.error("Unable to load the nurses to hand over to", reason);
+      setHandoverCandidates(null);
+      setHandoverCandidatesFailed(true);
+    }
+  }, []);
+
   const loadPatientDetail = useCallback(async (bed: Bed | null) => {
     if (!bed?.occupant) {
       setVitals([]);
@@ -247,12 +260,8 @@ export default function Page() {
     setMedications(emarResult.status === "fulfilled" ? emarResult.value : []);
     setSummary(summaryResult.status === "fulfilled" ? summaryResult.value : null);
     setHandovers(handoverResult.status === "fulfilled" ? handoverResult.value : []);
-    // Colleagues this nurse can hand over to. Loaded here rather than on
-    // mount so it is fetched once a patient is actually open, and tolerated
-    // failing: the form falls back to a user id when the list is empty.
-    listHandoverCandidates("")
-      .then(setHandoverCandidates)
-      .catch(() => setHandoverCandidates([]));
+    // Loaded here rather than on mount, so it is read once a patient is open.
+    void loadHandoverCandidates();
     if (
       [vitalsResult, fluidResult, emarResult, summaryResult, handoverResult].some(
         (entry) => entry.status === "rejected",
@@ -261,7 +270,7 @@ export default function Page() {
       setDetailError(t("nurse.ward.panelsLoadError"));
     }
     setDetailLoading(false);
-  }, [t]);
+  }, [t, loadHandoverCandidates]);
 
   useEffect(() => {
     void loadPatientDetail(selectedBed);
@@ -622,9 +631,12 @@ export default function Page() {
               <AddHandoverForm
                 admissionId={occupant.admission_id}
                 recipientOptions={handoverCandidates}
+                recipientsFailed={handoverCandidatesFailed}
+                onRetryRecipients={() => void loadHandoverCandidates()}
                 onSubmit={async (data) => {
                   try {
                     await addHandover(data);
+                    toast.success(t("nurse.toastHandoverSaved"));
                     setHandovers(await getAdmissionHandoverNotes(occupant.admission_id));
                     setActiveAction(null);
                     return true;

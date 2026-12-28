@@ -301,3 +301,23 @@ async def test_list_filters_by_action_beyond_the_newest_page(engine: AsyncEngine
     async with session_factory() as db:
         items, total = await service.list_audit_logs(db, facility_id=facility_id, action="login", page_size=2)
     assert total == 1 and [row.action for row in items] == ["login"]
+
+
+async def test_search_reaches_rows_beyond_the_first_page(
+    engine: AsyncEngine, session_factory, facility_id, user_id
+):
+    """The box searched only the 25 rows on screen (auditor report, 26 Dec 2026)."""
+    match = await _insert_audit_row(
+        engine, facility_id, user_id=user_id, resource_type="ot_schedules",
+        created_at=datetime.now(timezone.utc) - timedelta(days=3),
+    )
+    for _ in range(3):
+        await _insert_audit_row(engine, facility_id, resource_type="auth")
+
+    async with session_factory() as db:
+        for term in ("ot_sched", str(match.id)[:8]):
+            items, total = await service.list_audit_logs(
+                db, facility_id=facility_id, search=term, page_size=2)
+            assert ([i.id for i in items], total) == ([match.id], 1), term
+        # A wildcard is a character to look for, not "anything".
+        assert (await service.list_audit_logs(db, facility_id=facility_id, search="%"))[1] == 0

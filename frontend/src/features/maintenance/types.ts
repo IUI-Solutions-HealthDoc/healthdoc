@@ -44,4 +44,5 @@ export interface CreateMaintenanceLogInput {
   downtime_minutes: number | null;
   notes: string | null;
   mark_equipment_working?: boolean;
+  mark_equipment_down?: boolean;
 }

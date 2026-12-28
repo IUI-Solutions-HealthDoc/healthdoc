@@ -13,6 +13,7 @@ from app.common.sse import (
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_roles
+from app.common.clinical_write import ClinicalWriteKey, clinical_write
 from app.common.db import SessionLocal, get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.common.modules import require_module
@@ -53,12 +54,16 @@ from app.pharmacy.schemas import (
     PharmacyReturnCreate,
     PharmacyReturnListOut,
     PharmacyReturnOut,
+    ReturnWardOut,
+    WardIssuedItemListOut,
     PatientDispensedItemListOut,
 )
 from app.pharmacy.service import (
     create_pharmacy_return,
     list_patient_dispensed_items,
     list_pharmacy_returns,
+    list_return_wards,
+    list_ward_issued_items,
     list_adjustment_candidates,
     list_grns,
     list_indents,
@@ -926,14 +931,39 @@ async def create_return_endpoint(
     payload: PharmacyReturnCreate,
     current_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: ClinicalWriteKey,
 ) -> PharmacyReturnOut:
     """Process a patient/ward medicine return with quarantine vs resalable disposition."""
-    return await create_pharmacy_return(
-        db,
-        facility_id=current_user.facility_id,
-        user_id=current_user.id,
-        payload=payload,
+    # A retry without a key put the same tablets back on the shelf twice.
+    return await clinical_write(
+        db, idempotency_key, "POST /pharmacy/returns", payload, current_user, PharmacyReturnOut,
+        lambda: create_pharmacy_return(
+            db, facility_id=current_user.facility_id, user_id=current_user.id, payload=payload,
+        ),
+        status=200,
     )
+
+
+@router.get(
+    "/return-wards",
+    response_model=list[ReturnWardOut],
+    dependencies=[Depends(require_module("pharmacy")), Depends(require_roles("pharmacist", "admin"))],
+)
+async def list_return_wards_endpoint(current_user: CurrentDbUser, db: DbSession) -> list[ReturnWardOut]:
+    """The wards medicine can come back from: names only, no beds or patients."""
+    return await list_return_wards(db, facility_id=current_user.facility_id)
+
+
+@router.get(
+    "/wards/{ward_id}/issued-items",
+    response_model=WardIssuedItemListOut,
+    dependencies=[Depends(require_module("pharmacy")), Depends(require_roles("pharmacist", "admin"))],
+)
+async def list_ward_issued_items_endpoint(
+    ward_id: UUID, current_user: CurrentDbUser, db: DbSession
+) -> WardIssuedItemListOut:
+    """Stock issued to the ward's department that can still come back."""
+    return await list_ward_issued_items(db, facility_id=current_user.facility_id, ward_id=ward_id)
 
 
 @router.get(

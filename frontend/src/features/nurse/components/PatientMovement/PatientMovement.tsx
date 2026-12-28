@@ -1,4 +1,5 @@
 import { PatientMovementProps } from "./PatientMovement.types";
+import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
 function resolveWardName(
@@ -23,7 +24,7 @@ export default function PatientMovement({
   wards,
   beds,
 }: PatientMovementProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!admissionId) {
     return (
       <div className="surface-card p-6">
@@ -63,7 +64,7 @@ export default function PatientMovement({
             {records.map((record) => (
               <tr key={record.id} className="border-t border-border">
                 <td className="px-4 py-4" suppressHydrationWarning>
-                  {new Date(record.moved_at).toLocaleString()}
+                  {formatDateTime(record.moved_at, undefined, locale)}
                 </td>
 
                 <td className="px-4 py-4">

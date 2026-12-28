@@ -235,6 +235,9 @@ do not merge out of order.**
 | 0114 | radiology_attachment_scan_status | ALTER radiology_attachments ADD scan_status varchar(50) NOT NULL DEFAULT 'skipped' | The malware scan result for radiology images and reports, with the same values as `files.scan_status`. Existing rows are `skipped`: they were never scanned. `python -m scripts.scan_stored_files` settles them once a scanner is configured. |
 | 0115 | linen_ward_pars | CREATE linen_ward_pars | How much linen each ward should have. With the open batches and what came back condemned or missing, it gives what should be in the ward and what to replace. |
 | 0116 | account_request_department | ALTER user_account_requests ADD department_id → departments (nullable) | The department a requested login is for. An HOD login works only with one, and a login made through a request had no way to carry it. Requests already filed have none; one that asks for `hod` is refused at approval and has to be raised again. |
+| 0117 | mch_pregnancy_closed_by | ALTER mch_pregnancies ADD closed_at timestamptz, closed_by → users (both nullable) | Who closed a pregnancy and when. Rows closed earlier stay null; the audit trail has them. |
+| 0118 | correct_vitals_time_zone | DATA vitals, audit_logs | Moves back by 5 h 30 min the ward vitals whose `measured_at` is later than their own `created_at`: the form had sent India time without its zone and the API read it as UTC. Each correction leaves an audit entry with both times, which the downgrade uses. |
+| 0119 | ward_medicine_returns | ALTER pharmacy_returns ADD ward_id → wards; patient_id nullable; CHECK exactly one; disposition also allows `damaged` and `expired` | A return names the patient or the ward it came from. What a ward returns is limited to what was issued to its department on indents. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1984,7 +1987,8 @@ uploaded_at timestamptz NOT NULL
 **pharmacy_returns** (0077) — returned medicines with quarantine vs resalable disposition and ledger tracking
 ```
 facility_id UUID NOT NULL REFERENCES facilities(id)
-patient_id UUID NOT NULL REFERENCES patients(id)
+patient_id UUID NULL REFERENCES patients(id)
+ward_id UUID NULL REFERENCES wards(id)           -- 0119; exactly one of patient_id and ward_id (CHECK)
 dispense_id UUID NULL REFERENCES pharmacy_dispenses(id)
 item_id UUID NOT NULL REFERENCES inventory_items(id)
 batch_id UUID NULL REFERENCES inventory_batches(id)
@@ -2297,8 +2301,9 @@ status varchar(50) NOT NULL DEFAULT 'active'      -- active|delivered|ended
 high_risk boolean NOT NULL DEFAULT false          -- a clinician's flag; reason required (CHECK)
 high_risk_reason text
 end_reason text                                   -- required when ended (CHECK)
+closed_at timestamptz · closed_by UUID → users    -- 0117; null on pregnancies closed before it
 created_by UUID NOT NULL → users
-UNIQUE (facility_id, patient_id) WHERE status = 'active'; INDEX (facility_id, status), (patient_id), (created_by)
+UNIQUE (facility_id, patient_id) WHERE status = 'active'; INDEX (facility_id, status), (patient_id), (created_by), (closed_by)
 ```
 
 **mch_anc_visits** (0103) — one antenatal visit

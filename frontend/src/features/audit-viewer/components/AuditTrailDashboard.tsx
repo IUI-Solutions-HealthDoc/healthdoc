@@ -12,43 +12,50 @@ import { useLocale } from "@/lib/i18n";
 import { ExportButton } from "@/components/ui/ExportButton";
 import { toast } from "@/components/ui/toast";
 import { meridian } from "@/styles/theme";
-import { exportAuditLogsCsv, runAuditIntegrityCheck } from "../api";
-import { toCsv } from "../lib/toCsv.mjs";
-import { useAuditEntry } from "../hooks/useAuditEntry";
-import { useAuditLogs } from "../hooks/useAuditLogs";
+import {
+  exportAuditLogsCsv,
+  listAuditLogs,
+  listDataAccessLogs,
+  listFileAccessLogs,
+  readAllPages,
+  runAuditIntegrityCheck,
+} from "../api";
 import { useAuditResourceTypes } from "../hooks/useAuditResourceTypes";
-import { useDataAccessLogs } from "../hooks/useDataAccessLogs";
-import { useFileAccessLogs } from "../hooks/useFileAccessLogs";
 import { useIntegritySummary } from "../hooks/useIntegritySummary";
-import { auditRowKey } from "../lib/formatters";
-import type { AuditLog } from "../types";
-import { AuditEntryDetail } from "./AuditEntryDetail";
-import { AuditLogListPanel } from "./AuditLogListPanel";
+import { usePagedLog } from "../hooks/usePagedLog";
+import { toCsv } from "../lib/toCsv.mjs";
+import type { AuditLogFilters, DataAccessFilters, FileAccessFilters } from "../types";
+import { AuditLogTable } from "./AuditLogTable";
 import { DataAccessLogPanel } from "./DataAccessLogPanel";
 import { FileAccessLogPanel } from "./FileAccessLogPanel";
 import { IntegrityArchivePanel } from "./IntegrityArchivePanel";
 
 type TabKey = "audit" | "data_access" | "files" | "integrity";
 
+function LoadError({ message }: { message: string | null }) {
+  return message ? (
+    <Typography role="alert" sx={{ color: meridian.danger, fontSize: "0.875rem" }}>
+      {message}
+    </Typography>
+  ) : null;
+}
+
+const FIRST_PAGE = { page: 1, page_size: 25 };
+const ALL_AUDIT: AuditLogFilters = { action: "all", resource_type: "all", ...FIRST_PAGE };
+const ALL_ACCESS: DataAccessFilters = { access_channel: "all", flag: "all", ...FIRST_PAGE };
+const ALL_FILES: FileAccessFilters = { action: "all", ...FIRST_PAGE };
+
 export function AuditTrailDashboard() {
   const { t } = useLocale();
   const [tab, setTab] = useState<TabKey>("audit");
-  const [selected, setSelected] = useState<AuditLog | null>(null);
   const [exporting, setExporting] = useState(false);
   const [verifying, setVerifying] = useState(false);
 
-  const logs = useAuditLogs({ action: "all", resource_type: "all", page: 1, page_size: 25 });
-  const detail = useAuditEntry(selected?.id ?? null, selected?.created_at ?? null);
-  const dataAccess = useDataAccessLogs({ access_channel: "all" });
-  const files = useFileAccessLogs({ action: "all" });
+  const logs = usePagedLog(listAuditLogs, ALL_AUDIT, t("audit.msg.failedToLoadAuditLogs"));
+  const dataAccess = usePagedLog(listDataAccessLogs, ALL_ACCESS, t("audit.msg.failedToLoadDataAccessLogs"));
+  const files = usePagedLog(listFileAccessLogs, ALL_FILES, t("audit.msg.failedToLoadFileAccessLogs"));
   const integrity = useIntegritySummary();
   const resourceTypes = useAuditResourceTypes();
-
-  const selectedKey = selected ? auditRowKey(selected.id, selected.created_at) : null;
-
-  const handleSelect = (row: AuditLog) => {
-    setSelected(row);
-  };
 
   const handleRunVerify = async () => {
     setVerifying(true);
@@ -87,9 +94,9 @@ export function AuditTrailDashboard() {
    *
    * The audit tab keeps the server endpoint on purpose: that request writes
    * its own audit_logs row ("the export itself is the compliance event", per
-   * app/audit/router.py), and it reads the whole result set rather than the
-   * page the screen happens to hold. The other tabs have no such endpoint, so
-   * they serialise the rows already on screen.
+   * app/audit/router.py). The other tabs have no such endpoint, so their pages
+   * are read one after the other. Either way the file holds every entry the
+   * filters match, not only the page on screen.
    */
   const download = (csv: string, name: string) => {
     const blobUrl = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -108,24 +115,15 @@ export function AuditTrailDashboard() {
       if (tab === "audit") {
         const csv = await exportAuditLogsCsv(logs.filters);
         download(csv, "audit_logs");
-        // Say which rows were NOT covered rather than let the file quietly
-        // disagree with the screen. `action` and `query` are client-side only,
-        // so the server cannot honour them and the CSV is wider than the view.
-        const clientOnly =
-          (logs.filters.action && logs.filters.action !== "all") || logs.filters.query?.trim();
-        toast.success(
-          clientOnly
-            ? t("audit.export.auditDownloadedFilterNote")
-            : t("audit.export.auditDownloaded"),
-        );
+        toast.success(t("audit.export.auditDownloaded"));
         return;
       }
 
       const { rows, name } =
         tab === "data_access"
-          ? { rows: dataAccess.rows as Record<string, unknown>[], name: "data_access_log" }
+          ? { rows: (await readAllPages(listDataAccessLogs, dataAccess.filters)) as Record<string, unknown>[], name: "data_access_log" }
           : tab === "files"
-            ? { rows: files.rows as unknown as Record<string, unknown>[], name: "file_access_log" }
+            ? { rows: (await readAllPages(listFileAccessLogs, files.filters)) as unknown as Record<string, unknown>[], name: "file_access_log" }
             : { rows: integrity.checks as unknown as Record<string, unknown>[], name: "integrity_checks" };
 
       if (rows.length === 0) {
@@ -227,88 +225,47 @@ export function AuditTrailDashboard() {
 
       {tab === "audit" ? (
         <>
-        {logs.error || detail.error ? (
-          <Typography role="alert" sx={{ color: meridian.danger, fontSize: "0.875rem" }}>
-            {logs.error ?? detail.error}
-          </Typography>
-        ) : null}
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", lg: "340px 1fr" },
-            gap: 2.5,
-            alignItems: "start",
-          }}
-        >
-          <AuditLogListPanel
+          <LoadError message={logs.error} />
+          <AuditLogTable
             rows={logs.rows}
             total={logs.total}
-            page={logs.page}
-            pageSize={logs.pageSize}
-            onPageChange={logs.setPage}
             loading={logs.loading}
-            query={logs.filters.query ?? ""}
-            action={logs.filters.action ?? "all"}
-            resourceType={logs.filters.resource_type ?? "all"}
-            from={logs.filters.from ?? ""}
-            to={logs.filters.to ?? ""}
-            selectedKey={selectedKey}
-            onQueryChange={logs.setQuery}
-            onActionChange={logs.setAction}
-            onResourceTypeChange={logs.setResourceType}
+            filters={logs.filters}
+            onChange={logs.change}
             resourceTypes={resourceTypes}
-            onFromChange={logs.setFrom}
-            onToChange={logs.setTo}
-            onSelect={handleSelect}
           />
-          <AuditEntryDetail entry={detail.entry ?? selected} loading={detail.loading && !selected} />
-        </Box>
         </>
       ) : null}
 
       {tab === "data_access" ? (
         <>
-        {dataAccess.error ? (
-          <Typography role="alert" sx={{ color: meridian.danger, fontSize: "0.875rem" }}>
-            {dataAccess.error}
-          </Typography>
-        ) : null}
-        <DataAccessLogPanel
-          rows={dataAccess.rows}
-          loading={dataAccess.loading}
-          query={dataAccess.filters.query ?? ""}
-          accessChannel={dataAccess.filters.access_channel ?? "all"}
-          onQueryChange={dataAccess.setQuery}
-          onAccessChannelChange={dataAccess.setAccessChannel}
-        />
+          <LoadError message={dataAccess.error} />
+          <DataAccessLogPanel
+            rows={dataAccess.rows}
+            total={dataAccess.total}
+            loading={dataAccess.loading}
+            filters={dataAccess.filters}
+            onChange={dataAccess.change}
+          />
         </>
       ) : null}
 
       {tab === "files" ? (
         <>
-        {files.error ? (
-          <Typography role="alert" sx={{ color: meridian.danger, fontSize: "0.875rem" }}>
-            {files.error}
-          </Typography>
-        ) : null}
-        <FileAccessLogPanel
-          rows={files.rows}
-          loading={files.loading}
-          query={files.filters.query ?? ""}
-          action={files.filters.action ?? "all"}
-          onQueryChange={files.setQuery}
-          onActionChange={files.setAction}
-        />
+          <LoadError message={files.error} />
+          <FileAccessLogPanel
+            rows={files.rows}
+            total={files.total}
+            loading={files.loading}
+            filters={files.filters}
+            onChange={files.change}
+          />
         </>
       ) : null}
 
       {tab === "integrity" ? (
         <>
-        {integrity.error ? (
-          <Typography role="alert" sx={{ color: meridian.danger, fontSize: "0.875rem" }}>
-            {integrity.error}
-          </Typography>
-        ) : null}
+        <LoadError message={integrity.error} />
         <IntegrityArchivePanel
           checks={integrity.checks}
           archives={integrity.archives}

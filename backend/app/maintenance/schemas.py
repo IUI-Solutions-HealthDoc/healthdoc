@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MaintenanceType = Literal["preventive", "breakdown", "calibration", "qa_check"]
 
@@ -20,6 +20,14 @@ class MaintenanceLogCreate(BaseModel):
     downtime_minutes: int | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=10_000)
     mark_equipment_working: bool = False
+    #: The visit did not fix it, or a new fault was found: the register says so too.
+    mark_equipment_down: bool = False
+
+    @model_validator(mode="after")
+    def _one_state(self) -> "MaintenanceLogCreate":
+        if self.mark_equipment_working and self.mark_equipment_down:
+            raise ValueError("a machine is left either working or not working")
+        return self
 
     @field_validator("machine_id", "performed_by_vendor", "notes")
     @classmethod

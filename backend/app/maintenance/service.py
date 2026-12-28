@@ -144,6 +144,16 @@ async def create_maintenance_log(
                 reason=f"Returned to service after {payload.maintenance_type} maintenance ({payload.performed_by_vendor})",
                 user_id=actor_id,
             )
+        # A breakdown was logged while the register still said "Working"
+        # (QA, 28 Dec 2026).
+        if payload.mark_equipment_down and linked_equipment.status == "working":
+            await equipment_service.change_status(
+                db,
+                linked_equipment,
+                to_status="down",
+                reason=payload.notes or f"Not working after {payload.maintenance_type} visit ({payload.performed_by_vendor})",
+                user_id=actor_id,
+            )
         if payload.maintenance_type == "preventive" and linked_equipment.pm_interval_days:
             performed_day = payload.performed_at.astimezone(UTC).date()
             linked_equipment.next_pm_due_at = performed_day + timedelta(

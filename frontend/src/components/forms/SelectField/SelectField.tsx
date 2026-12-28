@@ -5,6 +5,7 @@ export default function SelectField({
   options,
   registration,
   error,
+  required = false,
 }: SelectFieldProps) {
   const fieldId = `field-${registration.name}`;
   const errorId = `${fieldId}-error`;
@@ -13,10 +14,12 @@ export default function SelectField({
     <div className="space-y-2">
       <label htmlFor={fieldId} className="text-sm font-medium">
         {label}
+        {required ? <span aria-hidden="true" className="text-danger"> *</span> : null}
       </label>
 
       <select
         id={fieldId}
+        aria-required={required || undefined}
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className="

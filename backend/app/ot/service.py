@@ -11,6 +11,8 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Admission
+from app.audit.actions import AuditAction
+from app.audit.service import write_audit_log
 from app.common.patient_scope import require_patient_scope, require_visit_scope
 from app.opd.models import Visit
 from app.ot.models import OtRecord, OtSchedule
@@ -501,6 +503,26 @@ async def complete_ot_case(
     )
     db.add(record)
     await db.flush()
+    # ot_records has no facility of its own for the automatic trail to use.
+    await write_audit_log(
+        db,
+        facility_id=facility_id,
+        action=AuditAction.CREATE,
+        resource_type="ot_records",
+        resource_id=record.id,
+        user_id=actor_user_id,
+        patient_id=schedule.patient_id,
+        visit_id=schedule.visit_id,
+        department_id=schedule.department_id,
+        new_value={
+            "ot_schedule_id": str(schedule_id),
+            "procedure_performed": record.procedure_performed,
+            "surgeon_user_id": str(record.surgeon_user_id),
+            "anesthetist_user_id": str(record.anesthetist_user_id) if record.anesthetist_user_id else None,
+            "started_at": started_at.isoformat(),
+            "ended_at": ended_at.isoformat(),
+        },
+    )
 
     patient = (
         await db.execute(select(Patient).where(Patient.id == schedule.patient_id))

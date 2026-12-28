@@ -73,7 +73,7 @@ async def realm_role_members(role: str) -> frozenset[str]:
                 503,
                 detail={
                     "code": "role_directory_unavailable",
-                    "message": "Cannot confirm which staff are doctors right now. Try again in a minute.",
+                    "message": f"Cannot confirm which staff hold the {role} role right now. Try again in a minute.",
                 },
             ) from None
         _cache[role] = (time.monotonic(), members)

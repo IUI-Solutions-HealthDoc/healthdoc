@@ -686,3 +686,20 @@ async def test_an_existing_ward_can_be_given_rules_and_then_refuses_the_wrong_pa
     assert foreign.value.status_code == 404
     with pytest.raises(ValueError):
         wards.WardRules(min_age_years=40, max_age_years=12)
+
+
+async def test_tasks_can_be_found_by_bed_number(db, seed):
+    caller, ward, _occupied, _admission = await _admitted(db, seed)
+    nine = await seed_bed(db, ward_id=ward.id, bed_number="F-09")
+    ten = await seed_bed(db, ward_id=ward.id, bed_number="F_10")
+    task = await _raise(db, caller, ward, nine)
+    other = await _raise(db, caller, ward, ten)
+
+    async def found(bed):
+        rows = await housekeeping.list_tasks(current_db_user=caller, db=db, state="open", ward_id=None, bed=bed)
+        return {row.id for row in rows}
+
+    assert await found("f-09") == {task.id}
+    assert await found("F") == {task.id, other.id}
+    assert await found("F_1") == {other.id}, "an underscore is a character, not a wildcard"
+    assert await found("F_0") == set()

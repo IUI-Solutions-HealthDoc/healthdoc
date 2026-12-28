@@ -29,7 +29,7 @@ from app.integrations.abdm.models import ScanShareTicket
 from app.inventory.models import InventoryBatch, InventoryItem, StockLocation
 from app.mch.models import AncVisit, Delivery, Pregnancy
 from app.monitor.models import DiagnosisDailyCount, FacilityPulse, MonitorScope
-from app.opd.models import Diagnosis, Encounter, IcdCode, Visit
+from app.opd.models import VISIT_CLOSED_STATUSES, Diagnosis, Encounter, IcdCode, Visit
 from app.orders.models import Order, Prescription
 from app.pathology.models import LabOrderItem
 from app.patients.models import Patient
@@ -52,7 +52,6 @@ EXPIRY_HORIZON_DAYS = 30
 #: Bounds on the drill-down lists: enough to act on, small enough to keep every capture.
 DETAIL_LIMIT = 50
 
-_ED_CLOSED = ("completed", "cancelled", "lwbs", "closed")
 _LAB_OPEN = ("placed", "accepted", "in_progress")
 
 # Status thresholds, shown on the board so a red is never unexplained.
@@ -85,7 +84,7 @@ async def capture_facility(db: AsyncSession, facility: Facility, *, now: datetim
         select(func.count(Visit.id)).where(
             Visit.facility_id == facility.id,
             Visit.visit_type == "emergency",
-            Visit.status.not_in(_ED_CLOSED),
+            Visit.status.not_in(VISIT_CLOSED_STATUSES),
         )
     )
     # Occupancy from admissions: beds.status is a mirror and drifts.

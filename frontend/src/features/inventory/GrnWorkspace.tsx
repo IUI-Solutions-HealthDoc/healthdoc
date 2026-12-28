@@ -79,6 +79,9 @@ export function GrnWorkspace() {
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [rows, setRows] = useState<GrnListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from `error`: a refused receipt is explained beside its button,
+  // not at the top of a page the user has scrolled past.
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [purchaseOrderId, setPurchaseOrderId] = useState("");
@@ -182,6 +185,18 @@ export function GrnWorkspace() {
     [lines],
   );
 
+  /** Names every required field the line still needs, quantity included. */
+  const missingOn = (line: GrnItemDraft): string | null => {
+    if (!incompleteLines.includes(line)) return null;
+    const missing = [
+      !line.item_id && t("inventory.col.item"),
+      !line.batch_number.trim() && t("inventory.grn.batchNo"),
+      !line.expiry_date && t("inventory.grn.expiry"),
+      !(Number(line.quantity) > 0) && t("inventory.field.quantity"),
+    ].filter(Boolean);
+    return t("inventory.grn.lineNeeds", { fields: missing.join(", ") });
+  };
+
   const canSubmit =
     Boolean(supplierId) &&
     Boolean(receivedDate) &&
@@ -202,6 +217,7 @@ export function GrnWorkspace() {
 
   const submit = async () => {
     setBusy(true);
+    setSubmitError(null);
     try {
       await createGrn({
         supplier_id: supplierId,
@@ -225,7 +241,7 @@ export function GrnWorkspace() {
       toast.success(t("inventory.grn.recordedToast"));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.recordReceipt"));
+      setSubmitError(reason instanceof ApiError ? reason.message : t("inventory.err.recordReceipt"));
     } finally {
       setBusy(false);
     }
@@ -534,9 +550,7 @@ export function GrnWorkspace() {
                   </div>
                 ) : null}
               </div>
-              {line.item_id && (!line.batch_number.trim() || !line.expiry_date) ? (
-                <p className="mt-2 text-xs text-amber-800">{t("inventory.grn.batchAndExpiryRequired")}</p>
-              ) : null}
+              {missingOn(line) ? <p className="mt-2 text-xs text-amber-800">{missingOn(line)}</p> : null}
             </div>
           ))}
           <button
@@ -548,6 +562,11 @@ export function GrnWorkspace() {
           </button>
         </div>
 
+        {submitError ? (
+          <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+            {submitError}
+          </p>
+        ) : null}
         <button
           type="button"
           disabled={!canSubmit}

@@ -22,6 +22,7 @@ from app.admissions.models import Bed, Ward
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.search import escape_like
 from app.housekeeping import service
 from app.housekeeping.models import OPEN_STATUSES, TASK_PRIORITIES, TASK_TYPES, HousekeepingTask
 from app.laundry.models import LINEN_ITEM_TYPES
@@ -155,6 +156,7 @@ async def list_tasks(
     db: AsyncSession = Depends(get_db),
     state: Literal["open", "closed"] = Query("open"),
     ward_id: uuid.UUID | None = Query(None),
+    bed: str | None = Query(None, max_length=30, description="Part of a bed number"),
     limit: int | None = Query(None, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> list[TaskOut]:
@@ -163,6 +165,8 @@ async def list_tasks(
     ).where(HousekeepingTask.facility_id == current_db_user.facility_id)
     if ward_id is not None:
         base = base.where(HousekeepingTask.ward_id == ward_id)
+    if isinstance(bed, str) and bed.strip():
+        base = base.where(Bed.bed_number.ilike(f"%{escape_like(bed)}%", escape="\\"))
     if (clause := ward_filter(current_db_user)) is not None:
         base = base.where(clause)
     awaiting_verification = and_(

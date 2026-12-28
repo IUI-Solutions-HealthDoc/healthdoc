@@ -35,6 +35,7 @@ export type ProgramVisit = {
   metrics?: Record<string, unknown> | null;
   clinical_summary?: string | null;
   conducted_by?: string | null;
+  conducted_by_name?: string | null;
   created_at: string;
 };
 

@@ -76,6 +76,7 @@ export default function AddIntakeOutputForm({
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label={t("nurse.ui.entryType")}
+            required
             options={ENTRY_TYPES.map((type) => ({
               label: type.label,
               value: type.value,
@@ -86,6 +87,7 @@ export default function AddIntakeOutputForm({
 
           <NumberField
             label={t("nurse.ui.volumeMl")}
+            required
             placeholder="500"
             // Same NaN trap as AddVitalsForm: a blank number input reads as
             // NaN, which turns "Volume must be greater than 0" into a bare
@@ -100,6 +102,7 @@ export default function AddIntakeOutputForm({
 
           <DateTimeField
             label={t("nurse.ui.recordedAt")}
+            required
             max={localDateTimeNow()}
             registration={register("recorded_at")}
             error={errors.recorded_at}
@@ -117,7 +120,7 @@ export default function AddIntakeOutputForm({
         <FormActions
           isSubmitting={isSubmitting}
           submitLabel={t("immunization.record.saveRecord")}
-          resetLabel="Reset"
+          resetLabel={t("common.reset")}
           onReset={handleReset}
         />
       </form>

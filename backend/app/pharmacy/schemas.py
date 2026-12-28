@@ -585,7 +585,10 @@ class AdjustmentListOut(BaseModel):
 
 
 class PharmacyReturnCreate(BaseModel):
-    patient_id: UUID
+    """Medicine back from a patient, or unused ward stock from a ward."""
+
+    patient_id: UUID | None = None
+    ward_id: UUID | None = None
     dispense_id: UUID | None = None
     item_id: UUID
     batch_id: UUID | None = None
@@ -593,13 +596,28 @@ class PharmacyReturnCreate(BaseModel):
     return_reason: str = Field(..., min_length=1)
     disposition: str = Field(..., pattern="^(resalable|quarantine|damaged|expired)$")
 
+    @model_validator(mode="after")
+    def _one_source(self) -> "PharmacyReturnCreate":
+        if (self.patient_id is None) == (self.ward_id is None):
+            raise ValueError("Choose the patient or the ward the medicine came back from.")
+        if self.ward_id is not None and self.dispense_id is not None:
+            raise ValueError("A dispense belongs to a patient, not to a ward.")
+        if self.ward_id is not None and self.batch_id is None:
+            raise ValueError("Choose the batch the ward is returning.")
+        return self
+
 
 class PharmacyReturnOut(BaseModel):
     model_config = {"from_attributes": True}
 
     id: UUID
     facility_id: UUID
-    patient_id: UUID
+    patient_id: UUID | None = None
+    patient_name: str | None = None
+    patient_uhid: str | None = None
+    ward_id: UUID | None = None
+    ward_name: str | None = None
+    ward_name_hi: str | None = None
     dispense_id: UUID | None = None
     item_id: UUID
     batch_id: UUID | None = None
@@ -616,6 +634,31 @@ class PharmacyReturnOut(BaseModel):
 class PharmacyReturnListOut(BaseModel):
     items: list[PharmacyReturnOut]
     total: int
+
+
+class ReturnWardOut(BaseModel):
+    id: UUID
+    name: str
+    name_hi: str | None = None
+    #: Stock is issued to a department, so a ward without one has nothing to return.
+    department_name: str | None = None
+    department_name_hi: str | None = None
+
+
+class WardIssuedItemOut(BaseModel):
+    item_id: UUID
+    item_name: str
+    batch_id: UUID
+    batch_number: str
+    expiry_date: date
+    issued_quantity: Decimal
+    returned_quantity: Decimal
+    returnable_quantity: Decimal
+    last_issued_at: datetime
+
+
+class WardIssuedItemListOut(BaseModel):
+    items: list[WardIssuedItemOut]
 
 
 class PatientDispensedItemOut(BaseModel):

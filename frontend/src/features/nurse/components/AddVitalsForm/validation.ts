@@ -7,7 +7,16 @@ export const addVitalsSchema = z
     encounter_id: z.string().optional(),
     admission_id: z.string().optional(),
 
-    measured_at: z.string().min(1),
+    // A datetime-local value carries no zone. Sent as it was typed, the server
+    // stored 12:25 pm as 12:25 UTC and every chart showed it as 5:55 pm.
+    measured_at: z
+      .string()
+      .min(1, { error: () => translate("nurse.msg.recordedTimeIsRequired") })
+      .refine((val) => !isNaN(Date.parse(val)), { error: () => translate("nurse.msg.enterAValidDateAndTime") })
+      .refine((val) => Date.parse(val) <= Date.now() + 5 * 60_000, {
+        error: () => translate("nurse.msg.measuredTimeCannotBeFuture"),
+      })
+      .transform((val) => new Date(val).toISOString()),
 
     height_cm: z.number().positive({ error: () => translate("nurse.msg.heightMustBeGreaterThan0") }).optional(),
     weight_kg: z.number().positive({ error: () => translate("nurse.msg.weightMustBeGreaterThan0") }).optional(),

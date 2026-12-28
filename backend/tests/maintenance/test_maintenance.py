@@ -335,3 +335,32 @@ async def test_maintenance_enforces_equipment_department_ownership_and_hod_scope
         enforce_department_id=department.id,
     )
     assert ok.equipment_id == own_machine.id
+
+
+async def test_a_breakdown_can_mark_the_machine_as_not_working(db, seed):
+    """A breakdown was logged while the register went on saying Working."""
+    from app.equipment.models import Equipment
+
+    department, _room, actor = seed
+    machine = Equipment(
+        id=uuid.uuid4(), facility_id=department.facility_id, department_id=department.id,
+        name="Anaesthesia machine", category="surgical", asset_tag="OT-AN-01", status="working",
+        is_critical=True, created_by=actor.id,
+    )
+    db.add(machine)
+    await db.flush()
+
+    async def log(**fields):
+        return await service.create_maintenance_log(
+            db, facility_id=department.facility_id, actor_id=actor.id,
+            payload=_payload(department.id, machine_id="OT-AN-01", equipment_id=machine.id,
+                             maintenance_type="breakdown", **fields))
+
+    await log(notes="Vendor called")
+    assert machine.status == "working", "the register changes only when the person says so"
+    await log(notes="Gas leak", mark_equipment_down=True)
+    assert machine.status == "down"
+
+    with pytest.raises(ValidationError):
+        _payload(department.id, maintenance_type="breakdown", equipment_id=machine.id,
+                 mark_equipment_down=True, mark_equipment_working=True)

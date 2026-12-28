@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.actions import AuditAction
+from app.audit.service import write_audit_log
 from app.common.business_date import get_business_date
 from app.common.config import get_settings
 from app.common.enums import OrderStatus, QueuePriority, QueueTokenStatus, VisitType
@@ -1403,7 +1405,38 @@ async def create_roster_entry(
             ) from e
         raise
     await db.refresh(entry)
+    await _audit_roster(db, entry, department, action=AuditAction.CREATE)
     return entry
+
+
+async def _roster_facts(db: AsyncSession, entry: Roster, department: Department) -> dict:
+    """A roster row in words an auditor can read, not ids."""
+    staff = await db.get(User, entry.staff_user_id)
+    room = await db.get(Room, entry.room_id) if entry.room_id else None
+    return {
+        "staff": staff.full_name if staff else str(entry.staff_user_id),
+        "department": department.name,
+        "roster_date": entry.roster_date.isoformat(),
+        "shift": entry.shift,
+        "room": room.room_number if room else None,
+        "is_available": entry.is_available,
+    }
+
+
+async def _audit_roster(
+    db: AsyncSession, entry: Roster, department: Department, *, action: str, before: dict | None = None
+) -> None:
+    """Rosters carry no facility_id, so the automatic trail cannot cover them."""
+    await write_audit_log(
+        db,
+        facility_id=department.facility_id,
+        action=action,
+        resource_type="rosters",
+        resource_id=entry.id,
+        department_id=entry.department_id,
+        old_value=before,
+        new_value=await _roster_facts(db, entry, department),
+    )
 
 
 async def _refuse_shared_consulting_room(
@@ -1490,6 +1523,7 @@ async def update_roster_room(
                 staff=staff, exclude_roster_id=entry.id,
             )
 
+    before = await _roster_facts(db, entry, department)
     entry.room_id = room_id
     # A clinic already opened from this row without a room picks the room up,
     # so the desk card and the waiting-room screen stop saying "not assigned".
@@ -1507,6 +1541,7 @@ async def update_roster_room(
             queue.room_id = room_id
     await db.flush()
     await db.refresh(entry)
+    await _audit_roster(db, entry, department, action=AuditAction.UPDATE, before=before)
     return entry
 
 
@@ -1622,9 +1657,11 @@ async def update_roster_availability(
     if "hod" in caller_roles and caller_department_id != entry.department_id:
         raise HTTPException(403, "hod may only act within their own department")
  
+    before = await _roster_facts(db, entry, department)
     entry.is_available = is_available
     await db.flush()
     await db.refresh(entry)
+    await _audit_roster(db, entry, department, action=AuditAction.UPDATE, before=before)
     #only notify the HOD when an ADMIN made this change
     pending_event = None
     if "hod" not in caller_roles and "admin" in caller_roles:

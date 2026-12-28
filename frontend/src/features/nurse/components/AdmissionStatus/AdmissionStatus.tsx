@@ -1,4 +1,5 @@
 import { AdmissionStatusProps } from "./AdmissionStatus.types";
+import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -23,7 +24,7 @@ export default function AdmissionStatus({
   admissionId,
   record,
 }: AdmissionStatusProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!admissionId) {
     return (
       <div className="surface-card p-6">
@@ -54,7 +55,7 @@ export default function AdmissionStatus({
 
         {record.updated_at && (
           <span className="text-xs text-muted-foreground" suppressHydrationWarning>
-            {new Date(record.updated_at).toLocaleString()}
+            {formatDateTime(record.updated_at, undefined, locale)}
           </span>
         )}
       </div>

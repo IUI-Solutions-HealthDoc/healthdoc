@@ -131,13 +131,8 @@
     @apply font-sans font-semibold tracking-tight text-foreground;
   }
 
-  /* Mono for dense UI chrome only — form labels stay in UI sans-serif so
-     inputs, selects, and filters share one clean typographic voice. */
-  small,
-  th,
-  caption {
-    @apply font-mono;
-  }
+  /* Table headers and form labels use the UI font like the rest of the page.
+     Mono is only for codes and numbers, set where they are shown. */
 
   label,
   button,

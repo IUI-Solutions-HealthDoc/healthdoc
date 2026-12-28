@@ -35,6 +35,28 @@ const EVENT_STATUS_KEYS: Record<OutboxEvent["status"], MessageKey> = {
   dead_letter: "integration.status.deadLetter",
 };
 
+/** Record types as they appear in `<type>_bundle_built` events. */
+const BUNDLE_LABELS: Record<string, MessageKey> = {
+  discharge_summary: "integration.event.dischargeSummary",
+  dischargesummary: "integration.event.dischargeSummary",
+  prescription: "integration.event.prescription",
+  diagnosticreport: "integration.event.diagnosticReport",
+  opconsultation: "integration.event.opConsultation",
+  wellnessrecord: "integration.event.wellnessRecord",
+  immunizationrecord: "integration.event.immunizationRecord",
+  healthdocumentrecord: "integration.event.healthDocument",
+  invoice: "integration.event.invoice",
+};
+
+/** The stored code in words: "Discharge summary ready to send". */
+function eventLabel(code: string, t: (key: MessageKey) => string): string {
+  if (code === "abha_linked") return t("integration.event.abhaLinked");
+  if (code === "abha_unlinked") return t("integration.event.abhaUnlinked");
+  const bundle = /^(.+)_bundle_built$/.exec(code);
+  const key = bundle ? BUNDLE_LABELS[bundle[1]!] : undefined;
+  return key ? t(key) : code.replaceAll("_", " ");
+}
+
 function formatLag(seconds: number, locale: "en" | "hi"): string {
   const s = Math.max(0, Math.round(seconds));
   const u = locale === "hi"
@@ -65,10 +87,12 @@ export function IntegrationConsole() {
   const [inspectItem, setInspectItem] = useState<OutboxDeadLetter | null>(null);
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadData = async () => {
     try {
       setLoading(true);
+      setError(null);
       const [m, d, e] = await Promise.all([
         fetchOutboxMetrics(),
         fetchDeadLetters(),
@@ -78,7 +102,8 @@ export function IntegrationConsole() {
       setDeadLetters(d);
       setEvents(e);
     } catch (err) {
-      console.error("Failed to load integration outbox data:", err);
+      // Zeroes and an empty queue would read as "nothing is waiting".
+      setError(err instanceof Error ? err.message : t("integration.loadFailed"));
     } finally {
       setLoading(false);
     }
@@ -95,13 +120,13 @@ export function IntegrationConsole() {
       await replayDeadLetter(dl.id);
       setSuccessMsg(
         t("integration.replaySuccess", {
-          eventType: dl.event_type,
+          eventType: eventLabel(dl.event_type, t),
           idPrefix: dl.id.slice(0, 8),
         }),
       );
       await loadData();
     } catch (err: unknown) {
-      console.error("Replay failed:", err);
+      setError(err instanceof Error ? err.message : t("integration.replayFailed"));
     } finally {
       setReplayingId(null);
     }
@@ -124,7 +149,7 @@ export function IntegrationConsole() {
             <span className="text-[11px] font-semibold text-muted-foreground uppercase">{t("integration.metric.pendingQueue")}</span>
             <Clock className="h-4 w-4 text-amber-500" />
           </div>
-          <div className="mt-2 text-2xl font-black text-foreground">{metrics?.pending_count ?? 0}</div>
+          <div className="mt-2 text-2xl font-black text-foreground">{metrics?.pending_count ?? "—"}</div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.pendingHint")}</p>
         </div>
 
@@ -133,7 +158,7 @@ export function IntegrationConsole() {
             <span className="text-[11px] font-semibold text-muted-foreground uppercase">{t("integration.metric.inFlight")}</span>
             <Activity className="h-4 w-4 text-sky-500" />
           </div>
-          <div className="mt-2 text-2xl font-black text-foreground">{metrics?.in_flight_count ?? 0}</div>
+          <div className="mt-2 text-2xl font-black text-foreground">{metrics?.in_flight_count ?? "—"}</div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.inFlightHint")}</p>
         </div>
 
@@ -142,7 +167,7 @@ export function IntegrationConsole() {
             <span className="text-[11px] font-semibold text-muted-foreground uppercase">{t("integration.metric.delivered")}</span>
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
           </div>
-          <div className="mt-2 text-2xl font-black text-foreground">{metrics?.sent_count ?? 0}</div>
+          <div className="mt-2 text-2xl font-black text-foreground">{metrics?.sent_count ?? "—"}</div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.deliveredHint")}</p>
         </div>
 
@@ -151,7 +176,7 @@ export function IntegrationConsole() {
             <span className="text-[11px] font-semibold text-destructive uppercase">{t("integration.metric.dlq")}</span>
             <AlertOctagon className="h-4 w-4 text-destructive" />
           </div>
-          <div className="mt-2 text-2xl font-black text-destructive">{metrics?.dead_letter_count ?? 0}</div>
+          <div className="mt-2 text-2xl font-black text-destructive">{metrics?.dead_letter_count ?? "—"}</div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.dlqHint")}</p>
         </div>
 
@@ -161,11 +186,17 @@ export function IntegrationConsole() {
             <Radio className="h-4 w-4 text-primary" />
           </div>
           <div className="mt-2 text-2xl font-black text-foreground whitespace-nowrap">
-            {formatLag(metrics?.delivery_lag_seconds ?? 0, locale)}
+            {metrics ? formatLag(metrics.delivery_lag_seconds ?? 0, locale) : "—"}
           </div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.publishLagHint")}</p>
         </div>
       </div>
+
+      {error ? (
+        <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
 
       {successMsg && (
         <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-3 text-xs text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
@@ -237,8 +268,8 @@ export function IntegrationConsole() {
                   <tbody className="divide-y divide-border">
                     {deadLetters.map((dl) => (
                       <tr key={dl.id} className="hover:bg-muted/30">
-                        <td className="p-3 font-mono font-bold text-foreground">
-                          {dl.event_type}
+                        <td className="p-3 font-semibold text-foreground" title={dl.event_type}>
+                          {eventLabel(dl.event_type, t)}
                         </td>
                         <td className="p-3 text-muted-foreground">
                           <span className="font-semibold text-foreground uppercase">{dl.aggregate_type}</span>:{" "}
@@ -295,7 +326,7 @@ export function IntegrationConsole() {
                   {events.map((e) => (
                     <tr key={e.id} className="hover:bg-muted/30">
                       <td className="p-3 font-mono font-bold text-muted-foreground">{e.sequence}</td>
-                      <td className="p-3 font-mono font-semibold text-foreground">{e.event_type}</td>
+                      <td className="p-3 font-semibold text-foreground" title={e.event_type}>{eventLabel(e.event_type, t)}</td>
                       <td className="p-3 text-muted-foreground">
                         {e.aggregate_type} ({e.aggregate_id.slice(0, 8)})
                       </td>
@@ -353,7 +384,7 @@ export function IntegrationConsole() {
             <div className="mt-4 space-y-3">
               <div className="p-3 rounded-xl bg-muted/40 border border-border text-xs space-y-1">
                 <div>
-                  <strong>{t("integration.modal.event")}</strong> <span className="font-mono">{inspectItem.event_type}</span>
+                  <strong>{t("integration.modal.event")}</strong> {eventLabel(inspectItem.event_type, t)}
                 </div>
                 <div>
                   <strong>{t("integration.modal.aggregate")}</strong> {inspectItem.aggregate_type} ({inspectItem.aggregate_id})

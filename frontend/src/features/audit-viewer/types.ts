@@ -59,13 +59,6 @@ export type AuditLog = {
   patient_display?: string | null;
 };
 
-export type AuditLogListResponse = {
-  items: AuditLog[];
-  page: number;
-  page_size: number;
-  total: number;
-};
-
 /** Schema §4.4 data_access_log — GET /audit/data-access. The endpoint is live
  *  (audit/compliance_router.py); this comment previously said 'not implemented
  *  on BE yet' while the file's own filter comment 20 lines below already
@@ -127,28 +120,31 @@ export type FileAccessLog = {
   file_name?: string;
 };
 
-export type AuditLogFilters = {
+/** What every log on this screen can be asked for. All of it runs on the server. */
+export type LogFilters = {
   query?: string;
-  action?: string | "all";
-  resource_type?: string | "all";
-  user_id?: string;
-  patient_id?: string;
+  /** Facility dates, YYYY-MM-DD, both inclusive. */
   from?: string;
   to?: string;
-  page?: number;
-  page_size?: number;
+  page: number;
+  page_size: number;
 };
 
-export type FileAccessFilters = {
-  query?: string;
-  action?: FileAccessAction | "all";
+export type LogPage<Row> = { items: Row[]; total: number };
+
+export type AuditLogFilters = LogFilters & {
+  action: string;
+  resource_type: string;
 };
 
-export type DataAccessFilters = {
-  /** Client-side over the loaded page — no server equivalent. */
-  query?: string;
-  /** Client-side over the loaded page — no server equivalent. */
-  access_channel?: AccessChannel | "all";
-  /** Real server filter: GET /audit/data-access?consent_id=. */
-  consent_id?: string;
+export type FileAccessFilters = LogFilters & {
+  action: FileAccessAction | "all";
+};
+
+/** Named after what the Flags column shows. */
+export type ConsentFlag = "consent_ok" | "not_required" | "missing" | "emergency";
+
+export type DataAccessFilters = LogFilters & {
+  access_channel: AccessChannel | "all";
+  flag: ConsentFlag | "all";
 };

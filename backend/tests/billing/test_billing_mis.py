@@ -8,7 +8,7 @@ by name as the thing "four other PRs this week" got wrong.
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import httpx
@@ -85,6 +85,29 @@ class TestFacilityScoping:
         # The `facility` invoice never appears in `other_facility`'s results —
         # this is the exact bug the reviewer flagged in four other PRs.
         assert result.total_balance_due == Decimal("500.00")
+
+
+class TestPendingInvoiceDates:
+    async def test_only_invoices_raised_on_the_chosen_days_count(self, db, facility, patient, visit, user):
+        invoice = await seed_draft_invoice(
+            db, facility_id=facility, patient_id=patient, visit_id=visit,
+            created_by=user, gross_amount="100.00", net_amount="100.00",
+        )
+        # 23:30 on 24 December in the hospital is still the 24th, though UTC
+        # and the server's own day differ.
+        await db.execute(sa.text(
+            "UPDATE invoices SET status = 'issued', created_at = '2026-12-24T18:00:00+00' WHERE id = :id"
+        ), {"id": invoice})
+
+        on_the_day = await service.get_pending_invoices(
+            db, facility, date_from=date(2026, 12, 24), date_to=date(2026, 12, 24))
+        day_after = await service.get_pending_invoices(
+            db, facility, date_from=date(2026, 12, 25), date_to=date(2026, 12, 26))
+        every_day = await service.get_pending_invoices(db, facility)
+
+        assert (on_the_day.count, on_the_day.total_balance_due) == (1, Decimal("100.00"))
+        assert (day_after.count, day_after.total_balance_due) == (0, Decimal("0"))
+        assert every_day.count == 1
 
 
 class TestDailyRevenue:

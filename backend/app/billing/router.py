@@ -846,11 +846,14 @@ async def get_daily_revenue(
     summary="Invoices with an outstanding balance for the caller's facility",
 )
 async def get_pending_invoices(
+    date_from: date | None = Query(None, description="Only invoices raised on or after this day"),
+    date_to: date | None = Query(None, description="Only invoices raised on or before this day"),
     db: AsyncSession = Depends(get_db),
     user: AuthUser = Depends(require_roles(*_MIS_ROLES)),
 ) -> PendingInvoicesResponse:
     facility_id = await service.facility_id_for_user(db, keycloak_sub=user.sub)
-    return await service.get_pending_invoices(db, facility_id=facility_id)
+    return await service.get_pending_invoices(
+        db, facility_id=facility_id, date_from=date_from, date_to=date_to)
 
 
 @router.get(

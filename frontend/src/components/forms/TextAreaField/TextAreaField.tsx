@@ -7,6 +7,7 @@ export default function TextAreaField({
   maxLength,
   registration,
   error,
+  required = false,
 }: TextAreaFieldProps) {
   const fieldId = `field-${registration.name}`;
   const errorId = `${fieldId}-error`;
@@ -15,6 +16,7 @@ export default function TextAreaField({
     <div className="space-y-2">
       <label htmlFor={fieldId} className="text-sm font-medium">
         {label}
+        {required ? <span aria-hidden="true" className="text-danger"> *</span> : null}
       </label>
 
       <textarea
@@ -22,6 +24,7 @@ export default function TextAreaField({
         rows={rows}
         placeholder={placeholder}
         maxLength={maxLength}
+        aria-required={required || undefined}
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className="

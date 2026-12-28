@@ -7,6 +7,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.deps import get_current_actor_dependency
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.patient_scope import facility_today
@@ -23,7 +24,9 @@ from app.ot.schemas import (
 )
 from app.wards.scope import department_filter, is_department_scoped
 
-router = APIRouter(prefix="/ot", tags=["ot"])
+# The actor dependency gives audit entries the person's role and address, not
+# only the user id the schedule row records.
+router = APIRouter(prefix="/ot", tags=["ot"], dependencies=[Depends(get_current_actor_dependency)])
 
 _OT_ROLES = ("doctor", "nurse", "admin", "supervisor", "hod")
 

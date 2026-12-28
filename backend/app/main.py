@@ -14,6 +14,7 @@ from sqlalchemy import text
 from app.audit import (
     listeners as _audit_listeners,  # noqa: F401 — registers SQLAlchemy session hooks
 )
+from app.common.commit_first import CommitBeforeReplyMiddleware
 from app.common.config import get_settings
 from app.common.db import SessionLocal
 from app.common.db_errors import install as install_db_error_handler
@@ -163,6 +164,8 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 install_db_error_handler(app)
+# First added is innermost: it must see the reply before the envelope buffers it.
+app.add_middleware(CommitBeforeReplyMiddleware)
 app.add_middleware(EnvelopeMiddleware)
 app.add_middleware(MetricsMiddleware)
 

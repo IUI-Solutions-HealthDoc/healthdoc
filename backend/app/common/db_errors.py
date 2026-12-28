@@ -46,11 +46,12 @@ def _field(exc: DBAPIError) -> str | None:
     return match.group(1) if match else None
 
 
-async def _refused_by_database(request: Request, exc: DBAPIError) -> JSONResponse:
+def refusal_response(request: Request, exc: DBAPIError) -> JSONResponse | None:
+    """The 4xx for this refusal; None when it is our fault, not the request's."""
     state = _sqlstate(exc) or ""
     refusal = _REFUSALS.get(state) or (_BAD_VALUE if state.startswith("22") else None)
     if refusal is None:
-        raise exc
+        return None
     status, code, message = refusal
     cause = getattr(exc.orig, "__cause__", None)
     # A warning with the constraint: each of these is a check the schema or the
@@ -67,6 +68,13 @@ async def _refused_by_database(request: Request, exc: DBAPIError) -> JSONRespons
     if state == "23514" and (field := _field(exc)):
         detail["field"] = field
     return JSONResponse({"detail": detail}, status_code=status)
+
+
+async def _refused_by_database(request: Request, exc: DBAPIError) -> JSONResponse:
+    response = refusal_response(request, exc)
+    if response is None:
+        raise exc
+    return response
 
 
 def install(app: FastAPI) -> None:

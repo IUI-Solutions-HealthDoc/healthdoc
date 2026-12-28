@@ -30,6 +30,8 @@ export type MetricCardProps = Omit<PaperProps, "children" | "onClick"> & {
   value: ReactNode;
   unit?: string;
   delta?: MetricDelta;
+  /** Small line under the value, such as the day it belongs to. */
+  note?: string;
   icon?: ReactNode;
   loading?: boolean;
   size?: MetricCardSize;
@@ -104,6 +106,7 @@ export const MetricCard = forwardRef<HTMLDivElement, MetricCardProps>(
       value,
       unit,
       delta,
+      note,
       icon,
       loading = false,
       size = "md",
@@ -252,7 +255,7 @@ export const MetricCard = forwardRef<HTMLDivElement, MetricCardProps>(
                 alignItems: "baseline",
                 gap: 0.75,
                 flexWrap: "wrap",
-                mb: delta ? 1.25 : 0,
+                mb: note ? 0.5 : delta ? 1.25 : 0,
               }}
             >
               <Typography
@@ -283,6 +286,12 @@ export const MetricCard = forwardRef<HTMLDivElement, MetricCardProps>(
                 </Typography>
               ) : null}
             </Box>
+
+            {note ? (
+              <Typography component="p" sx={{ m: 0, mb: delta ? 1 : 0, fontSize: "0.75rem", color: meridian.textSecondary }}>
+                {note}
+              </Typography>
+            ) : null}
 
             {delta && direction && colors ? (
               <Box

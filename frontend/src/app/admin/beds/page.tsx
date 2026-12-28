@@ -6,14 +6,17 @@
  * added and taken out of service with a reason, never deleted, because
  * admissions keep pointing at them.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { BED_STATUS_LABELS, type BedStatus } from "@/components/BedGrid/BedGrid.types";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { listDepartments, type Department } from "@/features/admin/api/departments";
+import { WardDepartment } from "@/features/admin/components/WardDepartment";
 import { WardRules, type WardAdmits } from "@/features/admin/components/WardRules";
 import { ApiError, api, newIdempotencyKey } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
+import { useRetryKey } from "@/lib/useRetryKey";
 
 interface Ward extends WardAdmits {
   id: string;
@@ -24,14 +27,15 @@ interface Ward extends WardAdmits {
 interface BedItem {
   bed_id: string;
   bed_number: string;
-  status: string;
+  status: BedStatus;
   occupant: unknown | null;
 }
 
 
 const BED_NUMBER = /^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$/;
 export default function Page() {
-  const { t } = useLocale();
+  const { t, localizeField } = useLocale();
+  const retry = useRetryKey();
   const [wards, setWards] = useState<Ward[] | null>(null);
   const [wardId, setWardId] = useState("");
   const [beds, setBeds] = useState<BedItem[] | null>(null);
@@ -56,8 +60,8 @@ export default function Page() {
   // and housekeeping screens (owner decision, 15 Dec 2026).
   useEffect(() => {
     listDepartments()
-      .then((page) => setDepartments(page.items.filter((d) => d.is_active)))
-      .catch(() => setDepartments([]));
+      .then((page) => setDepartments(page.items))
+      .catch((reason) => setError(reason instanceof ApiError ? reason.message : translate("admin.departments.errLoad")));
   }, []);
 
   const loadWards = useCallback(async (selectId?: string) => {
@@ -78,14 +82,17 @@ export default function Page() {
     void loadWards();
   }, [loadWards]);
 
+  // Only the last ward asked for may fill the table.
+  const wanted = useRef("");
   const loadBeds = useCallback(async (id: string) => {
     if (!id) return;
+    wanted.current = id;
     setBeds(null);
     try {
       const grid = await api<{ items: BedItem[] }>(`/wards/${id}/beds`);
-      setBeds(grid.items);
+      if (wanted.current === id) setBeds(grid.items);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : translate("admin.msg.bedsCouldNotBeLoaded"));
+      if (wanted.current === id) setError(reason instanceof ApiError ? reason.message : translate("admin.msg.bedsCouldNotBeLoaded"));
     }
   }, []);
 
@@ -112,8 +119,13 @@ export default function Page() {
     () => api(`/wards/${wardId}/beds`, {
       method: "POST",
       body: JSON.stringify({ bed_number: number.trim() }),
-      idempotencyKey: newIdempotencyKey(),
-    }).then(() => setNumber("")),
+      // The same key for a retry, so a lost reply is answered with the bed it
+      // made and not with "already exists".
+      idempotencyKey: retry.keyFor(["bed", wardId, number.trim()]),
+    }).then(() => {
+      retry.saved();
+      setNumber("");
+    }),
     translate("admin.msg.bedValueAdded", undefined, { value: number.trim().toUpperCase() }),
   );
 
@@ -129,7 +141,7 @@ export default function Page() {
     const nextNum = editBedNumber.trim();
     if (!BED_NUMBER.test(nextNum)) {
       setMessage(null);
-      setError(`"${nextNum}" is not a valid bed number. Use letters and digits, optionally joined by a single space, dot, slash or hyphen (e.g. 7, A-12, ICU 3).`);
+      setError(t("admin.wards.invalidBedNumber", { number: nextNum }));
       return;
     }
     void run(
@@ -213,21 +225,25 @@ export default function Page() {
     }
   }
 
-  async function setWardDepartment(departmentId: string) {
-    if (!ward) return;
+  async function setWardDepartment(target: Ward, departmentId: string | null, reason: string): Promise<void> {
     setBusy(true);
     setError(null);
     setMessage(null);
+    const body = { department_id: departmentId, reason };
     try {
-      const updated = await api<Ward>(`/wards/${ward.id}/department`, {
+      const updated = await api<Ward>(`/wards/${target.id}/department`, {
         method: "PATCH",
-        body: JSON.stringify({ department_id: departmentId || null }),
+        body: JSON.stringify(body),
+        idempotencyKey: retry.keyFor(["department", target.id, body]),
       });
+      retry.saved();
       setWards((rows) => rows?.map((w) => (w.id === updated.id ? { ...w, department_id: updated.department_id } : w)) ?? rows);
-      const name = departments.find((d) => d.id === departmentId)?.name;
-      setMessage(name ? `${ward.name} now belongs to ${name}. Its HOD will see it.` : `${ward.name} has no department. HODs will not see it.`);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "The ward's department was not saved.");
+      const department = departments.find((d) => d.id === departmentId);
+      setMessage(department
+        ? t("admin.wards.departmentSaved", { name: target.name, department: localizeField(department.name, department.name_hi) })
+        : t("admin.wards.departmentCleared", { name: target.name }));
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("admin.wards.departmentFailed"));
     } finally {
       setBusy(false);
     }
@@ -304,8 +320,8 @@ export default function Page() {
                 className="mt-1 w-full rounded-md border border-border px-2 py-2"
               >
                 <option value="">{t("admin.wards.noDepartment")}</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
+                {departments.filter((d) => d.is_active).map((d) => (
+                  <option key={d.id} value={d.id}>{localizeField(d.name, d.name_hi)}</option>
                 ))}
               </select>
             </label>
@@ -411,15 +427,6 @@ export default function Page() {
               </select>
             </label>
             <label className="text-sm">
-              <span className="block text-muted-foreground">Department (whose HOD sees this ward)</span>
-              <select value={ward?.department_id ?? ""} disabled={busy || !ward}
-                onChange={(e) => void setWardDepartment(e.target.value)}
-                className="mt-1 rounded-md border border-border px-2 py-2">
-                <option value="">None (nurses, admins and supervisors only)</option>
-                {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
-            </label>
-            <label className="text-sm">
               <span className="block text-muted-foreground">{t("admin.ui.newBedNumber")}</span>
               {(() => {
                 const prefixCounts = new Map<string, number>();
@@ -443,7 +450,7 @@ export default function Page() {
                       value={number}
                       maxLength={20}
                       onChange={(e) => setNumber(e.target.value)}
-                      placeholder={suggested ? `e.g. ${suggested}` : t("admin.ui.eG7OrA12")}
+                      placeholder={suggested ? t("admin.wards.bedExample", { example: suggested }) : t("admin.ui.eG7OrA12")}
                       className="mt-1 rounded-md border border-border px-2 py-2"
                     />
                     {prefixMismatch ? (
@@ -461,19 +468,13 @@ export default function Page() {
                 // instead of silently greying the button out.
                 if (!BED_NUMBER.test(number.trim())) {
                   setMessage(null);
-                  setError(`"${number.trim()}" is not a valid bed number. Use letters and digits, optionally joined by a single space, dot, slash or hyphen (e.g. 7, A-12, ICU 3).`);
+                  setError(t("admin.wards.invalidBedNumber", { number: number.trim() }));
                   return;
                 }
                 void addBed();
               }}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{t("admin.ui.addBed")}</button>
           </div>
-
-          {ward ? (
-            <WardRules key={ward.id} rules={ward} busy={busy}
-              onSave={(rules) => void saveRules(ward, rules)}
-              onInvalid={() => { setMessage(null); setError(t("admin.wards.invalidAgeRange")); }} />
-          ) : null}
 
           {beds === null ? <p className="text-sm text-muted-foreground">{t("admin.ui.loadingBeds")}</p> : beds.length === 0 ? (
             <p className="text-sm text-amber-800">{t("admin.ui.thisWardHasNoBedsYet")}</p>
@@ -539,7 +540,7 @@ export default function Page() {
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-2 capitalize">{occupied ? "occupied" : bed.status}</td>
+                      <td className="px-3 py-2">{BED_STATUS_LABELS[occupied ? "occupied" : bed.status]}</td>
                       <td className="px-3 py-2">
                         {occupied ? <span className="text-muted-foreground">{t("admin.ui.patientAdmitted")}</span> : (
                           <input value={reasons[bed.bed_id] ?? ""} maxLength={300}
@@ -563,6 +564,19 @@ export default function Page() {
               </tbody>
             </table>
           )}
+        </section>
+      ) : null}
+
+      {ward ? (
+        <section className="surface-card space-y-4 p-5" aria-labelledby="ward-settings">
+          <h2 id="ward-settings" className="text-base font-semibold">{t("admin.wards.settingsTitle", { name: ward.name })}</h2>
+          <WardRules key={`rules-${ward.id}`} rules={ward} busy={busy}
+            onSave={(rules) => void saveRules(ward, rules)}
+            onInvalid={() => { setMessage(null); setError(t("admin.wards.invalidAgeRange")); }} />
+          <WardDepartment key={`department-${ward.id}-${ward.department_id}`} wardName={ward.name} busy={busy}
+            departmentId={ward.department_id} departments={departments}
+            beds={beds?.length ?? null} occupied={beds?.filter((bed) => bed.occupant).length ?? null}
+            onSave={(departmentId, reason) => setWardDepartment(ward, departmentId, reason)} />
         </section>
       ) : null}
     </PageShell>
