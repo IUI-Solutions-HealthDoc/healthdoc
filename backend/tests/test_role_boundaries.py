@@ -67,7 +67,9 @@ FORBIDDEN = [
     ("/emergency/worklist", {"receptionist", "patient", "billing", "pharmacist"}),
     ("/emergency/triages", {"receptionist", "patient", "billing", "pharmacist"}),
     ("/emergency/metrics", {"receptionist", "patient", "billing", "pharmacist"}),
-    ("/reports/", {"receptionist", "patient"}),
+    ("/reports/kpis", {"receptionist", "patient"}),
+    ("/reports/receptionist-summary", {"receptionist", "patient"}),
+    ("/reports/ed-census", {"receptionist", "patient"}),
     ("/dpdp/grievances", {"receptionist"}),
     ("/queue/rosters/facility", {"receptionist", "patient", "billing", "pharmacist", "doctor", "nurse"}),
 ]

@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
-import { Printer, Scan, Check } from "lucide-react";
+import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Check, Printer } from "lucide-react";
 
 import { PatientAvatar } from "@/components/ui";
 import { ApiError } from "@/lib/api";
@@ -22,13 +22,19 @@ import {
   localToday,
   normaliseIndianMobileInput,
 } from "./patientValidation";
+import { BIRTH_INPUT, BirthField } from "./BirthField";
 import { PatientCardModal, type PatientCardData } from "./PatientCardModal";
+import { ageAndBirth } from "./ageText";
 
 type Props = {
   /** Rendered on each row when present — used by registration to offer a merge. */
   onSelect?: (patient: PatientSearchResult) => void;
   selectLabel?: string;
+  /** What to do next when nobody matches; it depends on the page. */
+  emptyHint?: string;
 };
+
+type SearchTab = "identifier" | "name";
 
 const noSubscription = () => () => {};
 const noServerDate = () => undefined;
@@ -59,8 +65,33 @@ function MatchBadge({ matchedOn, fields, score }: { matchedOn: string; fields?: 
   );
 }
 
-export function PatientSearch({ onSelect, selectLabel }: Props) {
-  const { t } = useLocale();
+/** One label, one control, one line underneath for what is wrong with it. */
+function SearchField({ id, label, error, children }: { id: string; label: string; error?: string | null; children: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1 text-sm">
+      <label htmlFor={id} className="block text-muted-foreground">{label}</label>
+      {children}
+      {error ? <p id={`${id}-error`} className="text-xs text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * The identifier inside what a scanner typed. Scanners commonly add a prefix or
+ * suffix character or wrap lines (QA 12 Oct 2026, Scan & Find).
+ */
+function cleanIdentifier(value: string): string {
+  return value.trim().toUpperCase().replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, "").replace(/\s+/g, "");
+}
+
+export function PatientSearch({ onSelect, selectLabel, emptyHint }: Props) {
+  const { t, locale } = useLocale();
+  const formId = useId().replace(/:/g, "");
+  const [tab, setTab] = useState<SearchTab>("identifier");
+  // A half-typed number is not a mistake yet: a field is marked once it has
+  // been left, or when Search is pressed.
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const identifierInput = useRef<HTMLInputElement>(null);
   const resolvedSelectLabel = selectLabel ?? t("common.select");
   const [criteria, setCriteria] = useState<PatientSearchRequest>(EMPTY);
   // Registration accepts an age when the date of birth is unknown, so search
@@ -74,9 +105,6 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The scan box is its own field: a scanned card must not overwrite, or be
-  // overwritten by, the UHID the desk is typing into the search form.
-  const [scanValue, setScanValue] = useState("");
   // Paging repeats the query that produced the rows on screen, not whatever
   // has been typed into the form since.
   const lastQuery = useRef<PatientSearchRequest | null>(null);
@@ -111,63 +139,67 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
     }
   }
 
-  async function handleQuickScan(exactIdentifier: string) {
-    // Scanners commonly add a prefix/suffix character or wrap lines; keep the
-    // identifier itself. Anything that is not a UHID or THID gets told so
-    // rather than an empty "no matches" (QA 12 Oct 2026, Scan & Find).
-    const norm = exactIdentifier.trim().toUpperCase().replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, "").replace(/\s+/g, "");
-    if (!norm) return;
-    if (!isValidUhidInput(norm)) {
-      setResults(null);
-      setError(translate("receptionist.msg.scanFindTakesTheUhidOr"));
-      return;
+  // Each tab is its own search; what was typed in the other one is kept but not sent.
+  const typed = (field: keyof PatientSearchRequest) => String(criteria[field] ?? "").trim();
+  const hasCriterion = tab === "identifier"
+    ? Boolean(typed("uhid") || typed("mobile") || typed("abha_number"))
+    : Boolean(typed("full_name"));
+  const problems: Partial<Record<keyof PatientSearchRequest, string>> = {};
+  if (tab === "identifier") {
+    if (typed("uhid") && !isValidUhidInput(cleanIdentifier(typed("uhid")))) problems.uhid = t("patient.hintUhid");
+    if (typed("mobile") && !normaliseIndianMobileInput(typed("mobile"))) problems.mobile = t("patient.hintMobile");
+    if (typed("abha_number") && !isValidAbhaInput(typed("abha_number"))) problems.abha_number = t("patient.hintAbha");
+  } else {
+    if (typed("full_name") && !isValidPatientName(typed("full_name"))) problems.full_name = t("patient.hintName");
+    if (ageMode === "dob") {
+      if (typed("full_name") && !typed("dob")) problems.dob = t("patient.dobRequiredWithName");
+    } else if (typed("age_years") ? !/^\d{1,3}$/.test(typed("age_years")) : typed("full_name")) {
+      problems.age_years = typed("age_years") ? t("patient.hintAge") : t("patient.dobRequiredWithName");
     }
-    if (await runQuery({ uhid: norm }, 1)) setScanValue("");
   }
-
-  const hasCriterion = Boolean(
-    criteria.full_name?.trim() ||
-      criteria.mobile?.trim() ||
-      criteria.uhid?.trim() ||
-      criteria.abha_number?.trim(),
-  );
-  const mobileInvalid = Boolean(
-    criteria.mobile?.trim() && !normaliseIndianMobileInput(criteria.mobile),
-  );
-  const abhaInvalid = Boolean(
-    criteria.abha_number?.trim() && !isValidAbhaInput(criteria.abha_number),
-  );
-  const uhidInvalid = Boolean(criteria.uhid?.trim() && !isValidUhidInput(criteria.uhid));
-  const nameInvalid = Boolean(criteria.full_name?.trim() && !isValidPatientName(criteria.full_name));
-  const ageInvalid = ageMode === "age" && Boolean(criteria.age_years?.trim()) &&
-    !/^\d{1,3}$/.test(criteria.age_years!.trim());
-  const nameNeedsDob = Boolean(
-    criteria.full_name?.trim() && (ageMode === "dob" ? !criteria.dob : !criteria.age_years?.trim()),
-  );
-  const formInvalid = mobileInvalid || abhaInvalid || uhidInvalid || nameInvalid || nameNeedsDob || ageInvalid;
+  const shown = (field: keyof PatientSearchRequest) => (checked.has(field) ? problems[field] ?? null : null);
   const inputClass = (invalid: boolean) =>
-    `w-full rounded-md border px-3 py-2 ${invalid ? "border-danger" : "border-border"}`;
+    `h-10 w-full min-w-0 rounded-md border bg-card px-3 ${invalid ? "border-danger" : "border-border"}`;
+  /** What every search box shares: its value, its marking and when to mark it. */
+  const box = (field: keyof PatientSearchRequest) => ({
+    id: `${formId}-${field}`,
+    name: field,
+    autoComplete: "off",
+    value: criteria[field] === undefined ? "" : String(criteria[field]),
+    "aria-invalid": Boolean(shown(field)),
+    "aria-describedby": shown(field) ? `${formId}-${field}-error` : undefined,
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => set(field, event.target.value),
+    onBlur: () => setChecked((current) => new Set(current).add(field)),
+  });
 
   function set(field: keyof PatientSearchRequest, value: string) {
     setCriteria((current) => ({ ...current, [field]: value }));
   }
 
   async function search() {
-    if (!hasCriterion || formInvalid) {
-      setError(
-        nameNeedsDob
-          ? t("patient.dobRequiredForNameSearch")
-          : t("patient.correctFields"),
-      );
+    if (!hasCriterion) return;
+    if (Object.keys(problems).length > 0) {
+      setChecked(new Set(Object.keys(problems)));
+      setError(null);
       return;
     }
-    const sent = ageMode === "dob" ? { ...criteria, age_years: "" } : { ...criteria, dob: "" };
-    const trimmed: PatientSearchRequest = Object.fromEntries(
-      Object.entries(sent)
-        .map(([key, value]) => [key, typeof value === "string" ? value.trim() : value])
-        .filter(([, value]) => value !== "" && value !== undefined),
-    );
-    await runQuery(trimmed, 1);
+    const sent: PatientSearchRequest = tab === "identifier"
+      ? { uhid: cleanIdentifier(typed("uhid")), mobile: typed("mobile"), abha_number: typed("abha_number") }
+      : { full_name: typed("full_name"), ...(ageMode === "dob" ? { dob: typed("dob") } : { age_years: typed("age_years") }) };
+    const query = Object.fromEntries(Object.entries(sent).filter(([, value]) => value)) as PatientSearchRequest;
+    // The next card is scanned over this one, not after it.
+    if ((await runQuery(query, 1)) && query.uhid) identifierInput.current?.select();
+  }
+
+  function clear() {
+    requestSeq.current += 1;
+    lastQuery.current = null;
+    setCriteria(EMPTY);
+    setChecked(new Set());
+    setResults(null);
+    setError(null);
+    setPage(1);
+    setBusy(false);
   }
 
   function turnPage(nextPage: number) {
@@ -186,164 +218,104 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
 
   return (
     <section className="space-y-6">
-      <div className="surface-card p-4 rounded-lg border border-primary/20 bg-primary/5 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-        <div className="flex items-center gap-2 text-primary">
-          <Scan size={20} />
-          <span className="text-sm font-semibold">{t("patient.scanBarcode")}</span>
-        </div>
-        <div className="flex-1 flex gap-2">
-          <input
-            type="text"
-            name="scan_value"
-            aria-label={t("patient.scanBarcode")}
-            className="flex-1 rounded-md border border-border bg-card px-3 py-1.5 font-mono text-sm uppercase placeholder:normal-case placeholder:font-sans"
-            placeholder={t("patient.scanHint")}
-            value={scanValue}
-            onChange={(e) => setScanValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void handleQuickScan(scanValue);
-              }
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => void handleQuickScan(scanValue)}
-            disabled={!scanValue.trim() || busy}
-            className="rounded-md bg-primary px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-          >
-            {t("patient.scanAndFind")}
-          </button>
-        </div>
-      </div>
-
-      <form onSubmit={run} className="surface-card space-y-4 p-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("field.name")}</span>
-            <input
-              name="full_name"
-              className={inputClass(nameInvalid)}
-              aria-invalid={nameInvalid}
-              value={criteria.full_name ?? ""}
-              onChange={(e) => set("full_name", e.target.value)}
-              autoComplete="off"
-            />
-          </label>
-
-          <div className="space-y-1 text-sm">
-            <select
-              name="age_mode"
-              aria-label={`${t("field.dob")} / ${t("field.age")}`}
-              className="bg-transparent text-muted-foreground"
-              value={ageMode}
-              onChange={(e) => setAgeMode(e.target.value as "dob" | "age")}
+      <form onSubmit={run} noValidate className="surface-card">
+        <div role="tablist" aria-label={t("patient.searchBy")} className="flex flex-wrap gap-1 border-b border-border px-4 pt-3">
+          {(["identifier", "name"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              id={`${formId}-tab-${value}`}
+              aria-selected={tab === value}
+              aria-controls={`${formId}-panel`}
+              onClick={() => { setTab(value); setError(null); }}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
+                tab === value ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <option value="dob">{t("field.dob")}</option>
-              <option value="age">{t("field.age")}</option>
-            </select>
-            {ageMode === "dob" ? (
-              <input
-                type="date"
-                name="dob"
-                aria-label={t("field.dob")}
-                className={inputClass(nameNeedsDob)}
-                aria-invalid={nameNeedsDob}
-                value={criteria.dob ?? ""}
-                max={today}
-                onChange={(e) => set("dob", e.target.value)}
-                required={Boolean(criteria.full_name?.trim())}
-              />
-            ) : (
-              <input
-                name="age_years"
-                inputMode="numeric"
-                maxLength={3}
-                placeholder={t("receptionist.ui.aboutHowOldYears")}
-                aria-label={t("field.age")}
-                className={inputClass(nameNeedsDob || ageInvalid)}
-                aria-invalid={nameNeedsDob || ageInvalid}
-                value={criteria.age_years ?? ""}
-                onChange={(e) => set("age_years", e.target.value)}
-              />
-            )}
-          </div>
-
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("field.mobile")}</span>
-            <input
-              name="mobile"
-              className={inputClass(mobileInvalid)}
-              aria-invalid={mobileInvalid}
-              value={criteria.mobile ?? ""}
-              onChange={(e) => set("mobile", e.target.value)}
-              inputMode="tel"
-              maxLength={18}
-              placeholder={t("patient.mobilePlaceholder")}
-              autoComplete="off"
-            />
-          </label>
-
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("field.uhidThid")}</span>
-            <input
-              name="uhid"
-              className={inputClass(uhidInvalid)}
-              aria-invalid={uhidInvalid}
-              value={criteria.uhid ?? ""}
-              onChange={(e) => set("uhid", e.target.value)}
-              autoComplete="off"
-              placeholder={t("receptionist.ui.inDlDev00120260000014")}
-            />
-          </label>
-
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">{t("field.abha")}</span>
-            <input
-              name="abha_number"
-              className={inputClass(abhaInvalid)}
-              aria-invalid={abhaInvalid}
-              value={criteria.abha_number ?? ""}
-              onChange={(e) => set("abha_number", e.target.value)}
-              inputMode="numeric"
-              maxLength={20}
-              autoComplete="off"
-            />
-          </label>
+              {t(value === "identifier" ? "patient.tabIdentifier" : "patient.tabName")}
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={!hasCriterion || formInvalid || busy}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-          >
-            {busy ? t("common.searching") : t("common.search")}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              requestSeq.current += 1;
-              lastQuery.current = null;
-              setCriteria(EMPTY);
-              setResults(null);
-              setError(null);
-              setPage(1);
-              setBusy(false);
-            }}
-            className="text-sm underline"
-          >
-            {t("common.clear")}
-          </button>
-          {!hasCriterion && (
-            <span className="text-sm text-muted-foreground">{t("patient.enterCriterion")}</span>
+        <div id={`${formId}-panel`} role="tabpanel" aria-labelledby={`${formId}-tab-${tab}`} className="space-y-4 p-5">
+          {tab === "identifier" ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              <SearchField id={`${formId}-uhid`} label={t("patient.fieldIdentifier")} error={shown("uhid")}>
+                <input
+                  {...box("uhid")}
+                  ref={identifierInput}
+                  className={`${inputClass(Boolean(shown("uhid")))} font-mono uppercase placeholder:font-sans placeholder:normal-case`}
+                  placeholder={t("patient.identifierPlaceholder")}
+                />
+              </SearchField>
+              <SearchField id={`${formId}-mobile`} label={t("patient.fieldMobile")} error={shown("mobile")}>
+                <input
+                  {...box("mobile")}
+                  className={inputClass(Boolean(shown("mobile")))}
+                  inputMode="tel"
+                  maxLength={18}
+                  placeholder={t("patient.mobilePlaceholder")}
+                />
+              </SearchField>
+              <SearchField id={`${formId}-abha_number`} label={t("field.abha")} error={shown("abha_number")}>
+                <input
+                  {...box("abha_number")}
+                  className={inputClass(Boolean(shown("abha_number")))}
+                  inputMode="numeric"
+                  maxLength={20}
+                  placeholder={t("patient.abhaPlaceholder")}
+                />
+              </SearchField>
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              <SearchField id={`${formId}-full_name`} label={`${t("patient.fieldName")} *`} error={shown("full_name")}>
+                <input {...box("full_name")} className={inputClass(Boolean(shown("full_name")))} />
+              </SearchField>
+              <SearchField
+                id={ageMode === "dob" ? `${formId}-dob` : `${formId}-age_years`}
+                label={`${t("patient.fieldBirth")} *`}
+                error={shown(ageMode === "dob" ? "dob" : "age_years")}
+              >
+                <BirthField
+                  mode={ageMode}
+                  onMode={setAgeMode}
+                  invalid={Boolean(shown(ageMode === "dob" ? "dob" : "age_years"))}
+                >
+                  {ageMode === "dob" ? (
+                    <input {...box("dob")} type="date" max={today} className={BIRTH_INPUT} />
+                  ) : (
+                    <input
+                      {...box("age_years")}
+                      inputMode="numeric"
+                      maxLength={3}
+                      placeholder={t("receptionist.ui.aboutHowOldYears")}
+                      className={BIRTH_INPUT}
+                    />
+                  )}
+                </BirthField>
+              </SearchField>
+            </div>
           )}
-          {nameNeedsDob ? (
-            <span className="text-sm text-danger">{t("patient.dobRequiredWithName")}</span>
-          ) : formInvalid ? (
-            <span className="text-sm text-danger">{t("patient.checkFormats")}</span>
-          ) : null}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={!hasCriterion || busy}
+              className="h-10 rounded-md bg-primary px-5 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {busy ? t("common.searching") : t("common.search")}
+            </button>
+            <button type="button" onClick={clear} className="h-10 rounded-md border border-border px-4 text-sm font-medium hover:bg-muted">
+              {t("common.clear")}
+            </button>
+            {!hasCriterion ? (
+              <span className="text-sm text-muted-foreground">
+                {t(tab === "identifier" ? "patient.enterCriterion" : "patient.enterName")}
+              </span>
+            ) : null}
+          </div>
         </div>
       </form>
 
@@ -355,7 +327,8 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
 
       {results && results.length === 0 && (
         <div className="surface-card p-6">
-          <p className="text-sm text-muted-foreground">{t("patient.noMatches")}</p>
+          <p className="text-sm font-medium">{t("patient.noMatches")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{emptyHint ?? t("patient.noMatchesHint")}</p>
         </div>
       )}
 
@@ -400,8 +373,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
                       </p>
                       <p className="text-xs text-muted-foreground">
                         {sexLabel(t, exactMatch.sex)}
-                        {exactMatch.age_years !== null ? ` · ${exactMatch.age_years}y` : ""}
-                        {exactMatch.dob ? ` (DOB: ${exactMatch.dob})` : ""}
+                        {ageAndBirth(t, locale, exactMatch)}
                       </p>
                     </div>
                   </div>
@@ -470,8 +442,7 @@ export function PatientSearch({ onSelect, selectLabel }: Props) {
                       </td>
                       <td className="px-4 py-3 text-sm">
                         {sexLabel(t, patient.sex)}
-                        {patient.age_years !== null ? ` · ${patient.age_years}y` : ""}
-                        {patient.dob ? ` (DOB: ${patient.dob})` : ""}
+                        {ageAndBirth(t, locale, patient)}
                       </td>
                       <td className="px-4 py-3 text-sm">{patient.mobile_masked ?? "—"}</td>
                       <td className="px-4 py-3">

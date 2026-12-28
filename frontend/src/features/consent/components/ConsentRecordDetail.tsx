@@ -33,6 +33,9 @@ type Props = {
   onRecordUpdated?: (next: ConsentRecord) => void;
   patientName?: string;
   patientUhid?: string | null;
+  /** Whether this person may record a consent manager's decision; the server
+   *  accepts it from a doctor or an admin only. */
+  canDecide?: boolean;
 };
 
 export function ConsentRecordDetail({
@@ -41,6 +44,7 @@ export function ConsentRecordDetail({
   onRecordUpdated,
   patientName,
   patientUhid,
+  canDecide = true,
 }: Props) {
   const { t } = useLocale();
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -106,7 +110,7 @@ export function ConsentRecordDetail({
         const next = await transitionConsentStatus(record.id, { status }, keyFor(scope));
         retryKeys.current.delete(scope);
         if (!mounted.current) return;
-        toast.success(translate("consent.msg.consentStatus", undefined, { status }));
+        toast.success(t(status === "granted" ? "consent.msg.approved" : "consent.msg.denied"));
         onRecordUpdated?.(next);
       } catch (e) {
         if (!mounted.current) return;
@@ -116,7 +120,7 @@ export function ConsentRecordDetail({
         if (mounted.current) setBusy(false);
       }
     },
-    [record, onRecordUpdated, keyFor],
+    [record, onRecordUpdated, keyFor, t],
   );
   if (loading) {
     return (
@@ -144,7 +148,7 @@ export function ConsentRecordDetail({
         sx={{
           borderRadius: "16px",
           border: `1px solid ${meridian.border}`,
-          background: `linear-gradient(180deg, ${meridian.surface} 0%, #fbfcfe 100%)`,
+          backgroundColor: meridian.surface,
           boxShadow: "0 1px 2px rgb(0 31 84 / 0.04), 0 12px 32px rgb(0 31 84 / 0.06)",
           p: 2.5,
         }}
@@ -159,7 +163,7 @@ export function ConsentRecordDetail({
             <Typography sx={{ m: 0, mt: 0.4, fontSize: "0.8125rem", color: meridian.textSecondary }}>
               {[
                 record.patient?.uhid ?? patientUhid,
-                record.purpose_label ?? (record.purpose_code ? record.purpose_code.replaceAll("_", " ") : null),
+                consentPurposeLabel(t, record.purpose_code, record.purpose_label),
                 formatDateTime(record.granted_at ?? record.created_at),
               ].filter(Boolean).join(" · ")}
             </Typography>
@@ -184,7 +188,7 @@ export function ConsentRecordDetail({
           />
           <Meta
             label={t("receptionist.scanShare.expires")}
-            value={record.expires_at ? formatDate(record.expires_at) : "open-ended"}
+            value={record.expires_at ? formatDate(record.expires_at) : t("consent.noExpiry")}
           />
           <Meta label={t("consent.status.granted")} value={formatDateTime(record.granted_at)} />
           <Meta
@@ -219,7 +223,13 @@ export function ConsentRecordDetail({
           </Button>
         ) : null}
 
-        {record.status === "requested" ? (
+        {record.status === "requested" && !canDecide ? (
+          <Typography sx={{ mt: 1.5, fontSize: "0.8125rem", color: meridian.textSecondary }}>
+            {t("consent.decisionByClinician")}
+          </Typography>
+        ) : null}
+
+        {record.status === "requested" && canDecide ? (
           <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
             <Button
               size="small"

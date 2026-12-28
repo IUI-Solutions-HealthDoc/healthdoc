@@ -129,6 +129,8 @@ test("late consent creation cannot select the previous patient's record in the n
   const h = componentHarness((runtime) => compile(source("features/consent/components/ConsentDashboard.tsx"), {
     ...runtime, "@mui/material/Box": { default: "Box" }, "@mui/material/Typography": { default: "Typography" },
     "@/features/receptionist/PatientSearch": { PatientSearch: "PatientSearch" }, "@/styles/theme": { meridian: {} },
+    "@/components/common/PageHeader": { PageHeader: "PageHeader" }, "@/lib/auth": { workspaceRoles: () => ["receptionist"] },
+    "@/providers/auth-provider": { useAuth: () => ({ user: null }) },
     "../hooks/useConsentRecords": { useConsentRecords: () => ({ rows: [], filters: {}, refresh() {} }) },
     "../hooks/useConsentDetail": { useConsentDetail: (patient, selected) => { selections.push([patient, selected]); return {}; } },
     "./ConsentListPanel": { ConsentListPanel: "ConsentListPanel" },

@@ -23,14 +23,33 @@ function CloseGlyph() {
   );
 }
 
+function BackGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M19 12H5M12 19l-7-7 7-7"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export interface ModalProps {
   open: boolean;
   onClose: () => void;
+  /** Shows a back arrow before the title, for a dialog with more than one step. */
+  onBack?: () => void;
   title: string;
   children: React.ReactNode;
   /** Buttons rendered bottom-right, e.g. [<Button key="cancel">Cancel</Button>, <Button key="save">Save</Button>] */
   actions?: React.ReactNode;
-  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  /** "form" is 672px: two columns of fields without the width of a page. */
+  size?: "xs" | "sm" | "form" | "md" | "lg" | "xl";
+  /** A click outside does not close it: use where that would lose typed details. */
+  keepOnOutsideClick?: boolean;
   /** Block backdrop-click / escape-key close, e.g. while a form is submitting */
   disableClose?: boolean;
   /** Shows a spinner in place of actions — use while an async save/submit is in flight */
@@ -47,10 +66,12 @@ export interface ModalProps {
 export function Modal({
   open,
   onClose,
+  onBack,
   title,
   children,
   actions,
   size = "sm",
+  keepOnOutsideClick = false,
   disableClose = false,
   loading = false,
 }: ModalProps) {
@@ -74,16 +95,33 @@ export function Modal({
   return (
     <Dialog
       open={open}
-      onClose={handleClose}
-      maxWidth={size}
+      onClose={(_event, reason) => {
+        if (reason === "backdropClick" && keepOnOutsideClick) return;
+        handleClose();
+      }}
+      maxWidth={size === "form" ? false : size}
       fullWidth
+      slotProps={size === "form" ? { paper: { sx: { maxWidth: 672 } } } : undefined}
       aria-labelledby={titleId}
     >
       <DialogTitle
         id={titleId}
         sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
       >
-        {title}
+        <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          {onBack ? (
+            <IconButton
+              aria-label={t("common.back")}
+              onClick={onBack}
+              disabled={disableClose || loading}
+              size="small"
+              sx={{ width: 32, height: 32, ml: -0.5 }}
+            >
+              <BackGlyph />
+            </IconButton>
+          ) : null}
+          {title}
+        </span>
         <IconButton
           aria-label={t("lab.critical.closeDialog")}
           onClick={onClose}

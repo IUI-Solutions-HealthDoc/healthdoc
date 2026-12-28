@@ -56,6 +56,8 @@ class ScanShareTicketItem(BaseModel):
     counter: str | None = None
     patient_id: uuid.UUID | None = None
     patient_uhid: str | None = None
+    # An emergency patient has this until their identity is confirmed.
+    patient_thid: str | None = None
     patient_name: str | None = None
     mobile: str | None = None
     abha_number: str | None = None
@@ -110,6 +112,7 @@ def _item(ticket: ScanShareTicket, patient: Patient | None) -> ScanShareTicketIt
         id=ticket.id, token_number=ticket.token_number, abha_address=ticket.abha_address,
         status=_status(ticket), counter=ticket.counter, patient_id=ticket.patient_id,
         patient_uhid=patient.uhid if patient else None,
+        patient_thid=patient.thid if patient else None,
         patient_name=patient.full_name if patient else None,
         mobile=mask_mobile(patient.mobile) if patient else None,
         abha_number=_mask_abha(patient.abha_number) if patient else None,

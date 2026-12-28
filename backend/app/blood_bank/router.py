@@ -60,7 +60,7 @@ async def _unit_access(db, unit_id, actor):
 @router.get(
     "/donors",
     response_model=list[BloodDonorOut],
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "nurse", "doctor", "hod", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "nurse", "doctor", "hod", "admin"))],
 )
 async def list_blood_donors(
     db: DbSession,
@@ -77,7 +77,7 @@ async def list_blood_donors(
     "/donors",
     response_model=BloodDonorOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "admin"))],
 )
 async def register_blood_donor(
     payload: BloodDonorCreate,
@@ -102,7 +102,7 @@ async def register_blood_donor(
 @router.patch(
     "/donors/{donor_id}",
     response_model=BloodDonorOut,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "admin"))],
 )
 async def update_blood_donor(
     donor_id: uuid.UUID,
@@ -121,7 +121,7 @@ async def update_blood_donor(
 @router.get(
     "/units",
     response_model=list[BloodUnitOut],
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "nurse", "doctor", "hod", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "nurse", "doctor", "hod", "admin"))],
 )
 async def list_blood_units(
     db: DbSession,
@@ -141,7 +141,7 @@ async def list_blood_units(
     "/units",
     response_model=BloodUnitOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "admin"))],
 )
 async def add_blood_unit(
     payload: BloodUnitCreate,
@@ -168,7 +168,7 @@ async def add_blood_unit(
 @router.patch(
     "/units/{unit_id}",
     response_model=BloodUnitOut,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "admin"))],
 )
 async def update_blood_unit(
     unit_id: uuid.UUID,
@@ -188,7 +188,7 @@ async def update_blood_unit(
     "/units/{unit_id}/components",
     response_model=list[BloodUnitOut],
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "admin"))],
 )
 async def split_blood_unit_components(
     unit_id: uuid.UUID,
@@ -208,7 +208,7 @@ async def split_blood_unit_components(
 @router.get(
     "/crossmatches",
     response_model=list[BloodCrossmatchOut],
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "nurse", "doctor", "hod", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "nurse", "doctor", "hod", "admin"))],
 )
 async def list_blood_crossmatches(
     db: DbSession,
@@ -233,7 +233,7 @@ async def list_blood_crossmatches(
     "/crossmatch",
     response_model=BloodCrossmatchOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "doctor", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "doctor", "admin"))],
 )
 async def register_blood_crossmatch(
     payload: BloodCrossmatchCreate,
@@ -261,7 +261,7 @@ async def register_blood_crossmatch(
 @router.post(
     "/issue",
     response_model=BloodCrossmatchOut,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "nurse", "doctor", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "nurse", "doctor", "admin"))],
 )
 async def issue_blood_unit(
     payload: BloodIssueRequest,
@@ -302,7 +302,7 @@ async def issue_blood_unit(
 @router.post(
     "/crossmatches/{crossmatch_id}/reaction",
     response_model=BloodCrossmatchOut,
-    dependencies=[Depends(require_roles("lab_tech", "pathologist", "nurse", "doctor", "admin"))],
+    dependencies=[Depends(require_roles("lab_tech", "nurse", "doctor", "admin"))],
 )
 async def log_transfusion_reaction(
     crossmatch_id: uuid.UUID,

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi import FastAPI
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -166,8 +167,10 @@ def test_update_rejects_an_unknown_status():
     ("doctor_user_id", "other_doctor"),
 ])
 async def test_booking_refuses_another_facilitys_references(db, world, field, target):
-    with pytest.raises(service.AppointmentNotFoundError):
+    with pytest.raises((service.AppointmentNotFoundError, HTTPException)) as refused:
         await _book(db, world, **{field: world[target].id})
+    if isinstance(refused.value, HTTPException):
+        assert refused.value.status_code == 404
 
 
 async def test_booking_refuses_a_follow_up_visit_of_another_patient(db, world, opd_visit):

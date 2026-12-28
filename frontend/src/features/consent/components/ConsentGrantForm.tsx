@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, api, newIdempotencyKey } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
+import { FACILITY_TIME_ZONE, localToday } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
+import { useRetryKey } from "@/lib/useRetryKey";
 import { createConsentRecord, listConsentPurposes } from "../api";
-import { consentChannelFormLabel } from "../i18nLabels";
+import { consentChannelFormLabel, consentPurposeLabel } from "../i18nLabels";
 import type {
   ConsentChannel,
   ConsentPurpose,
@@ -27,22 +29,14 @@ const GRANTERS: Array<{ value: GrantedByType; label: string }> = [
   { value: "nominee", get label() { return translate("consent.msg.nominee"); } },
 ];
 
-function humanise(code: string) {
-  return code.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 function defaultExpiry(days: number | null): string {
   if (days === null) return "";
-  const value = new Date();
-  value.setDate(value.getDate() + days);
-  return localDate(value);
+  return localToday(new Date(Date.now() + days * 86_400_000));
 }
 
-function localDate(value = new Date()): string {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+/** The last second of that day at the hospital, whatever zone this computer is set to. */
+function endOfDay(day: string): string {
+  return new Date(`${day}T23:59:59${FACILITY_TIME_ZONE === "Asia/Kolkata" ? "+05:30" : ""}`).toISOString();
 }
 
 export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }: Props) {
@@ -57,7 +51,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<ConsentRecord | null>(null);
-  const [idempotencyKey, setIdempotencyKey] = useState(() => newIdempotencyKey());
+  const retryKey = useRetryKey();
   // A minor's consent is a guardian's decision. "Patient" was offered and
   // saved for a 4-year-old (QA 16 Oct 2026); the server now refuses it, and
   // the form starts on Guardian with the guardian from registration.
@@ -155,19 +149,17 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
     setBusy(true);
     setError(null);
     try {
-      const record = await createConsentRecord(
-        patientId,
-        {
-          purpose_id: purposeId,
-          granted_by_type: grantedBy,
-          guardian_name: needsRepresentative ? representativeName.trim() : null,
-          guardian_relationship: needsRepresentative ? relationship.trim() : null,
-          expires_at: expiresOn ? new Date(`${expiresOn}T23:59:59`).toISOString() : null,
-          channel,
-          status: "granted",
-        },
-        idempotencyKey,
-      );
+      const decision = {
+        purpose_id: purposeId,
+        granted_by_type: grantedBy,
+        guardian_name: needsRepresentative ? representativeName.trim() : null,
+        guardian_relationship: needsRepresentative ? relationship.trim() : null,
+        expires_at: expiresOn ? endOfDay(expiresOn) : null,
+        channel,
+        status: "granted" as const,
+      };
+      const record = await createConsentRecord(patientId, decision, retryKey.keyFor(decision));
+      retryKey.saved();
       setCreated(record);
       onCreated(record);
     } catch (reason) {
@@ -188,7 +180,6 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
           onClick={() => {
             setCreated(null);
             setError(null);
-            setIdempotencyKey(newIdempotencyKey());
           }}
         >{t("consent.ui.recordAnotherConsent")}</button>
       </section>
@@ -212,6 +203,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
             <span className="text-muted-foreground">{t("field.purpose")} *</span>
             <select
               required
+              name="purpose_id"
               value={purposeId}
               onChange={(event) => changePurpose(event.target.value)}
               className="w-full rounded-md border border-border bg-background px-3 py-2"
@@ -220,7 +212,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
                 const alreadyActive = activeGrantedPurposeIds.has(purpose.id);
                 return (
                   <option key={purpose.id} value={purpose.id}>
-                    {humanise(purpose.purpose_code)}
+                    {consentPurposeLabel(t, purpose.purpose_code)}
                     {alreadyActive ? ` (${t("consent.ui.alreadyActiveBadge")})` : ""}
                   </option>
                 );
@@ -237,6 +229,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
             <span className="text-muted-foreground">{t("field.channel")} *</span>
             <select
               required
+              name="channel"
               value={channel}
               onChange={(event) => setChannel(event.target.value as ConsentChannel)}
               className="w-full rounded-md border border-border bg-background px-3 py-2"
@@ -253,6 +246,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
             <span className="text-muted-foreground">{t("consent.ui.decisionGivenBy")}</span>
             <select
               required
+              name="granted_by_type"
               value={grantedBy}
               onChange={(event) => setGrantedBy(event.target.value as GrantedByType)}
               className="w-full rounded-md border border-border bg-background px-3 py-2"
@@ -274,7 +268,8 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
             <span className="text-muted-foreground">{t("field.validUntil")}</span>
             <input
               type="date"
-              min={localDate()}
+              name="expires_on"
+              min={localToday()}
               value={expiresOn}
               onChange={(event) => setExpiresOn(event.target.value)}
               className="w-full rounded-md border border-border px-3 py-2"
@@ -290,6 +285,8 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
                   required
                   minLength={2}
                   maxLength={120}
+                  name="representative_name"
+                  autoComplete="off"
                   value={representativeName}
                   onChange={(event) => setRepresentativeName(event.target.value)}
                   className="w-full rounded-md border border-border px-3 py-2"
@@ -301,6 +298,8 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
                   required
                   minLength={2}
                   maxLength={80}
+                  name="representative_relationship"
+                  autoComplete="off"
                   value={relationship}
                   onChange={(event) => setRelationship(event.target.value)}
                   className="w-full rounded-md border border-border px-3 py-2"
