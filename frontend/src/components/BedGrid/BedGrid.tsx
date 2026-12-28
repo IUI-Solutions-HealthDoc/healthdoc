@@ -80,7 +80,7 @@ export default function BedGrid({
             <div className="mt-3">
               <p className="text-sm text-muted-foreground">{t("common.patient")}</p>
 
-              <p className="mt-1 text-sm font-medium">
+              <p className="mt-1 break-words text-sm font-medium">
                 {bed.occupant?.patient_name ?? t("common.ui.notAssigned")}
               </p>
 
