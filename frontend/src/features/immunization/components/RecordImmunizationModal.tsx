@@ -1,10 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, CheckCircle, X } from "lucide-react";
-import { recordImmunization } from "../api";
-import { useClinicalWrite } from "@/lib/useClinicalWrite";
+
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
+import { localDateTimeNow } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
+import { useClinicalWrite } from "@/lib/useClinicalWrite";
+
+import { recordImmunization } from "../api";
+import { ROUTES, routeLabel, SITES, siteLabel } from "../labels";
 import type { Vaccine } from "../types";
 
 interface RecordImmunizationModalProps {
@@ -12,9 +17,44 @@ interface RecordImmunizationModalProps {
   onClose: () => void;
   patientId: string;
   catalogue: Vaccine[];
+  /** Codes due or overdue for this patient, offered first. */
+  dueCodes?: string[];
   initialVaccineCode?: string;
   initialDoseNumber?: number;
   onSuccess: () => void;
+}
+
+type Field = "vaccine" | "administered" | "batch" | "expiry";
+
+const INPUT =
+  "h-10 w-full rounded-md border bg-background px-3 text-sm disabled:cursor-not-allowed disabled:bg-muted";
+
+function FormField({
+  id,
+  label,
+  required,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  required?: boolean;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1 block text-sm font-medium">
+        {label} {required && <span className="text-danger">*</span>}
+      </label>
+      {children}
+      {error && (
+        <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function RecordImmunizationModal({
@@ -22,272 +62,259 @@ export function RecordImmunizationModal({
   onClose,
   patientId,
   catalogue,
+  dueCodes = [],
   initialVaccineCode,
   initialDoseNumber,
   onSuccess,
 }: RecordImmunizationModalProps) {
   const { t } = useLocale();
-  const initialVaccine =
-    (initialVaccineCode
-      ? catalogue.find((v) => v.code.toUpperCase() === initialVaccineCode.toUpperCase())
-      : undefined) ?? catalogue[0];
-  const [selectedVaccineId, setSelectedVaccineId] = useState<string>(
-    initialVaccine?.id || ""
-  );
-  const [doseNumber, setDoseNumber] = useState<number>(initialDoseNumber ?? 1);
-  const [administeredDate, setAdministeredDate] = useState<string>(
-    () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-  );
-  const [batchNumber, setBatchNumber] = useState<string>("");
-  const [expiryDate, setExpiryDate] = useState<string>("");
-  const [manufacturer, setManufacturer] = useState<string>("");
-  const [site, setSite] = useState<string>(initialVaccine?.site || "");
-  const [route, setRoute] = useState<string>(initialVaccine?.route || "");
-  const [adverseReaction, setAdverseReaction] = useState<string>("");
+  // Nothing is chosen until the nurse chooses it, or came from a due vaccine:
+  // the list used to open on its first entry, BCG, for a 30-year-old.
+  const initialVaccine = initialVaccineCode
+    ? catalogue.find((v) => v.code.toUpperCase() === initialVaccineCode.toUpperCase())
+    : undefined;
+  const [vaccineId, setVaccineId] = useState(initialVaccine?.id ?? "");
+  const [doseNumber, setDoseNumber] = useState(initialDoseNumber ?? 1);
+  const [administeredAt, setAdministeredAt] = useState(() => localDateTimeNow());
+  const [batchNumber, setBatchNumber] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [manufacturer, setManufacturer] = useState("");
+  const [site, setSite] = useState(initialVaccine?.site ?? "");
+  const [route, setRoute] = useState(initialVaccine?.route ?? "");
+  const [adverseReaction, setAdverseReaction] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const write = useClinicalWrite();
 
   if (!isOpen) return null;
 
-  const handleVaccineChange = (vaccineId: string) => {
-    setSelectedVaccineId(vaccineId);
-    const v = catalogue.find((item) => item.id === vaccineId);
-    if (v) {
-      setDoseNumber(1);
-      if (v.route) setRoute(v.route);
-      if (v.site) setSite(v.site);
-    }
+  const isDue = (vaccine: Vaccine) => dueCodes.some((code) => code.toUpperCase() === vaccine.code.toUpperCase());
+  const due = catalogue.filter(isDue);
+  const others = catalogue.filter((vaccine) => !isDue(vaccine));
+  const locked = isSubmitting || write.retryPending;
+
+  const chooseVaccine = (id: string) => {
+    setVaccineId(id);
+    const vaccine = catalogue.find((item) => item.id === id);
+    setDoseNumber(1);
+    setRoute(vaccine?.route ?? "");
+    setSite(vaccine?.site ?? "");
   };
+
+  function problems(): Partial<Record<Field, string>> {
+    const found: Partial<Record<Field, string>> = {};
+    if (!catalogue.some((v) => v.id === vaccineId)) found.vaccine = t("immunization.record.errSelectVaccine");
+    if (!administeredAt) found.administered = t("immunization.record.errAdministered");
+    else if (new Date(administeredAt).getTime() > Date.now()) found.administered = t("immunization.record.errFuture");
+    if (!batchNumber.trim()) found.batch = t("immunization.record.errBatch");
+    if (!expiryDate) found.expiry = t("immunization.record.errExpiryMissing");
+    else if (expiryDate < administeredAt.slice(0, 10)) found.expiry = t("immunization.record.errExpiry");
+    return found;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || !write.isCurrent()) return;
     setError(null);
-
-    if (!catalogue.some((v) => v.id === selectedVaccineId)) {
-      setError(t("immunization.record.errSelectVaccine"));
-      return;
-    }
-    if (!expiryDate || expiryDate < administeredDate.slice(0, 10)) {
-      setError(t("immunization.record.errExpiry"));
-      return;
-    }
-    if (!batchNumber.trim()) {
-      setError(t("immunization.record.errBatch"));
-      return;
-    }
+    const found = problems();
+    setFieldErrors(found);
+    if (Object.keys(found).length > 0) return;
 
     try {
       setIsSubmitting(true);
-      await write.run({
-        patient_id: patientId,
-        vaccine_code: catalogue.find((v) => v.id === selectedVaccineId)!.code,
-        dose_number: doseNumber,
-        administered_at: new Date(administeredDate).toISOString(),
-        batch_number: batchNumber.trim(),
-        expiry_date: expiryDate,
-        manufacturer: manufacturer.trim() || null,
-        site: site.trim() || null,
-        route: route.trim() || null,
-        adverse_reaction: adverseReaction.trim() || null,
-      }, recordImmunization);
+      await write.run(
+        {
+          patient_id: patientId,
+          vaccine_code: catalogue.find((v) => v.id === vaccineId)!.code,
+          dose_number: doseNumber,
+          administered_at: new Date(administeredAt).toISOString(),
+          batch_number: batchNumber.trim(),
+          expiry_date: expiryDate,
+          manufacturer: manufacturer.trim() || null,
+          site: site || null,
+          route: route || null,
+          adverse_reaction: adverseReaction.trim() || null,
+        },
+        recordImmunization,
+      );
       if (!write.isCurrent()) return;
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      if (write.isCurrent()) {
-        setError(err instanceof Error ? err.message : t("immunization.record.errFailed"));
-      }
+      if (write.isCurrent()) setError(err instanceof Error ? err.message : t("immunization.record.errFailed"));
     } finally {
       if (write.isCurrent()) setIsSubmitting(false);
     }
   };
 
+  const border = (field: Field) => (fieldErrors[field] ? "border-danger" : "border-input");
+  const invalid = (field: Field, id: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]),
+    "aria-describedby": fieldErrors[field] ? `${id}-error` : undefined,
+  });
+  const option = (vaccine: Vaccine) => (
+    <option key={vaccine.id} value={vaccine.id}>
+      {vaccine.name}
+    </option>
+  );
+  // A catalogue entry may carry a route or site that is not in the list; keep it choosable.
+  const withCurrent = (known: readonly string[], current: string) =>
+    current && !known.includes(current) ? [...known, current] : known;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-        <div className="flex items-center justify-between pb-4 border-b border-border">
-          <div>
-            <h3 className="text-lg font-bold text-card-foreground">{t("immunization.record.title")}</h3>
-            <p className="text-xs text-muted-foreground">{t("immunization.record.subtitle")}</p>
-          </div>
-          <button
-            onClick={onClose}
-            disabled={isSubmitting || write.retryPending}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-            aria-label={t("common.close")}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
+    <Modal
+      open
+      onClose={onClose}
+      title={t("immunization.record.title")}
+      size="form"
+      keepOnOutsideClick
+      disableClose={locked}
+      actions={
+        <>
+          <Button onClick={onClose} disabled={locked}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" form="record-dose" variant="contained" loading={isSubmitting}>
+            {write.retryPending ? t("forms.renderer.retrySave") : t("immunization.record.saveRecord")}
+          </Button>
+        </>
+      }
+    >
+      <form id="record-dose" noValidate onSubmit={handleSubmit}>
         {error && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive border border-destructive/20">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
+          <p role="alert" className="mb-4 rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+            {error}
+          </p>
         )}
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          <fieldset disabled={isSubmitting || write.retryPending} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-              {t("immunization.record.vaccine")}
-            </label>
+        <fieldset disabled={locked} className="space-y-4">
+          <FormField id="dose-vaccine" label={t("immunization.record.vaccine")} required error={fieldErrors.vaccine}>
             <select
-              value={selectedVaccineId}
-              onChange={(e) => handleVaccineChange(e.target.value)}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              id="dose-vaccine"
+              value={vaccineId}
+              onChange={(e) => chooseVaccine(e.target.value)}
+              className={`${INPUT} ${border("vaccine")}`}
+              {...invalid("vaccine", "dose-vaccine")}
             >
-              {catalogue.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {t("immunization.record.vaccineOption", {
-                    name: v.name,
-                    code: v.code,
-                    doses: v.standard_doses,
-                  })}
-                </option>
-              ))}
+              <option value="">{t("immunization.record.chooseVaccine")}</option>
+              {due.length > 0 ? (
+                <>
+                  <optgroup label={t("immunization.record.dueForPatient")}>{due.map(option)}</optgroup>
+                  <optgroup label={t("immunization.record.otherVaccines")}>{others.map(option)}</optgroup>
+                </>
+              ) : (
+                others.map(option)
+              )}
             </select>
-          </div>
+          </FormField>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                {t("immunization.record.doseNumber")}
-              </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField id="dose-number" label={t("immunization.record.doseNumber")} required>
               <input
+                id="dose-number"
                 type="number"
                 min="1"
                 max="10"
                 value={doseNumber}
                 onChange={(e) => setDoseNumber(parseInt(e.target.value) || 1)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                required
+                className={`${INPUT} border-input`}
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                {t("immunization.record.dateAdministered")}
-              </label>
+            </FormField>
+            <FormField
+              id="dose-administered"
+              label={t("immunization.record.dateAdministered")}
+              required
+              error={fieldErrors.administered}
+            >
               <input
+                id="dose-administered"
                 type="datetime-local"
-                value={administeredDate}
-                onChange={(e) => setAdministeredDate(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                required
+                value={administeredAt}
+                max={localDateTimeNow()}
+                onChange={(e) => setAdministeredAt(e.target.value)}
+                className={`${INPUT} ${border("administered")}`}
+                {...invalid("administered", "dose-administered")}
               />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                {t("immunization.record.batchLot")}
-              </label>
+            </FormField>
+            <FormField id="dose-batch" label={t("immunization.record.batchLot")} required error={fieldErrors.batch}>
               <input
+                id="dose-batch"
                 type="text"
+                maxLength={50}
                 placeholder={t("immunization.record.batchPlaceholder")}
                 value={batchNumber}
                 onChange={(e) => setBatchNumber(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                required
+                className={`${INPUT} ${border("batch")}`}
+                {...invalid("batch", "dose-batch")}
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                {t("immunization.record.expiryDate")}
-              </label>
+            </FormField>
+            <FormField id="dose-expiry" label={t("immunization.record.expiryDate")} required error={fieldErrors.expiry}>
               <input
+                id="dose-expiry"
                 type="date"
-                required
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                className={`${INPUT} ${border("expiry")}`}
+                {...invalid("expiry", "dose-expiry")}
               />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                {t("immunization.record.route")}
-              </label>
-              <input
-                type="text"
+            </FormField>
+            <FormField id="dose-route" label={t("immunization.record.route")}>
+              <select
+                id="dose-route"
                 value={route}
                 onChange={(e) => setRoute(e.target.value)}
-                placeholder={t("immunization.record.routePlaceholder")}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                {t("immunization.record.anatomicalSite")}
-              </label>
-              <input
-                type="text"
+                className={`${INPUT} border-input`}
+              >
+                <option value="">{t("immunization.record.notStated")}</option>
+                {withCurrent(ROUTES, route).map((code) => (
+                  <option key={code} value={code}>
+                    {routeLabel(code, t)}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id="dose-site" label={t("immunization.record.anatomicalSite")}>
+              <select
+                id="dose-site"
                 value={site}
                 onChange={(e) => setSite(e.target.value)}
-                placeholder={t("immunization.record.sitePlaceholder")}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              />
-            </div>
+                className={`${INPUT} border-input`}
+              >
+                <option value="">{t("immunization.record.notStated")}</option>
+                {withCurrent(SITES, site).map((code) => (
+                  <option key={code} value={code}>
+                    {siteLabel(code, t)}
+                  </option>
+                ))}
+              </select>
+            </FormField>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-              {t("immunization.record.manufacturer")}
-            </label>
+          <FormField id="dose-manufacturer" label={t("immunization.record.manufacturer")}>
             <input
+              id="dose-manufacturer"
               type="text"
+              maxLength={100}
               placeholder={t("immunization.record.manufacturerPlaceholder")}
               value={manufacturer}
               onChange={(e) => setManufacturer(e.target.value)}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              className={`${INPUT} border-input`}
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-              {t("immunization.record.adverseReactions")}
-            </label>
+          <FormField id="dose-reaction" label={t("immunization.record.adverseReactions")}>
             <textarea
+              id="dose-reaction"
               rows={2}
               placeholder={t("immunization.record.adversePlaceholder")}
               value={adverseReaction}
               onChange={(e) => setAdverseReaction(e.target.value)}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
             />
-          </div>
-
-          </fieldset>
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting || write.retryPending}
-              className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
-            >
-              {t("common.cancel")}
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
-            >
-              <CheckCircle className="h-4 w-4" />
-              {isSubmitting
-                ? t("immunization.record.recording")
-                : write.retryPending
-                  ? t("forms.renderer.retrySave")
-                  : t("immunization.record.saveRecord")}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          </FormField>
+        </fieldset>
+      </form>
+    </Modal>
   );
 }

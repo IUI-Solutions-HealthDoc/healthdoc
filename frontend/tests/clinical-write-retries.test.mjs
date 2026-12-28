@@ -67,6 +67,15 @@ test("explicit rolled-back constraint rejection unlocks correction, not idempote
   assert.equal(render().retryPending, false);
 });
 
+test("a 409 that names its reason was rolled back, so the entry can be corrected; idempotency ones cannot", async () => {
+  const refusal = (code) => async () => { throw new TestApiError(409, "Refused", { detail: { code } }); };
+  const { render } = setup();
+  await assert.rejects(render().run({ dose: 1 }, refusal("duplicate_immunization_dose")), /Refused/);
+  assert.equal(render().retryPending, false);
+  await assert.rejects(render().run({ dose: 2 }, refusal("idempotency_key_in_progress")), /not confirmed/);
+  assert.equal(render().retryPending, true);
+});
+
 test("patient switch isolates drafts and invalidates old completion callbacks", async () => {
   const { render } = setup(), old = render("A");
   let resolve;

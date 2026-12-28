@@ -78,27 +78,57 @@ for (const kind of ["list", "detail"]) test(`consent ${kind}: retained callbacks
   assert.equal(requests.length, countAgain, "A → B → A must still reject original callbacks");
 });
 
-test("record immunization submits backend code, timestamp and required expiry", async () => {
-  const calls = [];
-  const catalogue = [{ id: "vac-id", code: "BCG", name: "BCG", standard_doses: 1, route: "intradermal", site: "arm" }];
+function recordDose(calls, over = {}) {
+  const catalogue = [
+    { id: "bcg", code: "BCG", name: "BCG", standard_doses: 1, route: "intradermal", site: "left_upper_arm" },
+    { id: "td", code: "TD", name: "Tetanus (Td)", standard_doses: 1, route: "intramuscular", site: "upper_arm" },
+  ];
   const h = componentHarness((runtime) => compile(source("features/immunization/components/RecordImmunizationModal.tsx"), {
-    ...runtime, "lucide-react": { AlertCircle: "icon", CheckCircle: "icon", X: "icon" },
-    "@/lib/useClinicalWrite": clinicalWrite(runtime),
+    ...runtime, "@/lib/useClinicalWrite": clinicalWrite(runtime),
+    "@/components/ui/Button": { Button: "button" }, "@/components/ui/Modal": { Modal: "modal" },
+    "@/lib/dates": { localDateTimeNow: () => "2026-12-25T10:00" },
+    "../labels": { ROUTES: ["intramuscular", "intradermal"], SITES: ["upper_arm"], routeLabel: (v) => v, siteLabel: (v) => v },
     "../api": { recordImmunization: async (payload) => calls.push(payload) },
   }).RecordImmunizationModal);
-  const props = { isOpen: true, patientId: "patient-A", catalogue, onClose() {}, onSuccess() {} };
-  let tree = h.render(props);
-  const batch = nodes(tree).find((n) => n.type === "input" && n.props.placeholder?.startsWith("e.g. BATCH"));
-  batch.props.onChange({ target: { value: "BATCH-REAL" } });
-  nodes(tree).find((n) => n.type === "input" && n.props.type === "date").props.onChange({ target: { value: "2099-01-01" } });
-  tree = h.render(props);
-  await nodes(tree).find((n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+  const props = { isOpen: true, patientId: "patient-A", catalogue, dueCodes: ["TD"], onClose() {}, onSuccess() {}, ...over };
+  const field = (id) => nodes(h.render(props)).find((n) => n.props?.id === id);
+  return {
+    field,
+    set: (id, value) => field(id).props.onChange({ target: { value } }),
+    save: () => nodes(h.render(props)).find((n) => n.type === "form").props.onSubmit({ preventDefault() {} }),
+    alerts: () => nodes(h.render(props)).filter((n) => n.props?.role === "alert").length,
+  };
+}
+
+test("record immunization submits backend code, timestamp and required expiry", async () => {
+  const calls = [];
+  const dose = recordDose(calls);
+  dose.set("dose-vaccine", "td");
+  dose.set("dose-batch", "BATCH-REAL");
+  dose.set("dose-expiry", "2099-01-01");
+  await dose.save();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].vaccine_code, "BCG");
+  assert.equal(calls[0].vaccine_code, "TD");
   assert.ok(calls[0].administered_at.endsWith("Z"));
   assert.equal(calls[0].expiry_date, "2099-01-01");
+  assert.equal(calls[0].site, "upper_arm");
   assert.equal(calls[0].vaccine_id, undefined);
   assert.equal(calls[0].administered_date, undefined);
+});
+
+test("no vaccine is chosen for the nurse, and an expired batch is refused beside its field", async () => {
+  const calls = [];
+  const dose = recordDose(calls);
+  assert.equal(dose.field("dose-vaccine").props.value, "", "the list must not open on BCG");
+  await dose.save();
+  assert.equal(dose.alerts(), 3, "vaccine, batch and expiry are each named");
+  dose.set("dose-vaccine", "td");
+  dose.set("dose-batch", "B-1");
+  dose.set("dose-expiry", "2026-12-24");
+  await dose.save();
+  assert.equal(calls.length, 0);
+  assert.equal(dose.field("dose-expiry").props["aria-invalid"], true);
+  assert.equal(recordDose([], { initialVaccineCode: "TD" }).field("dose-vaccine").props.value, "td");
 });
 
 test("consent access history discards late records and stale refresh callbacks", async () => {

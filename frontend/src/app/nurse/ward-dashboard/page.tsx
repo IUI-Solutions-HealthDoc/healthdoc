@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import AddPatientMovementForm from "@/components/AddPatientMovementForm";
 import { useAddPatientMovement } from "@/components/AddPatientMovementForm/useAddPatientMovement";
@@ -211,6 +211,22 @@ export default function Page() {
   useEffect(() => {
     void loadBase();
   }, [loadBase]);
+
+  // The IPD chart links here for a patient whose vitals are missing. Followed
+  // once, so a later refresh does not pull the nurse back to that patient.
+  const linkedAdmission = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (linkedAdmission.current === undefined) {
+      linkedAdmission.current = new URLSearchParams(window.location.search).get("admission");
+    }
+    if (!linkedAdmission.current || allBeds.length === 0) return;
+    const bed = allBeds.find((candidate) => candidate.occupant?.admission_id === linkedAdmission.current);
+    linkedAdmission.current = null;
+    if (!bed) return;
+    setSelectedWard(bed.ward_id ?? "");
+    setSelectedBedId(bed.bed_id);
+    setActiveAction("vitals");
+  }, [allBeds]);
 
   useEffect(() => {
     if (wards === null) return;

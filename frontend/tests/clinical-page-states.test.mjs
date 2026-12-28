@@ -310,6 +310,7 @@ test("immunization: a failed catalogue read blocks dose entry with a retry, and 
     "./components/RecordImmunizationModal": { RecordImmunizationModal() { return { type: "record-modal", props: {} }; } },
     "@/lib/api": { api: async () => { const next = responses.shift(); if (next instanceof Error) throw next; return next; } },
     "@/lib/format-age": { formatScheduleAge: (days) => `${days} days`, humanizeCode: (value) => value ?? "—" },
+    "./labels": { routeLabel: (v) => v, siteLabel: (v) => v },
   }).ImmunizationPage);
   let tree = h.render({}); h.effects(); await flush(); tree = h.render({});
   assert.match(alerts(tree), /vaccine catalogue could not be loaded: catalogue unavailable \(500\)/);
