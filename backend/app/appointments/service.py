@@ -22,6 +22,7 @@ from app.appointments.schemas import (
     AppointmentUpdate,
 )
 from app.common.enums import VisitType
+from app.common.patient_scope import require_current_patient
 from app.departments.models import Department
 from app.opd.models import Visit
 from app.opd.schemas import VisitCreate
@@ -129,16 +130,6 @@ async def _refuse_past_start(
         raise AppointmentValidationError(
             f"{start_time} has already passed today; choose a later time or book a walk-in"
         )
-
-
-async def _require_patient(db: AsyncSession, patient_id: uuid.UUID, facility_id: uuid.UUID) -> None:
-    found = (await db.execute(select(Patient.id).where(
-        Patient.id == patient_id,
-        Patient.facility_id == facility_id,
-        Patient.deleted_at.is_(None),
-    ))).scalar_one_or_none()
-    if found is None:
-        raise AppointmentNotFoundError("Patient not found")
 
 
 async def _require_department(db: AsyncSession, department_id: uuid.UUID, facility_id: uuid.UUID) -> None:
@@ -550,7 +541,7 @@ async def create_appointment(
     actor_id: uuid.UUID,
     payload: AppointmentCreate,
 ) -> Appointment:
-    await _require_patient(db, payload.patient_id, facility_id)
+    await require_current_patient(db, payload.patient_id, facility_id)
     await _require_department(db, payload.department_id, facility_id)
     if payload.follow_up_from_visit_id is not None:
         await _require_follow_up_visit(db, payload.follow_up_from_visit_id, payload.patient_id, facility_id)

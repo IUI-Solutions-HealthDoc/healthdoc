@@ -8,7 +8,12 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.pharmacy.schemas import IndentApprovalRequest, IndentCreate, IndentItemCreate, PharmacyReturnCreate
+from app.pharmacy.schemas import (
+    IndentApprovalRequest,
+    IndentCreate,
+    IndentItemCreate,
+    PharmacyReturnCreate,
+)
 from app.pharmacy.service import (
     approve_indent,
     create_indent,

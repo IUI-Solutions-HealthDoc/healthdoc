@@ -2,9 +2,9 @@
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -16,7 +16,12 @@ from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.wards.schemas import (
     BedGridItemOut,
     BedGridOut,
@@ -33,12 +38,6 @@ router = APIRouter(prefix="/wards", tags=["wards"])
 
 
 _WARD_ROLES = ("doctor", "nurse", "admin", "hod")
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 # Module-liveness stub. Gated on `admin` for the same reason ot/, outbox/,
@@ -326,7 +325,7 @@ async def _refuse_taken_number(
 )
 async def add_bed(
     ward_id: uuid.UUID, payload: BedCreate, current_db_user: CurrentDbUser,
-    idempotency_key: str = Depends(_idempotency_key),
+    idempotency_key: str = Depends(require_idempotency_key),
     db: AsyncSession = Depends(get_db),
 ) -> BedOut:
     """Add a bed. A repeat of the same request returns the bed it made; a new
@@ -487,7 +486,7 @@ async def _department_name(db: AsyncSession, department_id: uuid.UUID | None) ->
 )
 async def set_ward_department(
     ward_id: uuid.UUID, payload: WardDepartmentChange, current_db_user: CurrentDbUser,
-    idempotency_key: str = Depends(_idempotency_key),
+    idempotency_key: str = Depends(require_idempotency_key),
     db: AsyncSession = Depends(get_db),
 ) -> WardOut:
     """Which department a ward belongs to. This is what limits an HOD's

@@ -61,6 +61,14 @@ FORBIDDEN = [
     # the front desk, the portal, billing or the pharmacy.
     ("/diagnostics/register", {"receptionist", "patient", "billing", "pharmacist", "auditor", "doctor", "nurse"}),
     ("/doctor-view", {"receptionist", "patient", "billing", "pharmacist", "auditor", "nurse", "lab_tech"}),
+    # Receptionist audit, 26 Dec 2026. The front desk's screens are /receptionist
+    # and /consent; none of these is called from them.
+    ("/immunization/", {"receptionist", "registration", "billing", "pharmacist"}),
+    ("/emergency/worklist", {"receptionist", "patient", "billing", "pharmacist"}),
+    ("/emergency/triages", {"receptionist", "patient", "billing", "pharmacist"}),
+    ("/emergency/metrics", {"receptionist", "patient", "billing", "pharmacist"}),
+    ("/reports/", {"receptionist", "patient"}),
+    ("/dpdp/grievances", {"receptionist"}),
     ("/queue/rosters/facility", {"receptionist", "patient", "billing", "pharmacist", "doctor", "nurse"}),
 ]
 
@@ -190,3 +198,21 @@ def test_no_module_stub_is_publicly_reachable():
     assert not unguarded, (
         "these module stubs answer without a role gate: " + ", ".join(unguarded)
     )
+
+
+def test_no_route_grants_a_role_that_does_not_exist():
+    """"registration" was granted on two routers for months. A role nobody can
+    hold protects nothing, and becomes a way in the day someone creates it."""
+    import json
+    from pathlib import Path
+
+    realm = json.loads(
+        (Path(__file__).resolve().parents[2] / "infra/keycloak/realm-healthdoc.json").read_text()
+    )
+    known = {role["name"] for role in realm["roles"]["realm"]}
+    unknown = {
+        (path, role)
+        for path, roles in _roles_for("/")
+        for role in roles - known
+    }
+    assert unknown == set()

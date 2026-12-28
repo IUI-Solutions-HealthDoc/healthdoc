@@ -40,6 +40,8 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
   // An upload that succeeded is reused if the release then fails, so a retry
   // does not leave a second copy on the chart.
   const uploaded = useRef<{ source: File; id: string } | null>(null);
+  // One key per chosen file: a retry after a lost reply returns the same upload.
+  const uploadKey = useRef<{ source: File; key: string } | null>(null);
   const retry = useRef<{ signature: string; key: string } | null>(null);
   const valid = !!file && /\.pdf$/i.test(file.name) && file.size > 0 && file.size <= MAX_RELEASE_BYTES;
   async function release() {
@@ -57,8 +59,12 @@ function ReleaseDocument({ patientId, onReleased }: { patientId: string; onRelea
         body.append("patient_id", patientId);
         body.append("owner_module", "patients");
         body.append("sensitivity", "sensitive");
-        // /files/upload has no idempotency protocol; never auto-retry it.
-        const saved = await api<UploadedFile>("/files/upload", { method: "POST", body, idempotencyKey: null });
+        if (uploadKey.current?.source !== file) uploadKey.current = { source: file, key: newIdempotencyKey() };
+        const saved = await api<UploadedFile>("/files/upload", {
+          method: "POST",
+          body,
+          idempotencyKey: uploadKey.current.key,
+        });
         if (saved.patient_id !== patientId || saved.erased_at) throw new Error(t("doctor.abdm.releaseFailed"));
         uploaded.current = { source: file, id: saved.id };
       }

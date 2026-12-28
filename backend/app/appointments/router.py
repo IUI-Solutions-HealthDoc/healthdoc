@@ -30,32 +30,21 @@ from app.common.db import get_db
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
+    missing_idempotency_key,
     record_idempotent_response,
 )
+from app.common.patient_scope import facility_code_and_timezone
 from app.departments.models import Department
 from app.patients.models import Patient
 from app.patients.service import mask_mobile
 from app.queue.service import require_initial_priority_allowed
-from app.users.models import Facility
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
 
-async def _get_facility_code_and_timezone(
-    db: AsyncSession, facility_id: uuid.UUID
-) -> tuple[str, str]:
-    result = await db.execute(
-        select(Facility.code, Facility.timezone).where(Facility.id == facility_id)
-    )
-    row = result.one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Facility not found")
-    return row.code, row.timezone
-
-
 def _require_key(idempotency_key: str | None) -> str:
     if not idempotency_key:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     return idempotency_key
 
 
@@ -296,7 +285,8 @@ async def list_appointment_requests(
                    Patient.age_years, Patient.mobile, Department.name)
             .join(Patient, Patient.id == AppointmentRequest.patient_id)
             .join(Department, Department.id == AppointmentRequest.department_id)
-            .where(AppointmentRequest.facility_id == current_user.facility_id, AppointmentRequest.status == request_status)
+            .where(AppointmentRequest.facility_id == current_user.facility_id, AppointmentRequest.status == request_status,
+                   Patient.deleted_at.is_(None))
             .order_by(AppointmentRequest.preferred_date, AppointmentRequest.created_at)
             .limit(200)
         )
@@ -439,7 +429,7 @@ async def check_in_appointment(
     if cached is not None:
         return cached
 
-    facility_code, facility_tz = await _get_facility_code_and_timezone(
+    facility_code, facility_tz = await facility_code_and_timezone(
         db, current_user.facility_id
     )
     with _service_errors():

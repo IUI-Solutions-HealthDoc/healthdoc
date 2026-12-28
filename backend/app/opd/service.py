@@ -34,12 +34,12 @@ from sqlalchemy import or_, select
 from sqlalchemy import true as sa_true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.patient_scope import require_current_patient
 from app.departments.models import Department
 from app.opd import visit_number
 from app.opd.models import Visit
 from app.opd.schemas import VisitCreate
 from app.integrations.abdm.fhir.service import build_encounter_close_bundles
-from app.patients.models import Patient
 
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "registered": {"in_consultation", "lwbs", "cancelled"},
@@ -119,18 +119,7 @@ async def create_visit(
     #
     # The patient row lock serialises two desks registering the same patient,
     # so the open-visit check below cannot pass for both of them.
-    patient = (
-        await db.execute(
-            select(Patient.id)
-            .where(Patient.id == payload.patient_id, Patient.facility_id == facility_id)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if patient is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "patient_not_found", "message": "Patient not found"},
-        )
+    await require_current_patient(db, payload.patient_id, facility_id, lock=True)
     if payload.department_id is not None:
         department = (
             await db.execute(

@@ -13,6 +13,7 @@ from app.common.db import get_db
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
+    missing_idempotency_key,
     record_idempotent_response,
 )
 from app.maintenance import service
@@ -42,10 +43,7 @@ async def create_maintenance_log(
     ] = None,
 ) -> MaintenanceLogOut:
     if not idempotency_key:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Idempotency-Key header is required",
-        )
+        raise missing_idempotency_key()
     endpoint = "POST /maintenance/logs"
     request_hash = hash_request_body(payload)
     cached = await check_idempotency(

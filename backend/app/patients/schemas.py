@@ -4,11 +4,13 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date, datetime
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.business_date import latest_date_anywhere
 from app.common.enums import Sex
+from app.platform.geo import normalize_state_code
 
 
 def _normalise_aadhaar(value: str | None) -> str | None:
@@ -146,7 +148,46 @@ def _validate_guardian_name(value: str | None) -> str | None:
         raise ValueError(str(exc).replace("full_name", "guardian_name")) from None
 
 
+def _validate_guardian_relationship(value: str | None) -> str | None:
+    """Letters and spaces: "Father", "Legal guardian". It is printed on the
+    patient card and on consent forms next to the guardian's name."""
+    if value is None or not value.strip():
+        return None
+    try:
+        relationship = _validate_full_name(value)
+    except ValueError as exc:
+        raise ValueError(str(exc).replace("full_name", "guardian_relationship")) from None
+    if len(relationship) > 50:
+        raise ValueError("guardian_relationship must be at most 50 characters")
+    return relationship
+
+
+def _validate_pincode(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    pincode = value.strip()
+    if not re.fullmatch(r"[1-9][0-9]{5}", pincode):
+        raise ValueError("pincode must be six digits and cannot start with 0")
+    return pincode
+
+
+def _validate_state_code(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    return normalize_state_code(value)
+
+
+def _validate_address_part(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    return value.strip()
+
+
 ADULT_AGE_YEARS = 18
+MAX_AGE_YEARS = 130
+
+AddressLine = Annotated[str, Field(max_length=300)]
+PlaceName = Annotated[str, Field(max_length=100)]
 
 
 def _age_on(dob: date, today: date) -> int:
@@ -164,9 +205,9 @@ class PatientCreate(BaseModel):
     aadhaar_number: str | None = None
     guardian_name: str | None = None
     guardian_relationship: str | None = None
-    address_line: str | None = None
-    village_town: str | None = None
-    district: str | None = None
+    address_line: AddressLine | None = None
+    village_town: PlaceName | None = None
+    district: PlaceName | None = None
     state_code: str | None = None
     pincode: str | None = None
 
@@ -175,6 +216,10 @@ class PatientCreate(BaseModel):
     _validate_abha = field_validator("abha_number")(_normalise_abha)
     _validate_name = field_validator("full_name")(_validate_full_name)
     _validate_guardian = field_validator("guardian_name")(_validate_guardian_name)
+    _validate_relationship = field_validator("guardian_relationship")(_validate_guardian_relationship)
+    _validate_pin = field_validator("pincode")(_validate_pincode)
+    _validate_state = field_validator("state_code")(_validate_state_code)
+    _validate_address = field_validator("address_line", "village_town", "district")(_validate_address_part)
     # The receptionist has seen the possible-duplicate warning and confirmed
     # this is a different person with the same name, age and mobile.
     confirm_not_duplicate: bool = False
@@ -185,17 +230,17 @@ class PatientCreate(BaseModel):
             raise ValueError("Exactly one of dob or age_years is required")
         if self.dob is not None and self.dob > latest_date_anywhere():
             raise ValueError("dob cannot be in the future")
-        if self.age_years is not None and (self.age_years < 0 or self.age_years > 130):
+        if self.age_years is not None and (self.age_years < 0 or self.age_years > MAX_AGE_YEARS):
             raise ValueError("age_years must be between 0 and 130")
-        if self.guardian_relationship is not None and not self.guardian_relationship.strip():
-            self.guardian_relationship = None
         if self.guardian_name and not self.guardian_relationship:
             raise ValueError("guardian_relationship is required when guardian_name is given")
         # A child cannot consent or be contacted on their own account, so the
         # registration of a minor names the guardian (QA 12 Oct 2026: a
         # 3-year-old was registered with no guardian and "gave" consent).
         age = self.age_years if self.dob is None else _age_on(self.dob, latest_date_anywhere())
-        if age is not None and age < ADULT_AGE_YEARS and not self.guardian_name:
+        if age > MAX_AGE_YEARS:
+            raise ValueError("dob gives an age above 130")
+        if age < ADULT_AGE_YEARS and not self.guardian_name:
             raise ValueError("guardian_name and guardian_relationship are required for a patient under 18")
         return self
 
@@ -230,9 +275,9 @@ class PatientUpdate(BaseModel):
     mobile: str | None = None
     guardian_name: str | None = None
     guardian_relationship: str | None = None
-    address_line: str | None = None
-    village_town: str | None = None
-    district: str | None = None
+    address_line: AddressLine | None = None
+    village_town: PlaceName | None = None
+    district: PlaceName | None = None
     state_code: str | None = None
     pincode: str | None = None
     reason: str | None = None  # audit reason, not stored on patient row
@@ -244,6 +289,10 @@ class PatientUpdate(BaseModel):
     _validate_mobile = field_validator("mobile")(_normalise_mobile)
     _validate_name = field_validator("full_name")(_validate_full_name)
     _validate_guardian = field_validator("guardian_name")(_validate_guardian_name)
+    _validate_relationship = field_validator("guardian_relationship")(_validate_guardian_relationship)
+    _validate_pin = field_validator("pincode")(_validate_pincode)
+    _validate_state = field_validator("state_code")(_validate_state_code)
+    _validate_address = field_validator("address_line", "village_town", "district")(_validate_address_part)
 
     @model_validator(mode="before")
     @classmethod

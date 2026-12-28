@@ -5,6 +5,8 @@ interface HealthDocBrandProps {
   className?: string;
   imageClassName?: string;
   nameClassName?: string;
+  /** Applied to the wordmark and subtitle together, e.g. to hide both on a phone. */
+  textClassName?: string;
   preload?: boolean;
   showName?: boolean;
   size?: number;
@@ -16,6 +18,7 @@ export function HealthDocBrand({
   className = "",
   imageClassName = "",
   nameClassName = "",
+  textClassName = "",
   preload = false,
   showName = true,
   size = 44,
@@ -39,7 +42,7 @@ export function HealthDocBrand({
         className={`shrink-0 rounded-[22%] object-contain ${imageClassName}`}
       />
       {showName ? (
-        <span className="min-w-0 leading-tight">
+        <span className={`min-w-0 leading-tight ${textClassName}`}>
           <span className={`block font-semibold tracking-tight ${nameClassName}`}>{t("common.ui.healthdoc")}</span>
           {subtitle ? (
             <span className="block text-[0.65em] font-medium uppercase tracking-[0.18em] opacity-65">

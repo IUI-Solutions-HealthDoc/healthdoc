@@ -25,7 +25,7 @@ router = APIRouter(prefix="/immunization", tags=["immunization"])
 @router.get(
     "/catalogue",
     response_model=list[VaccineOut],
-    dependencies=[Depends(require_roles("nurse", "doctor", "admin", "receptionist", "registration"))],
+    dependencies=[Depends(require_roles("nurse", "doctor", "admin"))],
 )
 async def list_catalogue(db: DbSession) -> list[VaccineOut]:
     """Retrieve standardized national/facility vaccine catalogue."""
@@ -36,7 +36,7 @@ async def list_catalogue(db: DbSession) -> list[VaccineOut]:
 @router.get(
     "/patients/{patient_id}",
     response_model=PatientImmunizationScheduleOut,
-    dependencies=[Depends(require_roles("nurse", "doctor", "admin", "receptionist", "registration", "patient"))],
+    dependencies=[Depends(require_roles("nurse", "doctor", "admin", "patient"))],
 )
 async def get_patient_immunization_schedule(
     patient_id: uuid.UUID,
@@ -76,7 +76,7 @@ async def record_immunization(
 @router.get(
     "/patients/{patient_id}/certificate",
     response_model=ImmunizationCertificateOut,
-    dependencies=[Depends(require_roles("nurse", "doctor", "admin", "receptionist", "registration", "patient"))],
+    dependencies=[Depends(require_roles("nurse", "doctor", "admin", "patient"))],
 )
 async def get_immunization_certificate(
     patient_id: uuid.UUID,

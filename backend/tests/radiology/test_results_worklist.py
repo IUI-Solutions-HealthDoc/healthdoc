@@ -226,7 +226,7 @@ def test_a_scan_cannot_be_booked_into_the_past(client_as, seeded_order_id):
     )
 
     assert response.status_code == 422, response.text
-    assert response.json()["error"]["message"]["code"] == "scheduled_in_the_past"
+    assert response.json()["error"]["detail"]["code"] == "scheduled_in_the_past"
 
 
 def test_only_a_placed_scan_can_be_scheduled(client_as, seeded_order_id):

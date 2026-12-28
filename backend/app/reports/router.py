@@ -27,7 +27,8 @@ from app.reports.service import KPI_CATALOG, get_ed_census, get_receptionist_sum
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 # Same audience as billing MIS: this is a management view, not counter work.
-_REPORT_ROLES = ("supervisor", "admin", "auditor", "receptionist", "doctor", "nurse", "billing")
+# Reception has no reports screen, so its token is refused too.
+_REPORT_ROLES = ("supervisor", "admin", "auditor", "doctor", "nurse", "billing")
 
 
 def _window(

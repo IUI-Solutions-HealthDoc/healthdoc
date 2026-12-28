@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, case, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admissions.models import Bed, Ward
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.common.search import escape_like
 from app.housekeeping import service
 from app.housekeeping.models import OPEN_STATUSES, TASK_PRIORITIES, TASK_TYPES, HousekeepingTask
@@ -36,12 +41,6 @@ router = APIRouter(prefix="/housekeeping", tags=["housekeeping"], dependencies=[
 TaskType = Literal[TASK_TYPES]  # type: ignore[valid-type]
 Priority = Literal[TASK_PRIORITIES]  # type: ignore[valid-type]
 ItemType = Literal[LINEN_ITEM_TYPES]  # type: ignore[valid-type]
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 def _refused(exc: Exception) -> HTTPException:
@@ -209,7 +208,7 @@ async def _replay_or_none(db, key, endpoint, payload, user_id):
 async def raise_task(
     payload: TaskCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     endpoint = "POST /housekeeping/tasks"
@@ -232,7 +231,7 @@ async def start_task(
     task_id: uuid.UUID,
     payload: TaskStart,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     endpoint = f"POST /housekeeping/tasks/{task_id}/start"
@@ -254,7 +253,7 @@ async def complete_task(
     task_id: uuid.UUID,
     payload: TaskComplete,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     endpoint = f"POST /housekeeping/tasks/{task_id}/complete"
@@ -291,7 +290,7 @@ class _TaskVerifyPayload(BaseModel):
 async def verify_task(
     task_id: uuid.UUID,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     endpoint = f"POST /housekeeping/tasks/{task_id}/verify"
@@ -317,7 +316,7 @@ async def cancel_task(
     task_id: uuid.UUID,
     payload: TaskCancel,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> TaskOut:
     endpoint = f"POST /housekeeping/tasks/{task_id}/cancel"

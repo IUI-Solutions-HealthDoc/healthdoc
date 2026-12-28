@@ -5,31 +5,13 @@ import { changePasswordWithKeycloak, isKeycloakConfigured } from "@/lib/auth/key
 import { getMe, type CurrentUser } from "@/features/session/api";
 import { useAuth } from "@/providers/auth-provider";
 import { workspaceRoles } from "@/lib/auth";
-import { useLocale, type MessageKey } from "@/lib/i18n";
-import { useDeskCounter } from "@/features/receptionist/useDeskCounter";
+import { roleLabel as labelForRole } from "@/lib/auth/role-labels";
+import { useLocale } from "@/lib/i18n";
+import { deskCounterLabel, useDeskCounter } from "@/features/receptionist/useDeskCounter";
 import { HealthDocBrand } from "./HealthDocBrand";
 import { listCriticalAlerts } from "@/features/lab/api";
 import { CriticalAlertsModal } from "@/features/lab/components/CriticalAlertsModal";
-import type { Role } from "@/config/roles";
 import { useServerReachable } from "@/lib/useServerReachable";
-
-const ROLE_KEYS: Partial<Record<Role, MessageKey>> = {
-  receptionist: "role.receptionist",
-  doctor: "role.doctor",
-  nurse: "role.nurse",
-  lab_tech: "role.lab_tech",
-  radiology_tech: "role.radiology_tech",
-  pharmacist: "role.pharmacist",
-  emergency: "role.emergency",
-  supervisor: "role.supervisor",
-  billing: "role.billing",
-  admin: "role.admin",
-  hod: "role.hod",
-  auditor: "role.auditor",
-  patient: "role.patient",
-  superadmin: "role.superadmin",
-  monitor: "role.monitor",
-};
 
 interface NavbarProps {
   open: boolean;
@@ -107,10 +89,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
     };
   }, [canSeeAlerts]);
 
-  const roleLabel =
-    user?.role && ROLE_KEYS[user.role]
-      ? t(ROLE_KEYS[user.role]!)
-      : t("common.unassigned");
+  const roleLabel = user?.role ? labelForRole(t, user.role) : t("common.unassigned");
   const onlineLabel =
     user?.role === "monitor"
       ? t("common.monitorOnline")
@@ -128,14 +107,14 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
 
   return (
     <header
-      className="fixed top-0 left-0 right-0 z-50 flex h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/95 pl-0 pr-4 sm:pr-6 backdrop-blur-md transition-all"
+      className="fixed top-0 left-0 right-0 z-50 flex h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/95 pl-0 pr-2 sm:pr-6 backdrop-blur-md transition-all"
       style={{
         boxShadow: "0 1px 3px rgba(0, 31, 84, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03)",
       }}
     >
       <div className="flex h-full min-w-0 items-center">
         <div
-          className={`flex h-full shrink-0 items-center gap-2 sm:gap-4 px-4 sm:px-6 transition-[width] duration-300 ${
+          className={`flex h-full shrink-0 items-center gap-2 sm:gap-4 px-2 sm:px-6 transition-[width] duration-300 ${
             open
               ? "lg:w-[260px] lg:border-r lg:border-border/80"
               : "lg:w-auto lg:border-r-0"
@@ -157,6 +136,9 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
             preload
             subtitle={t("common.ui.hims")}
             nameClassName="text-base sm:text-lg font-bold tracking-tight text-[#001F54] dark:text-blue-200"
+            // A phone has no room for the wordmark beside the controls; the
+            // drawer carries it, and the mark alone still says whose app it is.
+            textClassName="max-sm:sr-only"
             className="shrink-0 text-[#001F54]"
           />
 
@@ -187,7 +169,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
       </div>
 
       {/* Right controls: uniform 36px (h-9) height and grouped order */}
-      <div className="flex shrink-0 items-center gap-2 xl:gap-2.5">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 xl:gap-2.5">
         {heldRoles.includes("receptionist") && (
           <div className="hidden sm:flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 pl-3 pr-1 text-xs whitespace-nowrap">
             <span className="hidden lg:inline font-medium text-muted-foreground">
@@ -197,18 +179,29 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
               value={counter}
               onChange={(e) => setDeskCounter(e.target.value)}
               className="h-full cursor-pointer bg-transparent pr-8 font-semibold text-foreground focus:outline-none"
+              id="desk-counter"
+              name="desk_counter"
               aria-label={t("nav.selectCounter")}
             >
               {availableCounters.map((c) => (
                 <option key={c} value={c} className="bg-card text-foreground">
-                  {c}
+                  {deskCounterLabel(t, c)}
                 </option>
               ))}
             </select>
           </div>
         )}
 
-        <div className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/40 px-1 text-xs whitespace-nowrap">
+        {/* Below sm: one button that names the language it switches to. */}
+        <button
+          type="button"
+          onClick={() => setLocale(locale === "en" ? "hi" : "en")}
+          className="flex h-9 min-w-9 shrink-0 items-center justify-center rounded-full border border-border/80 bg-muted/40 px-2 text-xs font-semibold text-foreground sm:hidden"
+          aria-label={locale === "en" ? t("nav.switchToHindi") : t("nav.switchToEnglish")}
+        >
+          {locale === "en" ? "हिं" : "EN"}
+        </button>
+        <div className="hidden sm:flex h-9 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/40 px-1 text-xs whitespace-nowrap">
           <Languages size={14} className="ml-1.5 hidden text-muted-foreground xs:block shrink-0" />
           <button
             type="button"

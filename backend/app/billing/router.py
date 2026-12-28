@@ -94,7 +94,7 @@ from app.billing.schemas import (
 from app.billing.tariff_safety import reserve_tariff_write
 from app.common.db import get_db
 from app.common.enums import ChargeCategory
-from app.common.idempotency import record_idempotent_response
+from app.common.idempotency import missing_idempotency_key, record_idempotent_response
 from app.patients.models import Patient
 
 router = APIRouter(prefix="/billing", tags=["billing"])
@@ -132,7 +132,7 @@ _PHARMACY_BILLING_ROLES = ("pharmacist", "billing", "admin")
 
 def _require_idempotency_key(idempotency_key: str | None) -> str:
     if not idempotency_key:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Idempotency-Key header is required.")
+        raise missing_idempotency_key()
     return idempotency_key
 
 

@@ -4755,7 +4755,7 @@ export const en = {
   "doctor.msg.reasonRequired": "Reason required",
   "doctor.msg.notChecked": "Not checked",
   "doctor.msg.theAttachmentWasRejected": "The attachment was rejected.",
-  "doctor.msg.uploadOutcomeIsUnknownAPatient": "Upload outcome is unknown. A patient file may already exist. Do not upload it again; ask an administrator to reconcile the upload before continuing. Leaving this page loses this warning.",
+  "doctor.msg.uploadOutcomeIsUnknownAPatient": "The upload was not confirmed. Press Upload attachment again: the same file is not saved twice.",
   "doctor.msg.theReportCannotBeOpenedIt": "The report cannot be opened. It may be unavailable or its download address needs configuration.",
   "doctor.msg.thisDownloadLinkExpiredPrepareA": "This download link expired. Prepare a new download.",
   "doctor.msg.senior": "Senior",
@@ -6211,6 +6211,8 @@ export const en = {
   "admin.departments.roomSaved": "Room {name} saved.",
   "admin.departments.refreshed": "List refreshed at {time}.",
   "admin.departments.clearFilters": "Clear filters",
+  "counter.numbered": "Counter {name}",
+  "counter.registrationDesk": "Registration desk {name}",
 } as const;
 
 export type MessageKey = keyof typeof en;

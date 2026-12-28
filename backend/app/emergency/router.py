@@ -264,7 +264,7 @@ async def unmerge_thid_promotion(
 @router.get(
     "/worklist",
     response_model=list[EmergencyWorklistItem],
-    dependencies=[Depends(require_roles("doctor", "nurse", "emergency", "receptionist", "admin"))],
+    dependencies=[Depends(require_roles("doctor", "nurse", "emergency", "admin"))],
     summary="Active emergency arrivals awaiting or under clinical care",
 )
 async def list_emergency_worklist(
@@ -365,7 +365,7 @@ async def update_emergency_triage(
 @router.get(
     "/triages",
     response_model=list[EmergencyTriageOut],
-    dependencies=[Depends(require_roles("doctor", "nurse", "emergency", "receptionist", "admin"))],
+    dependencies=[Depends(require_roles("doctor", "nurse", "emergency", "admin"))],
     summary="Active emergency department tracking board",
 )
 async def get_emergency_triages(
@@ -380,7 +380,7 @@ async def get_emergency_triages(
 @router.get(
     "/metrics",
     response_model=EmergencyMetricsOut,
-    dependencies=[Depends(require_roles("doctor", "nurse", "emergency", "receptionist", "admin"))],
+    dependencies=[Depends(require_roles("doctor", "nurse", "emergency", "admin"))],
     summary="Emergency department metrics and census KPI summary",
 )
 async def get_ed_metrics(

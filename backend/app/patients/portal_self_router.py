@@ -14,7 +14,12 @@ from app.appointments import requests as appointment_requests
 from app.appointments.models import Appointment, AppointmentRequest
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.enums import AccessChannel
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    missing_idempotency_key,
+    record_idempotent_response,
+)
 from app.common.patient_scope import facility_today
 from app.consent.models import ConsentPurpose, ConsentRecord, DataAccessLog
 from app.departments.models import Department
@@ -765,7 +770,7 @@ async def request_appointment(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> MyAppointmentRequestOut:
     if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
+        raise missing_idempotency_key()
     endpoint = "POST /patient-portal/me/appointment-requests"
     cached = await check_idempotency(db, idempotency_key, endpoint, hash_request_body(payload), caller.id)
     if cached is not None:

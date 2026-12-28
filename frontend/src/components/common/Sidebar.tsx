@@ -50,6 +50,8 @@ import {
 import { ROLES, type Role } from "@/config/roles";
 import { canRoleAccessPath } from "@/lib/auth/routes";
 import { workspaceRoles } from "@/lib/auth";
+import { deskCounterLabel, useDeskCounter } from "@/features/receptionist/useDeskCounter";
+import { roleLabel as labelForRole } from "@/lib/auth/role-labels";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 import { HealthDocBrand } from "./HealthDocBrand";
@@ -130,24 +132,6 @@ const AREA_ORDER_BY_ROLE: Partial<Record<Role, readonly NavArea[]>> = {
   [ROLES.SUPERADMIN]: ["platform", "monitoring", "admin"],
   [ROLES.MONITOR]: ["monitoring", "platform"],
   [ROLES.PATIENT]: ["patient"],
-};
-
-const ROLE_KEYS: Partial<Record<Role, MessageKey>> = {
-  [ROLES.RECEPTIONIST]: "role.receptionist",
-  [ROLES.DOCTOR]: "role.doctor",
-  [ROLES.NURSE]: "role.nurse",
-  [ROLES.LAB_TECH]: "role.lab_tech",
-  [ROLES.RADIOLOGY_TECH]: "role.radiology_tech",
-  [ROLES.PHARMACIST]: "role.pharmacist",
-  [ROLES.EMERGENCY]: "role.emergency",
-  [ROLES.SUPERVISOR]: "role.supervisor",
-  [ROLES.BILLING]: "role.billing",
-  [ROLES.ADMIN]: "role.admin",
-  [ROLES.HOD]: "role.hod",
-  [ROLES.AUDITOR]: "role.auditor",
-  [ROLES.PATIENT]: "role.patient",
-  [ROLES.SUPERADMIN]: "role.superadmin",
-  [ROLES.MONITOR]: "role.monitor",
 };
 
 const NAV_ITEMS: readonly NavItem[] = [
@@ -324,7 +308,8 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const role = user?.role ?? null;
   const heldKey = workspaceRoles(user).join(",");
   const held = useMemo(() => (heldKey ? (heldKey.split(",") as Role[]) : []), [heldKey]);
-  const roleLabel = role && ROLE_KEYS[role] ? t(ROLE_KEYS[role]!) : t("common.unassigned");
+  const roleLabel = role ? labelForRole(t, role) : t("common.unassigned");
+  const { counter, setDeskCounter, availableCounters } = useDeskCounter();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -538,6 +523,26 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
               <X size={16} />
             </button>
           </div>
+
+          {/* The top bar has no room for this on a phone. */}
+          {held.includes(ROLES.RECEPTIONIST) ? (
+            <label className="mx-3 mt-3 block text-xs font-medium text-muted-foreground sm:hidden">
+              {t("counter.label")}
+              <select
+                id="sidebar-desk-counter"
+                name="desk_counter"
+                value={counter}
+                onChange={(event) => setDeskCounter(event.target.value)}
+                className="mt-1 h-9 w-full rounded-md border border-border/80 bg-card px-2 text-sm font-semibold text-foreground"
+              >
+                {availableCounters.map((item) => (
+                  <option key={item} value={item}>
+                    {deskCounterLabel(t, item)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
 
           <div className="px-3 pt-3 pb-2">
             <div className="relative">

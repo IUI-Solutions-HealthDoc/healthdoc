@@ -4737,7 +4737,7 @@ export const hi = {
   "doctor.msg.reasonRequired": "कारण आवश्यक",
   "doctor.msg.notChecked": "जाँचा नहीं गया",
   "doctor.msg.theAttachmentWasRejected": "अटैचमेंट अस्वीकार किया गया।",
-  "doctor.msg.uploadOutcomeIsUnknownAPatient": "अपलोड का परिणाम अज्ञात है। रोगी की फ़ाइल पहले से मौजूद हो सकती है। इसे दोबारा अपलोड न करें; आगे बढ़ने से पहले प्रशासक से अपलोड का मिलान करवाएँ। यह पेज छोड़ने पर यह चेतावनी खो जाएगी।",
+  "doctor.msg.uploadOutcomeIsUnknownAPatient": "अपलोड की पुष्टि नहीं हुई। “अटैचमेंट अपलोड करें” दोबारा दबाएँ: वही फ़ाइल दो बार सेव नहीं होगी।",
   "doctor.msg.theReportCannotBeOpenedIt": "रिपोर्ट खोली नहीं जा सकती। यह उपलब्ध नहीं हो सकती या इसके डाउनलोड पते को सेट करना होगा।",
   "doctor.msg.thisDownloadLinkExpiredPrepareA": "यह डाउनलोड लिंक समाप्त हो गया। नया डाउनलोड तैयार करें।",
   "doctor.msg.senior": "वरिष्ठ",
@@ -6193,4 +6193,6 @@ export const hi = {
   "admin.departments.roomSaved": "कमरा {name} सहेजा गया।",
   "admin.departments.refreshed": "सूची {time} बजे रीफ़्रेश हुई।",
   "admin.departments.clearFilters": "फ़िल्टर हटाएँ",
+  "counter.numbered": "काउंटर {name}",
+  "counter.registrationDesk": "पंजीकरण डेस्क {name}",
 } as const satisfies Record<MessageKey, string>;

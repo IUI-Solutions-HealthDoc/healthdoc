@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admissions.models import Bed, Ward
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.laundry import service
 from app.laundry.models import (
     LINEN_BATCH_STATUSES,
@@ -37,12 +42,6 @@ router = APIRouter(prefix="/laundry", tags=["laundry"], dependencies=[Depends(re
 
 ItemType = Literal[LINEN_ITEM_TYPES]  # type: ignore[valid-type]
 BatchStatus = Literal[LINEN_BATCH_STATUSES]  # type: ignore[valid-type]
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 def _refused(exc: service.LaundryError) -> HTTPException:
@@ -301,7 +300,7 @@ async def set_ward_stock(
     ward_id: uuid.UUID,
     payload: ParsSave,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> WardStockOut:
     """Set how much of each listed item the ward should have. Saving the same
@@ -346,7 +345,7 @@ async def list_batches(
 async def collect_linen(
     payload: BatchCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> BatchOut:
     endpoint, request_hash = "POST /laundry/batches", hash_request_body(payload)
@@ -373,7 +372,7 @@ async def advance_batch(
     batch_id: uuid.UUID,
     payload: BatchAdvance,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> BatchOut:
     endpoint, request_hash = f"POST /laundry/batches/{batch_id}/status", hash_request_body(payload)

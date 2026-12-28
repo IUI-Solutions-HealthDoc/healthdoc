@@ -373,7 +373,7 @@ async def test_dpdp_http_role_gate_and_idempotent_grievance_create(
         )
     assert forbidden.status_code == 403
 
-    async with _http_client(db, actor=actor, roles=["receptionist"]) as client:
+    async with _http_client(db, actor=actor, roles=["admin"]) as client:
         first = await client.post("/dpdp/grievances", headers=headers, json=body)
         retry = await client.post("/dpdp/grievances", headers=headers, json=body)
     assert first.status_code == 201, first.text

@@ -9,12 +9,17 @@ from sqlalchemy import func, select
 
 from app.auth.deps import AuthUser, DbUser, get_current_user, get_current_db_user
 from app.common.db import get_db
+from app.consent.models import DataAccessLog
 from app.integrations.abdm.models import ScanShareTicket
 from app.integrations.abdm.scan_share_router import router
 from app.opd.models import Visit
 from app.patients.models import Patient
 
 pytestmark = pytest.mark.asyncio
+
+
+def _key() -> dict[str, str]:
+    return {"Idempotency-Key": str(uuid.uuid4())}
 
 
 async def fixture(db, seed):
@@ -56,7 +61,7 @@ async def test_checkin_real_contract_stable_retry_and_counter_conflict(db, seed)
         assert listed.json()[0]["patient_name"] == patient.full_name
         path = f"/abdm/scan-share/tickets/{ticket.id}/check-in"
         before = await db.scalar(select(func.count()).select_from(Visit))
-        response = await client.post(path, json={"counter": " Desk A "})
+        response = await client.post(path, json={"counter": " Desk A "}, headers=_key())
         assert response.status_code == 200
         saved = response.json()
         assert saved["counter"] == "Desk A"
@@ -66,9 +71,9 @@ async def test_checkin_real_contract_stable_retry_and_counter_conflict(db, seed)
         # Same operation can be recovered after expiry, without creating a new visit.
         ticket.expires_at = datetime.now(UTC) - timedelta(minutes=1)
         await db.flush()
-        retry = await client.post(path, json={"counter": "Desk A"})
+        retry = await client.post(path, json={"counter": "Desk A"}, headers=_key())
         assert retry.json() == saved
-        assert (await client.post(path, json={"counter": "Desk B"})).status_code == 409
+        assert (await client.post(path, json={"counter": "Desk B"}, headers=_key())).status_code == 409
         detail = (await client.get(f"/abdm/scan-share/tickets/{ticket.id}")).json()
         assert detail["status"] == "checked_in"
         assert detail["checked_in_at"] == saved["check_in_time"]
@@ -84,7 +89,7 @@ async def test_expired_or_inactive_ticket_cannot_check_in(db, seed, state):
         ticket.status = state
     await db.flush()
     async with client:
-        response = await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json={"counter": "A"})
+        response = await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json={"counter": "A"}, headers=_key())
         assert response.status_code == 409
         assert ticket.checked_in_at is None
         active = (await client.get("/abdm/scan-share/tickets?status=active")).json()
@@ -106,9 +111,9 @@ async def test_reused_human_token_is_ambiguous_but_uuid_selects_exact_ticket(db,
     async with client:
         path = f"/abdm/scan-share/tickets/{ticket.token_number}"
         assert (await client.get(path)).status_code == 409
-        assert (await client.post(path + "/check-in", json={"counter": "A"})).status_code == 409
+        assert (await client.post(path + "/check-in", json={"counter": "A"}, headers=_key())).status_code == 409
         assert ticket.status == duplicate.status == "active"
-        assert (await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json={"counter": "A"})).status_code == 200
+        assert (await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json={"counter": "A"}, headers=_key())).status_code == 200
         assert duplicate.status == "active"
 
 
@@ -117,7 +122,7 @@ async def test_reused_human_token_is_ambiguous_but_uuid_selects_exact_ticket(db,
 async def test_wrong_or_ignored_fields_are_rejected(db, seed, payload):
     client, ticket, _, _ = await fixture(db, seed)
     async with client:
-        response = await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json=payload)
+        response = await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json=payload, headers=_key())
         assert response.status_code == 422
         assert ticket.status == "active"
 
@@ -129,7 +134,7 @@ async def test_cross_facility_and_deleted_patient_are_not_returned_or_changed(db
         caller.facility_id = uuid.uuid4()
         assert (await client.get("/abdm/scan-share/tickets")).json() == []
         assert (await client.get(f"/abdm/scan-share/tickets/{ticket.id}")).status_code == 404
-        assert (await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json={"counter": "A"})).status_code == 404
+        assert (await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json={"counter": "A"}, headers=_key())).status_code == 404
         caller.facility_id = facility_id
         patient.deleted_at = datetime.now(UTC)
         await db.flush()
@@ -147,3 +152,42 @@ async def test_unauthorized_or_unbound_mixed_role_cannot_read_ticket(db, seed, r
     async with client:
         response = await client.get(f"/abdm/scan-share/tickets/{ticket.id}")
         assert response.status_code in (403, 404)
+
+
+async def test_the_desk_sees_masked_contact_details_and_opening_a_ticket_is_logged(db, seed):
+    client, ticket, caller, patient = await fixture(db, seed)
+    patient.mobile = "+919876543210"
+    patient.abha_number = "91000000001234"
+    ticket.profile_data = {
+        "full_name": patient.full_name, "gender": "F", "birth_date": "1996-01-01", "context": "12345",
+        "mobile": "9876543210", "address": "12 Station Road", "abha_number": "91-0000-0000-1234",
+    }
+    await db.flush()
+    async with client:
+        listed = (await client.get("/abdm/scan-share/tickets?status=all")).json()[0]
+        assert (await db.execute(select(DataAccessLog))).scalars().all() == []
+        opened = (await client.get(f"/abdm/scan-share/tickets/{ticket.id}")).json()
+    for shown in (listed, opened):
+        assert shown["mobile"].endswith("3210")
+        assert "9876543210" not in str(shown)
+        assert shown["abha_number"] == "xx-xxxx-xxxx-1234"
+        assert set(shown["profile_data"]) == {"full_name", "gender", "birth_date", "context"}
+    row = (await db.execute(select(DataAccessLog))).scalar_one()
+    assert (row.patient_id, row.user_id, row.resource_id) == (patient.id, caller.id, ticket.id)
+    assert row.role == "receptionist"
+
+
+async def test_check_in_needs_a_key_and_repeats_its_answer(db, seed):
+    client, ticket, _, _ = await fixture(db, seed)
+    path = f"/abdm/scan-share/tickets/{ticket.id}/check-in"
+    async with client:
+        refused = await client.post(path, json={"counter": "A"})
+        assert refused.status_code == 400
+        assert refused.json()["detail"]["code"] == "idempotency_key_required"
+        key = _key()
+        first = await client.post(path, json={"counter": "A"}, headers=key)
+        assert first.status_code == 200
+        assert (await client.post(path, json={"counter": "A"}, headers=key)).json() == first.json()
+        reused = await client.post(path, json={"counter": "B"}, headers=key)
+        assert reused.status_code == 409
+        assert reused.json()["detail"]["code"] == "idempotency_key_reuse"

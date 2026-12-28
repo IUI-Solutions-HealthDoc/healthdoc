@@ -12,14 +12,19 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.common.patient_scope import facility_today
 from app.dietary import service
 from app.dietary.models import DIET_TYPES, MEAL_STATUSES, MEALS, DietOrder
@@ -34,12 +39,6 @@ router = APIRouter(prefix="/dietary", tags=["dietary"], dependencies=[Depends(re
 DietType = Literal[DIET_TYPES]  # type: ignore[valid-type]
 Meal = Literal[MEALS]  # type: ignore[valid-type]
 MealStatus = Literal[MEAL_STATUSES]  # type: ignore[valid-type]
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 def _refused(exc: service.DietError) -> HTTPException:
@@ -233,7 +232,7 @@ async def diet_history(
 async def order_diet(
     payload: DietOrderCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> DietOrderOut:
     endpoint, request_hash = "POST /dietary/orders", hash_request_body(payload)
@@ -261,7 +260,7 @@ async def stop_diet(
     order_id: uuid.UUID,
     payload: DietStop,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> DietOrderOut:
     endpoint, request_hash = f"POST /dietary/orders/{order_id}/stop", hash_request_body(payload)
@@ -290,7 +289,7 @@ async def stop_diet(
 async def record_meal(
     payload: MealCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> MealOut:
     endpoint, request_hash = "POST /dietary/meals", hash_request_body(payload)
@@ -345,7 +344,7 @@ async def correct_meal(
 async def bulk_record_meals(
     payload: BulkMealCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> BulkMealResult:
     endpoint, request_hash = "POST /dietary/meals/bulk", hash_request_body(payload)

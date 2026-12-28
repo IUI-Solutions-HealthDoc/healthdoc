@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
@@ -14,26 +14,13 @@ from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
     record_idempotent_response,
+    require_idempotency_key,
 )
 from app.procedures import service
 from app.procedures.schemas import ProcedureCreate, ProcedureListOut, ProcedureOut
 
 router = APIRouter(prefix="/procedures", tags=["procedures"])
 _CREATE_ENDPOINT = "POST /procedures"
-
-
-async def _require_idempotency_key(
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
-) -> str:
-    if not idempotency_key:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            {
-                "code": "missing_idempotency_key",
-                "message": "Idempotency-Key header is required for this endpoint",
-            },
-        )
-    return idempotency_key
 
 
 @router.post(
@@ -46,7 +33,7 @@ async def create_procedure(
     payload: ProcedureCreate,
     current_db_user: CurrentDbUser,
     db: Annotated[AsyncSession, Depends(get_db)],
-    idempotency_key: Annotated[str, Depends(_require_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
 ) -> ProcedureOut:
     request_hash = hash_request_body(payload)
     cached = await check_idempotency(

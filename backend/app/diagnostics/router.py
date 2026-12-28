@@ -16,14 +16,19 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.common.patient_brief import patient_briefs
 from app.diagnostics import service
 from app.diagnostics.models import (
@@ -51,12 +56,6 @@ router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
 Category = Literal[DIAGNOSTIC_CATEGORIES]  # type: ignore[valid-type]
 Modality = Literal[RADIOLOGY_MODALITIES]  # type: ignore[valid-type]
 ProcessingSite = Literal[PROCESSING_SITES]  # type: ignore[valid-type]
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 def _refused(exc: service.DiagnosticsError) -> HTTPException:
@@ -164,7 +163,7 @@ async def list_tests(
 async def create_test(
     payload: TestCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> TestOut:
     endpoint, request_hash = "POST /diagnostics/tests", hash_request_body(payload)

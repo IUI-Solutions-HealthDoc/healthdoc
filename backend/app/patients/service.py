@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.actions import AuditAction
 from app.audit.service import audited_mutation
-from app.common.business_date import latest_date_anywhere
 from app.common.patient_scope import facility_today
 from app.common.security import (
     aadhaar_blind_index,
@@ -35,7 +34,7 @@ from app.patients.models import (
     PatientMergeLog,
     PatientPortalBinding,
 )
-from app.patients.schemas import PATIENT_UPDATE_FIELDS
+from app.patients.schemas import ADULT_AGE_YEARS, PATIENT_UPDATE_FIELDS
 
 if TYPE_CHECKING:
     from app.patients.schemas import PatientUpdate
@@ -323,11 +322,12 @@ async def search_patients(
             when = [Patient.dob == dob]
             key = "name_dob"
         else:
+            this_year = (await facility_today(db, facility_id)).year
             when = [or_(
                 Patient.age_years.between(age_years - 2, age_years + 2),
                 func.extract("year", Patient.dob).between(
-                    latest_date_anywhere().year - age_years - 2,
-                    latest_date_anywhere().year - age_years + 2,
+                    this_year - age_years - 2,
+                    this_year - age_years + 2,
                 ),
             )]
             key = "name_age"
@@ -383,6 +383,7 @@ async def find_probable_duplicates(
         Patient.deleted_at.is_(None), Patient.status != "merged",
     ))).scalars().all()
     wanted = _name_key(full_name)
+    this_year = (await facility_today(db, facility_id)).year
     out = []
     for patient in rows:
         if _name_key(patient.full_name) != wanted:
@@ -392,7 +393,7 @@ async def find_probable_duplicates(
         elif dob is None and patient.dob is None and patient.age_years == age_years:
             out.append(patient)
         elif dob is None and patient.dob is not None and age_years is not None \
-                and abs((latest_date_anywhere().year - patient.dob.year) - age_years) <= 1:
+                and abs((this_year - patient.dob.year) - age_years) <= 1:
             out.append(patient)
     return out
 
@@ -493,6 +494,22 @@ async def update_patient(
     age_after = new_values.get("age_years", patient.age_years)
     if dob_after is None and age_after is None:
         raise ValueError("dob_or_age_required")
+
+    # Registration refuses a child without a guardian, so a correction may not
+    # take the guardian away again or turn an adult into a child without one.
+    # An old chart that never had one can still have its name or mobile fixed.
+    guardian_fields = {"guardian_name", "guardian_relationship"}
+    guardian = new_values.get("guardian_name", patient.guardian_name)
+    relationship = new_values.get("guardian_relationship", patient.guardian_relationship)
+    if new_values.keys() & (guardian_fields | {"dob", "age_years"}):
+        age_now = (
+            _age_on(dob_after, await facility_today(db, patient.facility_id))
+            if dob_after is not None else age_after
+        )
+        if age_now < ADULT_AGE_YEARS and not (guardian or "").strip():
+            raise ValueError("guardian_required")
+    if new_values.keys() & guardian_fields and guardian and not (relationship or "").strip():
+        raise ValueError("guardian_relationship_required")
 
     # Capture only the fields that actually change, for the old/new diff.
     fields_being_changed = [

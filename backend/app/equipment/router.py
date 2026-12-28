@@ -12,14 +12,19 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.equipment import service
 from app.equipment.models import (
     EQUIPMENT_CATEGORIES,
@@ -37,12 +42,6 @@ router = APIRouter(prefix="/equipment", tags=["equipment"], dependencies=[Depend
 
 Category = Literal[EQUIPMENT_CATEGORIES]  # type: ignore[valid-type]
 Status = Literal[EQUIPMENT_STATUSES]  # type: ignore[valid-type]
-
-
-async def _idempotency_key(idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not idempotency_key:
-        raise HTTPException(400, {"code": "missing_idempotency_key", "message": "Idempotency-Key header is required"})
-    return idempotency_key
 
 
 _HAS_LETTER_RE = re.compile(r"[A-Za-z\u0900-\u097F]")
@@ -254,7 +253,7 @@ async def _with_last_service(db: AsyncSession, facility_id: uuid.UUID, rows) -> 
 async def register_equipment(
     payload: EquipmentCreate,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> EquipmentOut:
     endpoint, request_hash = "POST /equipment", hash_request_body(payload)
@@ -279,7 +278,7 @@ async def change_equipment_status(
     equipment_id: uuid.UUID,
     payload: StatusChange,
     current_db_user: CurrentDbUser,
-    idempotency_key: Annotated[str, Depends(_idempotency_key)],
+    idempotency_key: Annotated[str, Depends(require_idempotency_key)],
     db: AsyncSession = Depends(get_db),
 ) -> EquipmentOut:
     endpoint, request_hash = f"POST /equipment/{equipment_id}/status", hash_request_body(payload)

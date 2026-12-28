@@ -31,18 +31,18 @@ test("upload validates size/format, binds patient and sensitivity, and refuses m
   const client = attachmentClient(async (...args) => { calls.push(args); return response; });
   assert.equal(client.validateResultFile(file()), null);
   for (const bad of [{ size: 0, name: "test.pdf" }, { size: 26 * 1024 * 1024, name: "test.pdf" }, { size: 4, name: "test.html" }]) {
-    await assert.rejects(client.uploadResultFile(bad, "P"));
+    await assert.rejects(client.uploadResultFile(bad, "P", "K"));
   }
   assert.equal(calls.length, 0);
-  assert.deepEqual(await client.uploadResultFile(file(), "P"), metadata);
+  assert.deepEqual(await client.uploadResultFile(file(), "P", "K"), metadata);
   const [path, options] = calls[0]; assert.equal(path, "/files/upload");
   assert.equal(options.body.get("patient_id"), "P");
   assert.equal(options.body.get("owner_module"), "orders");
   assert.equal(options.body.get("sensitivity"), "sensitive");
   assert.equal(options.body.get("upload").name, "outside.pdf");
-  assert.equal(options.idempotencyKey, null, "no invented upload replay protocol");
+  assert.equal(options.idempotencyKey, "K", "the caller's key reaches the server");
   for (const bad of [{ ...metadata, patient_id: "other" }, { ...metadata, erased_at: "2026-01-01" }]) {
-    response = bad; await assert.rejects(client.uploadResultFile(file(), "P"), /match.*patient/);
+    response = bad; await assert.rejects(client.uploadResultFile(file(), "P", "K"), /match.*patient/);
   }
 });
 
@@ -72,7 +72,8 @@ function harness(component = "ExternalResultUpload") {
   const ui = componentHarness((deps) => {
     for (const name of ["Alert", "Stack"]) deps[`@mui/material/${name}`] = { default: name };
     deps["@/components/ui/Button"] = { Button: "button" };
-    deps["@/lib/api"] = { ApiError, getUserFacingError: (_e, fallback) => fallback };
+    let keys = 0;
+    deps["@/lib/api"] = { ApiError, getUserFacingError: (_e, fallback) => fallback, newIdempotencyKey: () => `key-${++keys}` };
     deps["../api/externalAttachments"] = { validateResultFile: client.validateResultFile,
       uploadResultFile: request("upload"), prepareResultDownload: request("download") };
     const Panel = compile(source("components/ExternalResultAttachment.tsx"), deps)[component];
@@ -85,20 +86,23 @@ function harness(component = "ExternalResultUpload") {
 const button = (tree, label) => nodes(tree).find((node) => node.type === "button" && content(node) === label);
 const choose = (ui) => nodes(ui.render(ui.props)).find((n) => n.type === "input").props.onChange({ target: { files: [file()] } });
 
-test("uncertain uploads block duplicates and retain warning; switching patient ignores late upload receipt", async () => {
+test("an unconfirmed upload can only be sent again under the same key; switching patient ignores late upload receipt", async () => {
   const ui = harness(); ui.render(ui.props); ui.effects(); choose(ui);
   assert.deepEqual(ui.changes.at(-1), { fileId: null, blocked: true });
   button(ui.render(ui.props), "Upload attachment").props.onClick();
   button(ui.render(ui.props), "Uploading attachment…").props.onClick(); assert.equal(ui.calls.length, 1);
   ui.calls[0].reject(new Error("transport lost")); await flush();
-  let tree = ui.render(ui.props); assert.match(content(tree), /outcome is unknown/);
-  assert.equal(button(tree, "Upload attachment").props.disabled, true);
-  button(tree, "Upload attachment").props.onClick(); assert.equal(ui.calls.length, 1);
+  let tree = ui.render(ui.props); assert.match(content(tree), /not confirmed/);
   assert.equal(button(tree, "Remove attachment selection").props.disabled, true);
+  assert.equal(nodes(tree).find((n) => n.type === "input").props.disabled, true, "another file would need another key");
+  button(tree, "Upload attachment").props.onClick(); assert.equal(ui.calls.length, 2);
+  assert.equal(ui.calls[1].args[2], ui.calls[0].args[2], "the retry replays the first upload");
+  ui.calls[1].reject(new Error("transport lost again")); await flush();
   const other = { ...ui.props, patientId: "Q" }; ui.render(other); ui.effects();
-  assert.doesNotMatch(content(ui.render(other)), /outcome is unknown/);
+  assert.doesNotMatch(content(ui.render(other)), /not confirmed/);
   nodes(ui.render(other)).find((n) => n.type === "input").props.onChange({ target: { files: [file()] } });
   button(ui.render(other), "Upload attachment").props.onClick(); const late = ui.calls.at(-1);
+  assert.notEqual(late.args[2], ui.calls[0].args[2], "another patient's upload is another action");
   ui.render(ui.props); ui.effects(); const before = ui.changes.length;
   late.resolve({ ...metadata, patient_id: "Q" }); await flush();
   assert.equal(ui.changes.length, before); assert.doesNotMatch(content(ui.render(ui.props)), /Uploaded:/);

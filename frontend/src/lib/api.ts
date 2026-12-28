@@ -52,7 +52,9 @@ export function getAccessToken(): string | null {
 export interface Envelope<T> {
   success: boolean;
   data: T | null;
-  error: { code: number | string; message: unknown } | null;
+  /** `message` is a sentence; `detail` is the refusal itself (a code, the
+   *  fields that failed). A server from before that split sends both as `message`. */
+  error: { code: number | string; message: unknown; detail?: unknown } | null;
   meta: { request_id?: string };
 }
 
@@ -143,7 +145,7 @@ export async function api<T>(path: string, init: ApiOptions = {}): Promise<T> {
     const payload =
       typeof body.error?.code === "string"
         ? { code: body.error.code, message: body.error.message }
-        : (body.error?.message ?? body.error);
+        : (body.error?.detail ?? body.error?.message ?? body.error);
     if (statusCode === 401) handleExpiredSession();
     throw new ApiError(
       statusCode,
