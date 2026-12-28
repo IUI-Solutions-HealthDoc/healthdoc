@@ -100,7 +100,7 @@ export function DoctorsTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.ops.attTrendTitle")} note={t("monitor.ops.attTrendNote")} wide>
           <ResponsiveContainer>
-            <ComposedChart data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <ComposedChart maxBarSize={40} data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -115,7 +115,7 @@ export function DoctorsTab() {
 
         <Panel title={t("monitor.ops.workloadTitle")} note={t("monitor.ops.workloadNote")} wide tall>
           <ResponsiveContainer>
-            <BarChart data={workload} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 24 }}>
+            <BarChart maxBarSize={40} data={workload} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 24 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
               <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 11 }} />

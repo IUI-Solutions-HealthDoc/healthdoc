@@ -70,7 +70,7 @@ export function DiagnosticsTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.dx.daily")} wide>
           <ResponsiveContainer>
-            <BarChart data={data.daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={data.daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="day" tickFormatter={shortDay} tick={{ fontSize: 11 }} minTickGap={24} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -83,7 +83,7 @@ export function DiagnosticsTab() {
         </Panel>
         <Panel title={t("monitor.dx.byModality")}>
           <ResponsiveContainer>
-            <BarChart data={modalities} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+            <BarChart maxBarSize={40} data={modalities} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="name" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
@@ -94,7 +94,7 @@ export function DiagnosticsTab() {
         </Panel>
         <Panel title={t("monitor.dx.byPartner")} note={t("monitor.dx.byPartnerNote")}>
           <ResponsiveContainer>
-            <BarChart data={partners} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
+            <BarChart maxBarSize={40} data={partners} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
               <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={170} />

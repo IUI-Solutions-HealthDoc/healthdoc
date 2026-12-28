@@ -66,7 +66,7 @@ export function PharmacyTab() {
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title={t("monitor.an.stockFormTitle")}>
           <ResponsiveContainer>
-            <BarChart data={byFormLocalized} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
+            <BarChart maxBarSize={40} data={byFormLocalized} margin={{ top: 8, right: 16, bottom: 28, left: 16 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="formLabel" interval={0} angle={-25} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => compactRupees(v, currencyUnits)} width={72} />
@@ -78,7 +78,7 @@ export function PharmacyTab() {
 
         <Panel title={t("monitor.an.expiryTitle")} note={t("monitor.an.expiryNote")}>
           <ResponsiveContainer>
-            <BarChart data={expiryLocalized} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
+            <BarChart maxBarSize={40} data={expiryLocalized} margin={{ top: 8, right: 16, bottom: 28, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis dataKey="bucketLabel" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />

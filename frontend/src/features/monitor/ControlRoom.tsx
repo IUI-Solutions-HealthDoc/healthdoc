@@ -144,7 +144,7 @@ function Trends() {
           </StatGrid>
           <Panel title={t("monitor.an.flowTitle")} note={t("monitor.an.flowNote")} tall>
             <ResponsiveContainer>
-              <ComposedChart data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+              <ComposedChart maxBarSize={40} data={daily} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                 <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} />
                 <YAxis yAxisId="ipd" tick={{ fontSize: 11 }} allowDecimals={false} />

@@ -79,6 +79,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Nothing recorded which visits were empty, and an empty department was the
-    # fault, so there is nothing to restore.
-    pass
+    """No-op, as in 0110: the older release reads a filled department just as well,
+    and nothing recorded which visits had none."""
+    op.execute("SELECT 1")
