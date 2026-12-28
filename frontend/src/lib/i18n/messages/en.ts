@@ -70,7 +70,6 @@ export const en = {
   "field.abha": "ABHA number",
   "field.sex": "Sex",
   "field.age": "Age",
-  "field.ageDob": "Age / Date of Birth",
   "field.guardianName": "Guardian name",
   "field.guardianRelationship": "Guardian relationship",
   "field.address": "Address",

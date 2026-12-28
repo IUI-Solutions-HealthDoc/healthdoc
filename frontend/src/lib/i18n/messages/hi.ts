@@ -69,7 +69,6 @@ export const hi = {
   "field.abha": "ABHA संख्या",
   "field.sex": "लिंग",
   "field.age": "आयु",
-  "field.ageDob": "आयु / जन्म तिथि",
   "field.guardianName": "अभिभावक का नाम",
   "field.guardianRelationship": "अभिभावक से संबंध",
   "field.address": "पता",
