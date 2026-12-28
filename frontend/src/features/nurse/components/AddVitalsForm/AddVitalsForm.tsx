@@ -167,6 +167,7 @@ export default function AddVitalsForm({
 
           <SelectField
             label={t("nurse.vitalsPainScore")}
+            placeholder={t("nurse.vitalsPainNotAsked")}
             options={PAIN_SCORE_OPTIONS.map((score) => ({
               label: score.toString(),
               value: score,

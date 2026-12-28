@@ -6,6 +6,8 @@ import process from "node:process";
 import puppeteer from "puppeteer";
 import { AxePuppeteer } from "@axe-core/puppeteer";
 
+import { searchPatientByName } from "./patient-desk.mjs";
+
 const baseUrl = process.env.E2E_BASE_URL ?? "https://localhost";
 const artifactDir = process.env.E2E_ARTIFACT_DIR ?? "/tmp/healthdoc-e2e";
 const requestedRole = process.env.E2E_ROLE;
@@ -37,18 +39,7 @@ const roles = [
         (button) => button.disabled,
       );
       if (!emptySearchDisabled) throw new Error("empty patient search was not blocked by validation");
-      await page.type('form input', "Browser smoke patient");
-      await page.evaluate(() => {
-        const date = document.querySelector('form input[type="date"]');
-        const setter = Object.getOwnPropertyDescriptor(
-          HTMLInputElement.prototype,
-          "value",
-        )?.set;
-        setter?.call(date, "1990-01-01");
-        date?.dispatchEvent(new Event("input", { bubbles: true }));
-        date?.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      await page.click('form button[type="submit"]');
+      await searchPatientByName(page, "Browser smoke patient");
     },
   },
   {

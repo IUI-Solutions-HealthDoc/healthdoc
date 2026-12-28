@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer from "puppeteer";
 import { baseUrl, click, field, login, open } from "./acceptance-support.mjs";
+import { searchPatientByName } from "./patient-desk.mjs";
 
 const evidenceDir = process.env.E2E_EVIDENCE_DIR ?? "../docs/evidence/patient-switch";
 await mkdir(evidenceDir, { recursive: true });
@@ -31,7 +32,7 @@ async function selectPatient(page, patient, reception = false) {
   await page.waitForFunction((name) => [...document.querySelectorAll("tbody tr")].some((r) => r.textContent.includes(name)), {}, patient.full_name);
   await page.evaluate((name, choose) => {
     const row = [...document.querySelectorAll("tbody tr")].find((r) => r.textContent.includes(name));
-    (choose ? row.querySelector("button") : row).click();
+    (choose ? [...row.querySelectorAll("button")].find((b) => b.textContent.trim() === "Use this patient") : row).click();
   }, patient.full_name, reception);
 }
 const settleRender = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -149,11 +150,11 @@ try {
     void request.continue();
   });
   await open(reception, "/receptionist/registration");
-  await field(reception, "Name", "Synthetic Switch");
-  await field(reception, "Date of birth", "1990-01-01");
-  await click(reception, "Search");
+  await searchPatientByName(reception, "Synthetic Switch");
   await selectPatient(reception, patients[0], true);
-  // There is also a search ABHA field. Scope the identifier to the panel.
+  // The identity panel opens beside the search, which stays on the name tab, so
+  // its ABHA field is the only one on the page once it is there.
+  await reception.waitForFunction(() => [...document.querySelectorAll("label span")].some((n) => n.textContent === "ABHA number"), { timeout: 30_000 });
   const identifier = async () => reception.evaluate(() => [...document.querySelectorAll("label")].filter((l) => l.querySelector("span")?.textContent === "ABHA number").at(-1)?.querySelector("input")?.value);
   const enterIdentifier = async () => reception.evaluate(() => {
     const input = [...document.querySelectorAll("label")].filter((l) => l.querySelector("span")?.textContent === "ABHA number").at(-1).querySelector("input");

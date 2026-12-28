@@ -14,6 +14,11 @@ export interface SelectFieldProps {
 
   options: SelectOption[];
 
+  /** The empty choice, shown until something is picked. Needed whenever the
+   * field starts empty: a select without one shows its first option as if it
+   * had been chosen. */
+  placeholder?: string;
+
   registration: UseFormRegisterReturn;
 
   error?: FieldError;

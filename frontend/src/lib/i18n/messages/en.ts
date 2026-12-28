@@ -6421,6 +6421,7 @@ export const en = {
   "doctor.abdm.partVaccine": "Vaccine",
   "doctor.abdm.partDocument": "Attached document",
   "nurse.medicationModal.nothingPrescribed": "No medicine is prescribed for this stay yet. Ask the doctor to prescribe it first; then it can be recorded here.",
+  "nurse.vitalsPainNotAsked": "Not asked",
 } as const;
 
 export type MessageKey = keyof typeof en;

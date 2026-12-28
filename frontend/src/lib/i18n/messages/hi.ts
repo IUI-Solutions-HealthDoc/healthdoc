@@ -6403,4 +6403,5 @@ export const hi = {
   "doctor.abdm.partVaccine": "टीका",
   "doctor.abdm.partDocument": "संलग्न दस्तावेज़",
   "nurse.medicationModal.nothingPrescribed": "इस भर्ती के लिए अभी कोई दवा नहीं लिखी गई है। पहले डॉक्टर से दवा लिखवाएँ; उसके बाद उसे यहाँ दर्ज किया जा सकता है।",
+  "nurse.vitalsPainNotAsked": "पूछा नहीं गया",
 } as const satisfies Record<MessageKey, string>;

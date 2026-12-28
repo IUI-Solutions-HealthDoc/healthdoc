@@ -36,6 +36,8 @@ import process from "node:process";
 
 import puppeteer from "puppeteer";
 
+import { searchPatientByName } from "./patient-desk.mjs";
+
 const baseUrl = process.env.E2E_BASE_URL ?? "https://localhost";
 const requestedRole = process.env.E2E_ROLE;
 const allowRecovery = process.env.E2E_ALLOW_RECOVERY === "1";
@@ -474,30 +476,9 @@ async function signIn(page, role) {
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 async function exercisePatientConsent(page) {
-  await page.waitForSelector("#main-content form input", { timeout: 30_000 });
-  await page.type("#main-content form input", "Dev Patient");
   // Name search is intentionally paired with DOB: a fuzzy name alone is not
   // enough identity evidence to attach consent or a clinical visit.
-  await page.evaluate(() => {
-    const date = document.querySelector("#main-content form input[type='date']");
-    if (date) {
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      )?.set;
-      setter?.call(date, "1990-01-01");
-      date.dispatchEvent(new Event("input", { bubbles: true }));
-      date.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  });
-  const searchClicked = await page.evaluate(() => {
-    const button = [...document.querySelectorAll("#main-content form button")].find(
-      (candidate) => candidate.textContent?.trim() === "Search",
-    );
-    button?.click();
-    return Boolean(button);
-  });
-  if (!searchClicked) throw new Error("patient search button was not rendered");
+  await searchPatientByName(page, "Dev Patient");
 
   await page.waitForFunction(
     () =>

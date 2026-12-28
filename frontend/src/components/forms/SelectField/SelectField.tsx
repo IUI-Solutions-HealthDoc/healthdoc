@@ -3,6 +3,7 @@ import { SelectFieldProps } from "./SelectField.types";
 export default function SelectField({
   label,
   options,
+  placeholder,
   registration,
   error,
   required = false,
@@ -36,6 +37,7 @@ export default function SelectField({
         "
         {...registration}
       >
+        {placeholder ? <option value="">{placeholder}</option> : null}
         {options.map((option) => (
           <option key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}

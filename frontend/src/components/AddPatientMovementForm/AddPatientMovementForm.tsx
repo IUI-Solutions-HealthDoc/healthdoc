@@ -72,6 +72,7 @@ export default function AddPatientMovementForm({
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label={t("common.ui.destinationWard")}
+            placeholder={t("ipd.selectWardPlaceholder")}
             options={wards.map((ward) => ({
               label: localizeField(ward.name, ward.name_hi),
               value: ward.id,
@@ -89,6 +90,7 @@ export default function AddPatientMovementForm({
           ) : (
             <SelectField
               label={t("common.ui.destinationBed")}
+              placeholder={t("ipd.msg.selectABed")}
               options={destinationBeds.map((bed) => ({
                 label: bed.bed_number,
                 value: bed.bed_id,
