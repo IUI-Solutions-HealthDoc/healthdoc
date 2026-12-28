@@ -2,7 +2,9 @@
 
 **Not started. It needs the owner's go-ahead twice:** before step 3, because
 real patient records then exist on AWS as well, and before step 5, the switch
-itself. The audit site ([AUDIT-SITE.md](AUDIT-SITE.md)) does not depend on it.
+itself. It is planned for after the security audit and any retest, once the
+audit site ([AUDIT-SITE.md](AUDIT-SITE.md)) is deleted, so that only one HealthDoc
+server is paid for at a time.
 
 Steps 1 to 4 do not touch the site that people use. Step 5 takes it offline for
 about half an hour, so choose a night. Until staff work on the new site, going
@@ -25,8 +27,10 @@ the audit trail (`clamav` and `background-workers`).
 
 ## 1. Make the server
 
-AWS lets a new account run only a few processors at once. Under *Service Quotas
-→ EC2 → Running On-Demand Standard instances* ask for 16, a week ahead.
+AWS limits how many processors an account may run at once: usually 5, for some
+new accounts fewer. This server uses 2. Under *Service Quotas → EC2 → Running
+On-Demand Standard instances* ask for 16, a week ahead, to leave room for a larger
+server.
 
 As in [AUDIT-SITE.md, step 2](AUDIT-SITE.md#2-make-the-server), but name the stack
 `healthdoc-live` and fill in:
@@ -37,8 +41,10 @@ As in [AUDIT-SITE.md, step 2](AUDIT-SITE.md#2-make-the-server), but name the sta
 | Address of the site | `app.healthdoc.world` |
 | Address for file downloads | `files.healthdoc.world` |
 | Version | the commit that runs on Railway, so that only the hosting changes |
-| InstanceType | `m6a.xlarge` |
+| InstanceType | `r6a.large`, or `m6a.xlarge` from the start ([when](README.md#size-and-cost)) |
 | BackupDays | `30` |
+
+On the next page add the tag `app` with the value `healthdoc-live`.
 
 The server then waits. In Cloudflare add only `files` now: an A record with the
 address from `AddressForDns`, **DNS only**.

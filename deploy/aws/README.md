@@ -69,22 +69,34 @@ zone, stop the server, detach the data disk, attach the new volume as
 AWS's price list for Mumbai on 24 December 2026, paid by the hour, 730 hours a
 month, before 18% GST:
 
-| | Audit site | Live site |
-|---|---|---|
-| Server | `r6a.large`, 2 processors, 16 GB: US$52 | `m6a.xlarge`, 4 processors, 16 GB: US$81 |
-| Two disks of 40 GB | US$7 | US$7 |
-| Fixed address | US$4 | US$4 |
-| Daily copies | about US$1 | about US$2 to 5 |
-| **A month** | **about US$65, US$76 with GST** | **about US$96, US$113 with GST** |
+| | Audit site | Live site | Live site, larger |
+|---|---|---|---|
+| Server | `r6a.large`, 2 processors, 16 GB: US$52 | the same: US$52 | `m6a.xlarge`, 4 processors, 16 GB: US$81 |
+| Two disks of 40 GB | US$7 | US$7 | US$7 |
+| Fixed address | US$4 | US$4 | US$4 |
+| Daily copies | about US$1 | about US$3 | about US$3 |
+| **A month** | **about US$64, US$76 with GST** | **about US$66, US$78 with GST** | **about US$95, US$112 with GST** |
 
 Traffic out is free up to 100 GB a month, then US$0.11 per GB. Committing to one
-year, without paying ahead, lowers the server's price by about a third.
+year, without paying ahead, lowers the server's price by about a third. Do that
+for the live site only, and only once its size has proved right.
 
 In a rehearsal with invented data all parts together used 3.3 GB of memory,
 1 GB of it the virus scanner. Keycloak grows with use and is limited to 1.5 GB.
-Processors matter during `release`, which builds on the server itself; that is
-why the live site gets four. To change the size, update the stack with another
-`InstanceType`. The server restarts, and data and address stay.
+Processors matter during `release`, which builds on the server itself: with two,
+the site is slower meanwhile, so release the live site in the evening. If it is
+also slow at other times, or releases cannot wait, take `m6a.xlarge`: update the
+stack with that `InstanceType`. The server restarts, and data and address stay.
+
+## Other applications in the same account
+
+Each gets a stack, and so a server, network and disk of its own, never a place on
+HealthDoc's server. Its faults and updates then cannot touch patient records, and it
+can be resized or deleted alone. [server.yaml](server.yaml) installs HealthDoc, so
+another application needs its own file. Give every stack the tag `app`.
+
+Anyone with `AdministratorAccess` in the account can reach every server in it.
+Somebody who works only on another application should not get that policy.
 
 ## Limits
 

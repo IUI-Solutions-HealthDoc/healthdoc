@@ -174,7 +174,9 @@ async def upload_file(
         facility_id=facility_id,
         action=AuditAction.CREATE,
         resource_type="files",
+        user_id=uploaded_by,
         patient_id=patient_id,
+        ip_address=ip_address,
     ) as audit:
         record = FileRecord(
             id=file_id,
