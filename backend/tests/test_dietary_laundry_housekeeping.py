@@ -703,3 +703,57 @@ async def test_tasks_can_be_found_by_bed_number(db, seed):
     assert await found("F") == {task.id, other.id}
     assert await found("F_1") == {other.id}, "an underscore is a character, not a wildcard"
     assert await found("F_0") == set()
+
+
+async def test_a_corrected_meal_keeps_what_it_first_said_and_who_recorded_it(db, seed):
+    nurse, _ward, _bed, admission = await _admitted(db, seed)
+    supervisor = User(id=uuid.uuid4(), facility_id=nurse.facility_id, keycloak_sub=str(uuid.uuid4()),
+                      username=f"s{uuid.uuid4().hex[:6]}", full_name="Asha Supervisor", is_active=True)
+    db.add(supervisor)
+    await db.flush()
+    lunch = await _meal(db, nurse, admission)
+    await _meal(db, nurse, admission, meal="dinner", status="not_served", notes="Away for scan")
+    await _meal(db, nurse, admission, meal="breakfast")
+    corrector = _Caller(nurse.facility_id, supervisor.id, ["supervisor"])
+
+    async def correct(status, reason):
+        return await dietary.correct_meal(
+            lunch.id, dietary.MealCorrection(status=status, notes="Nausea", correction_reason=reason),
+            current_db_user=corrector, db=db,
+        )
+
+    await correct("refused", "Tray came back untouched")
+    await correct("not_served", "Kitchen had not sent it")
+
+    meals = await dietary.meal_history(admission.id, current_db_user=nurse, db=db)
+    assert [m.meal for m in meals] == ["breakfast", "lunch", "dinner"]
+    corrected = meals[1]
+    # The first outcome is kept through a second correction, and the recorder is not overwritten.
+    assert (corrected.status, corrected.corrected_from) == ("not_served", "served")
+    assert (corrected.corrected_by_name, corrected.correction_reason) == ("Asha Supervisor", "Kitchen had not sent it")
+    assert corrected.recorded_by_name not in (None, "Asha Supervisor")
+    assert corrected.corrected_at is not None
+    assert (meals[0].corrected_from, meals[0].corrected_by_name) == (None, None)
+
+    board = await dietary.kitchen_board(current_db_user=nurse, db=db, service_date=None, ward_id=None)
+    stay = next(r.stay for r in board.rows if r.admission_id == admission.id)
+    assert (stay.refused, stay.not_served, stay.corrected) == (0, 2, 1)
+
+
+async def test_diet_history_names_who_ordered_and_who_stopped(db, seed):
+    caller, _ward, _bed, admission = await _admitted(db, seed)
+    await _order(db, caller, admission)
+    await _order(db, caller, admission, diet_type="soft")
+    history = await dietary.diet_history(admission.id, current_db_user=caller, db=db)
+    assert [h.diet_type for h in history] == ["soft", "diabetic"]
+    assert history[0].ordered_by_name and history[0].stopped_by_name is None
+    assert history[1].stopped_by_name == history[1].ordered_by_name
+
+
+async def test_another_facility_cannot_read_a_stays_diet_or_meals(db, seed):
+    _caller, _ward, _bed, admission = await _admitted(db, seed)
+    other = await _other_facility_caller(db)
+    for read in (dietary.diet_history, dietary.meal_history):
+        with pytest.raises(HTTPException) as refused:
+            await read(admission.id, current_db_user=other, db=db)
+        assert refused.value.status_code == 404

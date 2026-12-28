@@ -8,6 +8,7 @@ import DischargeForm from "@/features/ipd/components/DischargeForm";
 import AddPatientMovementForm from "@/components/AddPatientMovementForm";
 import BedGrid from "@/components/BedGrid";
 import { AdmissionChartDrawer } from "@/features/ipd/components/AdmissionChartDrawer";
+import { AdmissionPicker } from "@/features/ipd/components/AdmissionPicker";
 
 import { useAddAdmission, useAddDischarge } from "@/features/ipd/hooks";
 import { useAddPatientMovement } from "@/components/AddPatientMovementForm";
@@ -495,30 +496,11 @@ export default function IpdPage() {
 
       {(tab === "transfer" || tab === "discharge") && (
         <div className="space-y-4">
-          <div>
-            <label htmlFor="ipd-select-admission" className="mb-1 block text-sm font-semibold">
-              {t("ipd.selectAdmission")}
-            </label>
-            {/* Listed by name, identifier, ward and bed. A UUID here invited
-                discharging the wrong patient (QA 16 Oct 2026). */}
-            <select
-              id="ipd-select-admission"
-              className="w-full rounded-md border px-3 py-2 text-sm"
-              value={selectedAdmissionId}
-              onChange={(e) => setSelectedAdmissionId(e.target.value)}
-            >
-              <option value="">{admissions.length ? t("ipd.selectAdmissionPlaceholder") : t("ipd.noActiveAdmissions")}</option>
-              {admissions.map((a) => {
-                const bed = beds.find((b) => b.bed_id === a.bed_id);
-                const ward = a.ward_name ? localizeField(a.ward_name, a.ward_name_hi ?? null) : "";
-                return (
-                  <option key={a.id} value={a.id}>
-                    {[a.patient_name, a.patient_identifier].filter(Boolean).join(" · ")} — {ward} {t("ipd.bedShort")} {a.bed_number ?? bed?.bed_number ?? "?"}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+          <AdmissionPicker
+            admissions={admissions}
+            selectedId={selectedAdmissionId}
+            onSelect={setSelectedAdmissionId}
+          />
 
           {selectedAdmission && tab === "transfer" && (
             <div className="space-y-3">
@@ -526,10 +508,12 @@ export default function IpdPage() {
                 {t("ipd.transferHint")}
               </p>
             <AddPatientMovementForm
+              key={selectedAdmission.id}
               admissionId={selectedAdmission.id}
               wards={wards}
               beds={beds}
               isSubmitting={isTransferring}
+              onReset={() => setSelectedAdmissionId("")}
               onSubmit={async (data) => {
                 const ok = await submitPatientMovement(data);
                 if (ok) {
@@ -544,9 +528,11 @@ export default function IpdPage() {
 
           {selectedAdmission && tab === "discharge" && (
             <DischargeForm
+              key={selectedAdmission.id}
               admissionId={selectedAdmission.id}
               notificationPreview={DEFAULT_NOTIFICATION_PREVIEW}
               isSubmitting={isDischarging}
+              onReset={() => setSelectedAdmissionId("")}
               onSubmit={async (data) => {
                 const outcome = await submitDischarge(data);
                 if (outcome.ok) {

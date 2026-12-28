@@ -10,4 +10,6 @@ export interface AddPatientMovementFormProps {
   isSubmitting?: boolean;
 
   onSubmit: (data: AddPatientMovementSchema) => Promise<boolean> | boolean;
+  /** After the form clears itself: the page lets go of the chosen patient too. */
+  onReset?: () => void;
 }

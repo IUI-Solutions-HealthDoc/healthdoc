@@ -22,6 +22,7 @@ export default function AddPatientMovementForm({
   beds,
   isSubmitting = false,
   onSubmit,
+  onReset,
 }: AddPatientMovementFormProps) {
   const { t, localizeField } = useLocale();
   const {
@@ -110,8 +111,11 @@ export default function AddPatientMovementForm({
         <FormActions
           isSubmitting={isSubmitting}
           submitLabel={t("common.ui.recordMovement")}
-          resetLabel="Reset"
-          onReset={handleReset}
+          resetLabel={t("common.reset")}
+          onReset={() => {
+            handleReset();
+            onReset?.();
+          }}
         />
       </form>
     </FormSection>

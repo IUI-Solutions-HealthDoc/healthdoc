@@ -242,6 +242,7 @@ do not merge out of order.**
 | 0121 | facility_block | ALTER facilities ADD block text NULL | The block (tehsil) a hospital is in. Set by the superadmin; the control room's hospital list filters on it. |
 | 0122 | monitor_record_access | CREATE monitor_record_access | A control-room officer's written reason for opening one hospital's patient records, valid for one hour. |
 | 0123 | visit_departments_backfill | DATA visits | Fills department_id on older visits saved without one: from the queue first joined, the ward admitted to, or the department of the first doctor seen. Visits with none of these stay NULL. |
+| 0124 | meal_corrections | ALTER meal_services ADD corrected_from, corrected_at, corrected_by → users, correction_reason; CHECK all or none | What a corrected meal record first said, who changed it, when and why. Earlier corrections are filled in from the audit log, and `recorded_by` goes back to the person who recorded the meal. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -2441,7 +2442,9 @@ meal varchar(50) NOT NULL                          -- early_morning|breakfast|mi
 status varchar(50) NOT NULL                        -- served|refused|not_served
 notes text                                         -- required when not_served (CHECK)
 recorded_by UUID NOT NULL → users · recorded_at timestamptz NOT NULL DEFAULT now()
-UNIQUE (admission_id, service_date, meal); INDEX (facility_id, service_date), (diet_order_id), (recorded_by)
+corrected_from varchar(50)                         -- 0124: the outcome first recorded
+corrected_at timestamptz · corrected_by UUID → users · correction_reason text   -- 0124: the latest correction; all four or none (CHECK)
+UNIQUE (admission_id, service_date, meal); INDEX (facility_id, service_date), (diet_order_id), (recorded_by), (corrected_by)
 ```
 Audited. Recorded by nurse, admin, hod, supervisor. Served is refused while the active diet is npo.
 

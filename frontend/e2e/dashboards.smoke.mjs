@@ -374,7 +374,15 @@ const ROLE_DASHBOARDS = [
       { path: "/monitor/doctors", expectCalls: true, expectedText: "Doctor attendance and workload" },
       { path: "/monitor/pharmacy", expectCalls: true, expectedText: "Public stock QR codes" },
       { path: "/monitor/diseases", expectCalls: true, expectedText: "Disease trends" },
-      { path: "/monitor/records", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/monitor/records" }] },
+      {
+        path: "/monitor/records",
+        expectCalls: true,
+        // Named records stay closed until the officer gives a reason, so the first read is refused.
+        expectedText: "Say why you need them",
+        expectedResponses: [
+          { method: "GET", path: "/api/v1/monitor/records", status: 403, reason: "no reason given yet" },
+        ],
+      },
       { path: "/monitor/diagnostics", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/monitor/diagnostics" }] },
       { path: "/monitor/services", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/monitor/services" }] },
     ],
