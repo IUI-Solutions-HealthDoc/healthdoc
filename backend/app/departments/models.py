@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import String, Text, Boolean, ForeignKey, UniqueConstraint
+from sqlalchemy import String, Text, Boolean, ForeignKey, UniqueConstraint, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.common.db import Base
@@ -18,6 +18,10 @@ class Department(Base, UUIDPk, Timestamps):
     
     facility_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("facilities.id"), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # False for a department no doctor consults in, such as the pharmacy.
+    takes_appointments: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true(),
+    )
 
     rooms: Mapped[list["Room"]] = relationship(back_populates="department")
 

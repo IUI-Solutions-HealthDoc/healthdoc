@@ -1,4 +1,5 @@
 """wards module router — endpoints land here; see this module's GitHub issues."""
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -15,6 +16,12 @@ from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+    require_idempotency_key,
+)
 from app.wards.schemas import (
     BedGridItemOut,
     BedGridOut,
@@ -182,6 +189,7 @@ async def create_ward(
         new_value={
             "name": ward.name,
             "department_id": str(ward.department_id) if ward.department_id else None,
+            "department": await _department_name(db, ward.department_id),
             "ward_type": ward.ward_type,
             "allowed_sex": ward.allowed_sex,
         },
@@ -278,11 +286,35 @@ class BedOut(BaseModel):
     status: str
 
 
-async def _scoped_ward(db: AsyncSession, ward_id: uuid.UUID, facility_id: uuid.UUID) -> Ward:
-    ward = await db.get(Ward, ward_id)
+async def _scoped_ward(
+    db: AsyncSession, ward_id: uuid.UUID, facility_id: uuid.UUID, *, lock: bool = False
+) -> Ward:
+    ward = await db.get(Ward, ward_id, with_for_update=lock)
     if ward is None or ward.facility_id != facility_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Ward not found")
     return ward
+
+
+def _same_on_a_board(number: str) -> str:
+    """F-003, F-03 and F-3 are one bed to anyone reading a bed board."""
+    return re.sub(r"(?<!\d)0+(?=\d)", "", number.upper())
+
+
+async def _refuse_taken_number(
+    db: AsyncSession, ward_id: uuid.UUID, number: str, *, except_bed: uuid.UUID | None = None
+) -> None:
+    """The caller holds the ward's lock, so two admins cannot add F-3 and F-03 at once."""
+    beds = (await db.execute(select(Bed).where(Bed.ward_id == ward_id, Bed.id != except_bed))).scalars().all()
+    alike = [bed for bed in beds if _same_on_a_board(bed.bed_number) == _same_on_a_board(number)]
+    if not alike:
+        return
+    bed = next((row for row in alike if row.bed_number == number), alike[0])
+    message = f"Bed {bed.bed_number} already exists in this ward."
+    if bed.bed_number != number:
+        message = f"Bed {bed.bed_number} already exists in this ward, and {number} would look like the same bed."
+    if bed.status == "maintenance":
+        message += " It is out of service; bring it back into service from the list."
+    raise HTTPException(status.HTTP_409_CONFLICT, {"code": "bed_number_taken", "message": message})
 
 
 @router.post(
@@ -293,16 +325,20 @@ async def _scoped_ward(db: AsyncSession, ward_id: uuid.UUID, facility_id: uuid.U
 )
 async def add_bed(
     ward_id: uuid.UUID, payload: BedCreate, current_db_user: CurrentDbUser,
+    idempotency_key: str = Depends(require_idempotency_key),
     db: AsyncSession = Depends(get_db),
 ) -> BedOut:
-    """Idempotent by bed number: the same number in the same ward is the same bed."""
-    await _scoped_ward(db, ward_id, current_db_user.facility_id)
-    number = " ".join(payload.bed_number.split()).upper()
-    existing = (await db.execute(
-        select(Bed).where(Bed.ward_id == ward_id, Bed.bed_number == number)
-    )).scalar_one_or_none()
+    """Add a bed. A repeat of the same request returns the bed it made; a new
+    request for a number the ward already has is refused, because "added" over
+    a bed that is out of service left it out of service (QA, 26 Dec 2026)."""
+    await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
+    endpoint = "POST /wards/{ward_id}/beds"
+    existing = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload, ward_id), current_db_user.id)
     if existing is not None:
-        return BedOut.model_validate(existing)
+        return BedOut.model_validate(existing.response_body)
+    number = " ".join(payload.bed_number.split()).upper()
+    await _refuse_taken_number(db, ward_id, number)
     bed = Bed(id=uuid.uuid4(), ward_id=ward_id, bed_number=number, status="vacant")
     db.add(bed)
     try:
@@ -315,7 +351,10 @@ async def add_bed(
         db, facility_id=current_db_user.facility_id, action=AuditAction.CREATE, resource_type="beds",
         user_id=current_db_user.id, resource_id=bed.id, new_value={"ward_id": str(ward_id), "bed_number": number},
     )
-    return BedOut.model_validate(bed)
+    out = BedOut.model_validate(bed)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 201, out.model_dump(mode="json"), current_db_user.id)
+    return out
 
 
 @router.patch(
@@ -390,7 +429,7 @@ async def rename_bed(
     db: AsyncSession = Depends(get_db),
 ) -> BedOut:
     """Rename a bed number within its ward (e.g. fixing legacy malformed bed codes)."""
-    await _scoped_ward(db, ward_id, current_db_user.facility_id)
+    await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
     bed = (
         await db.execute(select(Bed).where(Bed.id == bed_id, Bed.ward_id == ward_id).with_for_update())
     ).scalar_one_or_none()
@@ -399,16 +438,7 @@ async def rename_bed(
     new_number = " ".join(payload.bed_number.split()).upper()
     if new_number == bed.bed_number:
         return BedOut.model_validate(bed)
-    conflict = (
-        await db.execute(
-            select(Bed.id).where(Bed.ward_id == ward_id, Bed.bed_number == new_number, Bed.id != bed.id)
-        )
-    ).scalar_one_or_none()
-    if conflict is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "bed_number_taken", "message": f"Bed {new_number} already exists in this ward"},
-        )
+    await _refuse_taken_number(db, ward_id, new_number, except_bed=bed.id)
     before = bed.bed_number
     bed.bed_number = new_number
     try:
@@ -434,9 +464,19 @@ async def rename_bed(
 
 
 class WardDepartmentChange(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     department_id: uuid.UUID | None = None
+    #: One pick moves every bed of the ward to another HOD, so it says why.
+    reason: str = Field(min_length=3, max_length=300)
+
+
+async def _department_name(db: AsyncSession, department_id: uuid.UUID | None) -> str | None:
+    from app.departments.models import Department
+
+    if department_id is None:
+        return None
+    return (await db.execute(select(Department.name).where(Department.id == department_id))).scalar_one_or_none()
 
 
 @router.patch(
@@ -446,20 +486,29 @@ class WardDepartmentChange(BaseModel):
 )
 async def set_ward_department(
     ward_id: uuid.UUID, payload: WardDepartmentChange, current_db_user: CurrentDbUser,
+    idempotency_key: str = Depends(require_idempotency_key),
     db: AsyncSession = Depends(get_db),
 ) -> WardOut:
     """Which department a ward belongs to. This is what limits an HOD's
     kitchen, laundry and housekeeping screens to their own wards; a ward with
-    none is visible to nurses, admins and supervisors only. Idempotent: setting
-    the same value again changes nothing."""
+    none is visible to nurses, admins and supervisors only. Setting the same
+    value again changes nothing and records nothing."""
     from app.departments.models import Department
 
-    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id)
+    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
+    endpoint = "PATCH /wards/{ward_id}/department"
+    existing = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload, ward_id), current_db_user.id)
+    if existing is not None:
+        return WardOut.model_validate(existing.response_body)
     if payload.department_id is not None:
         department = await db.get(Department, payload.department_id)
         if department is None or department.facility_id != current_db_user.facility_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "department_not_found",
                                 "message": "Department not found"})
+        if not department.is_active and department.id != ward.department_id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "invalid_department",
+                                "message": "Select an active department in your facility."})
     before = ward.department_id
     if before != payload.department_id:
         ward.department_id = payload.department_id
@@ -467,10 +516,18 @@ async def set_ward_department(
         await write_audit_log(
             db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="wards",
             user_id=current_db_user.id, resource_id=ward.id,
-            old_value={"department_id": str(before) if before else None},
-            new_value={"department_id": str(ward.department_id) if ward.department_id else None},
+            # The names too: an auditor cannot read two UUIDs as "Emergency to
+            # General Medicine", and a department can be renamed later.
+            old_value={"department_id": str(before) if before else None,
+                       "department": await _department_name(db, before)},
+            new_value={"department_id": str(ward.department_id) if ward.department_id else None,
+                       "department": await _department_name(db, ward.department_id)},
+            reason=payload.reason,
         )
-    return WardOut.model_validate(ward)
+    out = WardOut.model_validate(ward)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 200, out.model_dump(mode="json"), current_db_user.id)
+    return out
 
 
 @router.patch(

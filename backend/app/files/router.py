@@ -1,17 +1,25 @@
-"""files module router — endpoints land here; see this module's GitHub issues.
+"""files module router — B7-W6-01, MinIO file APIs.
 
-B7-W6-01: MinIO file APIs. Role lists below are unconfirmed -- best guess
-(any staff role plausibly uploading/viewing a patient photo, ID proof, or
-report), confirm before merge, same as consent's own role-list flags.
+Any staff role may attach and open the files its work needs. The front desk is
+narrower: it handles registration and consent papers, so an order's attachment
+answers it as if the file did not exist (service.may_use_module).
 """
+import hashlib
 import uuid
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.client_address import client_address
 from app.common.db import get_db
+from app.common.idempotency import (
+    RequiredIdempotencyKey,
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+)
 from app.files import service
 from app.files.schemas import FileDownloadUrlOut, FileEraseRequest, FileOut
 
@@ -41,6 +49,24 @@ async def ping() -> dict:
     return {"module": "files", "status": "stub"}
 
 
+class _UploadFingerprint(BaseModel):
+    """What makes two uploads the same request: the bytes and where they go."""
+
+    owner_module: str
+    patient_id: uuid.UUID | None
+    sensitivity: str
+    filename: str | None
+    sha256: str
+
+
+async def _digest(upload: UploadFile) -> str:
+    digest = hashlib.sha256()
+    while chunk := await upload.read(1024 * 1024):
+        digest.update(chunk)
+    await upload.seek(0)
+    return digest.hexdigest()
+
+
 @router.post(
     "/upload",
     response_model=FileOut,
@@ -50,6 +76,7 @@ async def ping() -> dict:
 async def upload_file(
     request: Request,
     user: CurrentDbUser,
+    idempotency_key: RequiredIdempotencyKey,
     upload: UploadFile,
     owner_module: str | None = Form(default=None),
     patient_id: uuid.UUID | None = Form(default=None),
@@ -62,6 +89,14 @@ async def upload_file(
             {
                 "code": "invalid_owner_module",
                 "message": f"owner_module must be one of: {', '.join(sorted(_OWNER_MODULES))}",
+            },
+        )
+    if not service.may_use_module(owner_module, user.roles):
+        raise HTTPException(
+            403,
+            {
+                "code": "owner_module_not_permitted",
+                "message": "Reception can attach registration and consent papers only",
             },
         )
     if sensitivity not in service.UPLOAD_SENSITIVITIES:
@@ -82,6 +117,17 @@ async def upload_file(
                 "message": "Your role cannot upload files at this sensitivity",
             },
         )
+    # A retry after a lost reply used to leave a second copy on the chart.
+    endpoint = "POST /files/upload"
+    fingerprint = _UploadFingerprint(
+        owner_module=owner_module, patient_id=patient_id, sensitivity=sensitivity,
+        filename=upload.filename, sha256=await _digest(upload),
+    )
+    cached = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(fingerprint), user.id
+    )
+    if cached is not None:
+        return FileOut.model_validate(cached.response_body)
     record = await service.upload_file(
         db,
         upload=upload,
@@ -92,7 +138,11 @@ async def upload_file(
         sensitivity=sensitivity,
         ip_address=client_address(request),
     )
-    return FileOut.model_validate(record)
+    result = FileOut.model_validate(record)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 201, result.model_dump(mode="json"), user.id
+    )
+    return result
 
 
 @router.get(
@@ -139,6 +189,7 @@ async def erase_file(
     payload: FileEraseRequest,
     request: Request,
     user: CurrentDbUser,
+    idempotency_key: RequiredIdempotencyKey,
     db: AsyncSession = Depends(get_db),
 ) -> FileOut:
     """Destroy a file's contents under a data-protection request (#368).
@@ -153,6 +204,12 @@ async def erase_file(
     the roles that may READ a file are deliberately not the roles that may
     destroy one.
     """
+    endpoint = "POST /files/erase"
+    cached = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload, file_id), user.id
+    )
+    if cached is not None:
+        return FileOut.model_validate(cached.response_body)
     try:
         record = await service.erase_file(
             db,
@@ -164,4 +221,8 @@ async def erase_file(
         )
     except service.FileAlreadyErased:
         raise HTTPException(409, "File has already been erased") from None
-    return FileOut.model_validate(record)
+    result = FileOut.model_validate(record)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 200, result.model_dump(mode="json"), user.id
+    )
+    return result

@@ -52,7 +52,7 @@ export function ConsentListPanel({
       sx={{
         borderRadius: "16px",
         border: `1px solid ${meridian.border}`,
-        background: `linear-gradient(180deg, ${meridian.surface} 0%, #fbfcfe 100%)`,
+        backgroundColor: meridian.surface,
         boxShadow: "0 1px 2px rgb(0 31 84 / 0.04), 0 12px 32px rgb(0 31 84 / 0.06)",
         overflow: "hidden",
         display: "flex",

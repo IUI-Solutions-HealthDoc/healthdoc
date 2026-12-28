@@ -5,6 +5,7 @@ export default function NumberField({
   placeholder,
   registration,
   error,
+  required = false,
   // `step` defaults to 1 on a native number input, so 37.1 is "invalid" and
   // the browser blocks the whole form submit — showing a native bubble and no
   // in-app message, which is how a nurse lost every attempt to chart a
@@ -20,6 +21,7 @@ export default function NumberField({
     <div className="space-y-2">
       <label htmlFor={fieldId} className="text-sm font-medium">
         {label}
+        {required ? <span aria-hidden="true" className="text-danger"> *</span> : null}
       </label>
 
       <input
@@ -28,6 +30,7 @@ export default function NumberField({
         step={step}
         inputMode="decimal"
         placeholder={placeholder}
+        aria-required={required || undefined}
         aria-invalid={!!error}
         aria-describedby={error ? errorId : undefined}
         className="

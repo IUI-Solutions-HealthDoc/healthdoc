@@ -398,3 +398,16 @@ async def test_the_routes_are_registered_before_the_user_id_route():
     assert paths.index("/api/v1/users/account-requests") < paths.index(
         "/api/v1/users/{user_id}"
     )
+
+
+async def test_the_checker_sees_who_asked_by_name(db):
+    from app.users.account_request_router import _with_names
+
+    facility = await _facility(db)
+    requester = await _staff(db, facility.id)
+    row = await service.create_request(
+        db, facility_id=facility.id, requested_by=requester.id, payload=_payload(),
+    )
+    out = await _with_names(db, row)
+    assert out.requested_by_name == "Existing Staff"
+    assert out.decided_by_name is None

@@ -93,6 +93,12 @@ What each piece replaces from the local compose stack:
   show that an audit entry was not altered. The first run seals the whole
   backlog. A chain that no longer verifies is logged as
   `audit chain does not verify`.
+- `monitor-capture` records the command centre's figures every 15 minutes. In
+  the same round it refreshes the KPI figures and seals and checks the audit
+  trail, so a project without `background-workers` still gets them, only less
+  often. The sealing needs the same `AUDIT_SIGNING_KEY` here; without it the
+  service logs a warning and does the rest. Outbox delivery stays with
+  `background-workers`. Running both is safe.
 - Prometheus and Grafana are not part of this setup.
 
 **Web logs on `edge`.** They are kept for a year, but only on the volume at

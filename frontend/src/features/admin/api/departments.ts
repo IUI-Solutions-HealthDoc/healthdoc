@@ -7,6 +7,8 @@ export interface Department {
   code: string;
   facility_id: string;
   is_active: boolean;
+  /** False for one no doctor consults in, such as the pharmacy. */
+  takes_appointments: boolean;
 }
 
 export interface Room {
@@ -44,6 +46,7 @@ export function createDepartment(
   name: string,
   code: string,
   name_hi?: string | null,
+  takesAppointments = true,
 ): Promise<Department> {
   return api<Department>("/departments", {
     method: "POST",
@@ -51,6 +54,7 @@ export function createDepartment(
     body: JSON.stringify({
       name,
       code,
+      takes_appointments: takesAppointments,
       ...(name_hi && name_hi.trim() ? { name_hi: name_hi.trim() } : {}),
     }),
   });
@@ -58,7 +62,7 @@ export function createDepartment(
 
 export function updateDepartment(
   departmentId: string,
-  payload: Partial<Pick<Department, "name" | "code" | "is_active">>,
+  payload: Partial<Pick<Department, "name" | "name_hi" | "code" | "is_active" | "takes_appointments">>,
 ): Promise<Department> {
   return api<Department>(`/departments/${departmentId}`, {
     method: "PATCH",

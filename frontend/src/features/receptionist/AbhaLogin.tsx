@@ -292,7 +292,7 @@ export function AbhaLogin({ patientId, abhaNumber, onVerified, onCreateNew }: Pr
               <div className="flex gap-2">
                 <input name="captcha_answer" value={captchaAnswer} onChange={(event) => setCaptchaAnswer(event.target.value.toUpperCase())}
                   autoComplete="off" maxLength={8} placeholder={t("receptionist.ui.charactersInTheImage")} className="w-full rounded-md border border-border px-3 py-2" />
-                <button type="button" onClick={newCaptcha} className="rounded-md border border-border px-3 py-2">{t("receptionist.ui.newImage")}</button>
+                <button type="button" onClick={newCaptcha} className="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-2">{t("receptionist.ui.newImage")}</button>
               </div>
             </div>
           ) : null}

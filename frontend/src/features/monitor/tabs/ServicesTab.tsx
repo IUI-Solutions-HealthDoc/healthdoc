@@ -33,13 +33,13 @@ const EQUIPMENT_TONE: Record<string, string> = {
 
 export function ServicesTab() {
   const { locale, t } = useLocale();
-  const { board, district, facilityId: sharedFacilityId, setFacilityId: setSharedFacilityId } = useControlRoom();
+  const { board, district, facilityId: sharedFacilityId, setFacilityId: setSharedFacilityId, refreshKey, facilityName } = useControlRoom();
   const searchParams = useSearchParams();
   const queryFacilityId = searchParams?.get("facility_id") ?? "";
 
   const availableFacilities = useMemo(
-    () => (board.data?.facilities ?? []).map((f) => ({ id: f.facility_id, name: f.name })),
-    [board.data],
+    () => (board.data?.facilities ?? []).map((f) => ({ id: f.facility_id, name: facilityName(f.facility_id, f.name) })),
+    [board.data, facilityName],
   );
 
   const [selectedFacilityId, setSelectedFacilityId] = useState("");
@@ -66,15 +66,15 @@ export function ServicesTab() {
     }
   }, [effectiveFacilityId, selectedFacilityId]);
 
+  // Another hospital starts from nothing; a refresh keeps the figures on screen.
   useEffect(() => {
-    if (!effectiveFacilityId) {
-      setData(null);
-      setError(null);
-      return;
-    }
-    let current = true;
     setData(null);
     setError(null);
+  }, [effectiveFacilityId, district]);
+
+  useEffect(() => {
+    if (!effectiveFacilityId) return;
+    let current = true;
     getMonitorServices(effectiveFacilityId, district)
       .then((out) => {
         if (current) {
@@ -86,7 +86,7 @@ export function ServicesTab() {
     return () => {
       current = false;
     };
-  }, [effectiveFacilityId, district, t]);
+  }, [effectiveFacilityId, district, refreshKey, t]);
 
   const facilityOptions = availableFacilities.length > 0 ? availableFacilities : (data?.facilities ?? []);
 
@@ -157,6 +157,7 @@ export function ServicesTab() {
   return (
     <div className="space-y-4">
       {facilityHeader}
+      {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
 
       <StatGrid>
         <Stat

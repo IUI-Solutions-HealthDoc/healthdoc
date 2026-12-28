@@ -307,8 +307,12 @@ class PharmacyReturn(Base, UUIDPk):
     facility_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False
     )
-    patient_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("patients.id", ondelete="RESTRICT"), nullable=False
+    # Exactly one of the two: who the medicine came back from.
+    patient_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patients.id", ondelete="RESTRICT"), nullable=True
+    )
+    ward_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("wards.id", ondelete="RESTRICT"), nullable=True
     )
     dispense_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("pharmacy_dispenses.id", ondelete="RESTRICT"), nullable=True
@@ -340,8 +344,10 @@ class PharmacyReturn(Base, UUIDPk):
             "status IN ('completed', 'pending_inspection', 'cancelled')",
             name="ck_pharmacy_returns_status",
         ),
+        CheckConstraint("(patient_id IS NULL) <> (ward_id IS NULL)", name="ck_pharmacy_returns_patient_or_ward"),
         Index("ix_pharmacy_returns_facility_id", "facility_id"),
         Index("ix_pharmacy_returns_patient_id", "patient_id"),
+        Index("ix_pharmacy_returns_ward_id", "ward_id"),
         Index("ix_pharmacy_returns_dispense_id", "dispense_id"),
         Index("ix_pharmacy_returns_item_id", "item_id"),
         Index("ix_pharmacy_returns_batch_id", "batch_id"),

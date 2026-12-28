@@ -48,6 +48,21 @@ from app.users.models import Facility, User
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+def application_roles(roles: list[str]) -> list[str]:
+    """The caller's hospital roles, without the ones Keycloak adds for itself.
+
+    Every token also carries offline_access, uma_authorization and
+    default-roles-<realm>. They grant nothing here, and the profile screen
+    listed them as if they were jobs."""
+    return [
+        role for role in roles
+        if role not in _KEYCLOAK_ROLES and not role.startswith("default-roles-")
+    ]
+
+
+_KEYCLOAK_ROLES = frozenset({"offline_access", "uma_authorization"})
+
+
 class FacilityOut(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -154,7 +169,7 @@ async def get_me(
         designation=user.designation,
         # From the token, not the users table: roles are Keycloak's to state,
         # and the app's copy can lag a realm change until the next login.
-        roles=current_db_user.roles,
+        roles=application_roles(current_db_user.roles),
         facility=FacilityOut.model_validate(facility),
         department=DepartmentOut.model_validate(department) if department else None,
     )
@@ -182,7 +197,7 @@ async def get_my_profile(
         username=user.username,
         full_name=user.full_name,
         designation=user.designation,
-        roles=current_db_user.roles,
+        roles=application_roles(current_db_user.roles),
         facility=FacilityOut.model_validate(facility),
         department=DepartmentOut.model_validate(department) if department else None,
         email=user.email,

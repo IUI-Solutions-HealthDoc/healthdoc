@@ -17,6 +17,8 @@ import {
   type AdmissionChart,
 } from "@/features/ipd/api/ipd";
 import { AdmissionChecklistPanel } from "./AdmissionChecklistPanel";
+import { NoVitals } from "./NoVitals";
+import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 export interface AdmissionChartDrawerProps {
@@ -213,7 +215,7 @@ export function AdmissionChartDrawer({
                       </Box>
                     </Stack>
                   ) : (
-                    <Typography sx={{ fontSize: "0.875rem", color: "#94a3b8" }}>{t("ipd.ui.noVitalsRecordedYetRecordBaseline")}</Typography>
+                    <NoVitals admissionId={admissionId ?? ""} />
                   )}
                 </Box>
 
@@ -248,7 +250,7 @@ export function AdmissionChartDrawer({
               <Box sx={{ p: 2.5, borderRadius: "12px", backgroundColor: "#ffffff", border: `1px solid ${meridian.border}` }}>
                 <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700, mb: 2 }}>{t("ipd.ui.recordedVitalSigns")}</Typography>
                 {chart.vitals.length === 0 ? (
-                  <Typography sx={{ fontSize: "0.875rem", color: "#94a3b8" }}>{t("ipd.ui.noVitalsRecordingsFound")}</Typography>
+                  <NoVitals admissionId={admissionId ?? ""} />
                 ) : (
                   <Stack spacing={1.5}>
                     {chart.vitals.map((v) => (
@@ -262,7 +264,7 @@ export function AdmissionChartDrawer({
                         }}
                       >
                         <Typography sx={{ fontSize: "0.75rem", color: "#64748b", mb: 0.5 }}>
-                          {v.measured_at ? new Date(v.measured_at).toLocaleString() : ""}
+                          {v.measured_at ? formatDateTime(v.measured_at) : ""}
                         </Typography>
                         <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>{t("ipd.ui.temp")}{" "}{v.temp_c ? `${v.temp_c}°C` : "--"}{" "}{t("ipd.ui.pulse")}{" "}{v.pulse_bpm ? `${v.pulse_bpm} bpm` : "--"}{" "}{t("ipd.ui.bp")}{" "}{v.bp_systolic && v.bp_diastolic ? `${v.bp_systolic}/${v.bp_diastolic}` : "--"}{" "}{t("ipd.ui.spo22")}{" "}{v.spo2_pct ? `${v.spo2_pct}%` : "--"}{" "}{t("ipd.ui.rr")}{" "}{v.resp_rate ? `${v.resp_rate}/min` : "--"}
                         </Typography>

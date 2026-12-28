@@ -27,7 +27,7 @@ function StatusChip({ status }: { status: string | null }) {
         ? "bg-success-muted text-success"
         : "bg-warning-muted text-warning";
   return (
-    <span className={`rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
+    <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
       {label.replaceAll("_", " ")}
     </span>
   );

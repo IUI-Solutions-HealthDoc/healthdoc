@@ -49,3 +49,25 @@ export function formatDate(
       : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${Number(d)} ${months[Number(m) - 1] ?? m} ${y}`;
 }
+
+/**
+ * Two calendar dates as one range: "28 Sep – 26 Dec 2026". The year is said
+ * once when both ends share it; a single day is just that day.
+ */
+export function formatDateRange(start: string, end: string, locale: "en" | "hi" = "en"): string {
+  const to = formatDate(end, locale);
+  if (start.slice(0, 10) === end.slice(0, 10)) return to;
+  const from = formatDate(start, locale);
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  return `${sameYear ? from.replace(/ \d{4}$/, "") : from} – ${to}`;
+}
+
+/**
+ * Which day of the stay today is, counting the day of admission as day 1, as
+ * a ward round does. By the facility's calendar, so a patient admitted at
+ * 23:00 is on day 2 an hour later.
+ */
+export function dayOfStay(admittedAt: string, now: Date = new Date()): number {
+  const day = (instant: Date) => Date.parse(`${localToday(instant)}T00:00:00Z`);
+  return Math.max(1, Math.round((day(now) - day(new Date(admittedAt))) / 86_400_000) + 1);
+}

@@ -52,6 +52,12 @@ export interface Patient {
   pincode?: string | null;
 }
 
+/** GET /patients/{id}: the record as stored, with the version a correction must quote. */
+export interface PatientRecord extends Patient {
+  row_version: number;
+  status: string;
+}
+
 export interface VisitWithoutToken {
   visit_id: string;
   visit_number: string;

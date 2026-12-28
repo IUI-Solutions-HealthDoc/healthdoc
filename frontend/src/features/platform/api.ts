@@ -7,6 +7,7 @@ export type PlatformFacility = {
   name_hi?: string | null;
   state_code: string;
   district: string | null;
+  block?: string | null;
   facility_type: string | null;
   hfr_facility_id: string | null;
   ownership: "government" | "private" | null;
@@ -84,6 +85,7 @@ export type PlatformFacilityCreate = {
   state_code: string;
   timezone?: string;
   district?: string | null;
+  block?: string | null;
   facility_type?: string | null;
   ownership?: "government" | "private" | null;
   hfr_facility_id?: string | null;
@@ -98,6 +100,7 @@ export type PlatformFacilityUpdate = {
   name?: string;
   name_hi?: string | null;
   district?: string | null;
+  block?: string | null;
   facility_type?: string | null;
   ownership?: "government" | "private" | null;
   hfr_facility_id?: string | null;

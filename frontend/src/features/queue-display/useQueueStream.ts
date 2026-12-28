@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
+  BoardHeading,
   NowServing,
   QueueDisplayEvent,
   StreamStatus,
@@ -12,46 +13,51 @@ import type {
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1";
 
-interface SnapshotBody {
-  data?: {
-    items?: TokenCalledPayload[];
-    department_name?: string | null;
-    department_name_hi?: string | null;
-    waiting_by_queue?: WaitingQueueSummary[];
-  };
+/** Wait before opening a closed stream again: 2 s, doubling, at most 30 s. */
+const REOPEN_FIRST_MS = 2_000;
+const REOPEN_MAX_MS = 30_000;
+
+interface SnapshotRoot extends Partial<BoardHeading> {
   items?: TokenCalledPayload[];
-  department_name?: string | null;
-  department_name_hi?: string | null;
   waiting_by_queue?: WaitingQueueSummary[];
 }
+type SnapshotBody = SnapshotRoot & { data?: SnapshotRoot };
 
 /**
  * Subscribe to one department's token-only waiting-room display stream.
  *
  * Loads the current snapshot immediately on open and after every reconnect so
  * a reloaded or rebooted TV never stays blank when counters are active.
+ *
+ * Nobody stands next to a wall screen to reload it, so it has to recover alone:
+ * EventSource gives up for good when the server answers with an error page (a
+ * restart, a 502), and an older snapshot arriving late must not wipe a call
+ * that came after it. Both left the board blank (QA 25 Dec 2026).
  */
 export function useQueueStream(departmentId: string | null) {
   const [status, setStatus] = useState<StreamStatus>("connecting");
   const [serving, setServing] = useState<Record<string, NowServing>>({});
   const [waitingByQueue, setWaitingByQueue] = useState<WaitingQueueSummary[]>([]);
-  const [departmentName, setDepartmentName] = useState<string | null>(null);
-  const [departmentNameHi, setDepartmentNameHi] = useState<string | null>(null);
-  const [receivedAny, setReceivedAny] = useState(false);
+  const [heading, setHeading] = useState<BoardHeading | null>(null);
   const [lastCallToken, setLastCallToken] = useState<string | null>(null);
-  const sourceRef = useRef<EventSource | null>(null);
-  const hadErrorRef = useRef(false);
+  const snapshotRef = useRef(0);
 
-  const loadSnapshot = useCallback(async (signal?: { cancelled: boolean }) => {
+  const loadSnapshot = useCallback(async () => {
     if (!departmentId) return;
+    const request = ++snapshotRef.current;
     try {
       const res = await fetch(`${BASE}/queue/display/${departmentId}`, { cache: "no-store" });
-      if (!res.ok || signal?.cancelled) return;
+      if (!res.ok || request !== snapshotRef.current) return;
       const body = (await res.json()) as SnapshotBody | null;
-      if (!body || signal?.cancelled) return;
+      if (!body || request !== snapshotRef.current) return;
       const root = body.data ?? body;
-      if (root.department_name !== undefined) setDepartmentName(root.department_name ?? null);
-      if (root.department_name_hi !== undefined) setDepartmentNameHi(root.department_name_hi ?? null);
+      setHeading({
+        hospital_name: root.hospital_name ?? null,
+        hospital_name_hi: root.hospital_name_hi ?? null,
+        timezone: root.timezone ?? null,
+        department_name: root.department_name ?? null,
+        department_name_hi: root.department_name_hi ?? null,
+      });
       if (Array.isArray(root.waiting_by_queue)) setWaitingByQueue(root.waiting_by_queue);
       const items = root.items ?? [];
       setServing((current) => {
@@ -68,9 +74,6 @@ export function useQueueStream(departmentId: string | null) {
         }
         return next;
       });
-      if (items.length > 0 || (root.waiting_by_queue?.length ?? 0) > 0) {
-        setReceivedAny(true);
-      }
     } catch {
       // Stream remains active and will refresh once connectivity returns.
     }
@@ -78,15 +81,15 @@ export function useQueueStream(departmentId: string | null) {
 
   useEffect(() => {
     if (!departmentId) return;
-    const signal = { cancelled: false };
-    void loadSnapshot(signal);
+    const requests = snapshotRef;
+    void loadSnapshot();
     // Light periodic refresh (every 30s) keeps waiting counts / next-up token
     // numbers accurate as reception issues new tokens between doctor calls.
     const timer = window.setInterval(() => {
-      void loadSnapshot(signal);
+      void loadSnapshot();
     }, 30_000);
     return () => {
-      signal.cancelled = true;
+      requests.current++;
       window.clearInterval(timer);
     };
   }, [departmentId, loadSnapshot]);
@@ -95,18 +98,21 @@ export function useQueueStream(departmentId: string | null) {
     if (!departmentId) return;
 
     const url = `${BASE}/queue/display/${departmentId}/stream`;
-    const source = new EventSource(url);
-    sourceRef.current = source;
+    let source: EventSource;
+    let reopenTimer: number | undefined;
+    let wait = REOPEN_FIRST_MS;
+    let missedCalls = false;
 
-    source.onopen = () => {
+    const onOpen = () => {
       setStatus("live");
-      if (hadErrorRef.current) {
-        hadErrorRef.current = false;
+      wait = REOPEN_FIRST_MS;
+      if (missedCalls) {
+        missedCalls = false;
         void loadSnapshot();
       }
     };
 
-    source.onmessage = (event: MessageEvent<string>) => {
+    const onMessage = (event: MessageEvent<string>) => {
       let parsed: QueueDisplayEvent;
       try {
         parsed = JSON.parse(event.data) as QueueDisplayEvent;
@@ -131,7 +137,6 @@ export function useQueueStream(departmentId: string | null) {
       if (parsed.event_type !== "token_called" || !parsed.payload.token_display) return;
 
       const tokenDisplay = parsed.payload.token_display;
-      setReceivedAny(true);
       setStatus("live");
       setLastCallToken(`${parsed.payload.queue_id}:${tokenDisplay}:${Date.now()}`);
       setServing((current) => ({
@@ -146,14 +151,27 @@ export function useQueueStream(departmentId: string | null) {
       void loadSnapshot();
     };
 
-    source.onerror = () => {
-      hadErrorRef.current = true;
-      setStatus("reconnecting");
+    const connect = () => {
+      const current = new EventSource(url);
+      source = current;
+      current.onopen = onOpen;
+      current.onmessage = onMessage;
+      current.onerror = () => {
+        missedCalls = true;
+        setStatus("reconnecting");
+        // The browser retries a dropped connection itself. A refused one it
+        // closes and never opens again.
+        if (current.readyState !== EventSource.CLOSED) return;
+        window.clearTimeout(reopenTimer);
+        reopenTimer = window.setTimeout(connect, wait);
+        wait = Math.min(wait * 2, REOPEN_MAX_MS);
+      };
     };
+    connect();
 
     return () => {
+      window.clearTimeout(reopenTimer);
       source.close();
-      sourceRef.current = null;
     };
   }, [departmentId, loadSnapshot]);
 
@@ -161,9 +179,7 @@ export function useQueueStream(departmentId: string | null) {
     status,
     serving,
     waitingByQueue,
-    departmentName,
-    departmentNameHi,
-    receivedAny,
+    heading,
     lastCallToken,
   };
 }

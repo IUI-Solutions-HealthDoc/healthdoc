@@ -12,5 +12,8 @@ export interface TextFieldProps {
 
   error?: FieldError;
 
+  /** Marks the label with * and tells screen readers. Validation stays in the schema. */
+  required?: boolean;
+
   type?: "text" | "email" | "password";
 }

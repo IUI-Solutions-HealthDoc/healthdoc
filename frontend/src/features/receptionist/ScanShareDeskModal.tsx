@@ -132,6 +132,19 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
     return typeof value === "string" && value.trim() ? value : t("receptionist.scanShare.notProvided");
   };
   const expired = selected?.status === "expired";
+  const STATUS_KEYS = {
+    active: "receptionist.scanShare.statusActive",
+    checked_in: "receptionist.scanShare.statusCheckedIn",
+    expired: "receptionist.scanShare.statusExpired",
+  } as const;
+  // An emergency patient has a THID until their identity is confirmed.
+  const patientNumber = (ticket: ScanShareTicketItem) => ticket.patient_uhid ?? ticket.patient_thid;
+  const fact = (label: string, value: string) => (
+    <div className="grid grid-cols-[9rem_1fr] gap-3 py-1.5">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words font-medium">{value}</dd>
+    </div>
+  );
 
   function printSlip() {
     if (selected?.status !== "checked_in") return;
@@ -152,7 +165,7 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
           <label className="block text-sm">{t("receptionist.scanShare.ticketStatus")}
             <select value={filter} disabled={saving} onChange={(e) => {
               choose(null); reads.current++; setTickets([]); setFilter(e.target.value);
-            }} className="ml-2 rounded border p-2">
+            }} name="ticket_status" className="ml-2 h-10 rounded-md border border-border bg-card px-2">
               <option value="active">{t("receptionist.scanShare.statusActive")}</option>
               <option value="checked_in">{t("receptionist.scanShare.statusCheckedIn")}</option>
               <option value="expired">{t("receptionist.scanShare.statusExpired")}</option>
@@ -161,10 +174,10 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
           </label>
           <form onSubmit={lookup} className="flex gap-2">
             <label className="flex-1 text-sm">{t("receptionist.scanShare.tokenOrQr")}
-              <input value={query} onChange={(e) => setQuery(e.target.value)}
-                disabled={saving} className="mt-1 w-full rounded border p-2" />
+              <input name="ticket_reference" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)}
+                disabled={saving} className="mt-1 h-10 w-full rounded-md border border-border px-3" />
             </label>
-            <button disabled={saving || !query.trim()} className="self-end rounded border px-3 py-2">{t("receptionist.scanShare.lookUp")}</button>
+            <button disabled={saving || !query.trim()} className="h-10 self-end rounded-md border border-border px-3 text-sm font-medium hover:bg-muted disabled:opacity-50">{t("receptionist.scanShare.lookUp")}</button>
           </form>
           <button type="button" onClick={() => void load()} disabled={saving || loading}
             className="rounded border px-3 py-2 text-sm">{t("receptionist.scanShare.refreshTickets")}</button>
@@ -175,9 +188,9 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
               {tickets.map((ticket) => <li key={ticket.id}>
                 <button type="button" disabled={saving} onClick={() => choose(ticket)}
                   aria-pressed={selected?.id === ticket.id}
-                  className="w-full rounded border border-border p-3 text-left hover:bg-muted disabled:opacity-50">
+                  className="w-full rounded-md border border-border p-3 text-left hover:bg-muted disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-primary/5">
                   <strong>{ticket.token_number}</strong> · {ticket.patient_name ?? t("receptionist.scanShare.unboundProfile")}
-                  <span className="block text-xs">{ticket.patient_uhid ?? t("receptionist.scanShare.noLocalBinding")} · {ticket.status}</span>
+                  <span className="block text-xs">{patientNumber(ticket) ?? t("receptionist.scanShare.noLocalBinding")} · {t(STATUS_KEYS[ticket.status])}</span>
                   <span className="block text-xs text-muted-foreground">{formatDateTime(ticket.created_at)}</span>
                 </button>
               </li>)}
@@ -186,20 +199,20 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
         <section aria-label={t("receptionist.scanShare.selectedAria")} className="space-y-4">
           {selected ? <>
             <h3 className="text-lg font-semibold">{selected.patient_name ?? profileText("full_name")}</h3>
-            <dl className="space-y-2 text-sm">
-              <div><dt>{t("receptionist.scanShare.localUhid")}</dt><dd>{selected.patient_uhid ?? t("receptionist.scanShare.notBound")}</dd></div>
-              <div><dt>{t("receptionist.scanShare.receptionToken")}</dt><dd>{selected.token_number} · {expired ? t("receptionist.scanShare.statusExpired").toLowerCase() : selected.status}</dd></div>
-              <div><dt>{t("receptionist.scanShare.qrCounter")}</dt><dd>{profileText("context")}</dd></div>
-              <div><dt>{t("receptionist.scanShare.genderDob")}</dt><dd>{profileText("gender")} · {profileText("birth_date")}</dd></div>
-              <div><dt>{t("receptionist.scanShare.abhaAddress")}</dt><dd>{selected.abha_address}</dd></div>
-              <div><dt>{t("receptionist.scanShare.expires")}</dt><dd>{formatDateTime(selected.expires_at)}</dd></div>
+            <dl className="divide-y divide-border/60 text-sm">
+              {fact(t("field.uhidThid"), patientNumber(selected) ?? t("receptionist.scanShare.notBound"))}
+              {fact(t("receptionist.scanShare.receptionToken"), `${selected.token_number} · ${t(STATUS_KEYS[selected.status])}`)}
+              {fact(t("receptionist.scanShare.qrCounter"), profileText("context"))}
+              {fact(t("receptionist.scanShare.genderDob"), `${profileText("gender")} · ${profileText("birth_date")}`)}
+              {fact(t("receptionist.scanShare.abhaAddress"), selected.abha_address)}
+              {fact(t("receptionist.scanShare.expires"), formatDateTime(selected.expires_at))}
             </dl>
             {selected.status === "active" && !expired && <form onSubmit={checkIn} className="space-y-3">
               <label className="block text-sm">{t("receptionist.scanShare.counterLabel")}
-                <input required maxLength={50} value={counter} disabled={saving}
-                  onChange={(e) => setCounter(e.target.value)} className="mt-1 w-full rounded border p-2" />
+                <input name="counter" autoComplete="off" required maxLength={50} value={counter} disabled={saving}
+                  onChange={(e) => setCounter(e.target.value)} className="mt-1 h-10 w-full rounded-md border border-border px-3" />
               </label>
-              <button disabled={saving || !counter.trim()} className="rounded bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50">
+              <button disabled={saving || !counter.trim()} className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
                 {saving ? t("receptionist.scanShare.confirming") : t("receptionist.scanShare.checkIn")}
               </button>
             </form>}
@@ -208,21 +221,25 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
               <p>{t("receptionist.scanShare.counterLine", { counter: selected.counter ?? t("receptionist.scanShare.notRecorded") })} · {selected.checked_in_at
                 ? formatDateTime(selected.checked_in_at) : t("receptionist.scanShare.historicalCheckIn")}</p>
               <button type="button" onClick={printSlip} className="rounded border px-3 py-2">{t("receptionist.scanShare.printSlip")}</button>
-              {selected.patient_id && selected.patient_name && selected.patient_uhid
+              {selected.patient_id && selected.patient_name && patientNumber(selected)
                 ? <StartVisit key={selected.id} patient={{
                   id: selected.patient_id, full_name: selected.patient_name,
-                  uhid: selected.patient_uhid, thid: null,
+                  uhid: selected.patient_uhid, thid: selected.patient_thid,
                 }} />
                 : <p>{t("receptionist.scanShare.bindingRequired")}</p>}
             </>}
-          </> : <p>{t("receptionist.scanShare.selectFirst")}</p>}
+          </> : (
+            <p className="rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              {t("receptionist.scanShare.selectFirst")}
+            </p>
+          )}
         </section>
       </div>
     </Modal>
     {selected?.status === "checked_in" && typeof document !== "undefined" && createPortal(
       <div id="scan-share-slip-print-root" className="thermal-slip hidden">
         <h2>{t("receptionist.scanShare.slipTitle")}</h2>
-        <p>{selected.patient_name ?? t("receptionist.scanShare.slipPatient")} · {selected.patient_uhid ?? t("receptionist.scanShare.slipUhidMissing")}</p>
+        <p>{selected.patient_name ?? t("receptionist.scanShare.slipPatient")} · {patientNumber(selected) ?? t("receptionist.scanShare.slipUhidMissing")}</p>
         <p>{t("receptionist.scanShare.slipTokenCounter", { token: selected.token_number, counter: selected.counter ?? "" })}</p>
         <p>{selected.checked_in_at ? formatDateTime(selected.checked_in_at) : t("receptionist.scanShare.slipCheckInMissing")}</p>
         <QRCode value={selected.id} size={80} />

@@ -1,6 +1,7 @@
 """Async SQLAlchemy session + declarative base. Modules define models on Base."""
 import ssl
 from collections.abc import AsyncGenerator
+from contextvars import ContextVar
 
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -41,12 +42,27 @@ engine = create_async_engine(
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 
+#: This request's open sessions, for app.common.commit_first to commit before
+#: the reply starts. None outside a request.
+request_sessions: ContextVar[list[AsyncSession] | None] = ContextVar("request_sessions", default=None)
+
+
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency: yields a session, commits on success, rolls back on error."""
+    """FastAPI dependency: yields a session, commits on success, rolls back on error.
+
+    In a request the commit has usually happened already, just before the reply
+    (app.common.commit_first); the one here covers what a streamed body wrote.
+    """
+    opened = request_sessions.get()
     async with SessionLocal() as session:
+        if opened is not None:
+            opened.append(session)
         try:
             yield session
             await session.commit()
         except Exception:
             await session.rollback()
             raise
+        finally:
+            if opened is not None:
+                opened.remove(session)

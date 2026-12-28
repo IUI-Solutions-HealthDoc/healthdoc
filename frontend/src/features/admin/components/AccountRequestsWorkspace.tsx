@@ -15,6 +15,7 @@ import Typography from "@mui/material/Typography";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
+import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { approveAccountRequest, rejectAccountRequest } from "../api";
@@ -27,8 +28,11 @@ import { AdminPageHeader } from "./AdminPageHeader";
 import { ApprovalStatusChip } from "./ApprovalStatusChip";
 import { CreateAccountRequestModal } from "./CreateAccountRequestModal";
 
+/** The name when the server knows it; the id is still better than nothing. */
+const who = (name: string | null | undefined, id: string) => name ?? id;
+
 export function AccountRequestsWorkspace() {
-  const { localizeField, t } = useLocale();
+  const { localizeField, t, locale } = useLocale();
   const { user: currentUser } = useCurrentUser();
   const { items, loading, error: loadError, status, setStatus, refresh } = useAccountRequests("pending");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -53,10 +57,35 @@ export function AccountRequestsWorkspace() {
     // A failed read leaves the id on the screen, which is still the truth.
     listDepartments().then((response) => setDepartments(response.items), () => undefined);
   }, []);
-  const departmentName = (id: string) => {
+  const departmentName = (id: string | null) => {
+    if (!id) return null;
     const found = departments.find((department) => department.id === id);
     return found ? `${localizeField(found.name, found.name_hi)} (${found.code})` : id;
   };
+
+  const details = (row: UserAccountRequest): [string, string | null][] => [
+    [t("admin.ui.username"), row.requested_username],
+    [t("admin.ui.applicationRoles"), row.requested_roles.map((role) => REALM_ROLE_LABELS[role]).join(", ")],
+    [t("monitor.department"), departmentName(row.department_id)],
+    [t("common.ui.designation"), row.designation],
+    [t("admin.ui.employeeId2"), row.employee_id],
+    [t("admin.ui.registrationNumber"), row.registration_number],
+    [t("common.ui.qualification"), row.qualification],
+    [t("field.mobile"), row.mobile],
+    [t("admin.ui.email"), row.email],
+    [t("admin.ui.justification"), row.justification],
+    [t("admin.accountRequests.requestedBy"), who(row.requested_by_name, row.requested_by)],
+    [t("admin.accountRequests.requestedOn"), formatDateTime(row.created_at, undefined, locale)],
+    ...(row.decided_by
+      ? ([
+          [t("admin.accountRequests.decidedBy"), who(row.decided_by_name, row.decided_by)],
+          [t("admin.accountRequests.decidedOn"), row.decided_at ? formatDateTime(row.decided_at, undefined, locale) : null],
+        ] as [string, string | null][])
+      : []),
+    ...(row.rejection_reason
+      ? ([[t("admin.accountRequests.rejectionReason"), row.rejection_reason]] as [string, string | null][])
+      : []),
+  ];
 
   useEffect(() => {
     setDecision(null);
@@ -280,33 +309,24 @@ export function AccountRequestsWorkspace() {
                 </Typography>
                 <ApprovalStatusChip status={selected.status} />
               </Stack>
-              <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary }}>{t("admin.ui.usernameRequestedUsernameRolesValue", { requested_username: selected.requested_username, value: selected.requested_roles.map((r) => REALM_ROLE_LABELS[r]).join(", ") })}</Typography>
             </Box>
 
             <Box sx={{ px: 2.5, py: 2.5, flex: 1 }}>
-              <Typography sx={{ fontSize: "0.875rem", color: meridian.textPrimary, mb: 1.5 }}>
-                <Box component="span" sx={{ fontWeight: 700 }}>{t("admin.accountRequests.justification")} </Box>
-                {selected.justification}
-              </Typography>
-              <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mb: 2 }}>
-                {[
-                  selected.department_id
-                    ? t("admin.accountRequests.metaDepartment", { name: departmentName(selected.department_id) })
-                    : null,
-                  t("admin.accountRequests.metaRequestedBy", { id: selected.requested_by }),
-                  selected.decided_by
-                    ? t("admin.accountRequests.metaDecidedBy", { id: selected.decided_by })
-                    : null,
-                  selected.created_user_id
-                    ? t("admin.accountRequests.metaCreatedUser", { id: selected.created_user_id })
-                    : null,
-                  selected.rejection_reason
-                    ? t("admin.accountRequests.metaRejectionReason", { reason: selected.rejection_reason })
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Typography>
+              {/* Everything the maker typed. A checker who sees only a name and a
+                  role is approving on trust (QA, 24 Dec 2026). */}
+              <Box
+                component="dl"
+                sx={{ m: 0, mb: 2.5, display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.75 }}
+              >
+                {details(selected).map(([label, value]) => (
+                  <Box key={label} sx={{ minWidth: 0 }}>
+                    <Typography component="dt" sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>{label}</Typography>
+                    <Typography component="dd" sx={{ m: 0, fontSize: "0.875rem", color: meridian.textPrimary, overflowWrap: "anywhere" }}>
+                      {value || "—"}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
 
               {selected.status === "pending" ? (
                 <>

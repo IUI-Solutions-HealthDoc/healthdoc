@@ -239,6 +239,8 @@ class HodDashboardOverviewOut(BaseModel):
 class PendingLabOrderOut(BaseModel):
     lab_order_item_id: uuid.UUID
     accession_number: str
+    patient_name: str
+    patient_identifier: str | None = None
     test_name: str
     status: str
     estimated_minutes: int | None

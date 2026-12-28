@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -108,3 +109,28 @@ class DiagnosisDailyCount(Base, UUIDPk):
     icd_code: Mapped[str] = mapped_column(String(30), nullable=False)
     patients: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MonitorRecordAccess(Base, UUIDPk, Timestamps):
+    """An officer's reason for opening one facility's patient records (0122).
+
+    Keyed by Keycloak subject like MonitorScope, because an officer has no
+    users row for break_glass_grants to point at. Active while now() is before
+    expires_at; a further look after that needs a new reason.
+    """
+
+    __tablename__ = "monitor_record_access"
+    __table_args__ = (
+        CheckConstraint("char_length(trim(reason)) >= 20", name="ck_monitor_record_access_reason"),
+        CheckConstraint("expires_at > granted_at", name="ck_monitor_record_access_window"),
+        Index("ix_monitor_record_access_sub_facility", "keycloak_sub", "facility_id", "expires_at"),
+    )
+
+    facility_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    keycloak_sub: Mapped[str] = mapped_column(String(64), nullable=False)
+    username: Mapped[str] = mapped_column(String(100), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

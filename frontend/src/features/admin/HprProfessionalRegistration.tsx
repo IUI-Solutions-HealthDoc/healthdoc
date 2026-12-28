@@ -31,6 +31,7 @@ import {
   type HprSystem,
 } from "./api/hpr";
 import { HPR_DOCUMENT_ACCEPT, readHprDocument } from "./hprDocument";
+import { localToday } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 
 const input = "w-full rounded-md border border-border px-3 py-2 text-sm";
@@ -40,7 +41,6 @@ const NAME = /^[A-Za-z][A-Za-z .'-]{0,99}$/;
 const FACILITY_ID = /^IN[0-9A-Z]{10}$/;
 const PIN = /^[1-9]\d{5}$/;
 const REG_NUMBER = /^[A-Za-z0-9/._-]{1,50}$/;
-const today = () => new Date().toISOString().slice(0, 10);
 
 function failure(reason: unknown, fallback: string): string[] {
   if (reason instanceof ApiError) {
@@ -224,7 +224,7 @@ function RegistrationForm({ signedIn }: { signedIn: boolean }) {
     && (!!profile?.email || !!verified?.email_verified)
     && [person.father_name, person.mother_name, person.spouse_name].every((n) => n === "" || NAME.test(n))
     && (comm.same || (NAME.test(comm.name) && comm.address.trim() && comm.state && comm.district && PIN.test(comm.pincode)))
-    && !!reg.council && REG_NUMBER.test(reg.number) && !!reg.registered_on && reg.registered_on <= today() && !!reg.certificate
+    && !!reg.council && REG_NUMBER.test(reg.number) && !!reg.registered_on && reg.registered_on <= localToday() && !!reg.certificate
     && (!reg.renewable || !!reg.renewal_due) && (!reg.name_differs || !!reg.name_change_proof) && qualsValid
     && (work.working === "no" ? !!reason : work.working === "yes" && !!work.purpose && !!work.status && FACILITY_ID.test(work.facility_id)
       && (work.status === "PRIVATE" || (!!work.proof && !!work.government_type
@@ -372,7 +372,7 @@ function RegistrationForm({ signedIn }: { signedIn: boolean }) {
           onChange={(v) => edit(() => setReg({ ...reg, council: v }))} />
         <Field name="reg_number" label={t("admin.ui.registrationNumber")} value={reg.number} valid={REG_NUMBER.test(reg.number)} maxLength={50}
           onChange={(v) => edit(() => setReg({ ...reg, number: v.trim() }))} />
-        <Field name="reg_date" label={t("admin.ui.registrationDate")} type="date" max={today()} value={reg.registered_on} valid={reg.registered_on <= today()}
+        <Field name="reg_date" label={t("admin.ui.registrationDate")} type="date" max={localToday()} value={reg.registered_on} valid={reg.registered_on <= localToday()}
           onChange={(v) => edit(() => setReg({ ...reg, registered_on: v }))} />
         <Attach name="reg_certificate" label={t("admin.ui.registrationCertificate")} value={reg.certificate} onError={reportError}
           onChange={(v) => edit(() => setReg((r) => ({ ...r, certificate: v })))} />

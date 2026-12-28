@@ -6,13 +6,12 @@ import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TableSortLabel from "@mui/material/TableSortLabel";
-import TablePagination from "@mui/material/TablePagination";
 import Paper from "@mui/material/Paper";
-import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { meridian } from "@/styles/theme";
 import { useLocale, translate } from "@/lib/i18n";
+import { TablePager } from "./TablePager";
 
 export interface DataTableColumn<T> {
   /** Unique key. If it matches a key on T, sorting works automatically. */
@@ -253,57 +252,14 @@ export function DataTable<T>({
       </TableContainer>
 
       {isPaginated && (
-        <Box
-          sx={{
-            borderTop: `1px solid ${meridian.border}`,
-            backgroundColor: "rgb(244 246 249 / 0.65)",
-          }}
-        >
-          <TablePagination
-            component="div"
-            count={totalCount!}
-            page={page!}
-            rowsPerPage={rowsPerPage!}
-            rowsPerPageOptions={rowsPerPageOptions}
-            onPageChange={(_, newPage) => onPageChange?.(newPage)}
-            onRowsPerPageChange={(e) =>
-              onRowsPerPageChange?.(parseInt(e.target.value, 10))
-            }
-            sx={{
-              color: meridian.textSecondary,
-              overflow: "hidden",
-              "& .MuiToolbar-root": {
-                flexWrap: "wrap",
-                gap: 1,
-                minHeight: 56,
-                px: 2,
-              },
-              "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":
-                {
-                  fontSize: "0.8125rem",
-                  fontWeight: 500,
-                  margin: 0,
-                },
-              "& .MuiTablePagination-input": {
-                marginRight: 2,
-                marginLeft: 1,
-              },
-              "& .MuiTablePagination-select": {
-                borderRadius: "8px",
-                border: `1px solid ${meridian.border}`,
-                backgroundColor: meridian.surface,
-                paddingRight: "24px !important",
-              },
-              "& .MuiTablePagination-actions": {
-                marginLeft: 1.5,
-              },
-              "& .MuiIconButton-root": {
-                color: meridian.brandPrimary,
-                borderRadius: "8px",
-              },
-            }}
-          />
-        </Box>
+        <TablePager
+          count={totalCount!}
+          page={page!}
+          rowsPerPage={rowsPerPage!}
+          rowsPerPageOptions={rowsPerPageOptions}
+          onPageChange={onPageChange}
+          onRowsPerPageChange={onRowsPerPageChange}
+        />
       )}
     </Paper>
   );

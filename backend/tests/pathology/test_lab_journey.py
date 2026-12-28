@@ -68,7 +68,7 @@ def test_lab_order_to_critical_alert_and_dual_verification(client_as):
         json={"result_data": {"hemoglobin_g_dl": 8.1}},
     )
     assert duplicate.status_code == 409, duplicate.text
-    assert duplicate.json()["error"]["message"]["code"] == "sample_not_ready_for_result"
+    assert duplicate.json()["error"]["detail"]["code"] == "sample_not_ready_for_result"
 
     # Maker-checker: the same authenticated app user cannot verify their own result.
     response = client.put(f"/api/v1/pathology/order-items/{item_id}/results/verify", json={})

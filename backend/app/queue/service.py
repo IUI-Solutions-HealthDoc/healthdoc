@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.actions import AuditAction
+from app.audit.service import write_audit_log
 from app.common.business_date import get_business_date
 from app.common.config import get_settings
 from app.common.enums import OrderStatus, QueuePriority, QueueTokenStatus, VisitType
@@ -852,13 +854,25 @@ async def display_snapshot(db: AsyncSession, department_id: uuid.UUID) -> list[d
 
 
 async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> dict:
-    """PII-free department heading and upcoming token numbers for the wall board.
+    """PII-free hospital and department heading, the hospital's time zone for the
+    board's clock, and upcoming token numbers.
 
     Strictly token numbers only — never patient name, UHID or visit id.
     """
     department = await db.get(Department, department_id)
     if department is None:
-        return {"department_name": None, "department_name_hi": None, "waiting_by_queue": []}
+        return {
+            "hospital_name": None, "hospital_name_hi": None, "timezone": None,
+            "department_name": None, "department_name_hi": None, "waiting_by_queue": [],
+        }
+    facility = await db.get(Facility, department.facility_id)
+    heading = {
+        "hospital_name": facility.name if facility else None,
+        "hospital_name_hi": facility.name_hi if facility else None,
+        "timezone": facility.timezone if facility else None,
+        "department_name": department.name,
+        "department_name_hi": department.name_hi,
+    }
     business_date = await get_business_date(db, department.facility_id)
     open_queues = (
         await db.execute(
@@ -873,11 +887,7 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
         )
     ).all()
     if not open_queues:
-        return {
-            "department_name": department.name,
-            "department_name_hi": department.name_hi,
-            "waiting_by_queue": [],
-        }
+        return {**heading, "waiting_by_queue": []}
 
     queue_ids = [q.id for q, _d, _r in open_queues]
     waiting_tokens = (
@@ -904,11 +914,7 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
             "next_tokens": [t.token_display for t in q_tokens[:5]],
         })
 
-    return {
-        "department_name": department.name,
-        "department_name_hi": department.name_hi,
-        "waiting_by_queue": waiting_by_queue,
-    }
+    return {**heading, "waiting_by_queue": waiting_by_queue}
 
 
 # ---------------- ADMIN MANUAL OVERRIDE: CALL NEXT ----------------
@@ -1403,7 +1409,38 @@ async def create_roster_entry(
             ) from e
         raise
     await db.refresh(entry)
+    await _audit_roster(db, entry, department, action=AuditAction.CREATE)
     return entry
+
+
+async def _roster_facts(db: AsyncSession, entry: Roster, department: Department) -> dict:
+    """A roster row in words an auditor can read, not ids."""
+    staff = await db.get(User, entry.staff_user_id)
+    room = await db.get(Room, entry.room_id) if entry.room_id else None
+    return {
+        "staff": staff.full_name if staff else str(entry.staff_user_id),
+        "department": department.name,
+        "roster_date": entry.roster_date.isoformat(),
+        "shift": entry.shift,
+        "room": room.room_number if room else None,
+        "is_available": entry.is_available,
+    }
+
+
+async def _audit_roster(
+    db: AsyncSession, entry: Roster, department: Department, *, action: str, before: dict | None = None
+) -> None:
+    """Rosters carry no facility_id, so the automatic trail cannot cover them."""
+    await write_audit_log(
+        db,
+        facility_id=department.facility_id,
+        action=action,
+        resource_type="rosters",
+        resource_id=entry.id,
+        department_id=entry.department_id,
+        old_value=before,
+        new_value=await _roster_facts(db, entry, department),
+    )
 
 
 async def _refuse_shared_consulting_room(
@@ -1490,6 +1527,7 @@ async def update_roster_room(
                 staff=staff, exclude_roster_id=entry.id,
             )
 
+    before = await _roster_facts(db, entry, department)
     entry.room_id = room_id
     # A clinic already opened from this row without a room picks the room up,
     # so the desk card and the waiting-room screen stop saying "not assigned".
@@ -1507,6 +1545,7 @@ async def update_roster_room(
             queue.room_id = room_id
     await db.flush()
     await db.refresh(entry)
+    await _audit_roster(db, entry, department, action=AuditAction.UPDATE, before=before)
     return entry
 
 
@@ -1622,9 +1661,11 @@ async def update_roster_availability(
     if "hod" in caller_roles and caller_department_id != entry.department_id:
         raise HTTPException(403, "hod may only act within their own department")
  
+    before = await _roster_facts(db, entry, department)
     entry.is_available = is_available
     await db.flush()
     await db.refresh(entry)
+    await _audit_roster(db, entry, department, action=AuditAction.UPDATE, before=before)
     #only notify the HOD when an ADMIN made this change
     pending_event = None
     if "hod" not in caller_roles and "admin" in caller_roles:
@@ -1815,10 +1856,11 @@ async def get_pending_lab_orders(
 
     provider = User.__table__.alias("ordering_provider")
     result = await db.execute(
-        select(LabOrderItem)
+        select(LabOrderItem, Patient)
         .join(Order, Order.id == LabOrderItem.order_id)
         .join(Encounter, Encounter.id == Order.encounter_id)
         .join(Visit, Visit.id == Encounter.visit_id)
+        .join(Patient, Patient.id == Visit.patient_id)
         .outerjoin(provider, provider.c.id == Encounter.provider_user_id)
         .where(
             Order.facility_id == caller_facility_id,
@@ -1832,11 +1874,10 @@ async def get_pending_lab_orders(
         )
         .order_by(LabOrderItem.created_at)
     )
-    items = result.scalars().all()
- 
+
     now = datetime.now(UTC)
     out = []
-    for item in items:
+    for item, patient in result.all():
         created = item.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=UTC)
@@ -1845,6 +1886,8 @@ async def get_pending_lab_orders(
         out.append({
             "lab_order_item_id": item.id,
             "accession_number": item.accession_number,
+            "patient_name": patient.full_name,
+            "patient_identifier": patient.uhid or patient.thid,
             "test_name": item.test_name,
             "status": item.status,
             "estimated_minutes": item.estimated_minutes,

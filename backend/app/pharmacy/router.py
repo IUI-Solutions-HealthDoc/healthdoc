@@ -13,8 +13,14 @@ from app.common.sse import (
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_roles
+from app.common.clinical_write import ClinicalWriteKey, clinical_write
 from app.common.db import SessionLocal, get_db
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    missing_idempotency_key,
+    record_idempotent_response,
+)
 from app.common.modules import require_module
 from app.common.redis import stock_alert_channel, subscribe
 from app.pharmacy.schemas import (
@@ -35,6 +41,7 @@ from app.pharmacy.schemas import (
     MedicineAlternativesResponse,
     MedicineSearchResponse,
     PharmacyMisReport,
+    DecidedSubstitutionResponse,
     PendingSubstitutionResponse,
     PrescriptionDispenseHistoryOut,
     PrescriptionQueueResponse,
@@ -53,12 +60,16 @@ from app.pharmacy.schemas import (
     PharmacyReturnCreate,
     PharmacyReturnListOut,
     PharmacyReturnOut,
+    ReturnWardOut,
+    WardIssuedItemListOut,
     PatientDispensedItemListOut,
 )
 from app.pharmacy.service import (
     create_pharmacy_return,
     list_patient_dispensed_items,
     list_pharmacy_returns,
+    list_return_wards,
+    list_ward_issued_items,
     list_adjustment_candidates,
     list_grns,
     list_indents,
@@ -70,6 +81,7 @@ from app.pharmacy.service import (
     get_pharmacy_mis_report,
     get_expiry_tracker,
     get_prescription_queue,
+    get_decided_substitutions,
     get_pending_substitutions,
     list_medicine_alternatives,
     search_medicines,
@@ -272,7 +284,7 @@ async def create_dispense_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> DispenseOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
 
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
@@ -310,6 +322,30 @@ async def pending_substitutions_endpoint(
         db,
         facility_id=current_user.facility_id,
         doctor_user_id=current_user.id,
+    )
+
+
+@router.get(
+    "/substitutions/decided",
+    response_model=DecidedSubstitutionResponse,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("doctor")),
+    ],
+)
+async def decided_substitutions_endpoint(
+    current_user: CurrentDbUser,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DecidedSubstitutionResponse:
+    """The signed-in doctor's own past substitution decisions."""
+    return await get_decided_substitutions(
+        db,
+        facility_id=current_user.facility_id,
+        doctor_user_id=current_user.id,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -393,7 +429,7 @@ async def create_grn_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> GrnOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
         db, idempotency_key, _CREATE_GRN_ENDPOINT, request_hash, current_user.id
@@ -479,7 +515,7 @@ async def verify_grn_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> GrnOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload, grn_id)
     existing = await check_idempotency(
         db, idempotency_key, _VERIFY_GRN_ENDPOINT, request_hash, current_user.id
@@ -512,7 +548,7 @@ async def create_indent_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> IndentOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
         db, idempotency_key, _CREATE_INDENT_ENDPOINT, request_hash, current_user.id
@@ -552,7 +588,7 @@ async def approve_indent_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> IndentOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload, indent_id)
     existing = await check_idempotency(
         db, idempotency_key, _APPROVE_INDENT_ENDPOINT, request_hash, current_user.id
@@ -584,7 +620,7 @@ async def issue_indent_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> IndentOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(_IndentIssueFingerprint(indent_id=indent_id))
     existing = await check_idempotency(
         db, idempotency_key, _ISSUE_INDENT_ENDPOINT, request_hash, current_user.id
@@ -632,7 +668,7 @@ async def create_adjustment_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> AdjustmentOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
         db, idempotency_key, _CREATE_ADJUSTMENT_ENDPOINT, request_hash, current_user.id
@@ -665,7 +701,7 @@ async def approve_adjustment_endpoint(
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ) -> AdjustmentOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     request_hash = hash_request_body(payload, adjustment_id)
     existing = await check_idempotency(
         db, idempotency_key, _APPROVE_ADJUSTMENT_ENDPOINT, request_hash, current_user.id
@@ -926,14 +962,39 @@ async def create_return_endpoint(
     payload: PharmacyReturnCreate,
     current_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: ClinicalWriteKey,
 ) -> PharmacyReturnOut:
     """Process a patient/ward medicine return with quarantine vs resalable disposition."""
-    return await create_pharmacy_return(
-        db,
-        facility_id=current_user.facility_id,
-        user_id=current_user.id,
-        payload=payload,
+    # A retry without a key put the same tablets back on the shelf twice.
+    return await clinical_write(
+        db, idempotency_key, "POST /pharmacy/returns", payload, current_user, PharmacyReturnOut,
+        lambda: create_pharmacy_return(
+            db, facility_id=current_user.facility_id, user_id=current_user.id, payload=payload,
+        ),
+        status=200,
     )
+
+
+@router.get(
+    "/return-wards",
+    response_model=list[ReturnWardOut],
+    dependencies=[Depends(require_module("pharmacy")), Depends(require_roles("pharmacist", "admin"))],
+)
+async def list_return_wards_endpoint(current_user: CurrentDbUser, db: DbSession) -> list[ReturnWardOut]:
+    """The wards medicine can come back from: names only, no beds or patients."""
+    return await list_return_wards(db, facility_id=current_user.facility_id)
+
+
+@router.get(
+    "/wards/{ward_id}/issued-items",
+    response_model=WardIssuedItemListOut,
+    dependencies=[Depends(require_module("pharmacy")), Depends(require_roles("pharmacist", "admin"))],
+)
+async def list_ward_issued_items_endpoint(
+    ward_id: UUID, current_user: CurrentDbUser, db: DbSession
+) -> WardIssuedItemListOut:
+    """Stock issued to the ward's department that can still come back."""
+    return await list_ward_issued_items(db, facility_id=current_user.facility_id, ward_id=ward_id)
 
 
 @router.get(

@@ -37,6 +37,7 @@ from app.ot.service import (
     cancel_ot_case,
     complete_ot_case,
     create_ot_schedule,
+    get_ot_schedule,
     get_theatre_day_list,
     start_ot_case,
     update_who_checklist,
@@ -731,6 +732,13 @@ async def test_hd27_who_surgical_safety_checklist_and_case_progression(db):
     assert completed_detail.record is not None
     assert completed_detail.record.surgeon_user_id == surgeon_user.id
     assert completed_detail.record.sponge_needle_count_correct is True
+    # Read back later, the record names the people in it, not their ids.
+    read_back = await get_ot_schedule(db, schedule_id=sch.id, facility_id=facility.id)
+    assert read_back.record is not None
+    assert read_back.record.procedure_performed == "Emergency Appendectomy & peritoneal lavage"
+    assert {
+        read_back.record.surgeon_name, read_back.record.recorded_by_name, read_back.record.checklist_verified_by_name,
+    } == {surgeon_user.full_name}
 
 
 async def test_ot_complete_refuses_bad_times_and_unknown_surgeon_with_422(db):

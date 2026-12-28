@@ -1,6 +1,7 @@
 "use client";
 
-import { formatScheduleAge, humanizeCode } from "@/lib/format-age";
+import { formatDateTime } from "@/lib/api";
+import { formatScheduleAge } from "@/lib/format-age";
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { formatDate } from "@/lib/dates";
 import { fetchPatientSchedule } from "../api";
+import { routeLabel, siteLabel } from "../labels";
 import type { PatientImmunizationSchedule } from "../types";
 import { useLocale, translate } from "@/lib/i18n";
 
@@ -22,7 +24,8 @@ interface ImmunizationScheduleViewProps {
   patientId: string;
   patientName?: string;
   uhid?: string;
-  onOpenRecordModal: (prefill?: { vaccineCode: string; doseNumber: number }) => void;
+  /** `dueCodes` are the vaccines due or overdue for this patient. */
+  onOpenRecordModal: (dueCodes: string[], prefill?: { vaccineCode: string; doseNumber: number }) => void;
   onOpenCertificateModal: () => void;
   refreshTrigger?: number;
 }
@@ -35,7 +38,7 @@ export function ImmunizationScheduleView({
   onOpenCertificateModal,
   refreshTrigger = 0,
 }: ImmunizationScheduleViewProps) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [schedule, setSchedule] = useState<PatientImmunizationSchedule | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +86,7 @@ export function ImmunizationScheduleView({
     );
   }
 
+  const dueCodes = (schedule?.due ?? []).filter((v) => v.status !== "upcoming").map((v) => v.vaccine_code);
   const recordCount = schedule?.administered.length || 0;
   const dueCount = schedule?.due.filter((v) => v.status === "due").length || 0;
   const overdueCount = schedule?.due.filter((v) => v.status === "overdue").length || 0;
@@ -95,7 +99,7 @@ export function ImmunizationScheduleView({
           <div className="flex items-center gap-2">
             <Syringe className="h-5 w-5 text-primary" />
             <h2 className="text-lg font-bold text-foreground">
-              {patientName ? `${patientName}'s Immunization Profile` : t("immunization.ui.patientImmunizationSchedule")}
+              {patientName ? t("immunization.profileOf", { name: patientName }) : t("immunization.ui.patientImmunizationSchedule")}
             </h2>
           </div>
           {uhid && <p className="text-xs text-muted-foreground mt-0.5 font-mono">{t("nurse.ui.uhidUhid", { uhid })}</p>}
@@ -108,7 +112,7 @@ export function ImmunizationScheduleView({
           >
             <Award className="h-4 w-4 text-amber-500" />{t("immunization.ui.viewCertificate")}</button>
           <button
-            onClick={() => onOpenRecordModal()}
+            onClick={() => onOpenRecordModal(dueCodes)}
             className="flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm"
           >
             <Plus className="h-4 w-4" />{t("immunization.ui.recordDose")}</button>
@@ -219,22 +223,17 @@ export function ImmunizationScheduleView({
                     {schedule?.administered.map((rec) => (
                       <tr key={rec.id} className="hover:bg-muted/30">
                         <td className="p-3 font-semibold text-foreground">
-                          {rec.vaccine_code}
-                          {rec.vaccine_code && (
-                            <span className="ml-1 text-[10px] text-muted-foreground font-mono">
-                              ({rec.vaccine_code})
-                            </span>
-                          )}
+                          {rec.vaccine_name ?? rec.vaccine_code}
                         </td>
                         <td className="p-3">
                           <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                             <span className="whitespace-nowrap">{t("immunization.ui.doseDoseNumber", { dose_number: rec.dose_number })}</span>
                           </span>
                         </td>
-                        <td className="p-3 font-mono">{new Date(rec.administered_at).toLocaleString()}</td>
-                        <td className="p-3 font-mono font-medium">{rec.batch_number}</td>
+                        <td className="p-3">{formatDateTime(rec.administered_at, undefined, locale)}</td>
+                        <td className="p-3 font-medium">{rec.batch_number}</td>
                         <td className="p-3 text-muted-foreground">
-                          {humanizeCode(rec.route)} {rec.site ? `• ${humanizeCode(rec.site)}` : ""}
+                          {[routeLabel(rec.route, t), rec.site ? siteLabel(rec.site, t) : null].filter(Boolean).join(" · ")}
                         </td>
                         <td className="p-3 text-muted-foreground">
                           {rec.adverse_reaction ? (
@@ -246,7 +245,7 @@ export function ImmunizationScheduleView({
                             t("immunization.ui.noneRecorded")
                           )}
                         </td>
-                        <td className="p-3 font-mono text-muted-foreground">{rec.expiry_date || "—"}</td>
+                        <td className="p-3 text-muted-foreground">{formatDate(rec.expiry_date, locale)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -277,12 +276,12 @@ export function ImmunizationScheduleView({
                         </span>
                         <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">{t("immunization.ui.dueDoseDoseNumber", { dose_number: v.dose_number })}</span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1">{t("immunization.ui.recommendedAt")}{" "}{formatScheduleAge(v.min_age_days)}{" "}{t("immunization.ui.due")}{" "}{v.due_date ? formatDate(v.due_date) : t("immunization.ui.notCalculated")}
+                      <p className="text-xs text-muted-foreground mt-1">{t("immunization.ui.recommendedAt")}{" "}{formatScheduleAge(v.min_age_days)}{" "}{t("immunization.ui.due")}{" "}{v.due_date ? formatDate(v.due_date, locale) : t("immunization.ui.notCalculated")}
                       </p>
                     </div>
                     <button
                       onClick={() =>
-                        onOpenRecordModal({ vaccineCode: v.vaccine_code, doseNumber: v.dose_number })
+                        onOpenRecordModal(dueCodes, { vaccineCode: v.vaccine_code, doseNumber: v.dose_number })
                       }
                       className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
                     >{t("immunization.ui.administer")}</button>
@@ -298,7 +297,9 @@ export function ImmunizationScheduleView({
           <div className="p-4">
             {overdueCount === 0 ? (
               <div className="text-center py-12 text-muted-foreground text-xs">
-                <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-emerald-500 opacity-60" />{t("immunization.ui.noOverdueEntriesWereReturnedThis")}</div>
+                <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-emerald-500 opacity-60" />
+                {/* Overdue is worked out from the date of birth; without one the answer is not "none". */}
+                {schedule?.dob ? t("immunization.ui.noOverdueEntriesWereReturnedThis") : t("immunization.overdueNeedsDob")}</div>
             ) : (
               <div className="space-y-3">
                 {schedule?.due.filter((v) => v.status === "overdue").map((v) => (
@@ -314,12 +315,12 @@ export function ImmunizationScheduleView({
                         </span>
                         <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive">{t("immunization.ui.overdueDoseDoseNumber", { dose_number: v.dose_number })}</span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1">{t("immunization.ui.dueAt")}{" "}{formatScheduleAge(v.min_age_days)}{" "}{t("immunization.ui.due")}{" "}{v.due_date ? formatDate(v.due_date) : t("immunization.ui.notCalculated")}
+                      <p className="text-xs text-muted-foreground mt-1">{t("immunization.ui.dueAt")}{" "}{formatScheduleAge(v.min_age_days)}{" "}{t("immunization.ui.due")}{" "}{v.due_date ? formatDate(v.due_date, locale) : t("immunization.ui.notCalculated")}
                       </p>
                     </div>
                     <button
                       onClick={() =>
-                        onOpenRecordModal({ vaccineCode: v.vaccine_code, doseNumber: v.dose_number })
+                        onOpenRecordModal(dueCodes, { vaccineCode: v.vaccine_code, doseNumber: v.dose_number })
                       }
                       className="rounded-lg bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90 transition-colors"
                     >{t("immunization.ui.catchUpNow")}</button>

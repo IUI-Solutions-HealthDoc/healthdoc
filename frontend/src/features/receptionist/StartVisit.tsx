@@ -70,17 +70,19 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
   // A retried click must replay the visit, not open a second one and bill a
   // second registration fee; a token for a different queue or priority is a
   // different request and gets its own key.
-  const keys = useRef<{ patientId: string; visit: string; tokens: Map<string, string> } | null>(null);
+  // So is a visit of another type or in another department: the first key
+  // would be refused for having been used with different details.
+  const keys = useRef<{ patientId: string; made: Map<string, string> } | null>(null);
   if (keys.current?.patientId !== patient.id) {
-    keys.current = { patientId: patient.id, visit: newIdempotencyKey(), tokens: new Map() };
+    keys.current = { patientId: patient.id, made: new Map() };
   }
-  function tokenKeyFor(visitId: string): string {
-    const scope = `${visitId}|${queueId}|${priority}`;
-    const tokens = keys.current!.tokens;
-    let key = tokens.get(scope);
+  function keyFor(...action: string[]): string {
+    const scope = action.join("|");
+    const made = keys.current!.made;
+    let key = made.get(scope);
     if (!key) {
       key = newIdempotencyKey();
-      tokens.set(scope, key);
+      made.set(scope, key);
     }
     return key;
   }
@@ -123,7 +125,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
       const department = needsToken ? queues?.find((q) => q.id === queueId)?.department_id : undefined;
       return await createVisit(
         { patient_id: patient.id, visit_type: visitType, ...(department ? { department_id: department } : {}) },
-        keys.current!.visit,
+        keyFor("visit", visitType, department ?? ""),
       );
     } catch (reason) {
       const existingId = existingOpenVisitId(reason);
@@ -151,7 +153,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
       if (!needsToken) return;
       const issued = await issueToken(
         { queue_id: queueId, visit_id: activeVisit.id, priority },
-        tokenKeyFor(activeVisit.id),
+        keyFor("token", activeVisit.id, queueId, priority),
       );
       setToken(issued);
     } catch (reason) {
@@ -245,6 +247,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
       <label className="block space-y-1 text-sm">
         <span className="text-muted-foreground">{t("field.visitType")}</span>
         <select
+          name="visit_type"
           className="w-full rounded-md border border-border px-3 py-2"
           value={visitType}
           onChange={(e) => setVisitType(e.target.value as VisitType)}
@@ -313,6 +316,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
           <label className="block space-y-1 text-sm">
             <span className="text-muted-foreground">{t("common.doctor")}</span>
             <select
+              name="queue_id"
               className="w-full rounded-md border border-border px-3 py-2"
               value={queueId}
               onChange={(e) => setQueueId(e.target.value)}
@@ -322,7 +326,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
                 <option key={q.id} value={q.id}>
                   {q.doctor_name ?? t("common.doctor")}
                   {q.room_number ? ` · ${t("receptionist.room", { number: q.room_number })}` : ""}
-                  {` · ${q.waiting_count} waiting`}
+                  {` · ${t("receptionist.queueOptionWaiting", { waiting: q.waiting_count })}`}
                 </option>
               ))}
             </select>
@@ -331,6 +335,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
           <label className="block space-y-1 text-sm">
             <span className="text-muted-foreground">{t("field.queuePriority")}</span>
             <select
+              name="priority"
               className="w-full rounded-md border border-border px-3 py-2"
               value={priority}
               onChange={(event) => setPriority(event.target.value)}

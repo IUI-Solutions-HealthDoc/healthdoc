@@ -33,6 +33,7 @@ function setup() {
       "@/features/receptionist/api": Object.fromEntries(names.map((name) => [name, request(name)])),
       "@/features/receptionist/ScanShareDeskModal": { ScanShareDeskModal: () => null },
       "@/components/common/PageHeading": { PageHeading: () => null },
+      "@/components/common/RefreshButton": { RefreshButton: () => null },
       "@/lib/workflow-status": {
         workflowStatusLabel: (_t, value) => (value ? String(value).replaceAll("_", " ") : "—"),
       },

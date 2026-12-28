@@ -23,6 +23,7 @@ from app.nursing.models import (
     Vitals,
 )
 from app.orders.models import PrescriptionItem
+from app.users import directory
 from app.users.models import Facility, User
 from app.nursing.schemas import (
     HandoverNoteCreate,
@@ -631,14 +632,18 @@ async def list_handover_candidates(
     rule record_handover_note already enforces — a picker that offers a name the
     write path will refuse is worse than an empty one.
 
-    Not filtered to users who hold `nurse`: roles live in Keycloak, not in
-    `users`, so answering that here would mean an Admin API round trip per
-    keystroke. The write path stays the enforcement point.
+    Nurses only. The list used to hold every colleague, cut at ten names, so a
+    nurse was offered doctors and the chief pharmacist and no nurse at all
+    (QA, 24 Dec 2026). Keycloak holds the roles; `realm_role_members` caches
+    the answer for a minute and refuses with a 503 when it cannot ask, so the
+    form never falls back to the unfiltered list.
     """
+    nurses = await directory.realm_role_members("nurse")
     statement = select(User).where(
         User.facility_id == facility_id,
         User.id != exclude_user_id,
         User.is_active.is_(True),
+        User.keycloak_sub.in_(nurses),
     )
     if search and search.strip():
         from app.common.search import escape_like
@@ -647,5 +652,5 @@ async def list_handover_candidates(
         statement = statement.where(
             or_(User.full_name.ilike(term, escape="\\"), User.username.ilike(term, escape="\\"))
         )
-    statement = statement.order_by(User.full_name).limit(10)
+    statement = statement.order_by(User.full_name).limit(200)
     return list((await db.execute(statement)).scalars().all())

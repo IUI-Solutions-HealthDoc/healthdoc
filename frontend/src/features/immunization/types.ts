@@ -5,7 +5,7 @@ export interface Vaccine {
  route: string; site: string; dose_quantity: string; is_active: boolean;
 }
 export interface ImmunizationRecord {
- id: string; patient_id: string; vaccine_id: string; vaccine_code: string;
+ id: string; patient_id: string; vaccine_id: string; vaccine_code: string; vaccine_name?: string | null;
  dose_number: number; administered_at: string; batch_number: string; expiry_date: string;
  manufacturer: string | null; site: string | null; route: string | null;
  administered_by: string; adverse_reaction: string | null; notes: string | null; created_at: string;
@@ -24,7 +24,7 @@ export interface PatientImmunizationSchedule {
  administered: ImmunizationRecord[]; due: DueVaccineItem[];
 }
 export interface ImmunizationCertificate {
- patient_id: string; patient_name: string; dob: string | null; gender: string | null;
+ patient_id: string; uhid?: string | null; patient_name: string; dob: string | null; gender: string | null;
  abha_number: string | null; facility_name: string; certificate_id: string;
  generated_at: string; records: ImmunizationRecord[];
 }

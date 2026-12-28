@@ -52,6 +52,10 @@ export type OtRecord = {
   complications?: string | null;
   recovery_status?: string | null;
   created_at: string;
+  surgeon_name?: string | null;
+  anesthetist_name?: string | null;
+  recorded_by_name?: string | null;
+  checklist_verified_by_name?: string | null;
 };
 
 export type OtScheduleDetail = OtSchedule & {

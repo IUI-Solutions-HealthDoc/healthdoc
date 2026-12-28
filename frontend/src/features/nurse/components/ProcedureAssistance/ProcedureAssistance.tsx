@@ -1,4 +1,5 @@
 import { ProcedureAssistanceProps, ProcedureSetting } from "./ProcedureAssistance.types";
+import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 const SETTING_LABELS: Record<ProcedureSetting, string> = {
@@ -12,7 +13,7 @@ export default function ProcedureAssistance({
   patientId,
   records,
 }: ProcedureAssistanceProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!patientId) {
     return (
       <div className="surface-card p-6">
@@ -67,14 +68,14 @@ export default function ProcedureAssistance({
               <div>
                 <p className="text-xs text-muted-foreground">{t("nurse.ui.started")}</p>
                 <p className="font-medium" suppressHydrationWarning>
-                  {new Date(record.started_at).toLocaleString()}
+                  {formatDateTime(record.started_at, undefined, locale)}
                 </p>
               </div>
 
               <div>
                 <p className="text-xs text-muted-foreground">{t("nurse.ui.ended")}</p>
                 <p className="font-medium" suppressHydrationWarning>
-                  {record.ended_at ? new Date(record.ended_at).toLocaleString() : "-"}
+                  {record.ended_at ? formatDateTime(record.ended_at, undefined, locale) : "-"}
                 </p>
               </div>
 

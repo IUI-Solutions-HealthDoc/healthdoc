@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -13,48 +12,35 @@ import { useLocale, translate } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { FILE_ACCESS_ACTION_LABELS } from "../constants";
 import { formatDateTime } from "../lib/formatters";
-import type { FileAccessAction, FileAccessLog } from "../types";
+import type { FileAccessAction, FileAccessFilters, FileAccessLog } from "../types";
+import { LogDateFields, LogDateShortcuts } from "./LogDateRange";
 
 type Props = {
   rows: FileAccessLog[];
+  total: number;
   loading: boolean;
-  query: string;
-  action: FileAccessAction | "all";
-  onQueryChange: (q: string) => void;
-  onActionChange: (a: FileAccessAction | "all") => void;
+  filters: FileAccessFilters;
+  onChange: (next: Partial<FileAccessFilters>) => void;
 };
 
-export function FileAccessLogPanel({
-  rows,
-  loading,
-  query,
-  action,
-  onQueryChange,
-  onActionChange,
-}: Props) {
-  const { t } = useLocale();
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
-
-  useEffect(() => {
-    setPage(0);
-  }, [query, action]);
-
-  const paginatedRows = rows.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
+export function FileAccessLogPanel({ rows, total, loading, filters, onChange }: Props) {
+  const { t, locale } = useLocale();
   const columns: DataTableColumn<FileAccessLog>[] = [
     {
       key: "accessed_at",
       label: translate("consent.accessed"),
-      render: (r) => formatDateTime(r.accessed_at),
+      render: (r) => formatDateTime(r.accessed_at, locale),
     },
     {
       key: "file_name",
       label: translate("audit.msg.file"),
+      wrap: true,
       render: (r) => r.file_name ?? r.file_id,
     },
     {
       key: "user_display",
       label: translate("consent.user"),
+      wrap: true,
       render: (r) => r.user_display ?? r.user_id ?? "—",
     },
     {
@@ -86,45 +72,49 @@ export function FileAccessLogPanel({
         <Typography sx={{ m: 0, mt: 0.4, fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("audit.ui.reviewUploadsViewsDownloadsAndBlocked")}</Typography>
       </Box>
 
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ px: 2.5, pb: 2 }}>
-        <TextField
-          size="small"
-          placeholder={t("audit.fileAccess.searchPlaceholder")}
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
-          fullWidth
-        />
-        <TextField
-          select
-          size="small"
-          label={t("receptionist.action")}
-          value={action}
-          onChange={(e) => onActionChange(e.target.value as FileAccessAction | "all")}
-          sx={{ minWidth: 160 }}
-        >
-          <MenuItem value="all">{t("common.all")}</MenuItem>
-          {(Object.keys(FILE_ACCESS_ACTION_LABELS) as FileAccessAction[]).map((a) => (
-            <MenuItem key={a} value={a}>
-              {FILE_ACCESS_ACTION_LABELS[a]}
-            </MenuItem>
-          ))}
-        </TextField>
+      <Stack spacing={1.25} sx={{ px: 2.5, pb: 2 }}>
+        <Stack direction="row" useFlexGap sx={{ gap: 1.25, flexWrap: "wrap", alignItems: "flex-start" }}>
+          <TextField
+            size="small"
+            label={t("common.search")}
+            placeholder={t("audit.fileAccess.searchPlaceholder")}
+            value={filters.query ?? ""}
+            onChange={(e) => onChange({ query: e.target.value })}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ flex: "1 1 260px" }}
+          />
+          <TextField
+            select
+            size="small"
+            label={t("receptionist.action")}
+            value={filters.action}
+            onChange={(e) => onChange({ action: e.target.value as FileAccessAction | "all" })}
+            sx={{ width: 170 }}
+          >
+            <MenuItem value="all">{t("common.all")}</MenuItem>
+            {(Object.keys(FILE_ACCESS_ACTION_LABELS) as FileAccessAction[]).map((a) => (
+              <MenuItem key={a} value={a}>
+                {FILE_ACCESS_ACTION_LABELS[a]}
+              </MenuItem>
+            ))}
+          </TextField>
+          <LogDateFields from={filters.from} to={filters.to} onChange={onChange} />
+        </Stack>
+        <LogDateShortcuts from={filters.from} to={filters.to} onChange={onChange} />
       </Stack>
 
       <DataTable
+        dense
         columns={columns}
-        rows={paginatedRows}
+        rows={rows}
         getRowId={(r) => r.id}
         loading={loading}
         emptyMessage={t("audit.fileAccess.empty")}
-        page={page}
-        rowsPerPage={rowsPerPage}
-        totalCount={rows.length}
-        onPageChange={(p) => setPage(p)}
-        onRowsPerPageChange={(r) => {
-          setRowsPerPage(r);
-          setPage(0);
-        }}
+        page={filters.page - 1}
+        rowsPerPage={filters.page_size}
+        totalCount={total}
+        onPageChange={(page) => onChange({ page: page + 1 })}
+        onRowsPerPageChange={(page_size) => onChange({ page_size })}
         rowsPerPageOptions={[10, 25, 50]}
       />
     </Box>

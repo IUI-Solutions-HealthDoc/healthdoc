@@ -54,6 +54,7 @@ async def test_platform_lists_only_facility_metadata(db) -> None:
         "name_hi",
         "state_code",
         "district",
+        "block",
         "facility_type",
         "hfr_facility_id",
         # 0090: government | private facility ownership metadata needed by

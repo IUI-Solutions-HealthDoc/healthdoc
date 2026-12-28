@@ -12,6 +12,7 @@ from app.pharmacy.schemas import DispenseCreate, DispenseItemCreate, Substitutio
 from app.pharmacy.service import (
     approve_substitution,
     create_dispense,
+    get_decided_substitutions,
     get_pending_substitutions,
     get_prescription_queue,
     list_medicine_alternatives,
@@ -255,6 +256,64 @@ async def test_pending_substitutions_are_limited_to_ordering_doctor(
     assert own.items[0].dispense_id == pending.id
     assert own.items[0].substitute_medicine_name == "Test Acetaminophen"
     assert other.total == 0
+
+
+async def _request_substitute(db_session, seed, quantity):
+    return await create_dispense(
+        db_session,
+        DispenseCreate(
+            prescription_id=seed["prescription_id"],
+            items=[DispenseItemCreate(
+                prescription_item_id=seed["prescription_item_id"],
+                quantity_dispensed=Decimal(quantity),
+                substitute_item_id=seed["substitute_medicine_id"],
+                substitute_reason="Equivalent medicine requested after stock review",
+            )],
+        ),
+        current_user_id=seed["pharmacist_id"],
+        facility_id=seed["facility_id"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_past_decisions_belong_to_the_doctor_and_count_one_per_answer(
+    db_session, pharmacy_seed, monkeypatch
+):
+    async def suppress_unavailable_notification(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        pharmacy_service, "_notify_substitution_stakeholders", suppress_unavailable_notification
+    )
+
+    async def decided(user, **page):
+        return await get_decided_substitutions(
+            db_session, facility_id=pharmacy_seed["facility_id"],
+            doctor_user_id=pharmacy_seed[user], **{"limit": 10, "offset": 0, **page},
+        )
+
+    # More than the 6 in the batch that expires first, so that one approval is
+    # filled from two batches and stored as two rows.
+    await _request_substitute(db_session, pharmacy_seed, "8")
+    assert (await decided("doctor_id")).total == 0
+
+    [waiting] = (await get_pending_substitutions(
+        db_session, facility_id=pharmacy_seed["facility_id"],
+        doctor_user_id=pharmacy_seed["doctor_id"],
+    )).items
+    result = await approve_substitution(
+        db_session, SubstitutionApprovalRequest(approved=True), item_row_id=waiting.item_id,
+        approving_user_id=pharmacy_seed["doctor_id"], facility_id=pharmacy_seed["facility_id"],
+    )
+
+    assert len(result.item_row_ids) == 2
+    history = await decided("doctor_id")
+    assert history.total == 1
+    assert history.items[0].decision == "approved"
+    assert history.items[0].quantity_dispensed == result.quantity_dispensed
+    assert history.items[0].substitute_medicine_name == "Test Acetaminophen"
+    assert history.items[0].substitute_reason == "Equivalent medicine requested after stock review"
+    assert (await decided("pharmacist_id")).total == 0
 
 
 @pytest.mark.asyncio

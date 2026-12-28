@@ -7,13 +7,19 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi import status as http_status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.allergies.service import AllergyConflict
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.patient_brief import patient_briefs
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    missing_idempotency_key,
+    record_idempotent_response,
+)
 from app.orders import results_worklist, service
 from app.orders.external_referrals import ReferralState, list_external_referrals
 from app.orders.schemas import (
@@ -31,6 +37,7 @@ from app.orders.schemas import (
     ResultWorklistItemOut,
     ResultWorklistOut,
 )
+from app.users.models import User
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -182,10 +189,7 @@ async def create_external_result(
     if order is None or order.facility_id != current_db_user.facility_id:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, detail="order_not_found")
     if not idempotency_key or not idempotency_key.strip():
-        raise HTTPException(
-            status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail="Idempotency-Key header is required",
-        )
+        raise missing_idempotency_key()
     endpoint = f"POST /orders/{order_id}/external-results"
     request_hash = hash_request_body(payload)
     cached = await check_idempotency(
@@ -257,8 +261,18 @@ async def get_external_results(
         raise HTTPException(
             status_code=http_status.HTTP_404_NOT_FOUND, detail="order_not_found"
         ) from None
+    ids = {row.recorded_by for row in rows}
+    names = (
+        dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))).all())
+        if ids else {}
+    )
     return ExternalResultListOut(
-        items=[ExternalResultOut.model_validate(row) for row in rows]
+        items=[
+            ExternalResultOut.model_validate(row).model_copy(
+                update={"recorded_by_name": names.get(row.recorded_by)}
+            )
+            for row in rows
+        ]
     )
 
 

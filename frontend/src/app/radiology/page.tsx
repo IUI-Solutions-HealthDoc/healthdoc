@@ -126,7 +126,7 @@ function StatusChip({ status }: { status: string }) {
   // the tab said "Preliminary" for the same scan (QA 12 Oct 2026).
   const stage = WORKFLOW.find((s) => s.status === status);
   return (
-    <span className={`rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
+    <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
       {stage ? t(stage.labelKey) : status.replaceAll("_", " ")}
     </span>
   );

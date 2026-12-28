@@ -11,6 +11,8 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Admission
+from app.audit.actions import AuditAction
+from app.audit.service import write_audit_log
 from app.common.patient_scope import require_patient_scope, require_visit_scope
 from app.opd.models import Visit
 from app.ot.models import OtRecord, OtSchedule
@@ -229,6 +231,27 @@ async def list_ot_schedules(
     return [_to_schedule_out(sch, full_name, uhid) for sch, full_name, uhid in rows]
 
 
+async def _record_out(db: AsyncSession, schedule: OtSchedule, record: OtRecord) -> OtRecordOut:
+    """The operative record with the people in it named.
+
+    A completed case takes no further change, so its ``updated_by`` is whoever
+    saved the record.
+    """
+    verified_by = (schedule.pre_op_checklist or {}).get("verified_by_user_id")
+    checked_by = uuid.UUID(verified_by) if verified_by else None
+    ids = {record.surgeon_user_id, record.anesthetist_user_id, schedule.updated_by, checked_by} - {None}
+    rows = await db.execute(select(User.id, User.full_name, User.username).where(User.id.in_(ids)))
+    names = {user_id: full_name or username for user_id, full_name, username in rows.all()}
+    return OtRecordOut.model_validate(record).model_copy(
+        update={
+            "surgeon_name": names.get(record.surgeon_user_id),
+            "anesthetist_name": names.get(record.anesthetist_user_id),
+            "recorded_by_name": names.get(schedule.updated_by),
+            "checklist_verified_by_name": names.get(checked_by),
+        }
+    )
+
+
 async def get_ot_schedule(
     db: AsyncSession,
     schedule_id: uuid.UUID,
@@ -259,7 +282,7 @@ async def get_ot_schedule(
     base = _to_schedule_out(sch, full_name, uhid)
     return OtScheduleDetailOut(
         **base.model_dump(),
-        record=OtRecordOut.model_validate(record) if record else None,
+        record=await _record_out(db, sch, record) if record else None,
     )
 
 
@@ -497,10 +520,30 @@ async def complete_ot_case(
         sponge_needle_count_correct=body.sponge_needle_count_correct,
         specimens_sent=body.specimens_sent,
         complications=body.complications,
-        recovery_status=body.recovery_status or "stable_in_pacu",
+        recovery_status=body.recovery_status or None,
     )
     db.add(record)
     await db.flush()
+    # ot_records has no facility of its own for the automatic trail to use.
+    await write_audit_log(
+        db,
+        facility_id=facility_id,
+        action=AuditAction.CREATE,
+        resource_type="ot_records",
+        resource_id=record.id,
+        user_id=actor_user_id,
+        patient_id=schedule.patient_id,
+        visit_id=schedule.visit_id,
+        department_id=schedule.department_id,
+        new_value={
+            "ot_schedule_id": str(schedule_id),
+            "procedure_performed": record.procedure_performed,
+            "surgeon_user_id": str(record.surgeon_user_id),
+            "anesthetist_user_id": str(record.anesthetist_user_id) if record.anesthetist_user_id else None,
+            "started_at": started_at.isoformat(),
+            "ended_at": ended_at.isoformat(),
+        },
+    )
 
     patient = (
         await db.execute(select(Patient).where(Patient.id == schedule.patient_id))
@@ -509,7 +552,7 @@ async def complete_ot_case(
     base = _to_schedule_out(schedule, patient.full_name if patient else None, patient.uhid if patient else None)
     return OtScheduleDetailOut(
         **base.model_dump(),
-        record=OtRecordOut.model_validate(record),
+        record=await _record_out(db, schedule, record),
     )
 
 

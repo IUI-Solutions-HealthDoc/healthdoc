@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
-import { useForm, useWatch } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import FormSection from "@/components/forms/FormSection";
 import SelectField from "@/components/forms/SelectField";
-import TextField from "@/components/forms/TextField";
 import TextAreaField from "@/components/forms/TextAreaField";
 import FormActions from "@/components/forms/FormActions";
 
@@ -19,18 +18,18 @@ import { useLocale } from "@/lib/i18n";
 export default function AddHandoverForm({
   admissionId,
   isSubmitting = false,
-  recipientOptions = [],
+  recipientOptions,
+  recipientsFailed = false,
+  onRetryRecipients,
   onSubmit,
 }: AddHandoverFormProps) {
   const { t } = useLocale();
-  const [useManualUuid, setUseManualUuid] = useState(recipientOptions.length === 0);
 
   const {
     register,
     handleSubmit,
     reset,
     setValue,
-    control,
     formState: { errors },
   } = useForm<AddHandoverSchema>({
     resolver: zodResolver(addHandoverSchema),
@@ -44,18 +43,8 @@ export default function AddHandoverForm({
     setValue("admission_id", admissionId);
   }, [admissionId, setValue]);
 
-  useEffect(() => {
-    if (recipientOptions.length === 0) setUseManualUuid(true);
-  }, [recipientOptions.length]);
-
-  const selectedRecipient = useWatch({ control, name: "handed_over_to" });
-
   const pickerOptions = useMemo(
-    () => [
-      { value: "", label: t("nurse.handoverSelectNurse") },
-      ...recipientOptions,
-      { value: "__manual__", label: t("nurse.handoverManualUuid") },
-    ],
+    () => [{ value: "", label: t("nurse.handoverSelectNurse") }, ...(recipientOptions ?? [])],
     [recipientOptions, t],
   );
 
@@ -69,7 +58,6 @@ export default function AddHandoverForm({
       ...DEFAULT_VALUES,
       admission_id: admissionId,
     });
-    setUseManualUuid(recipientOptions.length === 0);
   };
 
   return (
@@ -80,48 +68,44 @@ export default function AddHandoverForm({
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label={t("nurse.handoverShift")}
+            required
             options={SHIFTS.map((shift) => ({
-              label: shift.charAt(0).toUpperCase() + shift.slice(1),
+              label: t(`hod.roster.shift.${shift}`),
               value: shift,
             }))}
             registration={register("shift")}
             error={errors.shift}
           />
 
-          {recipientOptions.length > 0 && !useManualUuid ? (
-            <div className="space-y-2">
-              <SelectField
-                label={t("nurse.handoverHandedTo")}
-                options={pickerOptions}
-                registration={register("handed_over_to", {
-                  onChange: (event) => {
-                    const value = (event.target as HTMLSelectElement).value;
-                    if (value === "__manual__") {
-                      setUseManualUuid(true);
-                      setValue("handed_over_to", "");
-                    }
-                  },
-                })}
-                error={errors.handed_over_to}
-              />
-              {selectedRecipient && selectedRecipient !== "__manual__" ? (
-                <p className="text-xs text-muted-foreground font-mono">{selectedRecipient}</p>
-              ) : null}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <TextField
-                label={t("nurse.handoverUuidLabel")}
-                placeholder={t("nurse.ui.receivingNurseUsersId")}
-                registration={register("handed_over_to")}
-                error={errors.handed_over_to}
-              />
-            </div>
-          )}
+          <div className="space-y-2">
+            <SelectField
+              label={t("nurse.handoverHandedTo")}
+              required
+              options={pickerOptions}
+              registration={register("handed_over_to")}
+              error={errors.handed_over_to}
+            />
+            {/* Nobody to pick and "could not ask" are different facts, and the
+                nurse needs a different person to fix each. The form used to
+                answer both by asking for a database id. */}
+            {recipientsFailed ? (
+              <p role="alert" className="text-xs text-danger">
+                {t("nurse.handoverNursesFailed")}{" "}
+                {onRetryRecipients ? (
+                  <button type="button" onClick={onRetryRecipients} className="underline">
+                    {t("common.retry")}
+                  </button>
+                ) : null}
+              </p>
+            ) : recipientOptions?.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("nurse.handoverNoNurses")}</p>
+            ) : null}
+          </div>
         </div>
 
         <TextAreaField
           label={t("nurse.handoverSituation")}
+          required
           placeholder={t("nurse.ui.currentSituationReasonForHandover")}
           rows={3}
           registration={register("situation")}
@@ -130,6 +114,7 @@ export default function AddHandoverForm({
 
         <TextAreaField
           label={t("nurse.handoverBackground")}
+          required
           placeholder={t("nurse.ui.relevantPatientBackgroundHistory")}
           rows={3}
           registration={register("background")}
@@ -138,6 +123,7 @@ export default function AddHandoverForm({
 
         <TextAreaField
           label={t("nurse.handoverAssessment")}
+          required
           placeholder={t("nurse.ui.currentClinicalAssessment")}
           rows={3}
           registration={register("assessment")}
@@ -146,6 +132,7 @@ export default function AddHandoverForm({
 
         <TextAreaField
           label={t("nurse.handoverRecommendation")}
+          required
           placeholder={t("nurse.ui.recommendedNextStepsThingsToWatch")}
           rows={3}
           registration={register("recommendation")}

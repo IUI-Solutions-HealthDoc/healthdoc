@@ -79,7 +79,7 @@ class TestOPDCoreJourney:
         assert duplicate.status_code == 409, (
             "a second desk registration of the same open visit must not raise a second invoice"
         )
-        refusal = duplicate.json()["error"]["message"]
+        refusal = duplicate.json()["error"]["detail"]
         assert refusal["code"] == "open_visit_exists"
         assert refusal["visit_id"] == visit_id
 
@@ -128,7 +128,7 @@ class TestOPDCoreJourney:
             json={"assessment": "must not overwrite"},
         )
         assert stale_note.status_code == 409, stale_note.text
-        assert stale_note.json()["error"]["message"]["code"] == "stale_write"
+        assert stale_note.json()["error"]["detail"]["code"] == "stale_write"
 
         # --- Step 3: order (orders/router.py -> POST /api/v1/orders) ---
         order_key = str(uuid.uuid4())
@@ -172,7 +172,7 @@ class TestOPDCoreJourney:
         )
         assert wrong_type_procedure.status_code == 422, wrong_type_procedure.text
         assert (
-            wrong_type_procedure.json()["error"]["message"]["code"]
+            wrong_type_procedure.json()["error"]["detail"]["code"]
             == "order_type_mismatch"
         )
 
@@ -200,8 +200,8 @@ class TestOPDCoreJourney:
         missing_key = client.post("/api/v1/procedures", json=procedure_body)
         assert missing_key.status_code == 400, missing_key.text
         assert (
-            missing_key.json()["error"]["message"]["code"]
-            == "missing_idempotency_key"
+            missing_key.json()["error"]["detail"]["code"]
+            == "idempotency_key_required"
         )
         procedure_resp = client.post(
             "/api/v1/procedures",

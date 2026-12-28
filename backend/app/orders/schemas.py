@@ -138,6 +138,7 @@ class ExternalResultOut(BaseModel):
     result_file_id: UUID | None
     observed_on: date | None
     recorded_by: UUID
+    recorded_by_name: str | None = None
     recorded_at: datetime
     created_at: datetime
     model_config = {"from_attributes": True}

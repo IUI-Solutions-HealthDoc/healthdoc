@@ -17,7 +17,7 @@ import type { NameType, Payload, ValueType } from "recharts/types/component/Defa
 
 import { ChartWrapper } from "@/components/ui/ChartWrapper";
 import { useLocale } from "@/lib/i18n";
-import { kpiLabel, kpiUnit } from "@/lib/kpi";
+import { formatKpiValue, kpiLabel, kpiUnit } from "@/lib/kpi";
 import { meridian } from "@/styles/theme";
 
 import { KPI_SERIES_COLORS } from "../constants";
@@ -98,7 +98,7 @@ function CustomTooltip({ active, payload, label }: TipProps) {
             <Typography
               sx={{ m: 0, fontSize: "0.8125rem", fontWeight: 700, color: meridian.textPrimary }}
             >
-              {entry.value}
+              {formatKpiValue(Number(entry.value))}
               {unit ? ` ${unit}` : ""}
             </Typography>
           </Box>
@@ -137,12 +137,19 @@ export function KpiTrendChart({
       height={360}
       loading={loading}
       empty={
-        !loading && data.length === 0
-          ? {
-              title: t("reports.kpi.chart.noSnapshotsTitle"),
-              description: t("reports.kpi.chart.noSnapshotsDesc"),
-            }
-          : false
+        loading
+          ? false
+          : data.length === 0
+            ? {
+                title: t("reports.kpi.chart.noSnapshotsTitle"),
+                description: t("reports.kpi.chart.noSnapshotsDesc"),
+              }
+            : data.length === 1
+              ? {
+                  title: t("reports.kpi.notEnoughTitle"),
+                  description: t("reports.kpi.notEnoughDesc", { date: formatPeriodShort(data[0]!.period_start) }),
+                }
+              : false
       }
       sx={{
         "& .recharts-cartesian-grid-horizontal line": {

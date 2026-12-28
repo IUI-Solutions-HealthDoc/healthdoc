@@ -43,7 +43,7 @@ export function ResultsWorklistPanel({
 }: ResultsWorklistPanelProps) {
   const { t } = useLocale();
   const filters: { value: ResultsFilter; label: string; count: number }[] = [
-    { value: "all", label: "All", count: counts.total },
+    { value: "all", label: t("common.all"), count: counts.total },
     { value: "unread", label: translate("doctor.ui.awaitingSignOff"), count: counts.unread },
     { value: "critical", label: translate("equipment.critical"), count: counts.critical },
   ];
@@ -95,12 +95,9 @@ export function ResultsWorklistPanel({
       key: "priority",
       label: translate("receptionist.priority"),
       width: 110,
-      render: (row) =>
-        row.priority === "routine" ? null : (
-          <Badge variant={PRIORITY_BADGE[row.priority]}>
-            {row.priority === "stat" ? "STAT" : t("doctor.orderPriority.urgent")}
-          </Badge>
-        ),
+      render: (row) => (
+        <Badge variant={PRIORITY_BADGE[row.priority]}>{t(`doctor.orderPriority.${row.priority}`)}</Badge>
+      ),
     },
     {
       key: "result_status",

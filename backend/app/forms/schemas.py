@@ -85,6 +85,11 @@ class FormSubmissionOut(BaseModel):
     submitted_by: uuid.UUID
     submitted_at: datetime
     created_at: datetime
+    # Set in a patient's history, which is read by people: the form's name, its
+    # questions as they were asked, and who filled it.
+    form_title: str | None = None
+    fields_schema: list[dict[str, Any]] | None = None
+    submitted_by_name: str | None = None
 
 
 class ClinicalOrderSetCreate(BaseModel):

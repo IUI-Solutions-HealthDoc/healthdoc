@@ -12,6 +12,9 @@ export interface NumberFieldProps {
 
   error?: FieldError;
 
+  /** Marks the label with * and tells screen readers. Validation stays in the schema. */
+  required?: boolean;
+
   /**
    * Native step constraint. Defaults to "any" so decimal measurements are
    * accepted; pass "1" only where the browser refusing a decimal is genuinely

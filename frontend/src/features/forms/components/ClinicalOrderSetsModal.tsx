@@ -1,130 +1,94 @@
 "use client";
 
+import { ChevronRight, FlaskConical, Pill, Radio } from "lucide-react";
 import { useState } from "react";
-import {
-  ChevronRight,
-  FlaskConical,
-  Layers,
-  Pill,
-  Radio,
-  X,
-} from "lucide-react";
-import type { ClinicalOrderSet } from "../types";
+
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
+import { humanizeCode } from "@/lib/format-age";
 import { useLocale } from "@/lib/i18n";
 
-interface ClinicalOrderSetsModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  orderSets: ClinicalOrderSet[];
+import type { ClinicalOrderSet, OrderItem } from "../types";
+
+function OrderIcon({ type }: { type: OrderItem["type"] }) {
+  if (type === "lab") return <FlaskConical aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-600" />;
+  if (type === "pharmacy") return <Pill aria-hidden className="mt-0.5 size-4 shrink-0 text-sky-600" />;
+  return <Radio aria-hidden className="mt-0.5 size-4 shrink-0 text-purple-600" />;
 }
 
 export function ClinicalOrderSetsModal({
-  isOpen,
   onClose,
   orderSets,
-}: ClinicalOrderSetsModalProps) {
+}: {
+  onClose: () => void;
+  orderSets: ClinicalOrderSet[];
+}) {
   const { t } = useLocale();
-  const [selectedSet, setSelectedSet] = useState<ClinicalOrderSet | null>(
-    orderSets[0] || null
-  );
-  if (!isOpen) return null;
+  const [selected, setSelected] = useState<ClinicalOrderSet | null>(orderSets[0] ?? null);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-        <div className="flex items-center justify-between pb-4 border-b border-border">
-          <div className="flex items-center gap-2">
-            <Layers className="h-5 w-5 text-primary" />
-            <div>
-              <h3 className="text-lg font-bold text-card-foreground">{t("forms.ui.clinicalOrderSets")}</h3>
-              <p className="text-xs text-muted-foreground">{t("forms.ui.standardizedMultiSpecialityClinicalPathwaysBundles")}</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <p role="status" className="mt-4 text-sm">{t("forms.ui.previewOnlyNoOrdersArePlaced")}</p>
-          <div className="mt-4 grid grid-cols-1 md:grid-cols-5 gap-4">
-            {/* List of sets */}
-            <div className="md:col-span-2 space-y-2 border-r border-border pr-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">{t("forms.ui.selectProtocol")}</span>
-              {orderSets.map((os) => (
-                <button
-                  key={os.id}
-                  onClick={() => setSelectedSet(os)}
-                  className={`w-full text-left p-3 rounded-xl border transition-all text-xs flex items-center justify-between ${
-                    selectedSet?.id === os.id
-                      ? "border-primary bg-primary/10 text-foreground font-semibold"
-                      : "border-border bg-card text-muted-foreground hover:bg-muted"
-                  }`}
-                >
-                  <div>
-                    <div className="font-bold text-foreground">{os.title}</div>
-                    <div className="text-[10px] text-muted-foreground uppercase font-mono mt-0.5">{t("forms.ui.categoryCountItems", { category: os.category, count: os.orders.length })}</div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </button>
+    <Modal
+      open
+      onClose={onClose}
+      title={t("forms.ui.clinicalOrderSets")}
+      size="md"
+      actions={<Button onClick={onClose}>{t("common.close")}</Button>}
+    >
+      {orderSets.length === 0 || !selected ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{t("forms.noOrderSets")}</p>
+      ) : (
+        <>
+          <p className="mb-4 rounded-md bg-info-muted p-3 text-sm">{t("forms.ui.previewOnlyNoOrdersArePlaced")}</p>
+          <div className="grid gap-4 md:grid-cols-5">
+            <ul className="space-y-2 md:col-span-2 md:border-r md:border-border md:pr-3">
+              {orderSets.map((set) => (
+                <li key={set.id}>
+                  <button
+                    type="button"
+                    aria-pressed={selected.id === set.id}
+                    onClick={() => setSelected(set)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg border p-3 text-left ${
+                      selected.id === set.id ? "border-primary bg-primary/10" : "border-border hover:bg-muted"
+                    }`}
+                  >
+                    <span>
+                      <span className="block text-sm font-semibold">{set.title}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {t("forms.ui.categoryCountItems", {
+                          category: humanizeCode(set.category),
+                          count: set.orders.length,
+                        })}
+                      </span>
+                    </span>
+                    <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                </li>
               ))}
-            </div>
-
-            {/* Details and Preview */}
-            <div className="md:col-span-3 space-y-4">
-              {selectedSet ? (
-                <>
-                  <div>
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">{t("forms.ui.bundlePreviewTitle", { title: selectedSet.title })}</span>
-                    <p className="text-xs text-muted-foreground mt-0.5">{t("forms.ui.code")}{" "}<span className="font-mono text-primary font-bold">{selectedSet.code}</span>
-                    </p>
-                  </div>
-
-
-                  <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
-                    {selectedSet.orders.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-2.5 rounded-xl border border-border bg-background flex items-start justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-start gap-2">
-                          {item.type === "lab" ? (
-                            <FlaskConical className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
-                          ) : item.type === "pharmacy" ? (
-                            <Pill className="h-4 w-4 text-sky-500 shrink-0 mt-0.5" />
-                          ) : (
-                            <Radio className="h-4 w-4 text-purple-500 shrink-0 mt-0.5" />
-                          )}
-                          <div>
-                            <span className="font-semibold text-foreground block">{item.name || item.test_name || item.scan_name || item.directive}</span>
-                            <span className="text-[10px] text-muted-foreground">
-                              {item.dosage ? `${item.dosage} • ${item.frequency}` : item.instructions || item.code}
-                            </span>
-                          </div>
-                        </div>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] uppercase font-mono text-muted-foreground shrink-0">
-                          {item.type}
+            </ul>
+            <div className="md:col-span-3">
+              <h3 className="mb-2 text-sm font-semibold">{selected.title}</h3>
+              <ul className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {selected.orders.map((item, index) => {
+                  const detail = item.dosage
+                    ? [item.dosage, item.frequency, item.duration].filter(Boolean).join(" · ")
+                    : item.instructions;
+                  return (
+                    <li key={index} className="flex items-start gap-2 rounded-lg border border-border p-2.5 text-sm">
+                      <OrderIcon type={item.type} />
+                      <span>
+                        <span className="block font-medium">
+                          {item.name || item.test_name || item.scan_name || item.directive}
                         </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="pt-4 border-t border-border flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="rounded-xl border border-border px-3.5 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted transition-colors"
-                    >{t("common.cancel")}</button>
-
-                  </div>
-                </>
-              ) : (
-                <div className="text-center py-12 text-muted-foreground text-xs">{t("forms.ui.selectAnOrderSetOnThe")}</div>
-              )}
+                        {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           </div>
-      </div>
-    </div>
+        </>
+      )}
+    </Modal>
   );
 }

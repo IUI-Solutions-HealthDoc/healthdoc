@@ -23,7 +23,12 @@ from app.audit.deps import get_current_actor_dependency
 from app.auth.deps import CurrentDbUser, CurrentUser, require_roles
 from app.common.db import get_db
 from app.common.enums import AccessChannel
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    check_idempotency,
+    hash_request_body,
+    missing_idempotency_key,
+    record_idempotent_response,
+)
 from app.consent import service
 from app.consent.access_log import log_patient_data_access
 from app.consent.schemas import (
@@ -151,7 +156,7 @@ async def create_consent_record(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ConsentRecordOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     endpoint = f"POST /consent/patients/{patient_id}/records"
     existing = await check_idempotency(
         db,
@@ -203,7 +208,7 @@ async def transition_consent_status(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ConsentRecordOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     endpoint = f"PATCH /consent/records/{consent_id}/status"
     existing = await check_idempotency(
         db, idempotency_key, endpoint, hash_request_body(payload), user.id
@@ -245,7 +250,7 @@ async def withdraw_consent(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ConsentWithdrawalOut:
     if not idempotency_key:
-        raise HTTPException(400, "Idempotency-Key header is required")
+        raise missing_idempotency_key()
     endpoint = f"POST /consent/records/{consent_id}/withdraw"
     existing = await check_idempotency(
         db, idempotency_key, endpoint, hash_request_body(payload), user.id

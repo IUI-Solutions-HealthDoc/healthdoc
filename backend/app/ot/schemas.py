@@ -112,6 +112,11 @@ class OtRecordOut(BaseModel):
     complications: str | None
     recovery_status: str | None
     created_at: datetime
+    # Names, because the record is read by people: the ids alone named nobody.
+    surgeon_name: str | None = None
+    anesthetist_name: str | None = None
+    recorded_by_name: str | None = None
+    checklist_verified_by_name: str | None = None
 
 
 class OtScheduleDetailOut(OtScheduleOut):

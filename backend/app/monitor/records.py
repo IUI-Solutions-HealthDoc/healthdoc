@@ -12,7 +12,7 @@ Diagnostics and ward services are facility operations, not patient records:
 tests by category, in-house or outsourced and turnaround; beds, cleaning,
 kitchen, laundry, equipment and today's roster.
 
-Every read is bounded: a date window, a row cap that says when it is hit.
+Every read is bounded: a date window, and records come a page at a time.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from app.radiology.models import RadiologyOrderItem, RadiologyReport
 from app.users.models import Facility, User
 
 MAX_RECORD_DAYS = 31
-MAX_RECORDS = 300
+RECORDS_PAGE_SIZE = 50
 MAX_DIAGNOSTIC_DAYS = 180
 _DONE = {"completed", "released", "verified", "reported", "cancelled"}
 
@@ -111,40 +111,171 @@ async def can_read_patient_names(db: AsyncSession) -> bool:
     ))).scalar_one())
 
 
+def _medicine_key(item) -> tuple:
+    """What makes two prescribed lines the same medicine to a reader."""
+    def norm(value) -> str:
+        return " ".join(str(value or "").split()).lower()
+
+    return (norm(item.medicine_name), norm(item.dosage), norm(item.frequency), item.duration_days, norm(item.route))
+
+
+#: Best outcome first: a medicine entered twice and handed over once was handed over.
+_DISPENSE_RANK = {"dispensed": 0, "partially_dispensed": 1}
+
+
+async def _medicines_by_visit(db: AsyncSession, visits) -> dict[uuid.UUID, list[dict]]:
+    """Each visit's medicines, one line per medicine.
+
+    Before the doctor's screen refused it, the same medicine could be entered
+    twice on a visit, and the visit then listed and counted it twice (QA
+    26 Dec 2026). The prescription keeps every row; this view joins those with
+    the same dose, frequency, days and route.
+    """
+    items = (await db.execute(
+        select(Encounter.visit_id, PrescriptionItem)
+        .join(Prescription, Prescription.id == PrescriptionItem.prescription_id)
+        .join(Encounter, Encounter.id == Prescription.encounter_id)
+        .where(Encounter.visit_id.in_(visits))
+        .order_by(Prescription.created_at, PrescriptionItem.created_at, PrescriptionItem.id)
+    )).all()
+    quantity: dict[uuid.UUID, float] = defaultdict(float)
+    status: dict[uuid.UUID, str] = {}
+    for item_id, dispense_status, qty in (await db.execute(
+        select(PharmacyDispenseItem.prescription_item_id, PharmacyDispense.status,
+               PharmacyDispenseItem.quantity_dispensed)
+        .join(PharmacyDispense, PharmacyDispense.id == PharmacyDispenseItem.dispense_id)
+        .join(PrescriptionItem, PrescriptionItem.id == PharmacyDispenseItem.prescription_item_id)
+        .join(Prescription, Prescription.id == PrescriptionItem.prescription_id)
+        .join(Encounter, Encounter.id == Prescription.encounter_id)
+        .where(Encounter.visit_id.in_(visits), PharmacyDispense.is_current.is_(True))
+    )).all():
+        if qty is not None:
+            quantity[item_id] += float(qty)
+        if status.get(item_id) != "dispensed":
+            status[item_id] = dispense_status
+
+    lines: dict[uuid.UUID, dict[tuple, dict]] = defaultdict(dict)
+    for visit_id, item in items:
+        item_status = status.get(item.id, "not_dispensed")
+        given = quantity.get(item.id) if item.id in status else None
+        line = lines[visit_id].get(_medicine_key(item))
+        if line is None:
+            lines[visit_id][_medicine_key(item)] = {
+                "medicine": item.medicine_name, "dosage": item.dosage, "frequency": item.frequency,
+                "duration_days": item.duration_days, "route": item.route,
+                "dispense_status": item_status, "quantity_dispensed": given,
+            }
+            continue
+        if _DISPENSE_RANK.get(item_status, 2) < _DISPENSE_RANK.get(line["dispense_status"], 2):
+            line["dispense_status"] = item_status
+        if given is not None:
+            line["quantity_dispensed"] = (line["quantity_dispensed"] or 0) + given
+    return {
+        visit_id: [
+            {**line, "quantity_dispensed": None if line["quantity_dispensed"] is None
+             else f"{line['quantity_dispensed']:.0f}"}
+            for line in found.values()
+        ]
+        for visit_id, found in lines.items()
+    }
+
+
+async def _range_summary(db: AsyncSession, visits, medicines: dict[uuid.UUID, list[dict]]) -> dict:
+    """The cards above the list, over every visit in the range, not the page shown."""
+    rows = (await db.execute(
+        select(Visit.id, Visit.patient_id, Visit.visit_type, Visit.visit_date).where(Visit.id.in_(visits))
+    )).all()
+    started = dict((await db.execute(
+        select(Encounter.visit_id, func.min(Encounter.started_at))
+        .where(Encounter.visit_id.in_(visits), Encounter.started_at.is_not(None))
+        .group_by(Encounter.visit_id)
+    )).all())
+    types = Counter(visit_type for _id, _patient, visit_type, _at in rows)
+    waits = [
+        wait for visit_id, _patient, visit_type, arrived in rows
+        if visit_type == "opd" and (wait := _minutes(arrived, started.get(visit_id))) is not None
+    ]
+
+    async def tests(item) -> tuple[int, int, int]:
+        """How many, how many sent out, how many still without a result."""
+        counted = (await db.execute(
+            select(item.processing, item.status, func.count())
+            .join(Order, Order.id == item.order_id)
+            .join(Encounter, Encounter.id == Order.encounter_id)
+            .where(Encounter.visit_id.in_(visits))
+            .group_by(item.processing, item.status)
+        )).all()
+        return (
+            sum(n for *_, n in counted),
+            sum(n for processing, _status, n in counted if processing == "outsourced"),
+            sum(n for _processing, status, n in counted if status not in _DONE),
+        )
+
+    labs, labs_out, labs_pending = await tests(LabOrderItem)
+    scans, scans_out, scans_pending = await tests(RadiologyOrderItem)
+    lines = [line for found in medicines.values() for line in found]
+    return {
+        "visits": len(rows),
+        "patients": len({patient for _id, patient, *_ in rows}),
+        "opd": types["opd"], "ipd": types["ipd"], "day_care": types["day_care"], "emergency": types["emergency"],
+        "seen": len(started),
+        "median_wait_minutes": _median(waits),
+        "medicines": len(lines),
+        "medicines_dispensed": sum(m["dispense_status"] in _DISPENSE_RANK for m in lines),
+        "lab_tests": labs, "imaging": scans, "outsourced": labs_out + scans_out,
+        "results_pending": labs_pending + scans_pending,
+    }
+
+
 async def patient_records(
     db: AsyncSession, facility_id: uuid.UUID, *, day_from: date, day_to: date,
     doctor_user_id: uuid.UUID | None = None, query: str | None = None, tz: ZoneInfo = IST,
+    page: int = 1, page_size: int = RECORDS_PAGE_SIZE,
 ) -> dict:
+    """One page of visits, newest first, with totals for the whole range.
+
+    The list used to stop at 300 visits and the cards counted only those, so a
+    month at a busy hospital read as a third of it (QA 26 Dec 2026).
+    """
     start, end = _window(day_from, day_to, tz=tz)
     named = await can_read_patient_names(db)
+    filters = [Visit.facility_id == facility_id, Visit.visit_date >= start, Visit.visit_date < end]
+    if doctor_user_id:
+        filters.append(Visit.id.in_(select(Encounter.visit_id).where(Encounter.provider_user_id == doctor_user_id)))
+    in_range = select(Visit.id)
+    if named:
+        in_range = in_range.join(Patient, Patient.id == Visit.patient_id)
+        filters.append(Patient.deleted_at.is_(None))
+        if query and query.strip():
+            q = f"%{_escape_like(query.strip().lower())}%"
+            filters.append(
+                func.lower(Patient.full_name).like(q, escape="\\")
+                | func.lower(func.coalesce(Patient.uhid, "")).like(q, escape="\\")
+            )
+    # Not correlated: the totals select from visits too, and must not lend this its rows.
+    in_range = in_range.where(*filters).correlate(None)
+
     if named:
         stmt = (
             select(Visit, Patient.id, Patient.full_name, Patient.uhid, Patient.thid, Patient.age_years, Patient.sex,
-                   Department.name)
+                   Department.name, Department.name_hi)
             .join(Patient, Patient.id == Visit.patient_id)
-            .where(Patient.deleted_at.is_(None))
         )
     else:
         # The separate control-room server's role cannot read patients
         # (infra/control-room/db-role.sql): the same record, masked.
-        stmt = select(Visit, Visit.patient_id, null(), null(), null(), null(), null(), Department.name)
-    stmt = (
+        stmt = select(Visit, Visit.patient_id, null(), null(), null(), null(), null(),
+                      Department.name, Department.name_hi)
+    rows = (await db.execute(
         stmt.outerjoin(Department, Department.id == Visit.department_id)
-        .where(Visit.facility_id == facility_id, Visit.visit_date >= start, Visit.visit_date < end)
-    )
-    if doctor_user_id:
-        stmt = stmt.where(Visit.id.in_(
-            select(Encounter.visit_id).where(Encounter.provider_user_id == doctor_user_id)))
-    if query and query.strip() and named:
-        q = f"%{_escape_like(query.strip().lower())}%"
-        stmt = stmt.where(
-            func.lower(Patient.full_name).like(q, escape="\\")
-            | func.lower(func.coalesce(Patient.uhid, "")).like(q, escape="\\")
-        )
-    rows = (await db.execute(stmt.order_by(Visit.visit_date.desc()).limit(MAX_RECORDS + 1))).all()
-    truncated = len(rows) > MAX_RECORDS
-    rows = rows[:MAX_RECORDS]
+        .where(*filters)
+        # The id settles visits with the same time, so none is on two pages or on neither.
+        .order_by(Visit.visit_date.desc(), Visit.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )).all()
     visit_ids = [row[0].id for row in rows]
+    medicines = await _medicines_by_visit(db, in_range)
+    summary = await _range_summary(db, in_range, medicines)
 
     encounters: dict[uuid.UUID, list[Encounter]] = defaultdict(list)
     doctor_ids: set[uuid.UUID] = set()
@@ -160,7 +291,6 @@ async def patient_records(
                  .all()) if doctor_ids else {}
 
     diagnoses: dict[uuid.UUID, list[str]] = defaultdict(list)
-    medicines: dict[uuid.UUID, list[dict]] = defaultdict(list)
     labs: dict[uuid.UUID, list[dict]] = defaultdict(list)
     imaging: dict[uuid.UUID, list[dict]] = defaultdict(list)
     admissions: dict[uuid.UUID, dict] = {}
@@ -170,36 +300,6 @@ async def patient_records(
             .where(Diagnosis.encounter_id.in_(enc_ids)).order_by(Diagnosis.is_primary.desc())
         )).all():
             diagnoses[enc_to_visit[enc_id]].append(f"{text} ({code})" if code else text)
-
-        items = (await db.execute(
-            select(Prescription.encounter_id, PrescriptionItem)
-            .join(PrescriptionItem, PrescriptionItem.prescription_id == Prescription.id)
-            .where(Prescription.encounter_id.in_(enc_ids))
-        )).all()
-        dispensed_qty: dict[uuid.UUID, float] = defaultdict(float)
-        dispensed_status: dict[uuid.UUID, str] = {}
-        if items:
-            for item_id, status, qty in (await db.execute(
-                select(PharmacyDispenseItem.prescription_item_id, PharmacyDispense.status,
-                       PharmacyDispenseItem.quantity_dispensed)
-                .join(PharmacyDispense, PharmacyDispense.id == PharmacyDispenseItem.dispense_id)
-                .where(PharmacyDispenseItem.prescription_item_id.in_([i.id for _e, i in items]),
-                       PharmacyDispense.is_current.is_(True))
-            )).all():
-                if qty is not None:
-                    dispensed_qty[item_id] += float(qty)
-                prev = dispensed_status.get(item_id)
-                if prev != "dispensed":
-                    dispensed_status[item_id] = status
-        for enc_id, item in items:
-            status = dispensed_status.get(item.id)
-            qty = dispensed_qty.get(item.id) if item.id in dispensed_status else None
-            medicines[enc_to_visit[enc_id]].append({
-                "medicine": item.medicine_name, "dosage": item.dosage, "frequency": item.frequency,
-                "duration_days": item.duration_days, "route": item.route,
-                "dispense_status": status or "not_dispensed",
-                "quantity_dispensed": None if qty is None else f"{qty:.0f}",
-            })
 
         lab_rows = (await db.execute(
             select(Order.encounter_id, Order.ordered_at, LabOrderItem)
@@ -247,21 +347,16 @@ async def patient_records(
             admissions[visit_id] = {"status": status, "admitted_at": admitted_at, "ward": ward, "bed": bed}
 
     records = []
-    waits = []
-    unique_patients: set[uuid.UUID] = set()
-    for visit, patient_id, full_name, uhid, thid, age_years, sex, dept in rows:
-        unique_patients.add(patient_id)
+    for visit, patient_id, full_name, uhid, thid, age_years, sex, dept, dept_hi in rows:
         encs = encounters.get(visit.id, [])
         first = encs[0] if encs else None
         wait = _minutes(visit.visit_date, first.started_at) if first and visit.visit_type == "opd" else None
-        if wait is not None:
-            waits.append(wait)
         visit_day = _aware(visit.visit_date).astimezone(tz).date()
         records.append({
             "visit_id": visit.id if named else activity.visit_ref(facility_id, visit_day, visit.id),
             "visit_number": visit.visit_number if named else None,
             "visit_type": visit.visit_type,
-            "status": visit.status, "department": dept, "arrived_at": visit.visit_date,
+            "status": visit.status, "department": dept, "department_hi": dept_hi, "arrived_at": visit.visit_date,
             "seen_at": first.started_at if first else None, "consultation_ended_at": first.ended_at if first else None,
             "wait_minutes": wait,
             "consultation_minutes": _minutes(first.started_at, first.ended_at) if first else None,
@@ -276,25 +371,6 @@ async def patient_records(
             "admission": admissions.get(visit.id),
         })
 
-    all_meds = [m for r in records for m in r["medicines"]]
-    all_labs = [t for r in records for t in r["lab_tests"]]
-    all_imaging = [t for r in records for t in r["imaging"]]
-    summary = {
-        "visits": len(records),
-        "patients": len(unique_patients),
-        "opd": sum(r["visit_type"] == "opd" for r in records),
-        "ipd": sum(r["visit_type"] == "ipd" for r in records),
-        "day_care": sum(r["visit_type"] == "day_care" for r in records),
-        "emergency": sum(r["visit_type"] == "emergency" for r in records),
-        "seen": sum(r["seen_at"] is not None for r in records),
-        "median_wait_minutes": _median(waits),
-        "medicines": len(all_meds),
-        "medicines_dispensed": sum(m["dispense_status"] in ("dispensed", "partially_dispensed") for m in all_meds),
-        "lab_tests": len(all_labs),
-        "imaging": len(all_imaging),
-        "outsourced": sum(t["processing"] == "outsourced" for t in all_labs + all_imaging),
-        "results_pending": sum(t["status"] not in _DONE for t in all_labs + all_imaging),
-    }
     doc_subs: frozenset[str] = frozenset()
     try:
         from app.users.directory import doctor_subs
@@ -316,7 +392,8 @@ async def patient_records(
         ).order_by(User.full_name)
     )).all()
     return {
-        "summary": summary, "records": records, "truncated": truncated, "named": named,
+        "summary": summary, "records": records, "named": named,
+        "total": summary["visits"], "page": page, "page_size": page_size,
         "doctors": [{"id": d_id, "name": name} for d_id, name in doctors],
     }
 

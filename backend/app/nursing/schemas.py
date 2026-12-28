@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.enums import (
     ClinicalIncidentSeverity, ClinicalIncidentStatus, ClinicalIncidentType,
@@ -19,6 +19,23 @@ from app.common.enums import (
 
 def _one_of(enum_cls: type) -> str:
     return " | ".join(sorted(enum_cls.values()))
+
+
+def _past_time(value: datetime | None, name: str) -> datetime | None:
+    """A clinical time that says its zone and has already happened.
+
+    `datetime-local` gives "2026-12-24T12:25" with no zone. Read as UTC, that
+    put every observation five and a half hours into the future on the chart,
+    so a time without a zone is refused instead of guessed at. The few minutes
+    allow for a ward PC whose clock runs fast.
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        raise ValueError(f"{name} must be sent with its time zone")
+    if value > datetime.now(UTC) + timedelta(minutes=5):
+        raise ValueError(f"{name} cannot be in the future")
+    return value
 
 
 class VitalsCreate(BaseModel):
@@ -45,6 +62,11 @@ class VitalsCreate(BaseModel):
     bp_diastolic: int | None = Field(default=None, ge=0, le=250)
     spo2_pct: int | None = Field(default=None, ge=0, le=100)
     pain_score: int | None = Field(default=None, ge=0, le=10)
+
+    @field_validator("measured_at")
+    @classmethod
+    def _measured_in_the_past(cls, value: datetime | None) -> datetime | None:
+        return _past_time(value, "Measured time")
 
     @model_validator(mode="after")
     def _exactly_one_context(self) -> "VitalsCreate":
@@ -183,16 +205,7 @@ class IntakeOutputCreate(BaseModel):
     def _valid_type(self) -> "IntakeOutputCreate":
         if self.entry_type not in IntakeOutputType.values():
             raise ValueError(f"entry_type must be one of: {_one_of(IntakeOutputType)}")
-        if self.recorded_at is not None:
-            from datetime import timedelta, timezone
-
-            recorded = (
-                self.recorded_at
-                if self.recorded_at.tzinfo is not None
-                else self.recorded_at.replace(tzinfo=timezone.utc)
-            )
-            if recorded > datetime.now(timezone.utc) + timedelta(minutes=5):
-                raise ValueError("Recorded time cannot be in the future")
+        _past_time(self.recorded_at, "Recorded time")
         return self
 
 

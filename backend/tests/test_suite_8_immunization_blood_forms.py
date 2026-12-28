@@ -176,6 +176,7 @@ async def test_immunization_catalogue_and_patient_due_schedule(db):
     updated_schedule = await get_patient_schedule(db, child.id)
     assert len(updated_schedule.administered) == 1
     assert updated_schedule.administered[0].vaccine_code == "PENTAVALENT-1"
+    assert updated_schedule.administered[0].vaccine_name == "Pentavalent Dose 1 (DPT + HepB + Hib)"
     assert not any(item.vaccine_code == "PENTAVALENT-1" for item in updated_schedule.due)
 
     # 4b. R2B-6: Re-recording the exact same vaccine + dose is blocked with 409
@@ -195,7 +196,8 @@ async def test_immunization_catalogue_and_patient_due_schedule(db):
     assert cert.patient_name == "Aarav Sharma"
     assert cert.facility_name == facility.name
     assert cert.certificate_id.startswith("IMM-CERT-")
-    assert len(cert.records) == 1
+    assert cert.uhid == child.uhid
+    assert [record.vaccine_name for record in cert.records] == ["Pentavalent Dose 1 (DPT + HepB + Hib)"]
     assert cert.records[0].batch_number == "BATCH-PENTA-9921"
 
 
@@ -367,6 +369,8 @@ async def test_dynamic_forms_and_submissions(db):
     patient_subs = await list_patient_submissions(db, adult.id)
     assert len(patient_subs) >= 1
     assert patient_subs[0].id == sub.id
+    assert patient_subs[0].form_title and patient_subs[0].submitted_by_name == staff.full_name
+    assert {"npo_hours", "pac_fitness"} <= {field["id"] for field in patient_subs[0].fields_schema}
 
 
 async def test_clinical_order_sets_protocol_application(db):

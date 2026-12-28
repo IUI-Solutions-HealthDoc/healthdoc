@@ -5,7 +5,7 @@ import { compile, componentHarness, content, flush, nodes } from "./helpers/comp
 const source = (file) => new URL(`../src/features/receptionist/${file}`, import.meta.url);
 const sample = (id, name) => ({
   id, token_number: "123", patient_id: "patient-" + id, patient_name: name,
-  patient_uhid: "TEST-" + id, abha_address: "synthetic@sbx", abha_number: null,
+  patient_uhid: "TEST-" + id, patient_thid: null, abha_address: "synthetic@sbx", abha_number: null,
   mobile: null, status: "active", counter: null, checked_in_at: null,
   created_at: "2026-09-20T00:00:00Z", expires_at: "2099-01-01T00:00:00Z",
   profile_data: { full_name: name, gender: "unknown" },

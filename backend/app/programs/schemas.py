@@ -132,6 +132,7 @@ class ProgramVisitOut(BaseModel):
     metrics: dict[str, Any] | None = None
     clinical_summary: str | None = None
     conducted_by: uuid.UUID | None = None
+    conducted_by_name: str | None = None
     created_at: datetime
 
 

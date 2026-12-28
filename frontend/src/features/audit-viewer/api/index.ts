@@ -1,11 +1,11 @@
 export {
   listAuditResourceTypes,
   exportAuditLogsCsv,
-  getAuditEntry,
   listArchives,
   listAuditLogs,
   listDataAccessLogs,
   listFileAccessLogs,
   listIntegrityChecks,
+  readAllPages,
   runAuditIntegrityCheck,
 } from "./audit";

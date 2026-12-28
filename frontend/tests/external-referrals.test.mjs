@@ -3,7 +3,7 @@ import test from "node:test";
 import { compile, componentHarness, flush, nodes, content } from "./helpers/component-harness.mjs";
 const source = (path) => new URL(`../src/features/doctor/${path}`, import.meta.url);
 const referral = (id) => ({ id, patient_id: `P-${id}`, patient_name: `Patient ${id}`, patient_identifier: `UHID-${id}`,
-  visit_number: `V-${id}`, order_number: `ORD-${id}`, fulfilment_mode: "external_referral", order_type: "lab", result_count: 0 });
+  visit_number: `V-${id}`, order_number: `ORD-${id}`, fulfilment_mode: "external_referral", order_type: "lab", status: "placed", priority: "routine", result_count: 0 });
 const page = (items, offset = 0, total = items.length) => ({ items, total, offset, limit: 25 });
 const button = (tree, label) => nodes(tree).find((node) => node.type === "button" && content(node) === label);
 
@@ -26,6 +26,11 @@ function harness() {
   const ui = componentHarness((deps) => {
     for (const name of ["Alert", "Box", "Stack", "Typography"]) deps[`@mui/material/${name}`] = { default: name };
     deps["@/components/ui/Button"] = { Button: "button" };
+    deps["@/components/common/RefreshButton"] = { RefreshButton: ({ label, ...props }) => ({ type: "button", props: { ...props, children: label } }) };
+    deps["@/components/ui/AsyncState"] = { EmptyState: ({ title, description }) => [title, description], ErrorState: ({ message }) => message };
+    deps["@/components/ui/Badge"] = { Badge: "badge" };
+    deps["@/components/ui/Modal"] = { Modal: "modal" };
+    deps["@/components/ui/StatusChip"] = { StatusChip: "status" };
     deps["@/lib/api"] = { formatDateTime: (v) => v, getUserFacingError: (_e, fallback) => fallback };
     deps["../api/externalReferrals"] = { listExternalReferrals: (...args) => new Promise((resolve, reject) => calls.push({ args, resolve, reject })) };
     deps["./ExternalResultPanel"] = { ExternalResultPanel: "ResultPanel" };
@@ -63,7 +68,18 @@ test("filter changes discard old patient details and late responses; failures ar
   ui.state("cancelled"); assert.equal(ui.panel(), undefined); ui.effects();
   ui.calls.at(-1).reject(new Error("failure")); await flush();
   assert.match(content(ui.render({})), /could not be loaded/);
-  assert.doesNotMatch(content(ui.render({})), /No referrals on this page/);
+  assert.doesNotMatch(content(ui.render({})), /No referrals/);
+});
+
+test("an empty list says what to do next, and never asks for another status when all are shown", async () => {
+  const ui = harness(); ui.render({}); ui.effects();
+  ui.calls[0].resolve(page([])); await flush();
+  assert.match(content(ui.render({})), /No referrals with this status/);
+  assert.equal(button(ui.render({}), "Next referrals"), undefined, "no page buttons when there is one page");
+  ui.state("all"); ui.render({}); ui.effects();
+  ui.calls.at(-1).resolve(page([])); await flush();
+  assert.match(content(ui.render({})), /No outside referrals yet/);
+  assert.doesNotMatch(content(ui.render({})), /another status|0 matching/);
 });
 
 test("Results review mounts only the chosen source and exposes labelled tabs", () => {
@@ -74,6 +90,7 @@ test("Results review mounts only the chosen source and exposes labelled tabs", (
     deps["./ResultDetailPanel"] = { ResultDetailPanel: "LocalDetail" };
     deps["./ResultsWorklistPanel"] = { ResultsWorklistPanel: "LocalList" };
     deps["./ExternalReferralInbox"] = { ExternalReferralInbox: "Inbox" };
+    deps["@/components/ui/Drawer"] = { Drawer: "Drawer" };
     return compile(source("components/ResultsWorkspace.tsx"), deps).ResultsWorkspace;
   });
   let tree = ui.render({}); assert.ok(nodes(tree).some((n) => n.type === "LocalList"));

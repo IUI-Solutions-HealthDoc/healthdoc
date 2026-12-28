@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import update, func, select
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Admission, Bed, Ward
 from app.billing.models import Invoice, Payment, Refund
-from app.opd.models import Visit, Encounter
+from app.opd.models import VISIT_CLOSED_STATUSES, Encounter, Visit
 from app.orders.models import Order
 from app.pathology.models import LabOrderItem, LabResult
 from app.audit.models import AuditLog
 from app.emergency.models import EmergencyTriage
+from app.users.models import Facility
 from app.common.patient_scope import facility_timezone, facility_today
 from app.reports.models import KpiSnapshot, TIMING_KPI_CODES, TIMING_KPI_VERSION
 from app.reports.schemas import (
@@ -207,7 +208,10 @@ async def produce_kpi_snapshots(
         snapshots.append(snap)
 
     # 6. Inpatient Bed Occupancy Rate
-    if "BED_OCCUPANCY_RATE" in target_codes:
+    # Beds are counted as they are now, so this can only be measured for a
+    # period that is still running. For a day that has ended, the last value
+    # stored that day is kept; today's beds must not be written under its date.
+    if "BED_OCCUPANCY_RATE" in target_codes and period_end >= await facility_today(db, facility_id):
         beds_total = (
             await db.execute(
                 select(func.count(Bed.id))
@@ -296,6 +300,44 @@ async def produce_kpi_snapshots(
     return snapshots
 
 
+async def refresh_recent_kpis(db: AsyncSession, *, backfill_days: int = 30) -> int:
+    """Store today's and yesterday's KPIs for every facility, and any missed day.
+
+    Two jobs call this (`run_background_workers` and `run_monitor_capture`), so
+    a server that runs only one of them still gets its figures. The lock lets
+    one through at a time; the other skips, since both would store the same rows.
+    """
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        locked = (await db.execute(
+            text("SELECT pg_try_advisory_xact_lock(hashtext('healthdoc.refresh_recent_kpis'))")
+        )).scalar_one()
+        if not locked:
+            return 0
+
+    stored = 0
+    facility_ids = (await db.execute(
+        select(Facility.id).where(Facility.is_active.is_(True))
+    )).scalars().all()
+    for facility_id in facility_ids:
+        today = await facility_today(db, facility_id)
+        first = today - timedelta(days=backfill_days - 1)
+        have = set((await db.execute(
+            select(KpiSnapshot.period_start).where(
+                KpiSnapshot.facility_id == facility_id,
+                KpiSnapshot.kpi_code == "OPD_REGISTRATIONS",
+                KpiSnapshot.period_start >= first,
+                KpiSnapshot.period_start == KpiSnapshot.period_end,
+            )
+        )).scalars().all())
+        # Yesterday again as well: visits and payments can be entered late.
+        days = {today, today - timedelta(days=1)} | (
+            {first + timedelta(days=n) for n in range(backfill_days)} - have
+        )
+        for day in sorted(days):
+            stored += len(await produce_kpi_snapshots(db, facility_id, day, day))
+    return stored
+
+
 async def _upsert_snapshot(
     db: AsyncSession,
     facility_id: uuid.UUID,
@@ -370,8 +412,8 @@ async def get_receptionist_summary(
     ).scalars().all()
 
     total_registered = len(visits)
-    waiting = sum(1 for v in visits if v.status in ("registered", "waiting", "in_queue"))
-    in_consultation = sum(1 for v in visits if v.status == "in_consultation")
+    waiting = sum(1 for v in visits if v.status in ("registered", "payment_pending", "waiting", "in_queue"))
+    in_consultation = sum(1 for v in visits if v.status in ("in_service", "in_consultation"))
     completed = sum(1 for v in visits if v.status in ("completed", "closed", "discharged"))
     cancelled_or_lwbs = sum(1 for v in visits if v.status in ("cancelled", "lwbs"))
 
@@ -412,7 +454,16 @@ async def get_ed_census(
     ).scalars().all()
 
     total_ed = len(ed_visits)
-    active = sum(1 for v in ed_visits if v.status in ("registered", "in_consultation", "waiting", "triaged", "in_queue"))
+    # Whoever is still in the department, whatever day they came: a patient who
+    # arrived before midnight is still being treated. Same count as the control
+    # room's "Emergency now".
+    active = (await db.execute(
+        select(func.count(Visit.id)).where(
+            Visit.facility_id == facility_id,
+            Visit.visit_type == "emergency",
+            Visit.status.not_in(VISIT_CLOSED_STATUSES),
+        )
+    )).scalar_one() or 0
     lwbs = sum(1 for v in ed_visits if v.status == "lwbs")
 
     admitted_count = (await db.execute(

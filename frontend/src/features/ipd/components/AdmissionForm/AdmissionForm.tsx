@@ -331,6 +331,7 @@ export default function AdmissionForm({
 
           <SelectField
             label={t("ipd.ward")}
+            placeholder={t("ipd.selectWardPlaceholder")}
             options={orderedWards.map(({ ward, eligibility }) => ({
               label: `${localizeField(ward.name, ward.name_hi)}${eligibility.reason ? ` — ${eligibility.reason}` : ""}`,
               value: ward.id,

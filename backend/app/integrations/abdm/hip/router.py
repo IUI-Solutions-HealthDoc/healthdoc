@@ -26,7 +26,7 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +37,7 @@ from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
     record_idempotent_response,
+    require_idempotency_key,
 )
 from app.common.patient_scope import facility_timezone
 from app.files.models import FileRecord
@@ -71,28 +72,11 @@ router = APIRouter(prefix="/abdm/hip", tags=["abdm-hip"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-def _require_idempotency_key(
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-) -> str:
-    """Staff mutations carry one, per the house rule.
-
-    Deliberately NOT applied to the gateway callbacks below. ABDM does not send
-    our header — it identifies a retry by its own REQUEST-ID — so requiring it
-    there would reject every real callback. Those two are made replay-safe by
-    construction instead; see the note on each.
-    """
-    if not idempotency_key:
-        raise HTTPException(
-            400,
-            {
-                "code": "idempotency_key_required",
-                "message": "Idempotency-Key header is required for this request",
-            },
-        )
-    return idempotency_key
-
-
-IdempotencyKey = Annotated[str, Depends(_require_idempotency_key)]
+# Staff mutations carry one, per the house rule. Deliberately NOT applied to
+# the gateway callbacks below: ABDM does not send our header (it identifies a
+# retry by its own REQUEST-ID), so requiring it there would reject every real
+# callback. Those are made replay-safe by construction; see the note on each.
+IdempotencyKey = Annotated[str, Depends(require_idempotency_key)]
 
 #: Publishing a care context, notifying the consent manager and linking are
 #: clinical-record decisions, and the only screen that makes or lists them is

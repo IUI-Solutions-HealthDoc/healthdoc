@@ -50,7 +50,7 @@ export default function ReportInfoCard({
         <div className="col-span-2 flex items-center justify-between border-b border-slate-100 bg-white px-3.5 py-2.5">
           <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{t("common.ui.reportStatus")}</span>
           <span
-            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusClasses[status]}`}
+            className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusClasses[status]}`}
           >
             {status.replaceAll("_", " ")}
           </span>

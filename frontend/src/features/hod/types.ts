@@ -92,6 +92,8 @@ export interface EmergencyEscalation {
 export interface PendingLabOrder {
   lab_order_item_id: string;
   accession_number: string;
+  patient_name: string;
+  patient_identifier: string | null;
   test_name: string;
   status: string;
   /** Null when the test has no published turnaround estimate. */

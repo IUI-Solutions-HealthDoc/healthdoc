@@ -84,12 +84,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.context import get_current_actor
 from app.audit.models import AuditLog
 from app.common.db import SessionLocal
+from app.common.search import escape_like
 
 logger = logging.getLogger(__name__)
 
@@ -375,6 +376,8 @@ def _audit_log_filters(
     resource_type: str | None,
     date_from: datetime | None,
     date_to: datetime | None,
+    action: str | None = None,
+    search: str | None = None,
 ) -> list[ColumnElement[bool]]:
     """
     Shared WHERE-clause builder for the paginated list, its count, and
@@ -397,7 +400,40 @@ def _audit_log_filters(
         conditions.append(AuditLog.created_at >= date_from)
     if date_to is not None:
         conditions.append(AuditLog.created_at <= date_to)
+    if action:
+        conditions.append(AuditLog.action == action)
+    if search and search.strip():
+        conditions.append(_audit_log_search(facility_id, search.strip()))
     return conditions
+
+
+def _audit_log_search(facility_id: uuid.UUID, term: str) -> ColumnElement[bool]:
+    """Match what the screen shows for a row: names, UHID, action, resource, ids.
+
+    Local imports: app.audit sits under every module, so it must not import
+    their models at load time (see app/audit/deps.py)."""
+    from app.patients.models import Patient
+    from app.users.models import User
+
+    like = f"%{escape_like(term)}%"
+    users = select(User.id).where(
+        User.facility_id == facility_id,
+        or_(User.full_name.ilike(like, escape="\\"), User.username.ilike(like, escape="\\")),
+    )
+    patients = select(Patient.id).where(
+        Patient.facility_id == facility_id,
+        or_(Patient.uhid.ilike(like, escape="\\"), Patient.thid.ilike(like, escape="\\"),
+            Patient.full_name.ilike(like, escape="\\")),
+    )
+    return or_(
+        AuditLog.user_id.in_(users),
+        AuditLog.patient_id.in_(patients),
+        AuditLog.role.ilike(like, escape="\\"),
+        AuditLog.action.ilike(like, escape="\\"),
+        AuditLog.resource_type.ilike(like, escape="\\"),
+        cast(AuditLog.id, String).ilike(like, escape="\\"),
+        cast(AuditLog.resource_id, String).ilike(like, escape="\\"),
+    )
 
 
 async def count_audit_logs(
@@ -409,10 +445,13 @@ async def count_audit_logs(
     resource_type: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    action: str | None = None,
+    search: str | None = None,
 ) -> int:
     conditions = _audit_log_filters(
         facility_id=facility_id, user_id=user_id, patient_id=patient_id,
         resource_type=resource_type, date_from=date_from, date_to=date_to,
+        action=action, search=search,
     )
     q = select(func.count()).select_from(AuditLog).where(*conditions)
     return (await db.execute(q)).scalar_one()
@@ -430,29 +469,24 @@ async def list_audit_logs(
     page: int = 1,
     page_size: int = 20,
     action: str | None = None,
+    search: str | None = None,
 ) -> tuple[list[AuditLog], int]:
     """Paginated, most-recent-first (matches the BRIN/partition ordering
     on created_at). Returns (items, total) — same shape as
     app/departments/service.py's list_departments()/list_rooms().
 
-    `action` narrows on the server. The viewer used to filter only the newest
-    page it had loaded, so Login/Logout showed nothing once those events were
-    older than the latest hundred rows (QA 17 Oct 2026).
+    `action` and `search` narrow on the server. The viewer used to filter only
+    the page it had loaded, so Login/Logout showed nothing once those events
+    were older than the latest hundred rows (QA 17 Oct 2026).
     """
     page = max(page, 1)
     page_size = _clamp_page_size(page_size)
     conditions = _audit_log_filters(
         facility_id=facility_id, user_id=user_id, patient_id=patient_id,
         resource_type=resource_type, date_from=date_from, date_to=date_to,
+        action=action, search=search,
     )
-    if action:
-        conditions = [*conditions, AuditLog.action == action]
-        total = (await db.execute(select(func.count()).select_from(AuditLog).where(*conditions))).scalar_one()
-    else:
-        total = await count_audit_logs(
-            db, facility_id=facility_id, user_id=user_id, patient_id=patient_id,
-            resource_type=resource_type, date_from=date_from, date_to=date_to,
-        )
+    total = (await db.execute(select(func.count()).select_from(AuditLog).where(*conditions))).scalar_one()
 
     q = (
         select(AuditLog)
@@ -489,6 +523,8 @@ async def stream_audit_logs_csv(
     resource_type: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    action: str | None = None,
+    search: str | None = None,
 ) -> AsyncIterator[str]:
     """
     Streams matching audit_logs rows as CSV text, header first, one row
@@ -507,6 +543,7 @@ async def stream_audit_logs_csv(
     conditions = _audit_log_filters(
         facility_id=facility_id, user_id=user_id, patient_id=patient_id,
         resource_type=resource_type, date_from=date_from, date_to=date_to,
+        action=action, search=search,
     )
     q = select(AuditLog).where(*conditions).order_by(AuditLog.created_at.desc())
 

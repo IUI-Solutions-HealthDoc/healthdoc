@@ -14,14 +14,15 @@ from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, require_roles
 from app.common.db import get_db
+from app.common.idempotency import RequiredIdempotencyKey
 from app.common.patient_scope import facility_timezone
-from app.monitor import activity, analytics, operations, records, service
+from app.monitor import activity, analytics, operations, record_access, records, service
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +45,9 @@ class FacilityRowOut(BaseModel):
     facility_id: uuid.UUID
     code: str
     name: str
+    name_hi: str | None = None
     district: str | None
+    block: str | None = None
     facility_type: str | None
     status: str
     reasons: list[str]
@@ -112,7 +115,9 @@ def _row(facility, pulse, *, now: datetime) -> FacilityRowOut:
         facility_id=facility.id,
         code=facility.code,
         name=facility.name,
+        name_hi=getattr(facility, "name_hi", None),
         district=facility.district,
+        block=getattr(facility, "block", None),
         facility_type=facility.facility_type,
         publish_pharmacy_stock=bool(getattr(facility, "publish_pharmacy_stock", False)),
         status=status,
@@ -519,12 +524,57 @@ class PatientRecordsOut(BaseModel):
     date_to: date
     facilities: list[FacilityChoiceOut]
     doctors: list[dict]
+    #: Over every visit in the range, whichever page is shown.
     summary: dict
     records: list[dict]
-    truncated: bool
+    total: int
+    page: int
+    page_size: int
     #: False on a control-room server whose database role cannot read patients:
     #: patients then appear as masked references.
     named: bool = True
+    #: When the officer's access to these named records ends; None when masked.
+    access_expires_at: datetime | None = None
+
+
+class RecordAccessIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    facility_id: uuid.UUID
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=record_access.REASON_MIN,
+                          max_length=record_access.REASON_MAX),
+    ] = Field(description="Why this hospital's patient records are needed. Shown in its audit log.")
+
+
+class RecordAccessOut(BaseModel):
+    facility_id: uuid.UUID
+    granted_at: datetime
+    expires_at: datetime
+
+
+@router.post("/records/access", response_model=RecordAccessOut)
+async def open_patient_records(
+    payload: RecordAccessIn,
+    # Required like on every write, but nothing to store against it: while an
+    # access is open, asking again returns that one and does not extend it.
+    _key: RequiredIdempotencyKey,
+    user: AuthUser = Depends(require_roles("monitor")),
+    db: AsyncSession = Depends(get_db),
+) -> RecordAccessOut:
+    """Open one hospital's named patient records for an hour, for a stated reason."""
+    areas = await service.scope_for(db, user.sub)
+    _scope_or_403(areas)
+    if await service.facility_in_scope(db, areas, payload.facility_id) is None:
+        raise HTTPException(404, {"code": "facility_not_found", "message": "Facility not found"})
+    access = await record_access.open_access(
+        db, sub=user.sub, username=user.username, facility_id=payload.facility_id,
+        reason=payload.reason, now=service.utcnow(),
+    )
+    return RecordAccessOut(
+        facility_id=access.facility_id, granted_at=access.granted_at, expires_at=access.expires_at,
+    )
 
 
 @router.get("/records", response_model=PatientRecordsOut)
@@ -537,12 +587,23 @@ async def get_patient_records(
     date_to: Annotated[date | None, Query()] = None,
     doctor_user_id: uuid.UUID | None = None,
     q: Annotated[str | None, Query(max_length=100)] = None,
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = records.RECORDS_PAGE_SIZE,
 ) -> PatientRecordsOut:
     """Each patient's visit: times, doctor, diagnosis, medicines and dispensing,
-    lab results and imaging reports. Read only; every read is audited."""
+    lab results and imaging reports. Read only; needs a reason given for this
+    hospital within the last hour; every read is audited."""
     areas = await service.scope_for(db, user.sub)
     _scope_or_403(areas)
     facility, in_area = await _one_facility(db, areas, facility_id, district=district)
+    access = None
+    if await records.can_read_patient_names(db):
+        access = await record_access.active(db, sub=user.sub, facility_id=facility.id, now=service.utcnow())
+        if access is None:
+            raise HTTPException(403, {
+                "code": "record_access_reason_required",
+                "message": "Give a reason to open this hospital's patient records",
+            })
     tz = await facility_timezone(db, facility.id)
     today = service.utcnow().astimezone(tz).date()
     date_to = date_to or today
@@ -555,15 +616,17 @@ async def get_patient_records(
         raise HTTPException(422, {"code": "range_too_long", "message": f"At most {records.MAX_RECORD_DAYS} days at a time"})
     result = await records.patient_records(
         db, facility.id, day_from=date_from, day_to=date_to, doctor_user_id=doctor_user_id, query=q, tz=tz,
+        page=page, page_size=page_size,
     )
     await write_audit_log(
         db, facility_id=facility.id, action="read", resource_type="monitor_patient_records", role="monitor",
         new_value={"monitor_sub": user.sub, "monitor_username": user.username, "date_from": date_from.isoformat(),
                    "date_to": date_to.isoformat(), "doctor_user_id": str(doctor_user_id) if doctor_user_id else None,
-                   "search": bool(q), "records": len(result["records"])},
+                   "search": bool(q), "page": page, "records": len(result["records"])},
     )
     return PatientRecordsOut(
         facility_id=facility.id, facility_name=facility.name, date_from=date_from, date_to=date_to,
+        access_expires_at=access.expires_at if access is not None else None,
         facilities=[FacilityChoiceOut(id=i, facility_id=i, name=n) for i, n in in_area.items()], **result,
     )
 

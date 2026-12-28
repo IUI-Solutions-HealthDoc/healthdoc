@@ -11,6 +11,8 @@
  */
 import type { ReactNode } from "react";
 
+import { useLocale } from "@/lib/i18n";
+
 // Colour-blind-safe set (Okabe–Ito), so series stay apart for every reader.
 export const C = {
   blue: "#0072B2",
@@ -89,21 +91,30 @@ export function Stat({
 export function Panel({
   title,
   note,
+  footnote,
   children,
   wide,
   tall,
+  height,
 }: {
   title: string;
   note?: string;
+  /** Shown under the chart it explains. */
+  footnote?: string;
   children: ReactNode;
   wide?: boolean;
   tall?: boolean;
+  /** For a chart whose length depends on its rows, in px. */
+  height?: number;
 }) {
   return (
     <section className={`min-w-0 rounded-lg border border-border p-3 ${wide ? "lg:col-span-2" : ""}`}>
       <h3 className="text-sm font-semibold">{title}</h3>
       {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
-      <div className={`mt-2 w-full ${tall ? "h-80" : "h-64"}`}>{children}</div>
+      <div className={`mt-2 w-full ${tall ? "h-80" : "h-64"}`} style={height ? { height } : undefined}>
+        {children}
+      </div>
+      {footnote ? <p className="mt-1 text-xs text-muted-foreground">{footnote}</p> : null}
     </section>
   );
 }
@@ -115,5 +126,36 @@ export function Loading({ error, loading }: { error: string | null; loading: str
     </p>
   ) : (
     <p className="text-sm text-muted-foreground">{loading}</p>
+  );
+}
+
+/** The 30/90/180-day buttons, shown beside what they change. */
+export function WindowPicker({
+  windows,
+  days,
+  onChange,
+  label,
+}: {
+  windows: readonly number[];
+  days: number;
+  onChange: (days: number) => void;
+  label?: string;
+}) {
+  const { t } = useLocale();
+  return (
+    <div className="flex items-center gap-1" role="group" aria-label={t("monitor.an.windowLabel")}>
+      {label ? <span className="mr-1 text-sm text-muted-foreground">{label}</span> : null}
+      {windows.map((n) => (
+        <button
+          key={n}
+          type="button"
+          onClick={() => onChange(n)}
+          aria-pressed={days === n}
+          className={`h-9 rounded-md border px-3 text-sm font-medium transition-colors ${days === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted/50"}`}
+        >
+          {t("monitor.an.days", { n })}
+        </button>
+      ))}
+    </div>
   );
 }

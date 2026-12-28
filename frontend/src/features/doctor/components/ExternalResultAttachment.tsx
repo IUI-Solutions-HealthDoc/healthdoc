@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Stack from "@mui/material/Stack";
 import { Button } from "@/components/ui/Button";
-import { ApiError, getUserFacingError } from "@/lib/api";
+import { ApiError, getUserFacingError, newIdempotencyKey } from "@/lib/api";
 import { prepareResultDownload, uploadResultFile, validateResultFile, type ResultFile } from "../api/externalAttachments";
 import { useLocale, translate } from "@/lib/i18n";
 
@@ -22,17 +22,21 @@ export function ExternalResultUpload({ patientId, disabled, onChange }: {
   const [error, setError] = useState<string | null>(null);
   const [inputKey, setInputKey] = useState(0);
   const live = useRef(false), writing = useRef(false);
+  // Made with the file and kept until it is saved or removed, so pressing
+  // Upload again after a lost reply cannot put the same report on the chart twice.
+  const uploadKey = useRef<string | null>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   async function upload() {
-    if (!file || disabled || writing.current || uncertain || saved) return;
+    if (!file || disabled || writing.current || saved) return;
     const invalid = validateResultFile(file);
     if (invalid) { setError(invalid); return; }
     writing.current = true; setBusy(true); setError(null);
     try {
-      const result = await uploadResultFile(file, patientId);
+      uploadKey.current ??= newIdempotencyKey();
+      const result = await uploadResultFile(file, patientId, uploadKey.current);
       if (!live.current) return;
-      setSaved(result); onChange({ fileId: result.id, blocked: false });
+      setUncertain(false); setSaved(result); onChange({ fileId: result.id, blocked: false });
     } catch (cause) {
       if (!live.current) return;
       const rejected = cause instanceof ApiError && [400, 403, 404, 413, 415, 422].includes(cause.code);
@@ -48,15 +52,15 @@ export function ExternalResultUpload({ patientId, disabled, onChange }: {
     <label>{t("doctor.ui.outsideReportAttachmentOptional")}<input key={inputKey} type="file" accept=".pdf,.png,.jpg,.jpeg"
       disabled={disabled || busy || uncertain || !!saved} onChange={(event) => {
         const chosen = event.target.files?.[0] ?? null;
-        setFile(chosen); setError(chosen ? validateResultFile(chosen) : null);
+        uploadKey.current = null; setFile(chosen); setError(chosen ? validateResultFile(chosen) : null);
         onChange({ fileId: null, blocked: !!chosen });
       }} /></label>
     <p>{t("doctor.ui.pdfPngOrJpegUpTo")}</p>
     {error && <Alert severity="error">{error}</Alert>}
     {saved ? <Alert severity="info">{t("doctor.ui.uploaded")}{" "}{saved.original_name || t("doctor.ui.outsideReport")}{t("doctor.ui.itWillBeLinkedWhenThis")}</Alert> :
-      <Button disabled={disabled || busy || uncertain || !file || !!(file && validateResultFile(file))} onClick={() => void upload()}>{busy ? t("doctor.ui.uploadingAttachment") : t("doctor.ui.uploadAttachment")}</Button>}
+      <Button disabled={disabled || busy || !file || !!(file && validateResultFile(file))} onClick={() => void upload()}>{busy ? t("doctor.ui.uploadingAttachment") : t("doctor.ui.uploadAttachment")}</Button>}
     {(file || saved) && <Button disabled={disabled || busy || uncertain} onClick={() => {
-      setFile(null); setSaved(null); setError(null); setInputKey((key) => key + 1);
+      uploadKey.current = null; setFile(null); setSaved(null); setError(null); setInputKey((key) => key + 1);
       onChange({ fileId: null, blocked: false });
     }}>{t("doctor.ui.removeAttachmentSelection")}</Button>}
   </Stack>;

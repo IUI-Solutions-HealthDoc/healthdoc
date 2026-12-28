@@ -1,4 +1,5 @@
 import { HandoverNotesProps } from "./HandoverNotes.types";
+import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
 
 const SHIFT_LABELS: Record<string, string> = {
@@ -19,7 +20,7 @@ export default function HandoverNotes({
   admissionId,
   notes,
 }: HandoverNotesProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!admissionId) {
     return (
       <div className="surface-card p-6">
@@ -51,7 +52,7 @@ export default function HandoverNotes({
 
               {note.created_at && (
                 <span className="text-xs text-muted-foreground" suppressHydrationWarning>
-                  {new Date(note.created_at).toLocaleString()}
+                  {formatDateTime(note.created_at, undefined, locale)}
                 </span>
               )}
             </div>

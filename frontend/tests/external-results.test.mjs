@@ -73,6 +73,7 @@ function harness() {
   const ui = componentHarness((deps) => {
     for (const name of ["Alert", "Box", "Stack", "OutlinedInput", "InputLabel", "FormHelperText", "Typography"]) deps[`@mui/material/${name}`] = { default: name };
     deps["@/components/ui/Button"] = { Button: "button" };
+    deps["@/lib/dates"] = { formatDate: (value) => value };
     deps["@/lib/api"] = { ApiError: class extends Error {}, formatDateTime: (v) => v,
       getUserFacingError: (_e, fallback) => fallback, newIdempotencyKey: () => `key-${++keys}` };
     deps["../api/externalResults"] = { listExternalResults: request("list"), recordExternalResult: request("save") };

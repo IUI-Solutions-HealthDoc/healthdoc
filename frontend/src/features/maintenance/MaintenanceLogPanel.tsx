@@ -31,7 +31,7 @@ const TYPE_KEYS: Record<MaintenanceType, MessageKey> = {
 const PAGE_SIZE = 20;
 
 export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: number } = {}) {
-  const { t, localizeField } = useLocale();
+  const { t, locale, localizeField } = useLocale();
   const { user } = useCurrentUser();
   const roles = user?.roles ?? [];
   // Matches backend app.wards.scope.FACILITY_WIDE_ROLES so a department-scoped
@@ -59,7 +59,10 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
   const [downtime, setDowntime] = useState("");
   const [notes, setNotes] = useState("");
   const [markWorking, setMarkWorking] = useState(true);
-  const [machines, setMachines] = useState<EquipmentItem[]>([]);
+  // Asked only for a breakdown on a machine the register calls working.
+  const [worksNow, setWorksNow] = useState<"" | "yes" | "no">("");
+  const [machines, setMachines] = useState<EquipmentItem[] | null>(null);
+  const [machinesFailed, setMachinesFailed] = useState(false);
   const [badFields, setBadFields] = useState<Set<string>>(new Set());
   const [saved, setSaved] = useState<string | null>(null);
 
@@ -71,13 +74,15 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
     const q = machineId.trim().toUpperCase();
     if (!q) return null;
     return (
-      machines.find(
+      machines?.find(
         (m) =>
           (m.asset_tag ?? "").trim().toUpperCase() === q ||
           m.name.trim().toUpperCase() === q,
       ) ?? null
     );
   }, [machineId, machines]);
+  const askWorksNow = type === "breakdown" && matchedMachine?.status === "working";
+  const noMachines = machines !== null && machines.length === 0;
 
   const selectableDepartments = useMemo(
     () => (isHodDeptLocked ? departments.filter((d) => d.id === hodDeptId) : departments),
@@ -85,7 +90,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
   );
 
   const filteredMachines = useMemo(() => {
-    if (!departmentId) return machines;
+    if (!machines || !departmentId) return machines ?? [];
     const deptMachines = machines.filter((m) => m.department_id === departmentId);
     return deptMachines.length > 0 ? deptMachines : machines;
   }, [machines, departmentId]);
@@ -94,14 +99,15 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
   // than free text the Equipment page has never heard of (QA 17 Oct 2026).
   const reloadMachines = useCallback(() => {
     listEquipment()
-      .then((rows) =>
+      .then((rows) => {
+        setMachinesFailed(false);
         setMachines(
           rows.filter(
             (m) => m.status !== "retired" && (!isHodDeptLocked || m.department_id === hodDeptId),
           ),
-        ),
-      )
-      .catch(() => setMachines([]));
+        );
+      })
+      .catch(() => setMachinesFailed(true));
   }, [isHodDeptLocked, hodDeptId]);
 
   useEffect(() => {
@@ -143,6 +149,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
     if (!performedAt) missing.add("performed_at");
     if (!vendor.trim()) missing.add("performed_by_vendor");
     if (type === "breakdown" && downtime.trim() === "") missing.add("downtime_minutes");
+    if (askWorksNow && !worksNow) missing.add("works_now");
     if (missing.size) {
       setBadFields(missing);
       setError(t("maintenance.completeFields"));
@@ -170,12 +177,14 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             (matchedMachine.status === "down" || matchedMachine.status === "maintenance") &&
             markWorking,
         ),
+        mark_equipment_down: askWorksNow && worksNow === "no",
       });
       setMachineId("");
       setPerformedAt("");
       setVendor("");
       setDowntime("");
       setNotes("");
+      setWorksNow("");
       setError(null);
       setSaved(t("maintenance.recorded"));
       reloadMachines();
@@ -217,6 +226,21 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
       <div className="rounded border border-border p-4">
         <h2 className="text-base font-semibold">{t("maintenance.recordServiceTitle")}</h2>
         <p className="mt-1 text-xs text-muted-foreground">{t("maintenance.registerHint")}</p>
+        {machinesFailed ? (
+          <p role="alert" className="mt-3 text-sm text-danger">
+            {t("maintenance.machinesFailed")}{" "}
+            <button type="button" className="underline" onClick={reloadMachines}>
+              {t("common.retry")}
+            </button>
+          </p>
+        ) : null}
+        {/* With no machine there is nothing to record a service against. */}
+        {noMachines ? (
+          <p className="mt-3 rounded-md bg-muted p-3 text-sm">
+            {t(isHodDeptLocked ? "maintenance.noMachinesInDepartment" : "maintenance.noMachinesHere")}
+          </p>
+        ) : (
+        <>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <label htmlFor="maintenance-machine-id" className="text-sm">
             <span className="block text-muted-foreground">
@@ -231,7 +255,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
               onChange={(e) => {
                 const val = e.target.value;
                 setMachineId(val);
-                const found = machines.find(
+                const found = machines?.find(
                   (m) =>
                     (m.asset_tag ?? "").trim().toUpperCase() === val.trim().toUpperCase() ||
                     m.name.trim().toUpperCase() === val.trim().toUpperCase(),
@@ -242,7 +266,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
               }}
             >
               <option value="">
-                {filteredMachines.length ? t("maintenance.chooseMachine") : t("maintenance.noRegisteredMachines")}
+                {machines === null ? t("common.loading") : t("maintenance.chooseMachine")}
               </option>
               {filteredMachines.map((m) => {
                 const value = m.asset_tag ?? m.name;
@@ -345,7 +369,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
               min="0"
               className="mt-1 w-full rounded border border-gray-300 p-2"
               aria-invalid={badFields.has("downtime_minutes") ? true : undefined}
-              placeholder={t("maintenance.downtimePlaceholder")}
+              placeholder={type === "breakdown" ? undefined : t("maintenance.downtimePlaceholder")}
               value={downtime}
               onChange={(e) => setDowntime(e.target.value)}
             />
@@ -375,14 +399,39 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             <span>{t("maintenance.returnMachineWorking", { name: matchedMachine.name })}</span>
           </label>
         ) : null}
+        {askWorksNow ? (
+          <fieldset
+            className={`mt-3 text-sm ${badFields.has("works_now") ? "rounded border border-danger p-2" : ""}`}
+            aria-invalid={badFields.has("works_now") ? true : undefined}
+          >
+            <legend className="text-muted-foreground">
+              {t("maintenance.worksNow", { name: matchedMachine?.name ?? "" })} <span className="text-danger">*</span>
+            </legend>
+            <div className="mt-1 flex flex-wrap gap-4">
+              {(["yes", "no"] as const).map((answer) => (
+                <label key={answer} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="works_now"
+                    checked={worksNow === answer}
+                    onChange={() => setWorksNow(answer)}
+                  />
+                  {t(answer === "yes" ? "maintenance.worksNowYes" : "maintenance.worksNowNo")}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || machines === null}
           onClick={() => void submit()}
           className="mt-4 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("maintenance.recordService")}
         </button>
+        </>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -429,7 +478,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
                   {departmentName(log.department_id)} ·{" "}
                   {/* Day-first, 24-hour, India time: toLocaleString() with no
                       locale printed 10/9/2026, 3:46:00 PM for 9 October. */}
-                  {formatDateTime(log.performed_at)}
+                  {formatDateTime(log.performed_at, undefined, locale)}
                   {log.performed_by_vendor ? ` · ${log.performed_by_vendor}` : ""}
                 </p>
                 <p className="mt-1 text-muted-foreground">

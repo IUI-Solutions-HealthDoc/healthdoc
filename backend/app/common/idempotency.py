@@ -18,14 +18,37 @@ Usage pattern in a router:
 """
 import hashlib
 import uuid
+from typing import Annotated
 
-from fastapi import HTTPException
+from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.idempotency_models import IdempotencyKey
+
+
+def missing_idempotency_key() -> HTTPException:
+    """The one refusal for a write sent without a key.
+
+    Each router used to write its own, so the same mistake answered with three
+    shapes and two codes and no client could handle it once."""
+    return HTTPException(400, {
+        "code": "idempotency_key_required",
+        "message": "Idempotency-Key header is required",
+    })
+
+
+def require_idempotency_key(
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=200)] = None,
+) -> str:
+    if not idempotency_key or not idempotency_key.strip():
+        raise missing_idempotency_key()
+    return idempotency_key
+
+
+RequiredIdempotencyKey = Annotated[str, Depends(require_idempotency_key)]
 
 
 def hash_request_body(payload: BaseModel, *path_ids: uuid.UUID) -> str:

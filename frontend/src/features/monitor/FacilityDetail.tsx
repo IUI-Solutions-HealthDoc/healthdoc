@@ -11,46 +11,67 @@ import { useEffect, useRef, useState } from "react";
 import { formatDateTime } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
+import { districtName } from "@/lib/places";
 
 import { ActivityTrail } from "./ActivityTrail";
 import { getMonitorFacility, type MonitorFacilityDetail } from "./api";
+import { useControlRoom } from "./ControlRoomContext";
 import {
   formatEquipmentStatus,
   formatMonitorError,
   formatShiftList,
   formatStockQuantity,
 } from "./formatters";
+import { ShortStockControls, useShortStock } from "./ShortStock";
+
+type ShortItem = MonitorFacilityDetail["stock_short"][number];
+
+const NO_ITEMS: ShortItem[] = [];
+const readShort = (item: ShortItem) => ({
+  name: [item.item, item.strength].filter(Boolean).join(" "),
+  out: Number(item.available) <= 0,
+});
 
 export function FacilityDetail({ facilityId, onClose }: { facilityId: string; onClose: () => void }) {
-  const { locale, t } = useLocale();
+  const { locale, localizeField, t } = useLocale();
+  const { refreshKey } = useControlRoom();
   const [detail, setDetail] = useState<MonitorFacilityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
+  const short = useShortStock(detail?.stock_short ?? NO_ITEMS, readShort);
 
   useEffect(() => {
     sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [facilityId]);
 
+  // Another hospital starts from nothing; a refresh keeps the figures on screen.
   useEffect(() => {
-    let current = true;
     setDetail(null);
     setError(null);
+  }, [facilityId]);
+
+  useEffect(() => {
+    let current = true;
     getMonitorFacility(facilityId)
-      .then((loaded) => current && setDetail(loaded))
+      .then((loaded) => {
+        if (!current) return;
+        setDetail(loaded);
+        setError(null);
+      })
       .catch((reason) => current && setError(formatMonitorError(reason, t("monitor.errLoadFacility"), t)));
     return () => {
       current = false;
     };
-  }, [facilityId, t]);
+  }, [facilityId, refreshKey, t]);
 
   return (
     <section ref={sectionRef} className="space-y-4 rounded border border-border bg-card p-4 shadow-xs" aria-live="polite">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">{detail?.facility.name ?? t("common.loading")}</h2>
+          <h2 className="text-lg font-semibold">{detail ? localizeField(detail.facility.name, detail.facility.name_hi) : t("common.loading")}</h2>
           {detail ? (
             <p className="text-sm text-muted-foreground">
-              {[detail.facility.district, detail.facility.code].filter(Boolean).join(" · ")}
+              {[detail.facility.district ? districtName(detail.facility.district, locale) : null, detail.facility.code].filter(Boolean).join(" · ")}
               {detail.facility.captured_at
                 ? ` · ${t("monitor.updated")} ${formatDateTime(detail.facility.captured_at, "Asia/Kolkata", locale)}`
                 : ""}
@@ -164,19 +185,36 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
             {detail.stock_short.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("monitor.noStockShort")}</p>
             ) : (
-              <ul className="space-y-1 text-sm">
-                {detail.stock_short.map((item) => (
-                  <li key={`${item.item}-${item.strength ?? ""}`} className="flex justify-between gap-2 border-t border-border py-1">
-                    <span>
-                      {item.item}
-                      {item.strength ? ` ${item.strength}` : ""}
-                    </span>
-                    <span className="tabular-nums text-red-700">
-                      {formatStockQuantity(item.available)} / {formatStockQuantity(item.reorder_level)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <div className="space-y-2">
+                <ShortStockControls
+                  id="monitor-facility-short"
+                  query={short.query}
+                  setQuery={short.setQuery}
+                  filter={short.filter}
+                  setFilter={short.setFilter}
+                  shown={short.shown.length}
+                  total={detail.stock_short.length}
+                />
+                {short.shown.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{t("monitor.ph.noneMatch")}</p>
+                ) : null}
+                <ul className="max-h-72 space-y-1 overflow-y-auto text-sm">
+                  {short.shown.map((item) => (
+                    <li key={`${item.item}-${item.strength ?? ""}`} className="flex justify-between gap-2 border-t border-border py-1">
+                      <span>
+                        {item.item}
+                        {item.strength ? ` ${item.strength}` : ""}
+                      </span>
+                      <span className="tabular-nums text-red-700">
+                        {formatStockQuantity(item.available)} / {formatStockQuantity(item.reorder_level)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {detail.stock_short.length >= detail.list_limit ? (
+                  <p className="text-xs text-muted-foreground">{t("monitor.listLimit", { limit: detail.list_limit })}</p>
+                ) : null}
+              </div>
             )}
           </div>
           <div>
@@ -184,25 +222,29 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
             {detail.expiring.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("monitor.noExpiring")}</p>
             ) : (
-              <ul className="space-y-1 text-sm">
-                {detail.expiring.map((batch) => (
-                  <li key={`${batch.item}-${batch.batch}`} className="flex justify-between gap-2 border-t border-border py-1">
-                    <span>
-                      {batch.item} <span className="text-xs text-muted-foreground">{batch.batch}</span>
-                    </span>
-                    <span className="tabular-nums">
-                      {formatDate(batch.expiry, locale)} · {formatStockQuantity(batch.quantity)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="max-h-72 space-y-1 overflow-y-auto text-sm">
+                  {detail.expiring.map((batch) => (
+                    <li key={`${batch.item}-${batch.batch}`} className="flex justify-between gap-2 border-t border-border py-1">
+                      <span>
+                        {batch.item} <span className="text-xs text-muted-foreground">{batch.batch}</span>
+                      </span>
+                      <span className="tabular-nums">
+                        {formatDate(batch.expiry, locale)} · {formatStockQuantity(batch.quantity)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {detail.expiring.length >= detail.list_limit ? (
+                  <p className="mt-2 text-xs text-muted-foreground">{t("monitor.listLimit", { limit: detail.list_limit })}</p>
+                ) : null}
+              </>
             )}
           </div>
         </div>
         </div>
       ) : null}
       {detail ? <ActivityTrail facilityId={facilityId} /> : null}
-      {detail ? <p className="text-xs text-muted-foreground">{t("monitor.listLimit", { limit: detail.list_limit })}</p> : null}
     </section>
   );
 }

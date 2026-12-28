@@ -16,7 +16,7 @@ export interface RecordImaging {
   findings: string | null; impression: string | null;
 }
 export interface PatientRecord {
-  visit_id: string; visit_number: string | null; visit_type: string; status: string; department: string | null;
+  visit_id: string; visit_number: string | null; visit_type: string; status: string; department: string | null; department_hi?: string | null;
   arrived_at: string; seen_at: string | null; consultation_ended_at: string | null;
   wait_minutes: number | null; consultation_minutes: number | null; doctors: string[]; chief_complaint: string | null;
   patient_id: string | null; patient_name: string; patient_uhid: string | null; patient_age_years: number | null; patient_sex: string | null;
@@ -30,7 +30,10 @@ export interface PatientRecords {
     visits: number; patients: number; opd: number; ipd: number; day_care?: number; emergency?: number; seen: number; median_wait_minutes: number | null;
     medicines: number; medicines_dispensed: number; lab_tests: number; imaging: number; outsourced: number; results_pending: number;
   };
-  records: PatientRecord[]; truncated: boolean; named: boolean;
+  /** One page of the visits; the summary counts all of them. */
+  records: PatientRecord[]; total: number; page: number; page_size: number; named: boolean;
+  /** When the open records close again; null where names are hidden and no reason is asked. */
+  access_expires_at: string | null;
 }
 
 export function getPatientRecords(p: {
@@ -40,13 +43,33 @@ export function getPatientRecords(p: {
   dateTo: string;
   doctorId?: string;
   q?: string;
+  page: number;
+  pageSize: number;
 }): Promise<PatientRecords> {
-  const query = new URLSearchParams({ date_from: p.dateFrom, date_to: p.dateTo });
+  const query = new URLSearchParams({
+    date_from: p.dateFrom, date_to: p.dateTo, page: String(p.page), page_size: String(p.pageSize),
+  });
   if (p.facilityId) query.set("facility_id", p.facilityId);
   if (p.district) query.set("district", p.district);
   if (p.doctorId) query.set("doctor_user_id", p.doctorId);
   if (p.q) query.set("q", p.q);
   return api<PatientRecords>(`/monitor/records?${query.toString()}`);
+}
+
+/** The shortest reason the server accepts for opening named records. */
+export const RECORD_REASON_MIN = 20;
+
+/** Opens one hospital's named records for an hour; the hospital sees who and why. */
+export function openRecordAccess(
+  facilityId: string,
+  reason: string,
+  idempotencyKey: string,
+): Promise<{ facility_id: string; granted_at: string; expires_at: string }> {
+  return api("/monitor/records/access", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ facility_id: facilityId, reason }),
+  });
 }
 
 export interface MonitorDiagnostics {

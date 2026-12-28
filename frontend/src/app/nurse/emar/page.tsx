@@ -4,6 +4,8 @@ import { formatAge } from "@/lib/format-age";
 import { Suspense, useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError, api, formatDateTime } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { sexLabel } from "@/lib/sex-label";
 import EMARTable from "@/components/tables/EMARTable";
 import type { MedicationRecord } from "@/components/tables/EMARTable";
 import MedicationAdministrationModal, {
@@ -207,7 +209,7 @@ function EmarPageContent() {
       {chart && (
         <div className="surface-card rounded-lg border border-border p-4 bg-muted/20">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-            <div>
+            <div className="min-w-0 break-words">
               <span className="text-xs text-muted-foreground block">{t("nurse.emarLabelPatient")}</span>
               <span className="font-semibold text-foreground text-base">
                 {chart.patient.full_name || t("nurse.ward.unnamedPatient")}
@@ -219,10 +221,10 @@ function EmarPageContent() {
               <span className="text-xs text-muted-foreground block">{t("nurse.emarLabelDemographics")}</span>
               <span className="font-medium text-foreground">
                 {formatAge(chart.patient.age_years)} ·{" "}
-                {chart.patient.sex ? chart.patient.sex.toUpperCase() : t("mch.sex.unknown")}
+                {sexLabel(t, chart.patient.sex)}
               </span>
               {chart.patient.dob && (
-                <div className="text-xs text-muted-foreground mt-0.5">{t("nurse.ui.dobDob", { dob: chart.patient.dob })}</div>
+                <div className="text-xs text-muted-foreground mt-0.5">{t("nurse.ui.dobDob", { dob: formatDate(chart.patient.dob) })}</div>
               )}
             </div>
 

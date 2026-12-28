@@ -233,8 +233,10 @@ class AccountRequestOut(BaseModel):
     mobile: str | None
     justification: str
     requested_by: uuid.UUID
+    requested_by_name: str | None = None
     status: str
     decided_by: uuid.UUID | None
+    decided_by_name: str | None = None
     decided_at: datetime | None
     rejection_reason: str | None
     #: Set on approval — the users.id that was created. Null otherwise.

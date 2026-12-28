@@ -123,7 +123,7 @@ async def test_the_new_tabs_run_as_the_role_with_patients_masked(db):
     import uuid
     from datetime import UTC, datetime, timedelta
 
-    from app.monitor import records
+    from app.monitor import operations, records
     from app.opd.models import Encounter, Visit
     from app.patients.models import Patient
     from app.users.models import Facility, User
@@ -153,7 +153,11 @@ async def test_the_new_tabs_run_as_the_role_with_patients_masked(db):
     out = await records.patient_records(db, facility.id, day_from=today, day_to=today)
     await records.diagnostics(db, {facility.id: facility.name}, day_from=today, day_to=today)
     await records.services(db, facility.id, today=today, now=datetime.now(UTC))
+    # Attendance also reads orders, prescriptions, admissions, operations and scan reports.
+    area = [service.Area(state_code="UP", district=None)]
+    attendance = await operations.operations(db, area, today=today, days=7, facility_id=facility.id)
     await db.execute(sa.text("RESET ROLE"))
+    assert [d["name"] for d in attendance.doctors] == ["Dr. Role"]
     [row] = out["records"]
     assert out["named"] is False
     assert row["patient_name"].startswith("P-") and row["patient_uhid"] is None

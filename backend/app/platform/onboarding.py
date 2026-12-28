@@ -85,6 +85,7 @@ async def create_facility(
     ownership: str | None,
     hfr_facility_id: str | None,
     district: str | None = None,
+    block: str | None = None,
     name_hi: str | None = None,
     facility_type: str | None = None,
 ) -> Facility:
@@ -111,6 +112,7 @@ async def create_facility(
         ownership=ownership,
         hfr_facility_id=cleaned_hfr,
         district=_clean_optional_text(district),
+        block=_clean_optional_text(block),
         facility_type=_clean_optional_text(facility_type),
         is_active=True,
     )
@@ -126,7 +128,7 @@ async def update_facility(db: AsyncSession, facility: Facility, changes: dict) -
         if not cleaned_name:
             raise OnboardingError("invalid_name", "Facility name is required", 422)
         normalized["name"] = cleaned_name
-    for opt_field in ("name_hi", "district", "facility_type", "hfr_facility_id"):
+    for opt_field in ("name_hi", "district", "block", "facility_type", "hfr_facility_id"):
         if opt_field in normalized and isinstance(normalized[opt_field], str):
             normalized[opt_field] = _clean_optional_text(normalized[opt_field])
     if "hfr_facility_id" in normalized:

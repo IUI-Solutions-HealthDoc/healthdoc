@@ -48,6 +48,13 @@
     display: none !important;
   }
 
+  /* A document shown in a dialog prints alone: the page behind the dialog is a
+     sibling of it under <body>, and would otherwise follow as blank sheets. */
+  body:has(> .MuiDialog-root [data-print-document]) > *:not(.MuiDialog-root),
+  .MuiDialog-root:has([data-print-document]) .MuiDialogTitle-root {
+    display: none !important;
+  }
+
   #portal-document-print-root,
   #scan-share-slip-print-root,
   #opd-fee-receipt,

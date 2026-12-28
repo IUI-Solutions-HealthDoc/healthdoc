@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.auth.deps import DbUser
 from app.integrations.abdm.models import ScanShareTicket
 from app.integrations.abdm.scan_share_router import ScanShareCheckInPayload, check_in_scan_share_ticket
-from app.users.models import Facility
+from app.users.models import Facility, User
 
 
 @pytest.mark.asyncio
@@ -30,6 +30,10 @@ async def test_two_desks_cannot_reassign_the_same_reception_ticket():
         async with Session.begin() as db:
             db.add(Facility(id=facility_id, code="SS" + uuid.uuid4().hex[:8],
                             name="Synthetic reception concurrency", state_code="TS"))
+            await db.flush()
+            # The check-in's retry receipt belongs to a real user.
+            db.add(User(id=caller.id, keycloak_sub=str(uuid.uuid4()), username=f"desk-{uuid.uuid4().hex[:8]}",
+                        full_name="Synthetic desk", facility_id=facility_id))
         async with Session.begin() as db:
             db.add(ScanShareTicket(id=ticket_id, facility_id=facility_id, token_number="123",
                                   abha_address="synthetic@sbx", profile_data={}, status="active",
@@ -39,7 +43,7 @@ async def test_two_desks_cannot_reassign_the_same_reception_ticket():
             try:
                 async with Session.begin() as db:
                     result = await check_in_scan_share_ticket(
-                        str(ticket_id), ScanShareCheckInPayload(counter=counter), caller, db,
+                        str(ticket_id), ScanShareCheckInPayload(counter=counter), caller, db, str(uuid.uuid4()),
                     )
                     return result
             except HTTPException as exc:

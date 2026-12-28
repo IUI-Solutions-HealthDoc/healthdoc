@@ -1,10 +1,14 @@
 """Control-room operations: doctors' attendance and patient timings.
 
 Attendance here is what the records show, not a biometric punch: a doctor is
-*rostered* on a day with a roster row, and *present* on a day they started at
-least one consultation. There is no separate check-in table, so a doctor who
-came in and saw nobody reads as absent, and the screen says so. A day off with
-consultations counts as an extra day, not as attendance against the roster.
+*rostered* on a day with a roster row, and *present* on a day their work was
+recorded: a consultation started, an order or prescription written, a patient
+admitted or discharged, an operation, or a scan reported. Consultations alone
+made an emergency doctor look absent on 82 of 83 days, because emergency care
+is often recorded as orders and an admission (QA 26 Dec 2026). There is no
+separate check-in table, so a doctor who came in and recorded nothing reads as
+absent, and the screen says so. Work on a day off counts as an extra day, not
+as attendance against the roster.
 
 Patient timings come from the visit and its first consultation: waiting time
 is visit registration to the doctor starting, consultation time is start to
@@ -27,13 +31,17 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.admissions.models import Admission, Discharge, Ward
 from app.departments.models import Department
 from app.monitor.analytics import MAX_DAYS
 from app.monitor.service import IST, Area, _in_scope
 from app.opd.models import Encounter, Visit
+from app.orders.models import Order, Prescription
+from app.ot.models import OtRecord, OtSchedule
 from app.queue.models import Roster
+from app.radiology.models import RadiologyOrderItem, RadiologyReport
 from app.users.models import Facility, User
 
 #: Upper bound on visits read for timings, so a very large area cannot turn one
@@ -81,6 +89,43 @@ def _bucket(value: float, buckets) -> str:
         if value >= lo and (hi is None or value < hi):
             return label
     return buckets[-1][2]
+
+
+async def _recorded_work(
+    db: AsyncSession, facility_ids: list[uuid.UUID], start: datetime, end: datetime
+) -> list[tuple[uuid.UUID, datetime]]:
+    """Who recorded clinical work other than a consultation, and when: the last
+    time in each of their hours, so a busy order book does not come back row by row."""
+    def last_per_hour(user_col, at_col):
+        return (
+            select(user_col, func.max(at_col))
+            .where(user_col.is_not(None), at_col >= start, at_col < end)
+            .group_by(user_col, func.date_trunc("hour", at_col))
+        )
+
+    statements = [
+        last_per_hour(Order.created_by, Order.ordered_at).where(Order.facility_id.in_(facility_ids)),
+        last_per_hour(Prescription.created_by, Prescription.created_at)
+        .where(Prescription.facility_id.in_(facility_ids)),
+        last_per_hour(Admission.created_by, Admission.admitted_at)
+        .join(Ward, Ward.id == Admission.ward_id).where(Ward.facility_id.in_(facility_ids)),
+        last_per_hour(Discharge.created_by, Discharge.discharged_at)
+        .join(Admission, Admission.id == Discharge.admission_id)
+        .join(Ward, Ward.id == Admission.ward_id).where(Ward.facility_id.in_(facility_ids)),
+        last_per_hour(RadiologyReport.created_by, RadiologyReport.created_at)
+        .join(RadiologyOrderItem, RadiologyOrderItem.id == RadiologyReport.radiology_order_item_id)
+        .join(Order, Order.id == RadiologyOrderItem.order_id).where(Order.facility_id.in_(facility_ids)),
+        *(
+            last_per_hour(member, OtRecord.started_at)
+            .join(OtSchedule, OtSchedule.id == OtRecord.ot_schedule_id)
+            .where(OtSchedule.facility_id.in_(facility_ids))
+            for member in (OtRecord.surgeon_user_id, OtRecord.anesthetist_user_id)
+        ),
+    ]
+    found: list[tuple[uuid.UUID, datetime]] = []
+    for statement in statements:
+        found.extend((user_id, at) for user_id, at in (await db.execute(statement)).all())
+    return found
 
 
 async def operations(
@@ -135,6 +180,13 @@ async def operations(
     for vtype, visit_at, fid, provider, started, ended in first.values():
         if provider is not None and started is not None:
             seen[provider] += 1
+
+    # Consulting is what makes someone a doctor here; the other records below
+    # are also written by nurses and technicians, so they only add working days.
+    consult_days = {user_id: set(days_on) for user_id, days_on in present.items()}
+    for user_id, at in await _recorded_work(db, ids, window_start, window_end):
+        present[user_id].add(_ist(at).date())
+        last_active[user_id] = max(last_active.get(user_id, at), at)
 
     waits: list[float] = []
     consults: list[float] = []
@@ -192,10 +244,15 @@ async def operations(
 
     # A doctor is anyone who started a consultation in the window, or is rostered
     # and has a medical title. Nurses are rostered too but are counted, not listed.
-    people = set(present) | set(rostered)
+    people = set(consult_days) | set(rostered)
     users = {
         u.id: u for u in (await db.execute(
-            select(User).where(User.id.in_(people), User.facility_id.in_(ids))
+            # Only the columns the control-room server's role may read
+            # (infra/control-room/db-role.sql): a plain User load asks for
+            # mobile and email too, and the whole tab was refused there.
+            select(User).options(load_only(
+                User.keycloak_sub, User.full_name, User.designation, User.facility_id, raiseload=True))
+            .where(User.id.in_(people), User.facility_id.in_(ids))
         )).scalars()
     } if people else {}
 
@@ -207,7 +264,7 @@ async def operations(
         doc_subs = frozenset()
 
     def is_doctor(u: User) -> bool:
-        if u.id in present:
+        if u.id in consult_days:
             return True
         if doc_subs and u.keycloak_sub in doc_subs:
             return True
@@ -233,7 +290,7 @@ async def operations(
             "absent_days": len(on_roster - worked),
             "attendance_percent": round(100 * len(attended) / len(on_roster)) if on_roster else None,
             "patients_seen": int(seen.get(u.id, 0)),
-            "patients_per_day": round(seen.get(u.id, 0) / len(worked), 1) if worked else None,
+            "patients_per_day": round(seen.get(u.id, 0) / len(consult_days[u.id]), 1) if u.id in consult_days else None,
             "median_wait_minutes": _median(doctor_waits.get(u.id, [])),
             "on_duty_today": today in on_roster,
             "shift_today": shift_today.get(u.id),

@@ -13,11 +13,12 @@
  */
 import { useCallback, useState } from "react";
 
+import { toast } from "@/components/ui/toast";
 import { ApiError, api, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { fieldsFromError } from "@/lib/field-errors";
 import { formatAgeSexShort } from "@/lib/format-age";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import {
   endPregnancy,
@@ -53,6 +54,21 @@ const bad = (fields: Set<string>, name: string) => (fields.has(name) ? true : un
 function num(value: string): number | null {
   const trimmed = value.trim();
   return trimmed === "" ? null : Number(trimmed);
+}
+
+/**
+ * Which of these typed numbers are not numbers. "xyz" became NaN, JSON turned
+ * NaN into null, and the visit was saved without the reading and without a
+ * word (QA 24 Dec 2026). Letters are refused, not stripped: "1O2" must not
+ * quietly become 12.
+ */
+export function notNumbers(values: Record<string, string>, decimals: readonly string[] = []): string[] {
+  return Object.entries(values)
+    .filter(([name, value]) => {
+      const text = value.trim();
+      return text !== "" && !(decimals.includes(name) ? /^\d+(\.\d+)?$/ : /^\d+$/).test(text);
+    })
+    .map(([name]) => name);
 }
 
 function dec(value: string): string | null {
@@ -132,6 +148,10 @@ export function MchPage() {
           </p>
           {active ? (
             <ActivePregnancy pregnancy={active} onChanged={() => void load(patient)} />
+          ) : patient.sex === "male" ? (
+            // The server refuses this too. Offering the form only for it to be
+            // refused at the end helped nobody.
+            <p className="rounded border border-border bg-muted p-4 text-sm text-muted-foreground">{t("mch.notForMale")}</p>
           ) : (
             <RegisterPregnancy patientId={patient.id} onDone={() => void load(patient)} />
           )}
@@ -154,6 +174,12 @@ function RegisterPregnancy({ patientId, onDone }: { patientId: string; onDone: (
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    const typed = notNumbers({ gravida: form.gravida, para: form.para });
+    if (typed.length) {
+      setError(t("mch.numbersOnly", { fields: typed.map((name) => t(name === "para" ? "mch.para" : "mch.gravida")).join(", ") }));
+      setBadFields(new Set(typed));
+      return;
+    }
     setBusy(true);
     setError(null);
     setBadFields(new Set());
@@ -266,6 +292,21 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
   }
   const errorFor = (at: Section) =>
     failure?.at === at ? <p className="text-sm text-danger md:col-span-6" role="alert">{failure.text}</p> : null;
+  const labels: Partial<Record<string, string>> = {
+    gestation_weeks: t("mch.weeks"), weight_kg: t("mch.weight"), bp_systolic: t("mch.bpSys"), bp_diastolic: t("mch.bpDia"),
+    hemoglobin_g_dl: t("mch.hb"), fundal_height_cm: t("mch.fundal"), fetal_heart_rate: t("mch.fhr"), ifa_tablets: t("mch.ifa"),
+    birth_weight_g: t("mch.birthWeight"),
+  };
+  /** Refuses the save when a number field holds something else, and names it. */
+  function refuseText(at: Section, values: Record<string, string>, decimals: readonly string[] = []): boolean {
+    const typed = notNumbers(values, decimals);
+    if (typed.length === 0) return false;
+    setFailure({
+      at, fields: new Set(typed.map((name) => name.replace(/#\d+$/, ""))),
+      text: t("mch.numbersOnly", { fields: [...new Set(typed.map((name) => labels[name.replace(/#\d+$/, "")] ?? name))].join(", ") }),
+    });
+    return true;
+  }
   const visitBad = failure?.at === "visit" ? failure.fields : new Set<string>();
   const deliveryBad = failure?.at === "delivery" ? failure.fields : new Set<string>();
 
@@ -289,13 +330,21 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
       <form noValidate className="grid gap-2 border-t border-border pt-3 md:grid-cols-6"
         onSubmit={(e) => {
           e.preventDefault();
+          if (refuseText("visit", {
+            gestation_weeks: visit.gestation_weeks, weight_kg: visit.weight_kg, bp_systolic: visit.bp_systolic,
+            bp_diastolic: visit.bp_diastolic, hemoglobin_g_dl: visit.hemoglobin_g_dl, fundal_height_cm: visit.fundal_height_cm,
+            fetal_heart_rate: visit.fetal_heart_rate, ifa_tablets: visit.ifa_tablets,
+          }, ["weight_kg", "hemoglobin_g_dl"])) return;
           void act("visit", () => recordAncVisit(pregnancy.id, {
             visit_date: visit.visit_date, gestation_weeks: num(visit.gestation_weeks), weight_kg: dec(visit.weight_kg),
             bp_systolic: num(visit.bp_systolic), bp_diastolic: num(visit.bp_diastolic), hemoglobin_g_dl: dec(visit.hemoglobin_g_dl),
             fundal_height_cm: num(visit.fundal_height_cm), fetal_heart_rate: num(visit.fetal_heart_rate),
             urine_albumin: visit.urine_albumin || null, urine_sugar: visit.urine_sugar || null,
             ifa_tablets: num(visit.ifa_tablets), notes: visit.notes.trim() || null,
-          }, key), () => setVisit(empty));
+          }, key), () => {
+            setVisit(empty);
+            toast.success(t("mch.visitSaved"));
+          });
         }}>
         <h3 className="text-xs font-semibold md:col-span-6">{t("mch.addVisit")}</h3>
         <label className="text-xs">{t("mch.visitDate")}<input type="date" aria-invalid={bad(visitBad, "visit_date")} className={input} value={visit.visit_date} onChange={(e) => setVisit((v) => ({ ...v, visit_date: e.target.value }))} /></label>
@@ -336,17 +385,19 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
         {errorFor("risk")}
       </div>
 
-      <form noValidate className="grid gap-2 border-t border-border pt-3 md:grid-cols-4"
+      <details className="border-t border-border pt-3">
+      <summary className="cursor-pointer text-xs font-semibold">{t("mch.recordDelivery")}</summary>
+      <form noValidate className="mt-2 grid gap-2 md:grid-cols-4"
         onSubmit={(e) => {
           e.preventDefault();
           const at = new Date(delivery.delivered_at);
           if (Number.isNaN(at.getTime())) return;
+          if (refuseText("delivery", Object.fromEntries(babies.map((b, i) => [`birth_weight_g#${i}`, b.birth_weight_g])))) return;
           void act("delivery", () => recordDelivery(pregnancy.id, {
             delivered_at: at.toISOString(), mode: delivery.mode, notes: delivery.notes.trim() || null,
             newborns: babies.map((b) => ({ outcome: b.outcome, sex: b.sex, birth_weight_g: num(b.birth_weight_g) })),
-          }, key));
+          }, key), () => toast.success(t("mch.deliverySaved")));
         }}>
-        <h3 className="text-xs font-semibold md:col-span-4">{t("mch.recordDelivery")}</h3>
         <label className="text-xs">{t("mch.deliveredAt")}<input type="datetime-local" aria-invalid={bad(deliveryBad, "delivered_at")} className={input} value={delivery.delivered_at} onChange={(e) => setDelivery((d) => ({ ...d, delivered_at: e.target.value }))} /></label>
         <label className="text-xs">{t("mch.mode")}
           <select className={input} value={delivery.mode} onChange={(e) => setDelivery((d) => ({ ...d, mode: e.target.value }))}>
@@ -382,6 +433,7 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
         <button type="submit" disabled={busy || !delivery.delivered_at} className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">{t("mch.saveDelivery")}</button>
         {errorFor("delivery")}
       </form>
+      </details>
 
       <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
         <label className="min-w-64 flex-1 text-xs">{t("mch.endReason")}<input className={input} maxLength={500} value={endReason} onChange={(e) => setEndReason(e.target.value)} /></label>
@@ -394,19 +446,28 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
 }
 
 function ClosedPregnancy({ pregnancy }: { pregnancy: Pregnancy }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   return (
     <section className="space-y-2 rounded border border-border p-4 text-sm">
       <p className="font-medium">
         {pregnancy.status === "delivered" && pregnancy.delivery
-          ? t("mch.deliveredOn", { when: formatDateTime(pregnancy.delivery.delivered_at), mode: pregnancy.delivery.mode })
+          ? t("mch.deliveredOn", { when: formatDateTime(pregnancy.delivery.delivered_at), mode: t(`mch.mode.${pregnancy.delivery.mode}` as MessageKey) })
           : t("mch.endedWith", { reason: pregnancy.end_reason ?? "" })}
       </p>
+      {/* Pregnancies closed before 0117 never recorded who closed them. */}
+      {pregnancy.closed_at || pregnancy.closed_by_name ? (
+        <p className="text-xs text-muted-foreground">
+          {t("mch.closedBy", {
+            name: pregnancy.closed_by_name ?? "—",
+            when: pregnancy.closed_at ? formatDateTime(pregnancy.closed_at, undefined, locale) : "—",
+          })}
+        </p>
+      ) : null}
       {/* LMP, EDD and G/P disappeared once the pregnancy was delivered. */}
       <p className="text-xs text-muted-foreground">{summaryLine(pregnancy, t)}</p>
       {pregnancy.delivery?.newborns.map((b) => (
         <p key={b.id} className="text-xs text-muted-foreground">
-          {b.outcome === "live_birth" ? t("mch.liveBirth") : t("mch.stillBirth")} · {b.sex}{b.birth_weight_g ? ` · ${b.birth_weight_g} g` : ""}
+          {b.outcome === "live_birth" ? t("mch.liveBirth") : t("mch.stillBirth")} · {t(`mch.sex.${b.sex}` as MessageKey)}{b.birth_weight_g ? ` · ${b.birth_weight_g} g` : ""}
         </p>
       ))}
       <VisitTable pregnancy={pregnancy} />

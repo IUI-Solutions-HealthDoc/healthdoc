@@ -23,7 +23,7 @@ export function validateResultFile(file: File): string | null {
   return null;
 }
 
-export async function uploadResultFile(file: File, patientId: string): Promise<ResultFile> {
+export async function uploadResultFile(file: File, patientId: string, idempotencyKey: string): Promise<ResultFile> {
   const invalid = validateResultFile(file);
   if (invalid) throw new Error(invalid);
   const body = new FormData();
@@ -31,9 +31,9 @@ export async function uploadResultFile(file: File, patientId: string): Promise<R
   body.append("patient_id", patientId);
   body.append("owner_module", "orders");
   body.append("sensitivity", "sensitive");
-  // /files/upload has no idempotency protocol. Do not invent one or auto-retry
-  // an uncertain upload: it may already have created a patient file.
-  const saved = await api<ResultFile>("/files/upload", { method: "POST", body, idempotencyKey: null });
+  // The caller keeps the key for as long as it holds this file, so sending it
+  // again after a lost reply returns the file already saved.
+  const saved = await api<ResultFile>("/files/upload", { method: "POST", body, idempotencyKey });
   assertPatientFile(saved, patientId);
   return saved;
 }

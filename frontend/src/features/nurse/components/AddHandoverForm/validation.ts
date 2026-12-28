@@ -1,19 +1,29 @@
 import { z } from "zod";
+import { translate } from "@/lib/i18n";
+
+/** Zod's own wording ("Too small: expected string to have >=5 characters")
+ *  was shown to nurses as it is, so every rule here names its message. */
+const sbarText = z
+  .string()
+  .trim()
+  .min(5, { error: () => translate("nurse.msg.handoverTextTooShort") });
 
 export const addHandoverSchema = z.object({
-  admission_id: z.guid(),
+  admission_id: z.guid({ error: () => translate("nurse.msg.patientIsRequired") }),
 
-  shift: z.enum(["morning", "evening", "night"]),
+  shift: z.enum(["morning", "evening", "night"], {
+    error: () => translate("nurse.msg.chooseAShift"),
+  }),
 
-  situation: z.string().min(5),
+  situation: sbarText,
 
-  background: z.string().min(5),
+  background: sbarText,
 
-  assessment: z.string().min(5),
+  assessment: sbarText,
 
-  recommendation: z.string().min(5),
+  recommendation: sbarText,
 
-  handed_over_to: z.guid(),
+  handed_over_to: z.guid({ error: () => translate("nurse.msg.chooseTheReceivingNurse") }),
 });
 
 export type AddHandoverSchema = z.infer<typeof addHandoverSchema>;

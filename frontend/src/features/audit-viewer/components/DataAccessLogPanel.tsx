@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -9,47 +8,40 @@ import Typography from "@mui/material/Typography";
 
 import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { StatusChip } from "@/components/ui/StatusChip";
-import { useLocale, translate } from "@/lib/i18n";
+import { useLocale, translate, type MessageKey } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { ACCESS_CHANNEL_LABELS } from "../constants";
-import { formatDateTime } from "../lib/formatters";
-import type { AccessChannel, DataAccessLog } from "../types";
+import { formatDateTime, resourceLabel } from "../lib/formatters";
+import type { AccessChannel, ConsentFlag, DataAccessFilters, DataAccessLog } from "../types";
+import { LogDateFields, LogDateShortcuts } from "./LogDateRange";
 
 type Props = {
   rows: DataAccessLog[];
+  total: number;
   loading: boolean;
-  query: string;
-  accessChannel: AccessChannel | "all";
-  onQueryChange: (q: string) => void;
-  onAccessChannelChange: (c: AccessChannel | "all") => void;
+  filters: DataAccessFilters;
+  onChange: (next: Partial<DataAccessFilters>) => void;
 };
 
-export function DataAccessLogPanel({
-  rows,
-  loading,
-  query,
-  accessChannel,
-  onQueryChange,
-  onAccessChannelChange,
-}: Props) {
-  const { t } = useLocale();
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
+const FLAG_LABELS: Record<ConsentFlag, MessageKey> = {
+  consent_ok: "audit.dataAccess.consentOk",
+  not_required: "audit.dataAccess.consentNotRequired",
+  missing: "audit.dataAccess.noConsent",
+  emergency: "audit.dataAccess.emergencyFlag",
+};
 
-  useEffect(() => {
-    setPage(0);
-  }, [query, accessChannel]);
-
-  const paginatedRows = rows.slice(page * rowsPerPage, (page + 1) * rowsPerPage);
+export function DataAccessLogPanel({ rows, total, loading, filters, onChange }: Props) {
+  const { t, locale } = useLocale();
   const columns: DataTableColumn<DataAccessLog>[] = [
     {
       key: "accessed_at",
       label: translate("consent.accessed"),
-      render: (r) => formatDateTime(r.accessed_at),
+      render: (r) => formatDateTime(r.accessed_at, locale),
     },
     {
       key: "user_display",
       label: translate("consent.user"),
+      wrap: true,
       render: (r) => {
         const actor = r.user_display ?? r.user_id ?? "—";
         return r.role ? `${actor} (${r.role})` : actor;
@@ -58,18 +50,29 @@ export function DataAccessLogPanel({
     {
       key: "patient_display",
       label: translate("common.patient"),
+      wrap: true,
       render: (r) => r.patient_display ?? r.patient_id,
     },
     {
       key: "resource_type",
       label: translate("consent.resource"),
-      render: (r) =>
-        r.resource_id ? `${r.resource_type} · ${r.resource_id.slice(0, 8)}…` : r.resource_type,
+      wrap: true,
+      render: (r) => (
+        <>
+          {resourceLabel(r.resource_type)}
+          {r.resource_id ? (
+            <span className="block font-mono text-xs text-muted-foreground" title={r.resource_id}>
+              {r.resource_id.slice(0, 8)}…
+            </span>
+          ) : null}
+        </>
+      ),
     },
     {
       key: "purpose_code",
       label: translate("field.purpose"),
-      render: (r) => r.purpose_code,
+      wrap: true,
+      render: (r) => (r.purpose_code ? resourceLabel(r.purpose_code) : "—"),
     },
     {
       key: "access_channel",
@@ -84,6 +87,7 @@ export function DataAccessLogPanel({
     {
       key: "emergency_access",
       label: translate("consent.flags"),
+      wrap: true,
       render: (r) => {
         const consentLabel =
           r.consent_required === false
@@ -115,47 +119,64 @@ export function DataAccessLogPanel({
         <Typography sx={{ m: 0, mt: 0.4, fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("audit.dataAccess.subtitle")}</Typography>
       </Box>
 
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ px: 2.5, pb: 2 }}>
-        <TextField
-          size="small"
-          placeholder={t("audit.dataAccess.searchPlaceholder")}
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
-          fullWidth
-        />
-        <TextField
-          select
-          size="small"
-          label={t("audit.dataAccess.channel")}
-          value={accessChannel}
-          onChange={(e) =>
-            onAccessChannelChange(e.target.value as AccessChannel | "all")
-          }
-          sx={{ minWidth: 160 }}
-        >
-          <MenuItem value="all">{t("common.all")}</MenuItem>
-          {(Object.keys(ACCESS_CHANNEL_LABELS) as AccessChannel[]).map((c) => (
-            <MenuItem key={c} value={c}>
-              {ACCESS_CHANNEL_LABELS[c]}
-            </MenuItem>
-          ))}
-        </TextField>
+      <Stack spacing={1.25} sx={{ px: 2.5, pb: 2 }}>
+        <Stack direction="row" useFlexGap sx={{ gap: 1.25, flexWrap: "wrap", alignItems: "flex-start" }}>
+          <TextField
+            size="small"
+            label={t("common.search")}
+            placeholder={t("audit.dataAccess.searchPlaceholder")}
+            value={filters.query ?? ""}
+            onChange={(e) => onChange({ query: e.target.value })}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ flex: "1 1 260px" }}
+          />
+          <TextField
+            select
+            size="small"
+            label={t("audit.dataAccess.channel")}
+            value={filters.access_channel}
+            onChange={(e) => onChange({ access_channel: e.target.value as AccessChannel | "all" })}
+            sx={{ width: 150 }}
+          >
+            <MenuItem value="all">{t("common.all")}</MenuItem>
+            {(Object.keys(ACCESS_CHANNEL_LABELS) as AccessChannel[]).map((c) => (
+              <MenuItem key={c} value={c}>
+                {ACCESS_CHANNEL_LABELS[c]}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            select
+            size="small"
+            label={t("consent.flags")}
+            value={filters.flag}
+            onChange={(e) => onChange({ flag: e.target.value as ConsentFlag | "all" })}
+            sx={{ width: 170 }}
+          >
+            <MenuItem value="all">{t("common.all")}</MenuItem>
+            {(Object.keys(FLAG_LABELS) as ConsentFlag[]).map((flag) => (
+              <MenuItem key={flag} value={flag}>
+                {t(FLAG_LABELS[flag])}
+              </MenuItem>
+            ))}
+          </TextField>
+          <LogDateFields from={filters.from} to={filters.to} onChange={onChange} />
+        </Stack>
+        <LogDateShortcuts from={filters.from} to={filters.to} onChange={onChange} />
       </Stack>
 
       <DataTable
+        dense
         columns={columns}
-        rows={paginatedRows}
+        rows={rows}
         getRowId={(r) => r.id}
         loading={loading}
         emptyMessage={t("audit.dataAccess.empty")}
-        page={page}
-        rowsPerPage={rowsPerPage}
-        totalCount={rows.length}
-        onPageChange={(p) => setPage(p)}
-        onRowsPerPageChange={(r) => {
-          setRowsPerPage(r);
-          setPage(0);
-        }}
+        page={filters.page - 1}
+        rowsPerPage={filters.page_size}
+        totalCount={total}
+        onPageChange={(page) => onChange({ page: page + 1 })}
+        onRowsPerPageChange={(page_size) => onChange({ page_size })}
         rowsPerPageOptions={[10, 25, 50]}
       />
     </Box>

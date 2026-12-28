@@ -6,6 +6,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 
 import { PageHeading } from "@/components/common/PageHeading";
 import { PrescriptionWorkspace } from "@/features/doctor";
+import { NoPatientInService } from "@/features/doctor/components/NoPatientInService";
 import { doctorPageSx } from "@/features/doctor/panelSx";
 import { useEncounterContext } from "@/features/doctor/hooks/useEncounterContext";
 import { usePersistedEncounter } from "@/features/doctor/hooks/usePersistedEncounter";
@@ -39,7 +40,6 @@ function PrescribeFor({ context }: { context: EncounterContext }) {
 }
 
 export default function Page() {
-  const { t } = useLocale();
   const { context, loading } = useEncounterContext();
 
   // No fallback patient. mockEncounterContext supplied the visit_id and
@@ -47,13 +47,7 @@ export default function Page() {
   // header — a wrong one attaches a drug order to the wrong visit. If no token
   // is in service there is no consultation to prescribe into.
   if (loading) return null;
-  if (!context) {
-    return (
-      <Box sx={doctorPageSx}>
-        <p>{t("common.noPatientInService")}</p>
-      </Box>
-    );
-  }
+  if (!context) return <NoPatientInService titleKey="doctor.prescriptionsTitle" />;
 
   return <PrescribeFor context={context} />;
 }

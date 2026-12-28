@@ -149,6 +149,11 @@ async def create_encounter(
         row_version=1,
     )
     db.add(encounter)
+    if visit.department_id is None:
+        # Seen without joining a queue (emergency, direct consultation): the
+        # visit takes the doctor's department instead of showing none.
+        provider = await db.get(User, payload.provider_user_id)
+        visit.department_id = provider.department_id if provider is not None else None
     await db.flush()
     # Opening the consultation is what puts the patient "in service" and pushes
     # the live token_called event to the department waiting-room TV.

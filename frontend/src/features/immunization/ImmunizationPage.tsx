@@ -1,6 +1,6 @@
 "use client";
 
-import { formatScheduleAge, humanizeCode } from "@/lib/format-age";
+import { formatScheduleAge } from "@/lib/format-age";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, BookOpen, RefreshCw, Search, Syringe } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -10,6 +10,7 @@ import { fetchVaccineCatalogue, fetchImmunizationCertificate } from "./api";
 import { ImmunizationCertificateModal } from "./components/ImmunizationCertificateModal";
 import { ImmunizationScheduleView } from "./components/ImmunizationScheduleView";
 import { RecordImmunizationModal } from "./components/RecordImmunizationModal";
+import { routeLabel, siteLabel } from "./labels";
 import type { ImmunizationCertificate, Vaccine } from "./types";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
@@ -54,6 +55,7 @@ export function ImmunizationPage() {
     vaccineCode: string;
     doseNumber: number;
   } | null>(null);
+  const [dueCodes, setDueCodes] = useState<string[]>([]);
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
   const [certificateData, setCertificateData] = useState<ImmunizationCertificate | null>(null);
   const [certificateError, setCertificateError] = useState<string | null>(null);
@@ -244,7 +246,8 @@ export function ImmunizationPage() {
               patientId={activePatient.id}
               patientName={activePatient.full_name}
               uhid={activePatient.uhid}
-              onOpenRecordModal={(prefill) => {
+              onOpenRecordModal={(due, prefill) => {
+                setDueCodes(due);
                 setRecordPrefill(prefill ?? null);
                 setIsRecordModalOpen(true);
               }}
@@ -301,8 +304,8 @@ export function ImmunizationPage() {
                           {t("immunization.doseLabel", { n: v.standard_doses })}
                         </span>
                       </td>
-                      <td className="p-3 text-muted-foreground">{humanizeCode(v.route)}</td>
-                      <td className="p-3 text-muted-foreground">{humanizeCode(v.site)}</td>
+                      <td className="p-3 text-muted-foreground">{routeLabel(v.route, t)}</td>
+                      <td className="p-3 text-muted-foreground">{siteLabel(v.site, t)}</td>
                     </tr>
                   ))
                 )}
@@ -323,6 +326,7 @@ export function ImmunizationPage() {
           }}
           patientId={activePatient.id}
           catalogue={catalogue}
+          dueCodes={dueCodes}
           initialVaccineCode={recordPrefill?.vaccineCode}
           initialDoseNumber={recordPrefill?.doseNumber}
           onSuccess={() => {

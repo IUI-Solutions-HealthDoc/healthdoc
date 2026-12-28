@@ -22,13 +22,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.idempotency import require_idempotency_key
 from app.integrations.abdm import jobs
 from app.integrations.abdm.callback_auth import verify_callback
 from app.integrations.abdm.hiu import records, requester, service
@@ -50,23 +51,9 @@ def _refusal(exc: service.HiuError, status: int = 409) -> HTTPException:
     return HTTPException(status, {"code": exc.code, "message": exc.message})
 
 
-def _require_idempotency_key(
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-) -> str:
-    """Mutations carry one. A retried consent request that opens a second ask
-    is a second thing the patient has to answer."""
-    if not idempotency_key:
-        raise HTTPException(
-            400,
-            {
-                "code": "idempotency_key_required",
-                "message": "Idempotency-Key header is required for this request",
-            },
-        )
-    return idempotency_key
-
-
-IdempotencyKey = Annotated[str, Depends(_require_idempotency_key)]
+# A retried consent request that opens a second ask is a second thing the
+# patient has to answer.
+IdempotencyKey = Annotated[str, Depends(require_idempotency_key)]
 
 
 # =============================================================================

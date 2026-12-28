@@ -140,16 +140,14 @@ export function DoctorDashboard() {
                 {profile.department.name}
               </Box>
             ) : null}
-            {profile.employee_id ? (
-              <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted, fontFamily: "monospace" }}>
-                {t("admin.ui.employeeId2")}: {profile.employee_id}
-              </Box>
-            ) : null}
-            {profile.registration_number ? (
-              <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted, fontFamily: "monospace" }}>
-                {t("profile.regNoShort")}: {profile.registration_number}
-              </Box>
-            ) : null}
+            {/* Shown when missing too: a doctor whose number was never entered
+                otherwise sees nothing and cannot tell anyone. */}
+            <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted }}>
+              {t("admin.ui.employeeId2")}: {profile.employee_id || t("doctor.idNotRecorded")}
+            </Box>
+            <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted }}>
+              {t("doctor.medicalRegistrationNumber")}: {profile.registration_number || t("doctor.idNotRecorded")}
+            </Box>
             {profile.qualification ? (
               <Box component="span" sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: meridian.muted }}>
                 {profile.qualification}

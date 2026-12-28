@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { API_BASE_URL, formatDateTime } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
+import { districtName } from "@/lib/places";
 import { formatDosageForm } from "@/features/monitor/formatters";
 
 type StockStatus = "in_stock" | "low" | "out";
@@ -28,6 +29,7 @@ interface StockItem {
 interface PharmacyStock {
   facility_id: string;
   name: string;
+  name_hi?: string | null;
   district: string | null;
   generated_at: string;
   items: StockItem[];
@@ -48,7 +50,7 @@ const STATUS_KEY = { in_stock: "stock.inStock", low: "stock.low", out: "stock.ou
 const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
 
 export function PublicPharmacyStock({ facilityId }: { facilityId: string }) {
-  const { locale, setLocale, t } = useLocale();
+  const { locale, setLocale, localizeField, t } = useLocale();
   const [data, setData] = useState<PharmacyStock | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
   const [query, setQuery] = useState("");
@@ -130,10 +132,10 @@ export function PublicPharmacyStock({ facilityId }: { facilityId: string }) {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">
-            {data.name} · {t("stock.title")}
+            {localizeField(data.name, data.name_hi)} · {t("stock.title")}
           </h1>
           <p className="text-xs text-muted-foreground">
-            {[data.district, t("stock.updated", { time: formatDateTime(data.generated_at, "Asia/Kolkata", locale) })].filter(Boolean).join(" · ")}
+            {[data.district ? districtName(data.district, locale) : null, t("stock.updated", { time: formatDateTime(data.generated_at, "Asia/Kolkata", locale) })].filter(Boolean).join(" · ")}
           </p>
         </div>
         {languageSwitcher}
@@ -153,6 +155,13 @@ export function PublicPharmacyStock({ facilityId }: { facilityId: string }) {
           </button>
         ))}
       </div>
+      {filter === "all" ? (
+        <p className="text-xs text-muted-foreground">{t("stock.tapHint")}</p>
+      ) : (
+        <button type="button" onClick={() => setFilter("all")} className="text-sm underline">
+          {t("stock.showAll")}
+        </button>
+      )}
 
       <input
         id="public-pharmacy-stock-search"

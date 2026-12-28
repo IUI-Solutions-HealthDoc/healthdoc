@@ -8,13 +8,17 @@
  */
 import { useEffect, useState } from "react";
 
+import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
+import { districtName } from "@/lib/places";
 
 import { getMonitorTrends, type MonitorTrends } from "./api";
+import { useControlRoom } from "./ControlRoomContext";
 import { formatMonitorError } from "./formatters";
 
 export function DiseaseTrends({ district, facilitySelected = false }: { district: string | null; facilitySelected?: boolean }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const { refreshKey } = useControlRoom();
   const [data, setData] = useState<MonitorTrends | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,7 +34,7 @@ export function DiseaseTrends({ district, facilitySelected = false }: { district
     return () => {
       current = false;
     };
-  }, [district, t]);
+  }, [district, refreshKey, t]);
 
   return (
     <section className="space-y-2">
@@ -46,7 +50,7 @@ export function DiseaseTrends({ district, facilitySelected = false }: { district
       {data ? (
         <>
           <p className="text-xs text-muted-foreground">
-            {t("monitor.trendsWeek", { date: data.week_ending })} ·{" "}
+            {t("monitor.trendsWeek", { date: formatDate(data.week_ending, locale) })} ·{" "}
             {t("monitor.trendsSpikeCaption", {
               ratio: data.spike_ratio ?? 2,
               min: data.spike_min ?? 10,
@@ -55,9 +59,9 @@ export function DiseaseTrends({ district, facilitySelected = false }: { district
           {data.trends.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("monitor.noTrends")}</p>
           ) : (
-            <div className="overflow-x-auto rounded border border-border">
+            <div className="max-h-96 overflow-auto rounded border border-border">
               <table className="min-w-full text-sm">
-                <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+                <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2">{t("monitor.district")}</th>
                     <th className="px-3 py-2">{t("monitor.diagnosis")}</th>
@@ -69,7 +73,7 @@ export function DiseaseTrends({ district, facilitySelected = false }: { district
                 <tbody>
                   {data.trends.map((row) => (
                     <tr key={`${row.district ?? ""}-${row.icd_version}-${row.icd_code}`} className="border-t border-border">
-                      <td className="px-3 py-2">{row.district ?? "—"}</td>
+                      <td className="px-3 py-2">{row.district ? districtName(row.district, locale) : "—"}</td>
                       <td className="px-3 py-2">
                         <span className="font-mono text-xs">{row.icd_code}</span> {row.title ?? ""}
                       </td>

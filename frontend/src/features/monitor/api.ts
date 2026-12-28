@@ -21,7 +21,10 @@ export interface MonitorFacilityRow {
   facility_id: string;
   code: string;
   name: string;
+  name_hi?: string | null;
   district: string | null;
+  /** Block (tehsil) within the district, once the superadmin has recorded it. */
+  block?: string | null;
   facility_type: string | null;
   status: MonitorStatus;
   reasons: string[];

@@ -90,6 +90,14 @@
   --color-warning-muted: var(--warning-muted);
   --color-danger: var(--danger);
   --color-danger-muted: var(--danger-muted);
+  /* Names used by screens built from shadcn parts. While they were missing,
+     every text-destructive and bg-destructive produced no colour at all and an
+     error looked like plain grey text (QA 25 Dec 2026). */
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: #ffffff;
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-popover: var(--card);
   --color-info: var(--info);
   --color-info-muted: var(--info-muted);
 
@@ -131,13 +139,8 @@
     @apply font-sans font-semibold tracking-tight text-foreground;
   }
 
-  /* Mono for dense UI chrome only — form labels stay in UI sans-serif so
-     inputs, selects, and filters share one clean typographic voice. */
-  small,
-  th,
-  caption {
-    @apply font-mono;
-  }
+  /* Table headers and form labels use the UI font like the rest of the page.
+     Mono is only for codes and numbers, set where they are shown. */
 
   label,
   button,
