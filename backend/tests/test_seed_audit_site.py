@@ -5,8 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from app.patients.schemas import PatientSearchRequest
 from app.users.models import Facility
 from scripts import seed_audit_site as audit
+from scripts.seed_demo_clinic import PEOPLE, demo_uhid
 
 
 async def test_it_refuses_a_database_with_any_other_hospital(db):
@@ -46,3 +48,10 @@ def test_first_hospital_has_the_same_logins_and_roles_as_the_dev_setup():
     script = (Path(__file__).resolve().parents[2] / "scripts/dev_setup.sh").read_text()
     lines = re.findall(r"ensure_keycloak_user (dev\.\S+) .*?(\w+)\)$", script, re.MULTILINE)
     assert dict(lines) == audit.FIRST_LOGINS
+
+
+def test_every_invented_patient_can_be_searched_by_uhid():
+    numbers = [demo_uhid(i) for i in range(len(PEOPLE))]
+    assert len(set(numbers)) == len(PEOPLE)
+    for uhid in numbers:
+        assert PatientSearchRequest(uhid=uhid).uhid == uhid
