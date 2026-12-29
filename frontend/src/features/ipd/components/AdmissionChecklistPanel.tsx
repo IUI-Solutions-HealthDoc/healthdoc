@@ -158,6 +158,7 @@ export function AdmissionChecklistPanel({
 
       <Box sx={{ mb: 2.5 }}>
         <LinearProgress
+          aria-label={t("ipd.ui.admissionChecklistSafetyScore")}
           variant="determinate"
           value={progressPercent}
           sx={{
