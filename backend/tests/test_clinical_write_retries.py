@@ -209,7 +209,16 @@ async def test_same_key_cannot_return_another_staff_members_receipt(db, writes):
     assert second.json()["submitted_by"] == str(second_staff.id)
 
 
-async def test_database_constraint_refusal_is_explicit_and_not_a_partial_write(db, writes):
+@pytest.mark.parametrize("told_before_the_insert", [True, False])
+async def test_database_constraint_refusal_is_explicit_and_not_a_partial_write(
+    db, writes, monkeypatch, told_before_the_insert
+):
+    if not told_before_the_insert:
+        # Another hospital's bag isn't named, so the unique column has to refuse it.
+        async def unknown(*_args):
+            return None
+
+        monkeypatch.setattr("app.blood_bank.service._refuse_known_bag", unknown)
     payload = writes["payloads"]["blood-bank/units"][0]
     client = writes["client"]
     assert (await client.post("/blood-bank/units", json=payload,

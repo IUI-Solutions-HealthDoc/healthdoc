@@ -443,5 +443,5 @@ def test_a_donor_has_a_name_and_a_bag_number_is_used_once(hospital):
     client = hospital.as_("lab1")
     again = client.post("/api/v1/blood-bank/units", json={**unit, "donor_id": second},
                         headers={"Idempotency-Key": str(uuid.uuid4())})
-    assert again.status_code == 400
+    assert again.status_code == 409
     assert again.json()["error"]["message"] == f"Bag number {bag} is already in the stock list"

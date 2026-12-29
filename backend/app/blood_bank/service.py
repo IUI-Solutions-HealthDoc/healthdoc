@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,7 +97,10 @@ async def _refuse_known_bag(db: AsyncSession, facility_id: uuid.UUID, bag_number
         select(BloodUnit.id).where(BloodUnit.bag_number == bag, BloodUnit.donor_id.in_(donor_scope(facility_id)))
     )
     if known is not None:
-        raise ValueError(f"Bag number {bag} is already in the stock list")
+        raise HTTPException(409, {
+            "code": "clinical_write_rejected",
+            "message": f"Bag number {bag} is already in the stock list",
+        })
 
 
 def require_issuable(unit: BloodUnit, today: date, *, allow_reserved: bool = False) -> None:
