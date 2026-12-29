@@ -512,7 +512,7 @@ export default function Page() {
             <span className="text-xs text-muted-foreground uppercase font-semibold">{t("emergency.metricDoorToClinician")}</span>
             <div className="mt-1 text-2xl font-bold text-foreground">
               {metrics.avg_door_to_clinician_minutes !== null
-                ? `${metrics.avg_door_to_clinician_minutes}m`
+                ? `${metrics.avg_door_to_clinician_minutes} min`
                 : "—"}
             </div>
             <div className="text-xs text-muted-foreground mt-0.5">{t("emergency.metricFacilityAverage")}</div>
