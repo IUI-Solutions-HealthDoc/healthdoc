@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.common.patient_scope import facility_today
@@ -140,3 +141,29 @@ async def test_a_programme_visit_names_who_recorded_it(db):  # noqa: F811
         body=ProgramVisitCreate(scheduled_date=today, completed_date=today, metrics={"hba1c": 7}))
     timeline = await programs.get_enrolment_timeline(db, enrolment_id=enrolment.id, facility_id=fid)
     assert [v.conducted_by_name for v in timeline.visits if v.completed_date] == ["Staff"]
+
+
+@pytest.mark.asyncio
+async def test_a_programme_visit_needs_a_finding_and_a_date_after_the_enrolment(db):  # noqa: F811
+    """A visit of 1 Dec was saved for a patient enrolled on 24 Dec (HOD sheet, bug 20)."""
+    patient, fid, nurse, _admin, _other = await _world(db)
+    programme = (await programs.list_care_programs(db))[0]
+    today = await facility_today(db, fid)
+    enrolment = await programs.enrol_patient(
+        db, facility_id=fid, actor_user_id=nurse.id,
+        body=ProgramEnrolmentCreate(patient_id=patient, program_code=programme.program_code, enrolment_date=today))
+
+    async def record(**fields):
+        return await programs.record_program_visit(
+            db, enrolment_id=enrolment.id, facility_id=fid, actor_user_id=nurse.id, body=ProgramVisitCreate(**fields))
+
+    yesterday = today - timedelta(days=1)
+    with pytest.raises(HTTPException) as early:
+        await record(scheduled_date=yesterday, completed_date=yesterday, metrics={"hba1c": 7})
+    assert early.value.detail["code"] == "visit_before_enrolment"
+    for nothing in ({}, {"metrics": {"hba1c": " "}}, {"clinical_summary": "  "}):
+        with pytest.raises(HTTPException) as empty:
+            await record(scheduled_date=today, completed_date=today, **nothing)
+        assert empty.value.detail["code"] == "visit_empty"
+    saved = await record(scheduled_date=today, completed_date=today, clinical_summary="Walks daily, no complaints")
+    assert saved.clinical_summary == "Walks daily, no complaints"

@@ -15,7 +15,7 @@ from app.common.enums import (
     ClinicalIncidentSeverity, ClinicalIncidentStatus, ClinicalIncidentType,
     IntakeOutputType, MedicationAdministrationStatus, NursingShift,
 )
-from app.common.given_reason import OptionalReason
+from app.common.given_reason import ClinicalText, OptionalReason
 
 
 def _one_of(enum_cls: type) -> str:
@@ -399,10 +399,10 @@ class HandoverNoteCreate(BaseModel):
 
     admission_id: UUID
     shift: NursingShift
-    situation: str = Field(min_length=5, max_length=4000)
-    background: str = Field(min_length=5, max_length=4000)
-    assessment: str = Field(min_length=5, max_length=4000)
-    recommendation: str = Field(min_length=5, max_length=4000)
+    situation: ClinicalText = Field(min_length=5, max_length=4000)
+    background: ClinicalText = Field(min_length=5, max_length=4000)
+    assessment: ClinicalText = Field(min_length=5, max_length=4000)
+    recommendation: ClinicalText = Field(min_length=5, max_length=4000)
     handed_over_to: UUID = Field(
         description="The receiving nurse. A handover to nobody is a note, not a handover.",
     )

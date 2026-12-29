@@ -3,7 +3,7 @@
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from app.common.given_reason import GivenReason, OptionalReason, given_reason
+from app.common.given_reason import GivenReason, OptionalReason, clinical_text, given_reason
 
 
 @pytest.mark.parametrize(
@@ -45,3 +45,18 @@ def test_what_a_patient_is_admitted_for_is_never_judged():
     assert AdmissionCreate(**ids, reason="?PE").reason == "?PE"
     order = ClinicalDispositionCreate(patient_id=uuid.uuid4(), visit_id=uuid.uuid4(), disposition_type="admit", reason="x")
     assert order.reason == "x"
+
+
+@pytest.mark.parametrize("note", [".....", "12345", "xyz", "asdfgh", "aaaaaa", "-- --", "  "])
+def test_a_clinical_note_that_says_nothing_is_refused(note):
+    with pytest.raises(ValueError):
+        clinical_text(note)
+
+
+@pytest.mark.parametrize(
+    "note",
+    ["HR 88, RR 18", "BP 110/70 mmHg", "Stable", "WNL, NAD", "GCS 15/15", "On O2 2L", "same", "मरीज़ स्थिर है",
+     "Temp down, eating", "SpO2 98% RA", "Afebrile"],
+)
+def test_a_terse_clinical_note_is_kept(note):
+    assert clinical_text(f" {note} ") == note

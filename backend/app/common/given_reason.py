@@ -18,6 +18,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BeforeValidator
 
 MESSAGE = "Use real words, so that others can understand the reason."
+MESSAGE_CLINICAL = "Use real words, so that the next person can act on it."
 
 _TOKEN = re.compile(r"[\u0900-\u097F]+|[^\W_]+(?:['\u2019][^\W\d_]+)?")
 _CONSONANT_RUN = re.compile(r"[bcdfghjklmnpqrstvwxz]{5,}")
@@ -59,6 +60,21 @@ def given_reason(text: str) -> str:
     return clean
 
 
+def clinical_text(text: str) -> str:
+    """A clinical note without surrounding spaces, or ValueError when it says nothing.
+
+    Looser than a reason: "HR 88, RR 18" and "GCS 15/15" are complete notes. It
+    only refuses what nobody can read: "....", "12345", "xyz", "asdfgh" (a
+    handover was saved with "....." as its assessment, QA 30 Dec 2026).
+    """
+    clean = text.strip()
+    tokens = _TOKEN.findall(clean)
+    words = [token for token in tokens if not token.isdigit()]
+    if not words or not (len(tokens) >= 2 or _readable(words[0])):
+        raise ValueError(MESSAGE_CLINICAL)
+    return clean
+
+
 def _blank_is_none(value: object) -> object:
     return None if isinstance(value, str) and not value.strip() else value
 
@@ -68,4 +84,10 @@ OptionalReason = Annotated[
     str | None,
     BeforeValidator(_blank_is_none),
     AfterValidator(lambda value: None if value is None else given_reason(value)),
+]
+ClinicalText = Annotated[str, AfterValidator(clinical_text)]
+OptionalClinicalText = Annotated[
+    str | None,
+    BeforeValidator(_blank_is_none),
+    AfterValidator(lambda value: None if value is None else clinical_text(value)),
 ]

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
-from app.common.given_reason import GivenReason, OptionalReason
+from app.common.given_reason import GivenReason, OptionalClinicalText, OptionalReason
 
 #: A clinical time may run slightly ahead of the server clock (a ward PC's
 #: clock drift); beyond this it is a typo or a time-zone slip, not care given.
@@ -77,7 +77,7 @@ class TransferRequest(BaseModel):
 
 class DischargeRequest(BaseModel):
     discharge_type: Literal["discharged", "dama", "deceased", "absconded", "transferred"]
-    discharge_summary: str | None = None
+    discharge_summary: OptionalClinicalText = None
     follow_up_date: date | None = None
     destination_facility_id: UUID | None = None
     destination_facility_name: str | None = None

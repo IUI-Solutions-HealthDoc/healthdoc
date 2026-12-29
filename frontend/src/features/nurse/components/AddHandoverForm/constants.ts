@@ -1,6 +1,7 @@
 export const DEFAULT_VALUES = {
   admission_id: "",
-  shift: "morning",
+  // Not "morning": a night nurse who missed the field filed a morning handover.
+  shift: "",
   situation: "",
   background: "",
   assessment: "",

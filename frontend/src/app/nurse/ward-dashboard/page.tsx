@@ -705,11 +705,9 @@ export default function Page() {
                     closeAction("handover");
                     return true;
                   } catch (reason) {
-                    // Surfaced, never swallowed: a handover that silently
-                    // failed to save is worse than one never attempted.
-                    setDetailError(
-                      reason instanceof ApiError ? reason.message : t("nurse.ward.handoverFailed"),
-                    );
+                    // A toast, not the page's own alert: that one stands above
+                    // the vitals, out of sight of the button just pressed.
+                    toast.error(getUserFacingError(reason, t("nurse.ward.handoverFailed")));
                     return false;
                   }
                 }}

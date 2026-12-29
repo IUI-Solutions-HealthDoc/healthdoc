@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.common.given_reason import GivenReason
+from app.common.given_reason import GivenReason, OptionalClinicalText
 
 
 class CareProgramOut(BaseModel):
@@ -63,7 +63,7 @@ class ProgramVisitCreate(BaseModel):
         default=None,
         description="Clinical indicators recorded e.g. {'hba1c': 7.2, 'bp_systolic': 128, 'bp_diastolic': 82, 'weight_kg': 74.5}",
     )
-    clinical_summary: str | None = None
+    clinical_summary: OptionalClinicalText = None
 
     @field_validator("metrics")
     @classmethod
