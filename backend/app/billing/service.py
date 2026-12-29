@@ -2307,6 +2307,14 @@ async def create_tariff(
             .where(charge_master_t.c.id == open_row.id)
             .values(effective_to=effective_from - timedelta(days=1), updated_by=created_by)
         )
+        # These statements bypass the ORM, so the automatic audit never sees them.
+        await write_audit_log(
+            db, facility_id=facility_id, user_id=created_by, action=AuditAction.UPDATE,
+            resource_type="charge_master", resource_id=open_row.id,
+            old_value={"effective_to": None},
+            new_value={"charge_code": charge_code,
+                       "effective_to": (effective_from - timedelta(days=1)).isoformat()},
+        )
 
     new_id = uuid.uuid4()
     await db.execute(
@@ -2324,6 +2332,13 @@ async def create_tariff(
             is_active=True,
             created_by=created_by,
         )
+    )
+    await write_audit_log(
+        db, facility_id=facility_id, user_id=created_by, action=AuditAction.CREATE,
+        resource_type="charge_master", resource_id=new_id,
+        new_value={"charge_code": charge_code, "description": description, "charge_category": charge_category,
+                   "unit_price": str(unit_price), "scheme_code": scheme_code,
+                   "effective_from": effective_from.isoformat()},
     )
     await db.flush()
     return new_id
@@ -2368,5 +2383,11 @@ async def deactivate_tariff(
         )
         .values(is_active=False, updated_by=updated_by)
     )
+    if result.rowcount:
+        await write_audit_log(
+            db, facility_id=facility_id, user_id=updated_by, action=AuditAction.UPDATE,
+            resource_type="charge_master", resource_id=tariff_id,
+            old_value={"is_active": True}, new_value={"charge_code": row.charge_code, "is_active": False},
+        )
     await db.flush()
     return result.rowcount > 0

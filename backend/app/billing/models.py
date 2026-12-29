@@ -189,8 +189,6 @@ class ChargeMaster(UUIDPk, Blame, Timestamps, Base):
     """
 
     __tablename__ = "charge_master"
-    __audit_resource_type__ = "charge_master"
-    __audit_facility_id_field__ = "facility_id"
 
     facility_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False)

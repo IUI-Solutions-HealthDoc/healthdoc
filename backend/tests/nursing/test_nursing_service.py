@@ -31,6 +31,13 @@ pytestmark = pytest.mark.asyncio
 NOW = datetime(2026, 8, 17, 9, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _a_hospital_for_patients_without_a_row(monkeypatch):
+    """These tests use bare patient and admission ids. The real lookup is covered by the audit
+    trail tests in tests/integration/test_role_walkthrough.py."""
+    monkeypatch.setattr("app.audit.listeners._resolve_facility", lambda *_args: uuid.UUID(int=1))
+
+
 def _vitals(patient_id, **over):
     base = dict(patient_id=patient_id, encounter_id=uuid.uuid4(), measured_at=NOW, temp_c="37.0")
     base.update(over)

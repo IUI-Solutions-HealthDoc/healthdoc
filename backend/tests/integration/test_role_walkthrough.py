@@ -445,3 +445,54 @@ def test_a_donor_has_a_name_and_a_bag_number_is_used_once(hospital):
                         headers={"Idempotency-Key": str(uuid.uuid4())})
     assert again.status_code == 409
     assert again.json()["error"]["message"] == f"Bag number {bag} is already in the stock list"
+
+
+def test_ward_records_and_prices_leave_an_entry_in_the_audit_trail(hospital):
+    """Doses, vitals, allergies, vaccinations, handovers and prices left none (QA 30 Dec 2026)."""
+    patient = hospital.patient()
+    visit = hospital.visit(patient)
+    item = hospital.prescribe(hospital.note(visit)["id"])["items"][0]["id"]
+    admission = hospital.admit(patient, visit)
+    today = datetime.now(UTC).date()
+    who = {"patient_id": str(patient), "admission_id": admission}
+
+    hospital.call("nurse", "POST", "/nursing/vitals", 201, json={**who, "temp_c": "37.2", "pulse_bpm": 82})
+    hospital.call("nurse", "POST", "/nursing/medication-administrations", 201, json={
+        **who, "prescription_item_id": item, "status": "given", "dose_given": "500 mg"})
+    hospital.call("nurse", "POST", "/nursing/intake-output", 201, json={
+        "admission_id": admission, "entry_type": "intake_oral", "volume_ml": 200})
+    hospital.call("nurse", "POST", "/nursing/handover-notes", 201, json={
+        "admission_id": admission, "shift": "morning", "situation": "Stable after surgery",
+        "background": "Admitted for observation", "assessment": "Comfortable, no fever",
+        "recommendation": "Check vitals every four hours", "handed_over_to": str(hospital.users["nurse2"])})
+    hospital.call("doctor", "POST", "/allergies", 201, json={
+        "patient_id": str(patient), "allergen_type": "drug", "substance_text": "Penicillin", "severity": "moderate"})
+    enrolment = hospital.call("nurse", "POST", "/programs/enrolments", 201, json={
+        "patient_id": str(patient), "program_code": "DIABETES_T2",
+        "enrolment_date": today.isoformat()})["id"]
+    hospital.call("nurse", "POST", f"/programs/enrolments/{enrolment}/visits", 201, json={
+        "scheduled_date": today.isoformat(), "completed_date": today.isoformat(),
+        "metrics": {"hba1c": 7.2}, "clinical_summary": "Feeling well"})
+
+    entries = _rows("SELECT resource_type, patient_id, new_value FROM audit_logs "
+                    "WHERE facility_id = :f AND action = 'create'", f=hospital.id)
+    found = {row["resource_type"]: row for row in entries}
+    for record in ("vitals", "medication_administration", "intake_output_records", "nursing_handover_notes",
+                   "allergies", "program_enrolments", "program_visits"):
+        assert found[record]["patient_id"] == patient, record
+    assert found["medication_administration"]["new_value"]["dose_given"] == "500 mg"
+    # The trail can't be erased, so what was written about the patient stays out of it.
+    assert "assessment" not in found["nursing_handover_notes"]["new_value"]
+    assert "clinical_summary" not in found["program_visits"]["new_value"]
+
+
+def test_a_new_price_and_its_withdrawal_are_in_the_audit_trail(hospital):
+    price = hospital.call("admin", "POST", "/billing/charge-master", 201, json={
+        "charge_code": "QA-SCAN", "description": "Scan", "charge_category": "radiology",
+        "unit_price": "250.00", "effective_from": datetime.now(UTC).date().isoformat()})["id"]
+    hospital.call("admin", "POST", f"/billing/charge-master/{price}/deactivate", 204)
+    entries = _rows("SELECT action, user_id, new_value FROM audit_logs WHERE facility_id = :f "
+                    "AND resource_type = 'charge_master' ORDER BY created_at", f=hospital.id)
+    assert [row["action"] for row in entries] == ["create", "update"]
+    assert entries[0]["new_value"]["unit_price"] == "250.00"
+    assert {row["user_id"] for row in entries} == {hospital.users["admin"]}

@@ -198,8 +198,10 @@ def _resolve_facility(
     """
     if facility_field is not None:
         return getattr(obj, facility_field, None)
-    if patient_id is None:
-        return None
+    return _hospital_of_patient(session, patient_id) if patient_id is not None else None
+
+
+def _hospital_of_patient(session: Session, patient_id: UUID) -> UUID | None:
     statement = text("SELECT facility_id FROM patients WHERE id = :key").bindparams(
         bindparam("key", type_=PG_UUID(as_uuid=True))
     )

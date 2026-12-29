@@ -11,6 +11,13 @@ from app.inventory.models import DrugInteraction
 from app.pharmacy.interactions import DrugInteractionConflict, check_against_existing
 
 
+@pytest.fixture(autouse=True)
+def _a_hospital_for_patients_without_a_row(monkeypatch):
+    """These tests use bare patient ids. The real lookup is covered by the audit
+    trail tests in tests/integration/test_role_walkthrough.py."""
+    monkeypatch.setattr("app.audit.listeners._hospital_of_patient", lambda _session, _patient: uuid.UUID(int=1))
+
+
 @pytest.mark.asyncio
 async def test_allergy_check_unit_moderate_severity(db):
     patient_id = uuid.uuid4()
