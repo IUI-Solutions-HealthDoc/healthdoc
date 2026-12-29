@@ -21,6 +21,8 @@ export interface WaitingQueueSummary {
   room_number: string | null;
   waiting_count: number;
   next_tokens: string[];
+  /** The head of department paused this queue; its patients keep their place. */
+  paused?: boolean;
 }
 
 /** Whose screen it is, and which clock it keeps. */

@@ -11,9 +11,11 @@ import {
   type PlatformLocations,
 } from "@/features/platform/api";
 import { ControlRoomOfficers } from "@/features/platform/ControlRoomOfficers";
+import { usePageTitle } from "@/lib/use-page-title";
 
 export default function SuperadminOfficersPage() {
   const { t } = useLocale();
+  usePageTitle(t("platform.officersTitle"));
   const [locations, setLocations] = useState<PlatformLocations | null>(null);
   const [facilities, setFacilities] = useState<PlatformFacility[]>([]);
   const [addOfficerOpen, setAddOfficerOpen] = useState(false);

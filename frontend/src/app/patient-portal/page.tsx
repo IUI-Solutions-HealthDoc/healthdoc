@@ -13,6 +13,7 @@ import { ReleasedDocumentsTab } from "@/features/patientPortal/components/Releas
 import { ApiError, formatDateTime } from "@/lib/api";
 import { formatAbhaNumber } from "@/lib/format-abha";
 import { useLocale, translate } from "@/lib/i18n";
+import { usePageTitle } from "@/lib/use-page-title";
 
 type ViewState =
   | { status: "loading" }
@@ -82,6 +83,7 @@ function UnboundPortal() {
 
 export default function Page() {
   const { t } = useLocale();
+  usePageTitle(t("patientPortal.title"));
   const verificationLabel = (method: "abha_otp" | "in_person_document") =>
     method === "abha_otp" ? t("patientPortal.verify.abhaOtp") : t("patientPortal.verify.inPerson");
   const [view, setView] = useState<ViewState>({ status: "loading" });

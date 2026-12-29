@@ -22,6 +22,9 @@
  * departmental view. Giving admins a cross-department version is a real feature
  * with its own scoping questions, not a dropdown.
  */
+import RefreshIcon from "@mui/icons-material/Refresh";
+import IconButton from "@mui/material/IconButton";
+import Tooltip from "@mui/material/Tooltip";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -30,7 +33,7 @@ import { ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { humanizeCode } from "@/lib/format-age";
 import { formatQuantity } from "@/lib/format-quantity";
-import { useLocale, translate } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import {
   getOverview,
@@ -40,7 +43,7 @@ import {
   listPendingLabOrders,
 } from "./api";
 import { OutstandingLabWork } from "./OutstandingLabWork";
-import { QueueHandOver } from "./QueueHandOver";
+import { QueueCard } from "./QueueCard";
 import { RosterManager } from "./RosterManager";
 import type {
   DepartmentWorkload,
@@ -49,6 +52,7 @@ import type {
   PendingApproval,
   PendingLabOrder,
 } from "./types";
+import { usePageTitle } from "@/lib/use-page-title";
 
 /**
  * The business date, as the FACILITY reckons it.
@@ -69,6 +73,19 @@ function facilityToday(timezone: string): string {
   }).format(new Date());
 }
 
+/** The page's sections, in order: the link bar and the headings share the ids. */
+const SECTIONS: readonly { id: string; labelKey: MessageKey }[] = [
+  { id: "hod-queues", labelKey: "hod.queuesSection" },
+  { id: "hod-indents", labelKey: "hod.nav.indents" },
+  { id: "hod-roster", labelKey: "hod.roster.title" },
+  { id: "hod-lab", labelKey: "hod.nav.lab" },
+];
+
+function goToSection(id: string) {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById(id)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+}
+
 function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
   return (
     <div className="rounded border border-border p-4">
@@ -80,6 +97,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: str
 
 export function HodDashboard() {
   const { localizeField, t, locale } = useLocale();
+  usePageTitle(t("sidebar.hodDashboard"));
   const { user, loading: sessionLoading } = useCurrentUser();
   const department = user?.department ?? null;
 
@@ -152,7 +170,7 @@ export function HodDashboard() {
   }
 
   return (
-    <div className="space-y-8 p-6">
+    <div className="space-y-6 p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">
@@ -160,7 +178,7 @@ export function HodDashboard() {
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">{t("hod.ui.queuesWorkloadAndApprovalsForTimezone", { timezone: formatDate(facilityToday(user!.facility.timezone), locale), name_hi: localizeField(user!.facility.name, user!.facility.name_hi) })}</p>
         </div>
-        <div className="flex items-baseline gap-4">
+        <div className="flex items-center gap-2">
           {/* The waiting-room wall screen for this department. It opens in a
               new tab so it can be dragged to the TV without leaving the
               dashboard (QA Dec 2026: nobody could find the display). */}
@@ -172,11 +190,32 @@ export function HodDashboard() {
           >
             {t("hod.openWaitingDisplay")}
           </a>
-          <button type="button" className="text-sm underline" onClick={() => void load()}>
-            {t("common.refresh")}
-          </button>
+          <Tooltip title={t("common.refresh")}>
+            <span>
+              <IconButton size="small" aria-label={t("common.refresh")} disabled={loading} onClick={() => void load()}>
+                <RefreshIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
         </div>
       </div>
+
+      {/* Stays under the top bar (64px) so a long page is one click from any part. */}
+      <nav
+        aria-label={t("hod.nav.label")}
+        className="sticky top-16 z-10 -mx-1 flex flex-wrap gap-2 border-b border-border bg-background px-1 py-2"
+      >
+        {SECTIONS.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            onClick={() => goToSection(section.id)}
+            className="rounded-full border border-border px-3 py-1 text-sm font-medium hover:bg-muted"
+          >
+            {t(section.labelKey)}
+          </button>
+        ))}
+      </nav>
 
       {error ? (
         <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
@@ -221,86 +260,65 @@ export function HodDashboard() {
         </section>
       ) : null}
 
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">{t("hod.queuesSection")}</h2>
-        {overview && overview.queues.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {t("hod.noQueuesToday")}
-          </p>
-        ) : null}
-        <ul className="space-y-2">
-          {overview?.queues.map((q) => (
-            <li key={q.queue_id} className="rounded border border-border p-3 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">
-                  {q.doctor_name ?? t("common.unassigned")}
-                </span>
-                <span
-                  className={`rounded px-2 py-0.5 text-xs ${
-                    q.is_open
-                      ? "bg-green-100 text-green-800"
-                      : "bg-gray-100 text-gray-700"
-                  }`}
-                >
-                  {q.is_open ? t("hod.queueStatus.open") : t("hod.queueStatus.closed")}
-                </span>
-              </div>
-              <p className="mt-1 text-muted-foreground">
-                {t("hod.ui.waitingCountWaitingValue", {
-                  waiting_count: q.waiting_count,
-                  value: q.now_serving
-                    ? translate("hod.msg.nowServingNowServing", undefined, { now_serving: q.now_serving })
-                    : (q.completed_count ?? 0) > 0
-                      ? ` · ${t("hod.completedTodayInline", { count: q.completed_count ?? 0 })}`
-                      : ` · ${t("hod.noneCalledYet")}`,
-                })}
-                {q.now_serving && (q.completed_count ?? 0) > 0
-                  ? ` · ${t("hod.completedInline", { count: q.completed_count ?? 0 })}`
-                  : ""}
-              </p>
-              <QueueHandOver queue={q} others={overview.queues} onDone={() => void load()} />
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-xl font-semibold">{t("hod.ui.indentsAwaitingYourApprovalCount", { count: approvals.length })}</h2>
-          <Link href="/inventory?tab=indents" className="text-sm underline">
-            {t("hod.openIndentsToApprove")}
-          </Link>
-        </div>
-        <p className="text-sm text-muted-foreground">{t("hod.ui.approvalIsADepartmentalBudgetDecision")}</p>
-        {approvals.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("hod.nothingWaiting")}</p>
-        ) : (
+      <div className="grid items-start gap-8 lg:grid-cols-[3fr_2fr]">
+        <section id="hod-queues" className="scroll-mt-32 space-y-3">
+          <h2 className="text-xl font-semibold">{t("hod.queuesSection")}</h2>
+          {overview && overview.queues.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {t("hod.noQueuesToday")}
+            </p>
+          ) : null}
           <ul className="space-y-2">
-            {approvals.map((a) => (
-              <li key={a.indent_id} className="rounded border border-border p-3 text-sm">
-                <p className="font-medium">{t("hod.ui.countItemValue", { count: a.items.length, value: a.items.length === 1 ? "" : "s" })}</p>
-                <ul className="mt-1 text-muted-foreground">
-                  {a.items.map((item) => (
-                    <li key={item.item_id}>
-                      {item.item_name ?? t("hod.ui.unnamedItem")} — {formatQuantity(item.quantity_requested)}
-                    </li>
-                  ))}
-                </ul>
-              </li>
+            {overview?.queues.map((queue) => (
+              <QueueCard key={queue.queue_id} queue={queue} others={overview.queues} onDone={() => void load()} />
             ))}
           </ul>
-        )}
-      </section>
+        </section>
 
-      <OutstandingLabWork orders={labOrders} nowMs={nowMs} timezone={user!.facility.timezone} />
-
+        <section id="hod-indents" className="scroll-mt-32 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-xl font-semibold">{t("hod.ui.indentsAwaitingYourApprovalCount", { count: approvals.length })}</h2>
+            <Link href="/inventory?tab=indents" className="text-sm underline">
+              {t("hod.openIndentsToApprove")}
+            </Link>
+          </div>
+          <p className="text-sm text-muted-foreground">{t("hod.ui.approvalIsADepartmentalBudgetDecision")}</p>
+          {approvals.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("hod.nothingWaiting")}</p>
+          ) : (
+            <ul className="space-y-2">
+              {approvals.map((a) => (
+                <li key={a.indent_id} className="rounded border border-border p-3 text-sm">
+                  <p className="font-medium">{t("hod.ui.countItemValue", { count: a.items.length, value: a.items.length === 1 ? "" : "s" })}</p>
+                  <ul className="mt-1 text-muted-foreground">
+                    {a.items.map((item) => (
+                      <li key={item.item_id}>
+                        {item.item_name ?? t("hod.ui.unnamedItem")} — {formatQuantity(item.quantity_requested)}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
         </>
       ) : null}
 
-      <RosterManager
-        departmentId={department.id}
-        today={facilityToday(user!.facility.timezone)}
-      />
+      <div id="hod-roster" className="scroll-mt-32">
+        <RosterManager
+          departmentId={department.id}
+          today={facilityToday(user!.facility.timezone)}
+          timezone={user!.facility.timezone}
+        />
+      </div>
+
+      <div id="hod-lab" className="scroll-mt-32">
+        {current && !error ? (
+          <OutstandingLabWork orders={labOrders} nowMs={nowMs} timezone={user!.facility.timezone} />
+        ) : null}
+      </div>
     </div>
   );
 }

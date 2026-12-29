@@ -6,6 +6,7 @@
  * the sidebar; a second row of the same links stood here and was removed (QA
  * 26 Dec 2026), so the title names the page instead.
  */
+import { usePageTitle } from "@/lib/use-page-title";
 import { usePathname } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 
@@ -51,6 +52,7 @@ function Shell({ children }: { children: ReactNode }) {
     refresh, refreshing, facilityName,
   } = useControlRoom();
   const active = MONITOR_TABS.find((tab) => tab.href === pathname) ?? MONITOR_TABS[0];
+  usePageTitle(t(active.labelKey));
 
   if (!board.data) {
     return (

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageTitle } from "@/lib/use-page-title";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
@@ -46,6 +47,7 @@ function Inventory() {
   // who comes here asks the store for something, or decides such a request.
   const runsStore = Boolean(user?.roles?.some((role) => role === "pharmacist" || role === "admin"));
   const isHod = Boolean(user?.roles?.includes("hod"));
+  usePageTitle(t(runsStore ? "inventory.title" : "inventory.indentsTitle"));
   const [tab, setTab] = useState<StockTab>("purchase-orders");
   const [indentPrefill, setIndentPrefill] = useState<DraftLine[] | undefined>(undefined);
   const stockMovement = useRef<HTMLElement>(null);

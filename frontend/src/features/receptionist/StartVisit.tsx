@@ -7,6 +7,7 @@ import { ApiError, newIdempotencyKey } from "@/lib/api";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
 import { handPatientToConsent } from "@/features/consent/handoff";
 import { canRoleAccessPath } from "@/lib/auth/routes";
+import { localToday } from "@/lib/dates";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -22,9 +23,24 @@ import {
   type VisitType,
 } from "./types";
 
-type VisitPatient = Pick<Patient, "id" | "full_name" | "uhid" | "thid">;
+type VisitPatient = Pick<Patient, "id" | "full_name" | "uhid" | "thid"> &
+  Partial<Pick<Patient, "sex" | "dob" | "age_years">>;
 
 const RECEPTION_PRIORITIES = ["normal", "senior_citizen", "pregnant", "follow_up_recall"] as const;
+
+/** The priorities that fit this patient; the server refuses the others too. */
+function prioritiesFor(patient: VisitPatient): readonly (typeof RECEPTION_PRIORITIES)[number][] {
+  // ISO dates: comparing month-day as text tells whether this year's birthday has passed.
+  const today = localToday();
+  const age = patient.dob
+    ? Number(today.slice(0, 4)) - Number(patient.dob.slice(0, 4)) - (today.slice(5) < patient.dob.slice(5, 10) ? 1 : 0)
+    : (patient.age_years ?? null);
+  return RECEPTION_PRIORITIES.filter((value) => {
+    if (value === "pregnant") return patient.sex !== "male";
+    if (value === "senior_citizen") return age === null || age >= 60;
+    return true;
+  });
+}
 
 /** The server's 409 when this patient already has an open visit of this type today. */
 function existingOpenVisitId(reason: unknown): string | null {
@@ -341,7 +357,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
               onChange={(event) => setPriority(event.target.value)}
               disabled={busy}
             >
-              {RECEPTION_PRIORITIES.map((value) => (
+              {prioritiesFor(patient).map((value) => (
                 <option key={value} value={value}>
                   {t(`priority.${value}` as MessageKey)}
                 </option>

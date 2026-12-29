@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 import { districtName } from "@/lib/places";
 import { formatDosageForm } from "@/features/monitor/formatters";
+import { usePageTitle } from "@/lib/use-page-title";
 
 type StockStatus = "in_stock" | "low" | "out";
 
@@ -51,6 +52,7 @@ const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "IN
 
 export function PublicPharmacyStock({ facilityId }: { facilityId: string }) {
   const { locale, setLocale, localizeField, t } = useLocale();
+  usePageTitle(t("stock.title"));
   const [data, setData] = useState<PharmacyStock | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
   const [query, setQuery] = useState("");

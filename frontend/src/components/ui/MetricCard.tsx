@@ -240,7 +240,6 @@ export const MetricCard = forwardRef<HTMLDivElement, MetricCardProps>(
               sx={{
                 m: 0,
                 mb: 1,
-                fontFamily: "var(--font-ibm-plex-mono), monospace",
                 fontSize: "0.6875rem",
                 fontWeight: 600,
                 letterSpacing: "0.08em",

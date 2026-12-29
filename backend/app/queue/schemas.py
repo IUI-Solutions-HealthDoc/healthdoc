@@ -156,6 +156,7 @@ class DoctorWorklistItemOut(QueueTokenOut):
     provider_name: str
     department: str
     department_hi: str | None = None
+    queue_is_open: bool = True
 
 
 class DoctorWorklistOut(BaseModel):
@@ -210,6 +211,16 @@ class RosterAvailabilityUpdate(BaseModel):
     reason: OptionalReason = None
 
 
+class HodDashboardWaitingPatient(BaseModel):
+    """One patient still to be seen, so the head can move them or check a hand-over."""
+
+    token_id: uuid.UUID
+    token_display: str
+    priority: str
+    patient_name: str | None = None
+    patient_identifier: str | None = None
+
+
 class HodDashboardQueueSummary(BaseModel):
     queue_id: uuid.UUID
     doctor_user_id: uuid.UUID
@@ -220,8 +231,9 @@ class HodDashboardQueueSummary(BaseModel):
     now_serving: str | None
     completed_count: int = 0
     in_service_count: int = 0
- 
- 
+    waiting: list[HodDashboardWaitingPatient] = Field(default_factory=list)
+
+
 class HodDashboardRosterSummary(BaseModel):
     roster_id: uuid.UUID
     staff_user_id: uuid.UUID

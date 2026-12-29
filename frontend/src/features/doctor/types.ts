@@ -63,6 +63,8 @@ export interface QueueToken {
   provider_name?: string;
   department?: string;
   department_hi?: string | null;
+  /** False while the head of department has paused this doctor's queue. */
+  queue_is_open?: boolean;
 }
 
 // ---------------------------------------------------------------------------

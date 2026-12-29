@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { ApiError, apiErrorCode, newIdempotencyKey } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 
 import {
@@ -23,6 +24,7 @@ import type {
 interface RosterManagerProps {
   departmentId: string;
   today: string;
+  timezone: string;
 }
 
 const SHIFTS: ReadonlyArray<{ value: RosterShift; labelKey: MessageKey }> = [
@@ -30,6 +32,22 @@ const SHIFTS: ReadonlyArray<{ value: RosterShift; labelKey: MessageKey }> = [
   { value: "evening", labelKey: "hod.roster.shift.evening" },
   { value: "night", labelKey: "hod.roster.shift.night" },
 ];
+
+/** How many people a closed shift shows by initials before "+3". */
+const INITIALS_SHOWN = 4;
+
+function initialsOf(name: string): string {
+  const words = name.replace(/^(dr|mr|mrs|ms|sr)\.?\s+/i, "").split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+}
+
+/** The shift running now by the hospital's clock: 6 am to 2 pm, 2 to 10 pm, night. */
+function shiftNow(timezone: string): RosterShift {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" }).format(new Date()),
+  );
+  return hour >= 6 && hour < 14 ? "morning" : hour >= 14 && hour < 22 ? "evening" : "night";
+}
 
 /**
  * The first staff member and shift not already on the roster for the day.
@@ -78,8 +96,8 @@ function requestMessage(reason: unknown, fallback: string): string {
  * only display a roster. This form uses the existing POST/PATCH routes so a
  * real HOD can recover an empty day without a SQL seed or an engineer.
  */
-export function RosterManager({ departmentId, today }: RosterManagerProps) {
-  const { t } = useLocale();
+export function RosterManager({ departmentId, today, timezone }: RosterManagerProps) {
+  const { t, locale } = useLocale();
   const [rosterDate, setRosterDate] = useState(today);
   const [staffId, setStaffId] = useState("");
   const [roomId, setRoomId] = useState("");
@@ -92,6 +110,7 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [chosenShift, setChosenShift] = useState<RosterShift | "none" | null>(null);
   const [createKey, setCreateKey] = useState(() => newIdempotencyKey());
 
   const load = useCallback(async () => {
@@ -137,6 +156,15 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
     [rooms],
   );
 
+  // Until someone picks a shift: the one running now, or else the first with staff.
+  const openShift = useMemo(() => {
+    if (chosenShift !== null) return chosenShift;
+    const now = shiftNow(timezone);
+    return entries.some((entry) => entry.shift === now)
+      ? now
+      : SHIFTS.find((item) => entries.some((entry) => entry.shift === item.value))?.value;
+  }, [chosenShift, entries, timezone]);
+
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!staffId) {
@@ -169,11 +197,12 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
       const selected = candidateById.get(staffId);
       toast.success(
         translate("hod.msg.rosterEntryAdded"),
-        `${selected?.staff_name ?? translate("hod.roster.staffMember")} · ${shift}`,
+        `${selected?.staff_name ?? translate("hod.roster.staffMember")} · ${t(`hod.roster.shift.${shift}` as MessageKey)}`,
       );
       setCreateKey(newIdempotencyKey());
       const refreshed = await listRoster(departmentId, rosterDate);
       setEntries(refreshed);
+      setChosenShift(shift);
       const next = firstFreeSlot(candidates, refreshed, staffId, shift);
       setStaffId(next.staffId);
       setShift(next.shift);
@@ -215,7 +244,10 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
             type="date"
             min={today}
             value={rosterDate}
-            onChange={(event) => setRosterDate(event.target.value)}
+            onChange={(event) => {
+              setRosterDate(event.target.value);
+              setChosenShift(null);
+            }}
             className="block rounded-md border border-border bg-background px-3 py-2"
           />
         </label>
@@ -307,70 +339,120 @@ export function RosterManager({ departmentId, today }: RosterManagerProps) {
 
       {loading ? <p className="text-sm text-muted-foreground">{t("hod.roster.loading")}</p> : null}
       {!loading && entries.length === 0 ? (
-        <p className="rounded border border-dashed border-border p-4 text-sm text-muted-foreground">{t("hod.ui.noRosterEntriesForRosterdateAdd", { rosterDate })}</p>
+        <p className="rounded border border-dashed border-border p-4 text-sm text-muted-foreground">{t("hod.ui.noRosterEntriesForRosterdateAdd", { rosterDate: formatDate(rosterDate, locale) })}</p>
       ) : null}
       {entries.length > 0 ? (
-        <div className="surface-card overflow-hidden">
-          <table className="min-w-full border-collapse text-sm">
-            <thead className="bg-muted">
-              <tr>
-                <th className="px-4 py-3 text-left">{t("hod.ui.staff")}</th>
-                <th className="px-4 py-3 text-left">{t("monitor.shift")}</th>
-                <th className="px-4 py-3 text-left">{t("hod.ui.room")}</th>
-                <th className="px-4 py-3 text-left">{t("common.status")}</th>
-                <th className="px-4 py-3 text-right">{t("receptionist.action")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => {
-                const candidate = candidateById.get(entry.staff_user_id);
-                const room = entry.room_id ? roomById.get(entry.room_id) : null;
-                return (
-                  <tr key={entry.id} className="border-b border-border last:border-none">
-                    <td className="px-4 py-3">
-                      <span className="font-medium">
-                        {candidate?.staff_name ?? t("hod.ui.staffRecordUnavailable")}
-                      </span>
-                      {candidate?.designation ? (
-                        <span className="block text-xs text-muted-foreground">
-                          {candidate.designation}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3">
-                      {t(`hod.roster.shift.${entry.shift}` as MessageKey)}
-                    </td>
-                    <td className="px-4 py-3">{room?.room_number ?? "—"}</td>
-                    <td className="px-4 py-3">
+        <div className="space-y-2">
+          {SHIFTS.map(({ value, labelKey }) => {
+            const group = entries.filter((entry) => entry.shift === value);
+            if (group.length === 0) return null;
+            const expanded = value === openShift;
+            const names = group.map((entry) => candidateById.get(entry.staff_user_id)?.staff_name ?? "");
+            return (
+              <div key={value} className="surface-card overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-controls={`roster-${value}`}
+                  onClick={() => setChosenShift(expanded ? "none" : value)}
+                  className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left text-sm hover:bg-muted"
+                >
+                  <span className="font-semibold">{t(labelKey)}</span>
+                  <span className="text-muted-foreground">
+                    {t("hod.roster.shiftSummary", {
+                      staff: group.length,
+                      available: group.filter((entry) => entry.is_available).length,
+                    })}
+                  </span>
+                  <span className="flex gap-1" aria-hidden="true">
+                    {names.slice(0, INITIALS_SHOWN).map((name, index) => (
                       <span
-                        className={`rounded px-2 py-0.5 text-xs ${
-                          entry.is_available
-                            ? "bg-green-100 text-green-800"
-                            : "bg-amber-100 text-amber-900"
-                        }`}
+                        key={group[index].id}
+                        className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-secondary px-1 text-[0.65rem] font-semibold"
                       >
-                        {entry.is_available ? t("hod.roster.available") : t("hod.roster.unavailable")}
+                        {initialsOf(name)}
                       </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={updatingId !== null}
-                        onClick={() => void handleAvailability(entry)}
-                        className="text-sm underline disabled:opacity-50"
-                      >
-                        {updatingId === entry.id
-                          ? t("hod.roster.updating")
-                          : entry.is_available
-                            ? t("hod.ui.markUnavailable")
-                            : t("hod.ui.markAvailable")}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    ))}
+                    {names.length > INITIALS_SHOWN ? (
+                      <span className="inline-flex h-6 items-center text-xs font-semibold">+{names.length - INITIALS_SHOWN}</span>
+                    ) : null}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`ml-auto transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`}
+                  >
+                    ▾
+                  </span>
+                </button>
+                {/* Grid rows animate the height without measuring it. */}
+                <div
+                  id={`roster-${value}`}
+                  className={`grid transition-[grid-template-rows] duration-200 motion-reduce:transition-none ${
+                    expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+                  }`}
+                >
+                  <div className="overflow-hidden" inert={!expanded}>
+                    <table className="min-w-full border-collapse border-t border-border text-sm">
+                      <thead className="bg-muted">
+                        <tr>
+                          <th className="px-4 py-3 text-left">{t("hod.ui.staff")}</th>
+                          <th className="px-4 py-3 text-left">{t("hod.ui.room")}</th>
+                          <th className="px-4 py-3 text-left">{t("common.status")}</th>
+                          <th className="px-4 py-3 text-right">{t("receptionist.action")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.map((entry) => {
+                          const candidate = candidateById.get(entry.staff_user_id);
+                          const room = entry.room_id ? roomById.get(entry.room_id) : null;
+                          return (
+                            <tr key={entry.id} className="border-b border-border last:border-none">
+                              <td className="px-4 py-3">
+                                <span className="font-medium">
+                                  {candidate?.staff_name ?? t("hod.ui.staffRecordUnavailable")}
+                                </span>
+                                {candidate?.designation ? (
+                                  <span className="block text-xs text-muted-foreground">
+                                    {candidate.designation}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="px-4 py-3">{room?.room_number ?? "—"}</td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`rounded px-2 py-0.5 text-xs ${
+                                    entry.is_available
+                                      ? "bg-green-100 text-green-800"
+                                      : "bg-amber-100 text-amber-900"
+                                  }`}
+                                >
+                                  {entry.is_available ? t("hod.roster.available") : t("hod.roster.unavailable")}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <button
+                                  type="button"
+                                  disabled={updatingId !== null}
+                                  onClick={() => void handleAvailability(entry)}
+                                  className="text-sm underline disabled:opacity-50"
+                                >
+                                  {updatingId === entry.id
+                                    ? t("hod.roster.updating")
+                                    : entry.is_available
+                                      ? t("hod.ui.markUnavailable")
+                                      : t("hod.ui.markAvailable")}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </section>

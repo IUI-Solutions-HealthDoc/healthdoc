@@ -127,6 +127,9 @@ function emptyRecord(surgeonId: string, startedAt = "") {
   };
 }
 
+/** The buttons stay in view when a narrow window makes the table scroll. */
+const stickyActions = { position: "sticky", right: 0, bgcolor: "background.paper", zIndex: 1 } as const;
+
 export function OtDashboard() {
   const { t } = useLocale();
   const [schedules, setSchedules] = useState<OtSchedule[]>([]);
@@ -486,7 +489,7 @@ export function OtDashboard() {
               <TableCell sx={{ fontWeight: 700 }}>{t("ot.col.procedure")}</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>{t("ot.col.whoSafety")}</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>{t("ot.col.status")}</TableCell>
-              <TableCell align="right" sx={{ fontWeight: 700 }}>{t("ot.col.actions")}</TableCell>
+              <TableCell align="right" sx={{ fontWeight: 700, ...stickyActions, bgcolor: "grey.100" }}>{t("ot.col.actions")}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -517,12 +520,12 @@ export function OtDashboard() {
                 <TableRow key={sch.id} hover>
                   <TableCell>
                     <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{sch.theatre_number}</Typography>
-                    <Typography variant="caption" color="text.secondary">{slotLabel}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>{slotLabel}</Typography>
                   </TableCell>
 
                   <TableCell>
                     <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{sch.patient_name || "—"}</Typography>
-                    <Typography variant="caption" color="text.secondary">{sch.patient_uhid || "—"}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>{sch.patient_uhid || "—"}</Typography>
                   </TableCell>
 
                   <TableCell>
@@ -531,13 +534,7 @@ export function OtDashboard() {
 
                   <TableCell>
                     {sch.status === "cancelled" ? (
-                      <Chip
-                        label={t("ot.status.cancelled")}
-                        size="small"
-                        color="default"
-                        variant="outlined"
-                        sx={{ fontWeight: 600 }}
-                      />
+                      "—"
                     ) : sch.surgical_safety_confirmed || phasesDone === 3 ? (
                       <Chip
                         icon={<CheckIcon fontSize="small" />}
@@ -582,10 +579,13 @@ export function OtDashboard() {
                       {isOverdue && <Chip label={t("ot.status.overdue")} size="small" color="error" variant="outlined" sx={{ fontWeight: 700 }} />}
                       {isOverrun && <Chip label={t("ot.status.overrun")} size="small" color="error" variant="outlined" sx={{ fontWeight: 700 }} />}
                     </Box>
+                    {sch.status === "cancelled" && sch.cancel_reason && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{sch.cancel_reason}</Typography>
+                    )}
                   </TableCell>
 
-                  <TableCell align="right">
-                    <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
+                  <TableCell align="right" sx={stickyActions}>
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, justifyContent: "flex-end", "& .MuiButton-root": { whiteSpace: "nowrap", flexShrink: 0 } }}>
                       {sch.status === "completed" && (
                         <Button
                           size="small"

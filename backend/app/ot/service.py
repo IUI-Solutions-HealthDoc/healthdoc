@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admissions.models import Admission
 from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
-from app.common.patient_scope import require_patient_scope, require_visit_scope
+from app.common.patient_scope import facility_timezone, require_patient_scope, require_visit_scope
 from app.opd.models import Visit
 from app.ot.models import OtRecord, OtSchedule
 from app.ot.schemas import (
@@ -368,6 +368,22 @@ async def start_ot_case(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Cannot start case with status '{schedule.status}'.",
+        )
+
+    # A case booked for another day was started with one press of the wrong row
+    # (HOD sheet, bug 9). Two hours of grace, for a list that runs past midnight.
+    now = datetime.now(timezone.utc)
+    booked = schedule.scheduled_start if schedule.scheduled_start.tzinfo else schedule.scheduled_start.replace(tzinfo=timezone.utc)
+    zone = await facility_timezone(db, facility_id)
+    booked_day = booked.astimezone(zone).date()
+    if booked_day > now.astimezone(zone).date() and booked - now > timedelta(hours=2):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "booked_for_a_later_day",
+                "message": f"This case is booked for {booked_day.day} {booked_day:%b %Y}. "
+                           "If the surgery is brought forward, cancel it and book it again.",
+            },
         )
 
     chk = schedule.pre_op_checklist or {}

@@ -30,6 +30,7 @@ import {
   registerPregnancy,
   type Pregnancy,
 } from "./api";
+import { usePageTitle } from "@/lib/use-page-title";
 
 type Found = { id: string; uhid: string; full_name: string; age_years?: number | null; sex?: string | null };
 const input = "w-full rounded-md border border-border px-2 py-1.5 text-sm";
@@ -83,6 +84,7 @@ function message(reason: unknown, fallback: string): string {
 
 export function MchPage() {
   const { t } = useLocale();
+  usePageTitle(t("mch.title"));
   const [term, setTerm] = useState("");
   const [patient, setPatient] = useState<Found | null>(null);
   const [pregnancies, setPregnancies] = useState<Pregnancy[] | null>(null);
