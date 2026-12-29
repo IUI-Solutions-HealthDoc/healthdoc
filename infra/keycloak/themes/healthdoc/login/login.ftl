@@ -30,7 +30,7 @@
         <div class="cards">
           <div class="card">
             <div class="icon icon-blue" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
-            <div><h3>ABDM integration</h3><p>M1/M2/M3 sandbox verification in progress</p></div>
+            <div><h3>ABDM integration</h3><p>Tested on the ABDM sandbox, certification in progress</p></div>
           </div>
           <div class="card">
             <div class="icon icon-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
@@ -42,7 +42,7 @@
           </div>
           <div class="card">
             <div class="icon icon-cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15.477 12.89 1.515 8.526a.5.5 0 0 1-.81.47l-3.58-2.687a1 1 0 0 0-1.197 0l-3.586 2.686a.5.5 0 0 1-.81-.469l1.514-8.526"/><circle cx="12" cy="8" r="6"/></svg></div>
-            <div><h3>Radiology</h3><p>Imaging integration requires facility setup</p></div>
+            <div><h3>Radiology</h3><p>X-ray and scan requests, images and reports</p></div>
           </div>
         </div>
       </div>
