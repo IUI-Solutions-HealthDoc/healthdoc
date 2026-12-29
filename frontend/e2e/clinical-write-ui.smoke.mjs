@@ -27,7 +27,9 @@ const unit = { id: randomUUID(), donor_id: randomUUID(), bag_number: "SYNTH-BAG-
 let session, page, submission, crossmatch, issued;
 const posts = { form: [], crossmatch: [], issue: [] }, errors = [];
 const uncertainText = "Save outcome is not confirmed.";
-const waitText = (text) => page.waitForFunction((value) => document.querySelector("#main-content")?.textContent.includes(value),
+// A window sits beside the page, not inside it.
+const waitText = (text) => page.waitForFunction((value) => [...document.querySelectorAll("#main-content, [role=dialog]")]
+  .some((node) => node.textContent.includes(value)),
   { timeout: 30000 }, text);
 async function evidence(name) {
   const screenshot = `clinical-write-${report.checks.length + 1}.png`;
@@ -80,7 +82,7 @@ try {
   });
   await open(page, "/forms");
   await page.locator('input[placeholder^="Search patient by"]').fill(patient.uhid);
-  await click(page, "Find");
+  await click(page, "Find patient");
   await page.locator('input[placeholder="Synthetic retry answer"]').fill("Synthetic immutable answer");
   await click(page, "Submit Clinical Form"); await waitText(uncertainText);
   assert.equal(posts.form.length, 1);
