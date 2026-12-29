@@ -4,6 +4,7 @@ import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertCircle,
   Clock,
@@ -977,14 +978,10 @@ export function LabWorklistPanel() {
 
       {/* Specimen Rejection Modal */}
       {rejectModalOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Overlay onClose={() => setRejectModalOpen(false)} labelledBy="window-title-labworklistpanel-1" className="z-[60]">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="font-semibold text-base text-foreground flex items-center gap-2 text-red-600 dark:text-red-400">
+              <h3 id="window-title-labworklistpanel-1" className="font-semibold text-base text-foreground flex items-center gap-2 text-red-600 dark:text-red-400">
                 <AlertCircle size={18} /> {t("lab.rejectSpecimenTitle")}
               </h3>
               <button
@@ -1044,19 +1041,15 @@ export function LabWorklistPanel() {
               </button>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Specimen Timeline Modal */}
       {timelineModalOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Overlay onClose={() => setTimelineModalOpen(false)} labelledBy="window-title-labworklistpanel-2" className="z-[60]">
           <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="font-semibold text-base text-foreground flex items-center gap-2">
+              <h3 id="window-title-labworklistpanel-2" className="font-semibold text-base text-foreground flex items-center gap-2">
                 <History size={18} />{" "}{t("lab.ui.specimenAuditTimeline")}</h3>
               <button
                 type="button"
@@ -1103,7 +1096,7 @@ export function LabWorklistPanel() {
               >{t("common.close")}</button>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );

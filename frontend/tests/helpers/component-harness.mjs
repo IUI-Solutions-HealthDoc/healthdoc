@@ -3,6 +3,21 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { i18nStub } from "./i18n-stub.mjs";
 
+/**
+ * Two plain building blocks used on many screens. The search bar runs as it
+ * is; a window is reduced to its box, because the real one draws itself at the
+ * end of the page, which this harness doesn't have.
+ */
+const sharedParts = {
+  "@/components/common/PatientSearchBar": (dependencies) => compile(
+    new URL("../../src/components/common/PatientSearchBar.tsx", import.meta.url),
+    { "react/jsx-runtime": dependencies["react/jsx-runtime"], "lucide-react": { AlertCircle: "icon", Search: "icon" } },
+  ),
+  "@/components/ui/Overlay": () => ({
+    Overlay: ({ onClose, children }) => ({ type: "section", props: { role: "dialog", onClose, children } }),
+  }),
+};
+
 export function compile(url, dependencies) {
   const code = ts.transpileModule(readFileSync(url, "utf8"), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX,
@@ -10,6 +25,7 @@ export function compile(url, dependencies) {
   const exports = {};
   new Function("require", "exports", code)((name) => {
     if (name === "@/lib/i18n" && !(name in dependencies)) return i18nStub;
+    if (name in sharedParts && !(name in dependencies)) return sharedParts[name](dependencies);
     assert.ok(name in dependencies, `Unexpected dependency ${name}`);
     return dependencies[name];
   }, exports);

@@ -1336,6 +1336,39 @@ async def _publish_critical_alert(
             pass
 
 
+async def _alert_accessions(db: AsyncSession, alerts: list[CriticalAlert]) -> dict[uuid.UUID, str]:
+    """The sample or scan number behind each alert.
+
+    An alert keeps only its order. The window showed the first eight characters
+    of that id, which nobody in the hospital can look up.
+    """
+    order_ids = {alert.order_id for alert in alerts if alert.order_id is not None}
+    if not order_ids:
+        return {}
+    from app.radiology.models import RadiologyOrderItem
+
+    numbers: dict[tuple[uuid.UUID, str], str] = {}
+    for order_id, code, number in (
+        await db.execute(
+            select(LabOrderItem.order_id, LabOrderItem.test_code, LabOrderItem.accession_number)
+            .where(LabOrderItem.order_id.in_(order_ids))
+        )
+    ).all():
+        numbers[(order_id, code or "UNKNOWN")] = number
+    for order_id, modality, number in (
+        await db.execute(
+            select(RadiologyOrderItem.order_id, RadiologyOrderItem.modality, RadiologyOrderItem.accession_number)
+            .where(RadiologyOrderItem.order_id.in_(order_ids))
+        )
+    ).all():
+        numbers.setdefault((order_id, modality.upper()[:20]), number)
+    return {
+        alert.id: numbers[(alert.order_id, alert.test_code)]
+        for alert in alerts
+        if (alert.order_id, alert.test_code) in numbers
+    }
+
+
 @router.get(
     "/critical-alerts",
     response_model=CriticalAlertListOut,
@@ -1392,19 +1425,18 @@ async def list_critical_alerts(
         ).all()
         ward_by_patient = dict(ward_rows)
 
+    accessions = await _alert_accessions(db, items)
     enriched: list[CriticalAlertOut] = []
     for x in items:
         out = CriticalAlertOut.model_validate(x)
         brief = briefs.get(x.patient_id)
-        updates: dict[str, object] = {}
+        updates: dict[str, object] = {"accession_number": accessions.get(x.id)}
         if brief is not None:
             updates["patient_name"] = brief.patient_name
             updates["patient_uhid"] = brief.patient_uhid
         if x.patient_id in ward_by_patient:
             updates["ward_name"] = ward_by_patient[x.patient_id]
-        if updates:
-            out = out.model_copy(update=updates)
-        enriched.append(out)
+        enriched.append(out.model_copy(update=updates))
 
     next_cursor = items[0].created_at.isoformat() if items else None
     return CriticalAlertListOut(

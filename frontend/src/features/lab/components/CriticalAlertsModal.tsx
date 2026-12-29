@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle, Clock, X } from "lucide-react";
 import { acknowledgeCriticalAlert, listCriticalAlerts } from "@/features/lab/api";
 import type { CriticalAlert } from "@/features/lab/types";
+import { Overlay } from "@/components/ui/Overlay";
 import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 
@@ -68,12 +69,7 @@ export function CriticalAlertsModal({
   const unackCount = alerts.filter((a) => a.status === "unacknowledged").length;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="critical-alerts-title"
-    >
+    <Overlay onClose={onClose} labelledBy="critical-alerts-title">
       <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-red-200 bg-card shadow-2xl dark:border-red-900/50">
         <div className="flex items-center justify-between border-b border-border bg-red-50/70 px-6 py-4 dark:bg-red-950/30">
           <div className="flex items-center gap-3">
@@ -151,6 +147,9 @@ export function CriticalAlertsModal({
           ) : (
             alerts.map((alert) => {
               const isUnack = alert.status === "unacknowledged";
+              // A critical scan has a finding, not a measured value: its
+              // stored "1 critical_finding" is a marker, not a result.
+              const isScan = alert.unit === "critical_finding";
               return (
                 <div
                   key={alert.id}
@@ -167,10 +166,12 @@ export function CriticalAlertsModal({
                           {t("lab.critical.panicBadge")}
                         </span>
                         <span className="font-semibold text-sm text-foreground">
-                          {alert.analyte_name} ({alert.analyte_code})
+                          {isScan || alert.analyte_code === alert.analyte_name
+                            ? alert.analyte_name
+                            : `${alert.analyte_name} (${alert.analyte_code})`}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {t("lab.critical.inTest", { code: alert.test_code })}
+                          {isScan ? t("lab.critical.scanKind", { kind: alert.test_code }) : t("lab.critical.inTest", { code: alert.test_code })}
                         </span>
                       </div>
                       <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-3">
@@ -180,33 +181,41 @@ export function CriticalAlertsModal({
                         <span className="font-medium text-foreground">
                           {alert.patient_name
                             ? `${alert.patient_name}${alert.patient_uhid ? ` (${alert.patient_uhid})` : ""}`
-                            : `${t("lab.critical.patientId")} ${alert.patient_id.slice(0, 8)}...`}
+                            : t("lab.critical.patientUnnamed")}
                         </span>
                         {alert.ward_name ? (
                           <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                             {alert.ward_name}
                           </span>
                         ) : null}
-                        <span>
-                          {t("lab.critical.orderId")}{" "}
-                          <code className="text-foreground">{alert.order_id.slice(0, 8)}...</code>
-                        </span>
+                        {alert.accession_number ? (
+                          <span>
+                            {t("lab.critical.accession")}{" "}
+                            <code className="text-foreground">{alert.accession_number}</code>
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 
-                    <div className="text-right">
-                      <div className="text-2xl font-black text-red-600 dark:text-red-400">
-                        {alert.value}{" "}
-                        <span className="text-sm font-normal text-muted-foreground">{alert.unit || ""}</span>
+                    {isScan ? (
+                      <div className="text-sm font-semibold text-red-600">{t("lab.critical.scanFinding")}</div>
+                    ) : (
+                      <div className="text-right">
+                        <div className="text-2xl font-black text-red-600 dark:text-red-400">
+                          {alert.value}{" "}
+                          <span className="text-sm font-normal text-muted-foreground">{alert.unit || ""}</span>
+                        </div>
+                        {alert.critical_high != null || alert.critical_low != null ? (
+                          <div className="text-[11px] text-muted-foreground">
+                            {t("lab.critical.thresholdLabel")}{" "}
+                            {[
+                              alert.critical_low != null ? t("lab.critical.thresholdLow", { value: alert.critical_low }) : null,
+                              alert.critical_high != null ? t("lab.critical.thresholdHigh", { value: alert.critical_high }) : null,
+                            ].filter(Boolean).join(" · ")}
+                          </div>
+                        ) : null}
                       </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {t("lab.critical.thresholdLabel")}{" "}
-                        {alert.critical_high != null &&
-                          t("lab.critical.thresholdHigh", { value: alert.critical_high })}
-                        {alert.critical_low != null &&
-                          t("lab.critical.thresholdLow", { value: alert.critical_low })}
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-border/60">
@@ -262,6 +271,6 @@ export function CriticalAlertsModal({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

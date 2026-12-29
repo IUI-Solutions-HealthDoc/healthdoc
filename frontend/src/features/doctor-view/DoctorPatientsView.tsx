@@ -5,7 +5,7 @@
  * daily figures. A doctor sees their own; the administrator picks a doctor.
  * A failed load says so instead of showing "no patients".
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/common/PageHeader";
@@ -48,6 +48,12 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  // Refresh often brings back the same rows, and then nothing on the page
+  // moved: people pressed it again and again (bug sheet, 29 Dec 2026).
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  // Only the newest request may write the page: a slow reply for the doctor
+  // chosen before must not appear under the name of the one chosen now.
+  const request = useRef(0);
 
   useEffect(() => {
     if (!pickDoctor) return;
@@ -65,14 +71,18 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
       setError(t("doctorView.errInvalidDateRange"));
       return;
     }
+    const current = ++request.current;
     setLoading(true);
     try {
-      setData(await getDoctorPatients(dateFrom, dateTo, pickDoctor ? doctorId : undefined));
+      const next = await getDoctorPatients(dateFrom, dateTo, pickDoctor ? doctorId : undefined);
+      if (current !== request.current) return;
+      setData(next);
+      setUpdatedAt(new Date());
       setError(null);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("doctorView.errLoad"));
+      if (current === request.current) setError(reason instanceof ApiError ? reason.message : t("doctorView.errLoad"));
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }, [dateFrom, dateTo, doctorId, pickDoctor, t]);
 
@@ -90,11 +100,20 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
         title={pickDoctor ? t("doctorView.adminTitle") : t("doctorView.title")}
         subtitle={t("doctorView.intro")}
         actions={
-          <RefreshButton
-            onClick={() => void load()}
-            loading={loading}
-            disabled={pickDoctor && !doctorId}
-          />
+          <>
+            {updatedAt ? (
+              <span role="status" className="text-xs text-muted-foreground">
+                {t("common.updatedAt", {
+                  time: updatedAt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" }),
+                })}
+              </span>
+            ) : null}
+            <RefreshButton
+              onClick={() => void load()}
+              loading={loading}
+              disabled={pickDoctor && !doctorId}
+            />
+          </>
         }
       />
 
@@ -107,7 +126,7 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
               name="doctor_id"
               value={doctorId}
               disabled={!doctors?.length}
-              onChange={(e) => setDoctorId(e.target.value)}
+              onChange={(e) => { setData(null); setError(null); setDoctorId(e.target.value); }}
               className="mt-1.5 h-9 min-w-[11rem] rounded-md border border-border bg-card pl-2.5 pr-9 text-sm"
             >
               <option value="">

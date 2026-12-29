@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   Activity,
   AlertOctagon,
@@ -363,13 +364,13 @@ export function IntegrationConsole() {
 
       {/* Payload Inspection Modal */}
       {inspectItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => setInspectItem(null)} labelledBy="window-title-integrationconsole-1">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <Lock className="h-5 w-5 text-emerald-500" />
                 <div>
-                  <h3 className="text-lg font-bold text-card-foreground">{t("integration.modal.title")}</h3>
+                  <h3 id="window-title-integrationconsole-1" className="text-lg font-bold text-card-foreground">{t("integration.modal.title")}</h3>
                   <p className="text-xs text-muted-foreground">{t("integration.modal.subtitle")}</p>
                 </div>
               </div>
@@ -416,7 +417,7 @@ export function IntegrationConsole() {
               </div>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
     </PageShell>
   );

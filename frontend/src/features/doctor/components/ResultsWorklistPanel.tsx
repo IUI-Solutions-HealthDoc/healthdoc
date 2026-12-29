@@ -4,6 +4,9 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
+import { Search } from "lucide-react";
+
+import { RefreshButton } from "@/components/common/RefreshButton";
 import { Button } from "@/components/ui/Button";
 import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
@@ -12,7 +15,7 @@ import { meridian } from "@/styles/theme";
 import { formatDateTime } from "../lib/formatters";
 import { doctorPanelSx, doctorButtonSx } from "../panelSx";
 import type { OrderPriority, ResultWorklistItem } from "../types";
-import type { ResultsFilter } from "../hooks/useResults";
+import type { ResultsView } from "../api";
 import { CriticalBadge } from "./CriticalBadge";
 import { useLocale, translate } from "@/lib/i18n";
 
@@ -25,24 +28,46 @@ const PRIORITY_BADGE: Record<OrderPriority, BadgeVariant> = {
 export interface ResultsWorklistPanelProps {
   items: ResultWorklistItem[];
   loading: boolean;
-  filter: ResultsFilter;
+  /** The last read failed, so an empty list says nothing about results. */
+  failed: boolean;
+  onRefresh: () => void;
+  filter: ResultsView;
   counts: { total: number; unread: number; critical: number };
+  search: string;
+  onSearchChange: (text: string) => void;
+  /** The list on screen is narrowed by a search. */
+  searching: boolean;
+  page: number;
+  rowsPerPage: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  onRowsPerPageChange: (rowsPerPage: number) => void;
   selectedId: string | null;
-  onFilterChange: (f: ResultsFilter) => void;
+  onFilterChange: (f: ResultsView) => void;
   onSelect: (item: ResultWorklistItem) => void;
 }
 
 export function ResultsWorklistPanel({
   items,
   loading,
+  failed,
+  onRefresh,
   filter,
   counts,
+  search,
+  onSearchChange,
+  searching,
+  page,
+  rowsPerPage,
+  total,
+  onPageChange,
+  onRowsPerPageChange,
   selectedId,
   onFilterChange,
   onSelect,
 }: ResultsWorklistPanelProps) {
   const { t } = useLocale();
-  const filters: { value: ResultsFilter; label: string; count: number }[] = [
+  const filters: { value: ResultsView; label: string; count: number }[] = [
     { value: "all", label: t("common.all"), count: counts.total },
     { value: "unread", label: translate("doctor.ui.awaitingSignOff"), count: counts.unread },
     { value: "critical", label: translate("equipment.critical"), count: counts.critical },
@@ -52,7 +77,6 @@ export function ResultsWorklistPanel({
     {
       key: "accession_number",
       label: translate("lab.col.accession"),
-      sortable: true,
       width: 170,
       render: (row) => (
         <Box>
@@ -68,7 +92,6 @@ export function ResultsWorklistPanel({
     {
       key: "patient_name",
       label: translate("common.patient"),
-      sortable: true,
       render: (row) => (
         <Box>
           <Typography sx={{ fontWeight: 600, fontSize: "0.875rem" }}>{row.patient_name}</Typography>
@@ -81,7 +104,6 @@ export function ResultsWorklistPanel({
     {
       key: "test_name",
       label: translate("doctor.msg.testStudy"),
-      sortable: true,
       render: (row) => (
         <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", gap: 0.75 }}>
           <Typography sx={{ fontSize: "0.875rem" }}>{row.test_name}</Typography>
@@ -117,7 +139,6 @@ export function ResultsWorklistPanel({
     {
       key: "reported_at",
       label: translate("nurse.msg.reported"),
-      sortable: true,
       align: "right",
       width: 150,
       render: (row) =>
@@ -138,25 +159,34 @@ export function ResultsWorklistPanel({
 
   return (
     <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
-      <Stack direction="row" spacing={2} sx={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-        <Box>
-          <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{t("sidebar.results")}</Typography>
-          <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.25 }}>{t("doctor.ui.labAndRadiologyResultsForYour")}</Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          {filters.map((f) => (
-            <Button
-              key={f.value}
-              size="small"
-              variant={filter === f.value ? "contained" : "outlined"}
-              sx={doctorButtonSx}
-              onClick={() => onFilterChange(f.value)}
-            >
-              {f.label} ({f.count})
-            </Button>
-          ))}
-        </Stack>
-      </Stack>
+      <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("doctor.ui.labAndRadiologyResultsForYour")}</Typography>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-56 flex-1">
+          <Search aria-hidden className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <input
+            type="search"
+            autoComplete="off"
+            aria-label={t("doctor.results.searchLabel")}
+            placeholder={t("doctor.results.searchPlaceholder")}
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+            className="w-full rounded-lg border border-input bg-background py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+          />
+        </div>
+        {filters.map((f) => (
+          <Button
+            key={f.value}
+            size="small"
+            variant={filter === f.value ? "contained" : "outlined"}
+            aria-pressed={filter === f.value}
+            sx={doctorButtonSx}
+            onClick={() => onFilterChange(f.value)}
+          >
+            {f.label} ({f.count})
+          </Button>
+        ))}
+        <RefreshButton loading={loading} onClick={onRefresh} />
+      </div>
 
       <DataTable<ResultWorklistItem>
         columns={columns}
@@ -165,7 +195,12 @@ export function ResultsWorklistPanel({
         getRowId={(r) => r.id}
         onRowClick={onSelect}
         selectedRowId={selectedId}
-        emptyMessage={t("doctor.ui.noResultsInThisView")}
+        emptyMessage={failed ? "—" : searching ? t("doctor.results.noMatch") : t("doctor.ui.noResultsInThisView")}
+        page={page}
+        rowsPerPage={rowsPerPage}
+        totalCount={total}
+        onPageChange={onPageChange}
+        onRowsPerPageChange={onRowsPerPageChange}
       />
     </Box>
   );

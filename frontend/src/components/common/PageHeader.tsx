@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
+
+import { usePageTitle } from "@/lib/use-page-title";
 
 type PageHeaderProps = {
   title: string;
@@ -20,13 +22,7 @@ export function PageHeader({
   actions,
   className = "",
 }: PageHeaderProps) {
-  useEffect(() => {
-    const previous = document.title;
-    document.title = `${title} · HealthDoc HIMS`;
-    return () => {
-      document.title = previous;
-    };
-  }, [title]);
+  usePageTitle(title);
 
   return (
     <div

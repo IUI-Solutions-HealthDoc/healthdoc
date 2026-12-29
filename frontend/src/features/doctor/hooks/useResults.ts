@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
+import { getUserFacingError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import {
   createDoctorReview,
@@ -11,6 +12,8 @@ import {
   getReviewsForItem,
   listResultsWorklist,
   updateDoctorReview,
+  type ResultsPage,
+  type ResultsView,
 } from "../api";
 import type {
   DoctorReview,
@@ -20,7 +23,7 @@ import type {
   ResultWorklistItem,
 } from "../types";
 
-export type ResultsFilter = "all" | "unread" | "critical";
+const NO_COUNTS: ResultsPage["counts"] = { total: 0, unread: 0, critical: 0 };
 
 /**
  * Owns the results worklist and the currently opened result.
@@ -32,9 +35,15 @@ export type ResultsFilter = "all" | "unread" | "critical";
 export function useResults() {
   const { t } = useLocale();
   const [items, setItems] = useState<ResultWorklistItem[]>([]);
+  const [counts, setCounts] = useState(NO_COUNTS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ResultsFilter>("all");
+  const [filter, setView] = useState<ResultsView>("all");
+  /** What is typed, and what the list was last asked for. */
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setPageSize] = useState(25);
 
   const [selected, setSelected] = useState<ResultWorklistItem | null>(null);
   const [labVersions, setLabVersions] = useState<LabResult[]>([]);
@@ -44,41 +53,49 @@ export function useResults() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [signing, setSigning] = useState(false);
 
+  // Typing is one search, not one request per letter.
   useEffect(() => {
-    let alive = true;
-    listResultsWorklist()
-      .then((rows) => alive && setItems(rows))
-      .catch(
-        (e) =>
-          alive &&
-          setError(e instanceof Error ? e.message : t("doctor.toast.loadResultsFailed")),
-      )
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [t]);
+    const timer = setTimeout(() => {
+      const next = searchText.trim();
+      if (next === search) return;
+      setSearch(next);
+      setPage(0);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchText, search]);
 
-  const isOutstanding = (i: ResultWorklistItem) =>
-    Boolean(i.result_status) && i.review_status !== "signed_off";
+  // Only the newest request may fill the list: a slow reply for the last
+  // search must not replace the one now on screen.
+  const listing = useRef(0);
+  const refresh = useCallback(async () => {
+    const request = ++listing.current;
+    setLoading(true);
+    try {
+      const result = await listResultsWorklist({ view: filter, search, limit: rowsPerPage, offset: page * rowsPerPage });
+      if (request !== listing.current) return;
+      setItems(result.items);
+      setCounts(result.counts);
+      setError(null);
+      // The last row of the last page was signed off: step back to a page that exists.
+      const total = result.counts[filter === "all" ? "total" : filter];
+      if (page > 0 && page * rowsPerPage >= total) setPage(Math.max(0, Math.ceil(total / rowsPerPage) - 1));
+    } catch (e) {
+      if (request !== listing.current) return;
+      setItems([]);
+      setError(getUserFacingError(e, t("doctor.toast.loadResultsFailed")));
+    } finally {
+      if (request === listing.current) setLoading(false);
+    }
+  }, [filter, search, page, rowsPerPage, t]);
 
-  const isCriticalResult = (i: ResultWorklistItem) =>
-    Boolean(i.result_status) && Boolean(i.is_critical);
+  useEffect(() => {
+    const requests = listing;
+    void refresh();
+    return () => { requests.current++; };
+  }, [refresh]);
 
-  const visible = useMemo(() => {
-    if (filter === "critical") return items.filter(isCriticalResult);
-    if (filter === "unread") return items.filter(isOutstanding);
-    return items;
-  }, [items, filter]);
-
-  const counts = useMemo(
-    () => ({
-      total: items.length,
-      unread: items.filter(isOutstanding).length,
-      critical: items.filter(isCriticalResult).length,
-    }),
-    [items],
-  );
+  const setFilter = useCallback((view: ResultsView) => { setView(view); setPage(0); }, []);
+  const setRowsPerPage = useCallback((size: number) => { setPageSize(size); setPage(0); }, []);
 
   // Which opening of a result a reply belongs to. A slow reply for the
   // previous patient must never fill the panel of the one now open.
@@ -167,9 +184,6 @@ export function useResults() {
           : existing;
         const updated = await updateDoctorReview(base.id, { status, notes });
         if (request === opening.current) setReviews([updated]);
-        setItems((prev) =>
-          prev.map((i) => (i.id === selected.id ? { ...i, review_status: status } : i)),
-        );
         setSelected((prev) => (prev?.id === selected.id ? { ...prev, review_status: status } : prev));
         // No localOnly() suffix: this write really persists now. Keeping it
         // would be a stale reassurance in the other direction — telling a
@@ -177,22 +191,33 @@ export function useResults() {
         toast.success(
           status === "signed_off" ? t("doctor.toast.resultSignedOff") : t("doctor.toast.markedReviewed"),
         );
+        void refresh();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : t("doctor.toast.updateReviewFailed"));
       } finally {
         setSigning(false);
       }
     },
-    [review, selected, t],
+    [review, selected, refresh, t],
   );
 
   return {
-    items: visible,
+    items,
     counts,
+    total: counts[filter === "all" ? "total" : filter],
     loading,
     error,
+    refresh,
     filter,
     setFilter,
+    searchText,
+    setSearchText,
+    /** The list on screen is narrowed by a search. */
+    searching: search !== "",
+    page,
+    setPage,
+    rowsPerPage,
+    setRowsPerPage,
     selected,
     select,
     close,

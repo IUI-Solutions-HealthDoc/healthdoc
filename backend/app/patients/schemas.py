@@ -89,6 +89,10 @@ def _normalise_abha(value: str | None) -> str | None:
 
 _UHID_SHAPE = re.compile(r"^IN-[A-Z]{2}-[A-Z0-9_]{1,20}-\d{4}-\d{6,}-\d$")
 _THID_SHAPE = re.compile(r"^TH-[A-Z0-9_]{1,20}-\d{6}-\d{4,}$")
+#: Numbers a hospital gave out before it moved to HealthDoc and that its
+#: patients still carry on paper (SHL-0001431, SHR-0003248/2). They have no
+#: check digit, so only the shape can be tested; the lookup decides the rest.
+_OLDER_NUMBER_SHAPE = re.compile(r"^[A-Z]{2,8}-\d{4,12}(?:/\d{1,3})?$")
 
 
 def _normalise_uhid(value: str | None) -> str | None:
@@ -97,16 +101,16 @@ def _normalise_uhid(value: str | None) -> str | None:
     normalised = value.strip().upper()
     if not normalised:
         return None
-    if _THID_SHAPE.fullmatch(normalised):
+    if _THID_SHAPE.fullmatch(normalised) or _OLDER_NUMBER_SHAPE.fullmatch(normalised):
         return normalised
     if not _UHID_SHAPE.fullmatch(normalised):
-        raise ValueError("uhid must use the format IN-STATE-FACILITY-YEAR-SEQUENCE-CHECKDIGIT or TH-FACILITY-YYMMDD-SEQ")
+        raise ValueError("enter the full number from the patient's card, for example IN-UP-CITYHOSP-2026-000014-1 or SHL-0001431")
     # Local import avoids making schemas and service import each other while
     # still applying the same check-digit algorithm used by the generator.
     from app.patients.service import validate_uhid
 
     if not validate_uhid(normalised):
-        raise ValueError("uhid check digit is invalid")
+        raise ValueError("the last digit doesn't match the rest of the number. Check it against the patient's card")
     return normalised
 
 

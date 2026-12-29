@@ -245,6 +245,8 @@ class CriticalAlertOut(BaseModel):
     patient_name: str | None = None
     patient_uhid: str | None = None
     ward_name: str | None = None
+    #: The number printed on the sample or scan, which staff can look up.
+    accession_number: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { usePageTitle } from "@/lib/use-page-title";
 
 type Props = {
   titleKey: MessageKey;
@@ -20,17 +19,7 @@ export function PageHeading({
 }: Props) {
   const { t } = useLocale();
   const title = t(titleKey);
-  // Next's route announcer reads document.title, which was "HealthDoc HIMS"
-  // on every screen, so a screen reader heard that instead of the page
-  // (QA, /receptionist/patient-search, 15 Dec 2026). Browser tabs and
-  // history entries become distinguishable as a side benefit.
-  useEffect(() => {
-    const previous = document.title;
-    document.title = `${title} · HealthDoc HIMS`;
-    return () => {
-      document.title = previous;
-    };
-  }, [title]);
+  usePageTitle(title);
   return (
     <div className={className}>
       <h1 className={titleClassName}>{title}</h1>

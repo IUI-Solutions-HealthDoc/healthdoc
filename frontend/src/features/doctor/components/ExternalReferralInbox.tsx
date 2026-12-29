@@ -61,7 +61,7 @@ export function ExternalReferralInbox() {
 
   return <Stack spacing={2}>
     <Box>
-      <Typography component="h1" sx={{ fontSize: "1.5rem", fontWeight: 700 }}>{t("doctor.resultsTabExternal")}</Typography>
+      <Typography component="h2" sx={{ fontSize: "1.125rem", fontWeight: 700 }}>{t("doctor.resultsTabExternal")}</Typography>
       <p className="mt-1 text-sm text-muted-foreground">{t("doctor.ui.yourReferredOrdersAcrossVisitsIncluding")}</p>
     </Box>
     {/* The filter has its own width: its text was cut off at the edge (QA 12

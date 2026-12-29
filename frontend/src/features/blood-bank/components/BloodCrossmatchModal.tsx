@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -167,13 +168,13 @@ export function BloodCrossmatchModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <Overlay onClose={onClose} labelledBy="crossmatch-window-title">
       <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
         <div className="flex items-center justify-between pb-4 border-b border-border">
           <div className="flex items-center gap-2">
             <TestTube className="h-5 w-5 text-primary" />
             <div>
-              <h3 className="text-lg font-bold text-card-foreground">{t("bloodBank.crossmatch.title")}</h3>
+              <h3 id="crossmatch-window-title" className="text-lg font-bold text-card-foreground">{t("bloodBank.crossmatch.title")}</h3>
               <p className="text-xs text-muted-foreground">{t("bloodBank.crossmatch.subtitle")}</p>
             </div>
           </div>
@@ -424,6 +425,6 @@ export function BloodCrossmatchModal({
           </>
         )}
       </div>
-    </div>
+    </Overlay>
   );
 }

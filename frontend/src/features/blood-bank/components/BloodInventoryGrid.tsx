@@ -2,6 +2,7 @@
 
 import { localToday } from "@/lib/dates";
 import { useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -559,12 +560,12 @@ export function BloodInventoryGrid({
 
       {/* Collect Unit Modal */}
       {isCollectModalOpen && canManageInventory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!isSubmitting && !write.retryPending) setIsCollectModalOpen(false); }} labelledBy="window-title-bloodinventorygrid-1">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <Droplet className="h-5 w-5 text-rose-500" />
-                <h3 className="text-lg font-bold text-card-foreground">{t("bloodBank.collect.modalTitle")}</h3>
+                <h3 id="window-title-bloodinventorygrid-1" className="text-lg font-bold text-card-foreground">{t("bloodBank.collect.modalTitle")}</h3>
               </div>
               <button
                 type="button"
@@ -784,15 +785,15 @@ export function BloodInventoryGrid({
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* TTI Screening / Discard Modal */}
       {screeningUnit && canManageInventory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!unitActionBusy) setScreeningUnit(null); }} labelledBy="window-title-bloodinventorygrid-2">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-foreground">
+              <h3 id="window-title-bloodinventorygrid-2" className="text-base font-bold text-foreground">
                 {discardOnlyMode ? "Discard Blood Unit" : "Update TTI Screening"}
               </h3>
               <button
@@ -888,17 +889,17 @@ export function BloodInventoryGrid({
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Split Components Modal */}
       {splitUnit && canManageInventory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!splitBusy) setSplitUnit(null); }} labelledBy="window-title-bloodinventorygrid-3">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">
                 <GitBranch className="h-4 w-4 text-primary" />
-                <h3 className="text-base font-bold text-foreground">Separate Whole Blood Components</h3>
+                <h3 id="window-title-bloodinventorygrid-3" className="text-base font-bold text-foreground">Separate Whole Blood Components</h3>
               </div>
               <button
                 type="button"
@@ -1009,7 +1010,7 @@ export function BloodInventoryGrid({
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );

@@ -18,12 +18,11 @@ import {
 
   RefreshCw,
 
-  Search,
-
 } from "lucide-react";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
+import { PatientSearchBar, patientQuery } from "@/components/common/PatientSearchBar";
 import { RefreshButton } from "@/components/common/RefreshButton";
 
 import { fetchFormDefinitions, fetchOrderSets, fetchPatientSubmissions } from "./api";
@@ -211,7 +210,9 @@ export function FormsPage() {
 
     const term = patientSearch.trim();
 
-    if (!term || isSearching) return;
+    if (isSearching) return;
+
+    if (!term) { setSearchError(t("common.patientSearchEmpty")); return; }
 
     const request = ++searchSequence.current;
 
@@ -221,11 +222,7 @@ export function FormsPage() {
 
     try {
 
-      const body = /^\d+$/.test(term)
-
-        ? { mobile: term, page: 1, page_size: 5 }
-
-        : { uhid: term, page: 1, page_size: 5 };
+      const body = { ...patientQuery(term), page: 1, page_size: 5 };
 
       const res = await api<PatientSearchResult>("/patients/search", {
 
@@ -257,17 +254,17 @@ export function FormsPage() {
 
       } else if (items.length === 0) {
 
-        setSearchError(t("forms.errNoPatientMatch"));
+        setSearchError(t("common.patientNoMatch"));
 
       } else {
 
-        setSearchError(t("forms.errMultiplePatients", { count: items.length }));
+        setSearchError(t("common.patientManyMatches", { count: items.length }));
 
       }
 
     } catch (err: unknown) {
 
-      if (request === searchSequence.current) setSearchError(describe(err, t("forms.errSearchFailed")));
+      if (request === searchSequence.current) setSearchError(describe(err, t("common.patientSearchFailed")));
 
     } finally {
 
@@ -321,85 +318,18 @@ export function FormsPage() {
 
 
 
-      <div className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-2">
-
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-
-          <form onSubmit={handlePatientSearch} className="flex flex-1 gap-2">
-
-            <div className="relative flex-1">
-
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-
-              <input
-
-                type="text"
-
-                placeholder={t("forms.searchPlaceholder")}
-
-                value={patientSearch}
-
-                onChange={(e) => setPatientSearch(e.target.value)}
-
-                className="w-full rounded-xl border border-input bg-background pl-9 pr-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
-
-              />
-
+      <PatientSearchBar value={patientSearch} onChange={setPatientSearch} onSubmit={handlePatientSearch} busy={isSearching} error={searchError}>
+        {activePatient && (
+          <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-primary/10 border border-primary/20 text-xs">
+            <div>
+              <span className="font-bold text-foreground">{activePatient.full_name}</span>
+              <span className="text-muted-foreground font-mono ml-2">
+                {`${t("field.uhid")}:`} {activePatient.uhid}
+              </span>
             </div>
-
-            <button
-
-              type="submit"
-
-              disabled={isSearching}
-
-              className="rounded-xl bg-secondary px-3.5 py-2 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 transition-colors shrink-0 disabled:opacity-50"
-
-            >
-
-              {isSearching ? t("forms.searching") : t("forms.find")}
-
-            </button>
-
-          </form>
-
-
-
-          {activePatient && (
-
-            <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-primary/10 border border-primary/20 text-xs">
-
-              <div>
-
-                <span className="font-bold text-foreground">{activePatient.full_name}</span>
-
-                <span className="text-muted-foreground font-mono ml-2">
-
-                  {`${t("field.uhid")}:`} {activePatient.uhid}
-
-                </span>
-
-              </div>
-
-            </div>
-
-          )}
-
-        </div>
-
-        {searchError && (
-
-          <p role="alert" className="flex items-center gap-2 text-xs text-destructive">
-
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-
-            {searchError}
-
-          </p>
-
+          </div>
         )}
-
-      </div>
+      </PatientSearchBar>
 
 
 

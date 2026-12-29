@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -469,7 +470,7 @@ function PharmacyReturnsContent() {
 
       {/* Process Return Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <Overlay onClose={() => setIsModalOpen(false)} labelledBy="window-title-returns-1">
           <div className="relative w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-2xl">
             <button
               type="button"
@@ -481,7 +482,7 @@ function PharmacyReturnsContent() {
 
             <div className="flex items-center gap-2">
               <RotateCcw className="h-5 w-5 text-primary" />
-              <h2 className="text-lg font-semibold">{t("pharmacy.returns.modal.title")}</h2>
+              <h2 id="window-title-returns-1" className="text-lg font-semibold">{t("pharmacy.returns.modal.title")}</h2>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">{t("pharmacy.returns.modal.hint")}</p>
 
@@ -786,7 +787,7 @@ function PharmacyReturnsContent() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
     </main>
   );

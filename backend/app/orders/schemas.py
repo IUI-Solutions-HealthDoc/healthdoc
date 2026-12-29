@@ -297,5 +297,14 @@ class ResultWorklistItemOut(BaseModel):
     is_critical: bool = False
 
 
+class ResultWorklistCountsOut(BaseModel):
+    """How many items each tab holds for the same search, over every page."""
+
+    total: int
+    unread: int
+    critical: int
+
+
 class ResultWorklistOut(BaseModel):
     items: list[ResultWorklistItemOut]
+    counts: ResultWorklistCountsOut

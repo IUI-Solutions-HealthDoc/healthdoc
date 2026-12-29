@@ -43,10 +43,11 @@ export interface LabResultViewerProps {
 /**
  * Renders whatever the lab actually sent.
  *
- * `result_data` is `jsonb` with no agreed inner shape, so this deliberately does
- * NOT parse values, compare them to reference ranges, or decide what is
- * critical. Deriving a critical flag from an unspecified payload would be a
- * guess presented as a clinical judgement.
+ * `result_data` is `jsonb` with no agreed inner shape. A value is marked high or
+ * low only from the lab's own flag or the range the lab typed beside it. With
+ * no range the screen says so: a table without marks read as "all normal".
+ * Critical is never derived here; that would be a guess presented as a
+ * clinical judgement.
  */
 type EvaluatedAnalyte = {
   value: unknown;
@@ -159,7 +160,12 @@ export function LabResultViewer({ result }: LabResultViewerProps) {
       ) : plainRows.length === 0 ? (
         <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary }}>{t("doctor.ui.theLabReturnedNoResultValues")}</Typography>
       ) : (
-        <ResultRowsTable rows={plainRows} />
+        <Box>
+          <ResultRowsTable rows={plainRows} />
+          {plainRows.every((row) => !row.reference_range) ? (
+            <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 1 }}>{t("doctor.results.noRangeGiven")}</Typography>
+          ) : null}
+        </Box>
       )}
 
       {result.remarks && (

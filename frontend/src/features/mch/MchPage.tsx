@@ -11,8 +11,9 @@
  * Optional numbers are kept as typed text and sent as null when empty: an
  * empty number input read as a number is NaN, which blocks the whole form.
  */
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
+import { PatientSearchBar, patientQuery } from "@/components/common/PatientSearchBar";
 import { toast } from "@/components/ui/toast";
 import { ApiError, api, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
@@ -88,35 +89,44 @@ export function MchPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Whose record is on screen. A reply for the mother looked at before must
+  // not land under the name of the one chosen since.
+  const shown = useRef<string | null>(null);
+
   const load = useCallback(async (found: Found) => {
     try {
-      setPregnancies(await listPregnancies(found.id));
+      const rows = await listPregnancies(found.id);
+      if (shown.current !== found.id) return;
+      setPregnancies(rows);
       setError(null);
     } catch (reason) {
-      setError(message(reason, t("mch.errLoad")));
+      if (shown.current === found.id) setError(message(reason, t("mch.errLoad")));
     }
   }, [t]);
 
   async function search(event: React.FormEvent) {
     event.preventDefault();
     const value = term.trim();
-    if (!value || busy) return;
+    if (busy) return;
+    if (!value) { setError(t("common.patientSearchEmpty")); return; }
     setBusy(true);
     setError(null);
     try {
-      const body = /^\d+$/.test(value) ? { mobile: value, page: 1, page_size: 5 } : { uhid: value, page: 1, page_size: 5 };
+      const body = { ...patientQuery(value), page: 1, page_size: 5 };
       const res = await api<{ items: Found[] }>("/patients/search", { method: "POST", idempotencyKey: null, body: JSON.stringify(body) });
       const items = res?.items ?? [];
+      shown.current = items.length === 1 ? items[0].id : null;
       if (items.length !== 1) {
         setPatient(null);
         setPregnancies(null);
-        setError(items.length === 0 ? t("mch.noMatch") : t("mch.manyMatches", { count: items.length }));
+        setError(items.length === 0 ? t("common.patientNoMatch") : t("common.patientManyMatches", { count: items.length }));
         return;
       }
+      if (items[0].id !== patient?.id) setPregnancies(null);
       setPatient(items[0]);
       await load(items[0]);
     } catch (reason) {
-      setError(message(reason, t("mch.errSearch")));
+      setError(message(reason, t("common.patientSearchFailed")));
     } finally {
       setBusy(false);
     }
@@ -130,14 +140,7 @@ export function MchPage() {
         <h1 className="text-xl font-semibold">{t("mch.title")}</h1>
         <p className="text-sm text-muted-foreground">{t("mch.intro")}</p>
       </div>
-      <form onSubmit={search} className="flex flex-wrap gap-2">
-        <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder={t("mch.searchPlaceholder")}
-          className="min-w-64 flex-1 rounded-md border border-border px-3 py-2 text-sm" />
-        <button type="submit" disabled={busy || !term.trim()} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-          {t("common.search")}
-        </button>
-      </form>
-      {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+      <PatientSearchBar value={term} onChange={setTerm} onSubmit={search} busy={busy} error={error} />
       {patient && pregnancies ? (
         <div className="space-y-4">
           <p className="text-sm">
@@ -147,13 +150,13 @@ export function MchPage() {
             </span>
           </p>
           {active ? (
-            <ActivePregnancy pregnancy={active} onChanged={() => void load(patient)} />
+            <ActivePregnancy key={active.id} pregnancy={active} onChanged={() => void load(patient)} />
           ) : patient.sex === "male" ? (
             // The server refuses this too. Offering the form only for it to be
             // refused at the end helped nobody.
             <p className="rounded border border-border bg-muted p-4 text-sm text-muted-foreground">{t("mch.notForMale")}</p>
           ) : (
-            <RegisterPregnancy patientId={patient.id} onDone={() => void load(patient)} />
+            <RegisterPregnancy key={patient.id} patientId={patient.id} onDone={() => void load(patient)} />
           )}
           {pregnancies.filter((p) => p.status !== "active").map((p) => (
             <ClosedPregnancy key={p.id} pregnancy={p} />

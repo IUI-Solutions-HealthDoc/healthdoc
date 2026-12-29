@@ -15,25 +15,30 @@ import type {
   UpdateDoctorReviewInput,
 } from "../types";
 
+export type ResultsView = "all" | "unread" | "critical";
+
+export interface ResultsPage {
+  items: ResultWorklistItem[];
+  /** How many each tab holds for the same search, over every page. */
+  counts: { total: number; unread: number; critical: number };
+}
+
 /**
- * GET /orders/results-worklist — lab and radiology, ranked together.
+ * GET /orders/results-worklist — one page of lab and radiology, ranked together.
  *
- * The fixture claimed this was "backed by GET /pathology/order-items and
- * GET /radiology/order-items, joined with each item's current result". No
- * endpoint performed that join, and the browser could not do it without
- * fetching every order item in the facility. It is now one server-side query.
- *
- * Ordering is the server's — STAT before urgent before routine, then most
- * recently reported, unreported last. Not re-sorted here: the two halves have
- * to rank against each other, which is precisely what a client merge of two
- * paged lists cannot do.
+ * Ordering is the server's — critical first, then STAT, urgent, routine, then
+ * most recently reported, unreported last. Not re-sorted here: the two halves
+ * have to rank against each other, over every page.
  *
  * Scope is the caller's own orders (admins see the facility), derived from the
  * token — there is no "all doctors" parameter to pass.
  */
-export async function listResultsWorklist(): Promise<ResultWorklistItem[]> {
-  const response = await api<{ items: ResultWorklistItem[] }>("/orders/results-worklist");
-  return response.items;
+export async function listResultsWorklist(
+  { view, search, limit, offset }: { view: ResultsView; search: string; limit: number; offset: number },
+): Promise<ResultsPage> {
+  const params = new URLSearchParams({ view, limit: String(limit), offset: String(offset) });
+  if (search) params.set("q", search);
+  return api<ResultsPage>(`/orders/results-worklist?${params}`);
 }
 
 /**

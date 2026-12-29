@@ -321,8 +321,11 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const { counter, setDeskCounter, availableCounters } = useDeskCounter();
 
   useEffect(() => {
+    // Escape closes the menu only where it lies over the page. Beside the page
+    // it belongs there, and closing it meant that Escape in a form or a window
+    // hid the menu instead.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape" && !window.matchMedia("(min-width: 1024px)").matches) setOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

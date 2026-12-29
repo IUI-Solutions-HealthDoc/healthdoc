@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import { AlertCircle, CheckCircle2, Heart, Pencil, Plus, Search, UserCheck, UserX, X } from "lucide-react";
 import { registerBloodDonor, updateBloodDonor } from "../api";
 import { workspaceRoles } from "@/lib/auth";
@@ -304,12 +305,12 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
 
       {/* Registration Modal */}
       {isRegisterModalOpen && canManageDonors && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!isSubmitting && !write.retryPending) setIsRegisterModalOpen(false); }} labelledBy="window-title-blooddonorregistry-1">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <Heart className="h-5 w-5 text-rose-500" />
-                <h3 className="text-lg font-bold text-card-foreground">{t("bloodBank.donor.modalTitle")}</h3>
+                <h3 id="window-title-blooddonorregistry-1" className="text-lg font-bold text-card-foreground">{t("bloodBank.donor.modalTitle")}</h3>
               </div>
               <button
                 type="button"
@@ -499,15 +500,15 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Re-screen Donor Modal */}
       {rescreenDonor && canManageDonors && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!rsBusy) setRescreenDonor(null); }} labelledBy="window-title-blooddonorregistry-2">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-foreground">Re-screen Donor</h3>
+              <h3 id="window-title-blooddonorregistry-2" className="text-base font-bold text-foreground">Re-screen Donor</h3>
               <button
                 type="button"
                 onClick={() => setRescreenDonor(null)}
@@ -587,7 +588,7 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );
