@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Alert from "@mui/material/Alert";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -23,6 +24,7 @@ import type {
   Modality,
   OrderPriority,
   OrderType,
+  PlacedOrder,
   ProcedureSetting,
   SampleType,
 } from "../types";
@@ -69,6 +71,8 @@ const PROCEDURE_SETTING_KEYS: Record<ProcedureSetting, MessageKey> = {
 export interface OrderFormModalProps {
   open: boolean;
   busy: boolean;
+  /** What this consultation has ordered already, so a second one is no accident. */
+  placed: PlacedOrder[];
   onClose: () => void;
   onAdd: (
     draft: Omit<DraftOrder, "tempId">,
@@ -76,13 +80,14 @@ export interface OrderFormModalProps {
   ) => Promise<boolean> | boolean;
 }
 
-export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalProps) {
+export function OrderFormModal({ open, busy, placed, onClose, onAdd }: OrderFormModalProps) {
   const { t } = useLocale();
   const [orderType, setOrderType] = React.useState<OrderType>("lab");
   const [item, setItem] = React.useState("");
   const [priority, setPriority] = React.useState<OrderPriority>("routine");
   const [sampleType, setSampleType] = React.useState<SampleType>("blood");
   const [modality, setModality] = React.useState<Modality>("xray");
+  const [indication, setIndication] = React.useState("");
   const [procedureSetting, setProcedureSetting] = React.useState<ProcedureSetting>("opd_minor");
   const [idempotencyKey, setIdempotencyKey] = React.useState(() => crypto.randomUUID());
   // The hospital's test list (0106). Optional: free text still works, and a
@@ -119,6 +124,7 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
     setPriority("routine");
     setSampleType("blood");
     setModality("xray");
+    setIndication("");
     setProcedureSetting("opd_minor");
     setTestCode("");
     setIdempotencyKey(crypto.randomUUID());
@@ -139,7 +145,7 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
         ...(orderType === "lab"
           ? { test_name: label, sample_type: sampleType }
           : orderType === "radiology"
-            ? { scan_type: label, modality }
+            ? { scan_type: label, modality, clinical_indication: indication.trim() || undefined }
             : { procedure_name: label, setting: procedureSetting }),
         ...(picked && picked.name === label ? { test_code: picked.code } : {}),
       },
@@ -147,6 +153,16 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
     );
     if (ok) close();
   };
+
+  const wanted = item.trim().toLowerCase();
+  const already = wanted
+    ? placed.find(
+        (order) =>
+          order.order_type === orderType &&
+          order.status !== "cancelled" &&
+          order.item_label.trim().toLowerCase() === wanted,
+      )
+    : undefined;
 
   const itemLabel =
     orderType === "lab"
@@ -236,6 +252,11 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
           size="small"
           autoFocus
         />
+        {already ? (
+          <Alert severity="warning">
+            {t("doctor.orderAlreadyPlaced", { number: already.accession_number ?? already.order_number })}
+          </Alert>
+        ) : null}
 
         <TextField
           select
@@ -273,6 +294,19 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
             );
           })}
         </TextField>
+
+        {orderType === "radiology" ? (
+          <TextField
+            label={t("doctor.orderScanReason")}
+            helperText={t("doctor.orderScanReasonHint")}
+            value={indication}
+            onChange={(event) => setIndication(event.target.value)}
+            size="small"
+            multiline
+            minRows={2}
+            slotProps={{ htmlInput: { maxLength: 1000 } }}
+          />
+        ) : null}
 
         <TextField
           select

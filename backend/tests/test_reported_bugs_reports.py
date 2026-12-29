@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 
 from app.admissions.models import Bed, Ward
 from app.audit.models import AuditLog
@@ -119,6 +120,26 @@ async def test_theatre_work_reaches_the_audit_trail(db):
     assert {row.user_id for row in trail} == {surgeon.id}
     assert {row.patient_id for row in trail} == {patient.id}
     assert len(await _trail(db, facility.id, "ot_records")) == 1
+
+
+async def test_a_case_booked_for_another_day_cannot_be_started_today(db):
+    facility, _, _, surgeon, patient = await _setup_suite_7_env(db)
+    visit = _visit(facility, patient, surgeon, days_ago=0, visit_type="ipd", status="registered")
+    db.add(visit)
+    await db.flush()
+    start = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=26)
+    case = await create_ot_schedule(
+        db, facility_id=facility.id, actor_user_id=surgeon.id,
+        body=OtScheduleCreate(
+            patient_id=patient.id, visit_id=visit.id, theatre_number="OT-1", procedure_name="Appendectomy",
+            scheduled_start=start, scheduled_end=start + timedelta(hours=1)),
+    )
+    scope = {"schedule_id": case.id, "facility_id": facility.id, "actor_user_id": surgeon.id}
+    await update_who_checklist(db, **scope, body=WhoSafetyChecklistUpdate(
+        sign_in_confirmed=True, time_out_confirmed=True, sign_out_confirmed=False))
+    with pytest.raises(HTTPException) as refused:
+        await start_ot_case(db, **scope)
+    assert refused.value.detail["code"] == "booked_for_a_later_day"
 
 
 async def test_roster_changes_reach_the_audit_trail(db):

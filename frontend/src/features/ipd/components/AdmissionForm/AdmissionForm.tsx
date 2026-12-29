@@ -163,7 +163,7 @@ export default function AdmissionForm({
   const orderedWards = sortWardsByEligibility(wards, {
     ageYears: chosen?.age ?? null,
     sex: chosen?.sex ?? null,
-  });
+  }, t);
 
   return (
     <FormSection title={t("ipd.admitFormTitle")} description={t("ipd.admitFormDescription")}>

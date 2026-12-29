@@ -29,18 +29,28 @@ export function localDateTimeNow(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
+/** The date part of a value; of a timestamp with its zone, the hospital's date. */
+function calendarDay(value: string): string {
+  if (/T.*(Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+    const moment = new Date(value);
+    if (!Number.isNaN(moment.getTime())) return localToday(moment);
+  }
+  return value.slice(0, 10);
+}
+
 /**
  * A calendar date ("2026-10-18", or the date part of a timestamp) as
  * "18 Oct 2026". Screens printed the raw ISO value beside forms that take
  * dd-mm-yyyy (QA 16-17 Oct 2026). A date has no time zone, so it is not
- * converted; a full timestamp should use formatDateTime.
+ * converted. A timestamp that names its zone gives the hospital's date: cut
+ * from UTC, a patient admitted at 00:15 was shown as admitted the day before.
  */
 export function formatDate(
   value: string | null | undefined,
   locale: "en" | "hi" = "en",
 ): string {
   if (!value) return "—";
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(calendarDay(value));
   if (!match) return value;
   const [, y, m, d] = match;
   const months =
@@ -56,9 +66,9 @@ export function formatDate(
  */
 export function formatDateRange(start: string, end: string, locale: "en" | "hi" = "en"): string {
   const to = formatDate(end, locale);
-  if (start.slice(0, 10) === end.slice(0, 10)) return to;
+  if (calendarDay(start) === calendarDay(end)) return to;
   const from = formatDate(start, locale);
-  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  const sameYear = calendarDay(start).slice(0, 4) === calendarDay(end).slice(0, 4);
   return `${sameYear ? from.replace(/ \d{4}$/, "") : from} – ${to}`;
 }
 

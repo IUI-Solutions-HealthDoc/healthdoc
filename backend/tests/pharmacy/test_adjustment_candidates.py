@@ -40,6 +40,19 @@ def _client(db_session, *, user_id, facility_id, roles):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
+@pytest.fixture(autouse=True)
+def store_approvers(monkeypatch, db_session):
+    """Every login counts as a possible approver, except the ones added here."""
+    outside: set[str] = set()
+
+    async def approvers():
+        subs = (await db_session.execute(text("SELECT keycloak_sub FROM users"))).scalars().all()
+        return frozenset(subs) - outside
+
+    monkeypatch.setattr("app.users.directory.stock_approver_subs", approvers)
+    return outside
+
+
 @pytest.mark.asyncio
 async def test_pharmacist_can_find_a_first_approver(db_session, pharmacy_seed):
     """The whole point: this is the call that used to 403."""
@@ -172,5 +185,27 @@ async def test_roles_that_cannot_approve_cannot_browse_candidates(db_session, ph
         ) as client:
             response = await client.get("/api/v1/pharmacy/adjustment-candidates")
             assert response.status_code == 403, response.text
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_a_login_outside_the_store_and_the_departments_is_not_offered(
+    db_session, pharmacy_seed, store_approvers
+):
+    """A patient or an auditor could be named as the approver of a write-off (29 Dec 2026)."""
+    doctor_sub = await db_session.scalar(
+        text("SELECT keycloak_sub FROM users WHERE id = :id"), {"id": pharmacy_seed["doctor_id"]}
+    )
+    store_approvers.add(doctor_sub)
+    try:
+        async with _client(
+            db_session,
+            user_id=pharmacy_seed["pharmacist_id"],
+            facility_id=pharmacy_seed["facility_id"],
+            roles=["pharmacist"],
+        ) as client:
+            response = await client.get("/api/v1/pharmacy/adjustment-candidates")
+            assert response.json()["data"]["items"] == []
     finally:
         app.dependency_overrides.clear()

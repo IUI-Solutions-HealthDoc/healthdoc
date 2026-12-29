@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -322,3 +323,61 @@ async def test_concurrent_dispatch_cannot_over_reserve(engine, db_session, inven
         },
     )
     await db_session.commit()
+
+
+async def test_an_order_cannot_be_due_in_the_past(db_session, inventory_seed):
+    with pytest.raises(HTTPException) as refused:
+        await create_purchase_order(
+            db_session,
+            PurchaseOrderCreate(
+                supplier_id=inventory_seed["supplier_id"],
+                expected_date=date.today() - timedelta(days=7),
+                items=[
+                    PurchaseOrderItemCreate(
+                        item_id=inventory_seed["medicine_id"],
+                        quantity=Decimal("5"),
+                        unit_price=Decimal("2.50"),
+                    )
+                ],
+            ),
+            facility_id=inventory_seed["facility_id"],
+            actor_id=inventory_seed["pharmacist_id"],
+        )
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "delivery_date_past"
+
+
+async def test_a_receipt_cannot_be_dated_ahead(db_session, inventory_seed):
+    with pytest.raises(HTTPException) as refused:
+        await create_grn(
+            db_session,
+            GrnCreate(
+                supplier_id=inventory_seed["supplier_id"],
+                received_date=date.today() + timedelta(days=7),
+                items=[
+                    GrnItemCreate(
+                        item_id=inventory_seed["medicine_id"],
+                        batch_number="AHEAD-1",
+                        expiry_date=date.today() + timedelta(days=400),
+                        quantity=Decimal("5"),
+                    )
+                ],
+            ),
+            current_user_id=inventory_seed["pharmacist_id"],
+            facility_id=inventory_seed["facility_id"],
+        )
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "received_in_future"
+
+
+@pytest.mark.parametrize("quantity", ["1.5", "0", "99999999"])
+def test_orders_and_receipts_take_whole_quantities_only(quantity):
+    with pytest.raises(ValidationError):
+        PurchaseOrderItemCreate(item_id=uuid.uuid4(), quantity=Decimal(quantity), unit_price=Decimal("1"))
+    with pytest.raises(ValidationError):
+        GrnItemCreate(
+            item_id=uuid.uuid4(),
+            batch_number="B1",
+            expiry_date=date.today() + timedelta(days=400),
+            quantity=Decimal(quantity),
+        )

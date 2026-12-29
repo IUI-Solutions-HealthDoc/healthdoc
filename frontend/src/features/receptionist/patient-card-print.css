@@ -5,7 +5,10 @@
     margin: 8mm;
   }
 
-  body * {
+  /* Only while this document is on the page: a stylesheet stays loaded after the
+     screen it came with is left, and an unscoped rule then blanked every other
+     print (kitchen tally, immunization certificate; QA 24-28 Dec 2026). */
+  :where(body:has(#patient-card-print-root)) * {
     visibility: hidden !important;
   }
 

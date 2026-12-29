@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.common.given_reason import GivenReason
 from app.users.role_policy import DEPARTMENT_REQUIRED, department_missing, role_conflict_message
 
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
@@ -176,7 +177,7 @@ class AccountRequestCreate(BaseModel):
     qualification: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None
     mobile: str | None = None
-    justification: str = Field(
+    justification: GivenReason = Field(
         min_length=10,
         description="Why this account is needed. Required, and required to say "
                     "something — an approver cannot exercise judgement on a blank.",
@@ -209,7 +210,7 @@ class AccountRequestApprove(BaseModel):
 
 
 class AccountRequestReject(BaseModel):
-    reason: str = Field(
+    reason: GivenReason = Field(
         min_length=1,
         description="Recorded on the request. A refusal with no reason is not "
                     "reviewable afterwards.",

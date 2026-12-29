@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.common.patient_scope import facility_today
@@ -23,7 +24,14 @@ from tests.pg_fixtures import db, engine  # noqa: F401
 
 
 def _vitals(measured_at):
-    return VitalsCreate(patient_id=uuid.uuid4(), encounter_id=uuid.uuid4(), measured_at=measured_at)
+    return VitalsCreate(patient_id=uuid.uuid4(), encounter_id=uuid.uuid4(), measured_at=measured_at, pulse_bpm=80)
+
+
+def test_a_vitals_record_needs_a_reading():
+    """The nurse's empty form was saved as a row of dashes (found 30 Dec 2026)."""
+    with pytest.raises(ValidationError, match="at least one reading"):
+        VitalsCreate(patient_id=uuid.uuid4(), admission_id=uuid.uuid4())
+    assert VitalsCreate(patient_id=uuid.uuid4(), admission_id=uuid.uuid4(), pain_score=0).pain_score == 0
 
 
 def test_a_reading_must_say_its_time_zone():
@@ -34,7 +42,7 @@ def test_a_reading_must_say_its_time_zone():
 
 
 @pytest.mark.parametrize("model, field, extra", [
-    (VitalsCreate, "measured_at", {"patient_id": uuid.uuid4(), "encounter_id": uuid.uuid4()}),
+    (VitalsCreate, "measured_at", {"patient_id": uuid.uuid4(), "encounter_id": uuid.uuid4(), "pulse_bpm": 80}),
     (IntakeOutputCreate, "recorded_at", {"admission_id": uuid.uuid4(), "entry_type": "intake_oral", "volume_ml": 100}),
 ])
 def test_a_reading_cannot_be_from_the_future(model, field, extra):
@@ -113,6 +121,13 @@ async def test_a_closed_pregnancy_says_who_closed_it(db):  # noqa: F811
     preg = await mch.register_pregnancy(
         mch.PregnancyCreate(patient_id=mother), current_user=nurse, db=db, idempotency_key=_key())
     assert (preg.closed_at, preg.closed_by_name) == (None, None)
+    marked = await mch.flag_risk(
+        preg.id, mch.RiskFlag(high_risk=True, reason="Severe anaemia"), current_user=nurse, db=db, idempotency_key=_key())
+    assert marked.high_risk_by_name == "Staff"
+    assert marked.high_risk_at is not None
+    cleared = await mch.flag_risk(
+        preg.id, mch.RiskFlag(high_risk=False), current_user=nurse, db=db, idempotency_key=_key())
+    assert (cleared.high_risk_at, cleared.high_risk_by_name) == (None, None)
     closed = await mch.end_pregnancy(
         preg.id, mch.PregnancyEnd(reason="Moved to another district"), current_user=nurse, db=db, idempotency_key=_key())
     assert closed.status == "ended"
@@ -133,3 +148,29 @@ async def test_a_programme_visit_names_who_recorded_it(db):  # noqa: F811
         body=ProgramVisitCreate(scheduled_date=today, completed_date=today, metrics={"hba1c": 7}))
     timeline = await programs.get_enrolment_timeline(db, enrolment_id=enrolment.id, facility_id=fid)
     assert [v.conducted_by_name for v in timeline.visits if v.completed_date] == ["Staff"]
+
+
+@pytest.mark.asyncio
+async def test_a_programme_visit_needs_a_finding_and_a_date_after_the_enrolment(db):  # noqa: F811
+    """A visit of 1 Dec was saved for a patient enrolled on 24 Dec (HOD sheet, bug 20)."""
+    patient, fid, nurse, _admin, _other = await _world(db)
+    programme = (await programs.list_care_programs(db))[0]
+    today = await facility_today(db, fid)
+    enrolment = await programs.enrol_patient(
+        db, facility_id=fid, actor_user_id=nurse.id,
+        body=ProgramEnrolmentCreate(patient_id=patient, program_code=programme.program_code, enrolment_date=today))
+
+    async def record(**fields):
+        return await programs.record_program_visit(
+            db, enrolment_id=enrolment.id, facility_id=fid, actor_user_id=nurse.id, body=ProgramVisitCreate(**fields))
+
+    yesterday = today - timedelta(days=1)
+    with pytest.raises(HTTPException) as early:
+        await record(scheduled_date=yesterday, completed_date=yesterday, metrics={"hba1c": 7})
+    assert early.value.detail["code"] == "visit_before_enrolment"
+    for nothing in ({}, {"metrics": {"hba1c": " "}}, {"clinical_summary": "  "}):
+        with pytest.raises(HTTPException) as empty:
+            await record(scheduled_date=today, completed_date=today, **nothing)
+        assert empty.value.detail["code"] == "visit_empty"
+    saved = await record(scheduled_date=today, completed_date=today, clinical_summary="Walks daily, no complaints")
+    assert saved.clinical_summary == "Walks daily, no complaints"

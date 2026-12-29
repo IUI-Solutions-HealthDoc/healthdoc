@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.appointments import router as appointments_router
 from app.common import patient_scope
@@ -88,11 +89,8 @@ async def test_a_request_is_booked_by_reception_and_the_patient_sees_the_time(db
 async def test_a_declined_request_carries_the_reason_to_the_patient(db):
     w = await _world(db)
     asked = await _ask(db, w)
-    with pytest.raises(HTTPException):
-        await appointments_router.decline_appointment_request(
-            asked.id, appointments_router.RequestDecline(reason=" "), current_user=w.desk, db=db,
-            idempotency_key=str(uuid.uuid4()),
-        )
+    with pytest.raises(ValidationError, match="real words"):
+        appointments_router.RequestDecline(reason=" ")
     await appointments_router.decline_appointment_request(
         asked.id, appointments_router.RequestDecline(reason="No paediatrician that day; please choose Tuesday"),
         current_user=w.desk, db=db, idempotency_key=str(uuid.uuid4()),
@@ -148,7 +146,7 @@ async def test_withdraw_once_and_other_facilities_cannot_act(db):
     asked = await _ask(db, w)
     with pytest.raises(HTTPException) as refused:
         await appointments_router.decline_appointment_request(
-            asked.id, appointments_router.RequestDecline(reason="x"), current_user=w.other_desk, db=db,
+            asked.id, appointments_router.RequestDecline(reason="Not our patient"), current_user=w.other_desk, db=db,
             idempotency_key=str(uuid.uuid4()),
         )
     assert refused.value.status_code == 404

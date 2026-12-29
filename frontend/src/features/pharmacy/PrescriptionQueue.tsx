@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { api, formatDateTime } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
+import { usePageTitle } from "@/lib/use-page-title";
 
 interface PrescriptionQueueItem {
   prescription_id: string;
@@ -34,6 +35,7 @@ const QUEUE_COLUMNS: MessageKey[] = [
 
 export function PrescriptionQueue({ dispenseMode = false }: { dispenseMode?: boolean }) {
   const { t } = useLocale();
+  usePageTitle(t(dispenseMode ? "pharmacy.dispensePrescriptions" : "pharmacy.queueTitle"));
   const [rows, setRows] = useState<PrescriptionQueueItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);

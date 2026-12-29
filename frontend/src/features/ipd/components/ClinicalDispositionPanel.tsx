@@ -83,8 +83,8 @@ export function ClinicalDispositionPanel({
       sortWardsByEligibility(wards, {
         ageYears: context.age_years,
         sex: context.sex,
-      }),
-    [wards, context.age_years, context.sex],
+      }, t),
+    [wards, context.age_years, context.sex, t],
   );
 
   const handleSubmit = async () => {

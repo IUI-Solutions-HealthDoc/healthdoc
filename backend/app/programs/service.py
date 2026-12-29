@@ -340,6 +340,25 @@ async def record_program_visit(
                 "message": "Follow-up visit date cannot be in the future.",
             },
         )
+    if min(completed_date, body.scheduled_date) < enrolment.enrolment_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "visit_before_enrolment",
+                "message": "The visit date is before the patient joined this programme.",
+            },
+        )
+
+    readings = [value for value in (body.metrics or {}).values() if value is not None and str(value).strip()]
+    if not readings and not body.clinical_summary:
+        # A date alone was saved as a completed visit and drawn in the trajectory.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "visit_empty",
+                "message": "Enter at least one reading or a summary. Nothing was saved.",
+            },
+        )
 
     visit = ProgramVisit(
         id=uuid.uuid4(),

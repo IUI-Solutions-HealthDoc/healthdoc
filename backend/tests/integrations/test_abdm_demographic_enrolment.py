@@ -251,12 +251,12 @@ async def test_an_invalid_aadhaar_number_is_refused_at_the_desk(demo, aadhaar):
 
 
 async def test_details_that_do_not_match_aadhaar_create_nothing(demo):
+    patient_id = demo["patient"].id
     demo["demo_gateway"].responses = [AbdmRejected(400, {"code": "ABDM-1100"}, "rid")]
     response = await _enrol(demo)
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "abha_demographics_rejected"
-    patient = await demo["db"].get(Patient, demo["patient"].id)
-    await demo["db"].refresh(patient)
+    patient = await demo["db"].get(Patient, patient_id, populate_existing=True)
     assert patient.abha_number is None
 
 

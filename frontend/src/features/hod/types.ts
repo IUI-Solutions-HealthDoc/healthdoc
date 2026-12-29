@@ -12,6 +12,15 @@
  * money everywhere else in this codebase. Do not parseFloat it for display.
  */
 
+/** One patient still waiting in a queue. */
+export interface HodWaitingPatient {
+  token_id: string;
+  token_display: string;
+  priority: string;
+  patient_name: string | null;
+  patient_identifier: string | null;
+}
+
 export interface HodQueueSummary {
   queue_id: string;
   doctor_user_id: string;
@@ -22,6 +31,7 @@ export interface HodQueueSummary {
   now_serving: string | null;
   completed_count?: number;
   in_service_count?: number;
+  waiting?: HodWaitingPatient[];
 }
 
 export interface HodRosterSummary {

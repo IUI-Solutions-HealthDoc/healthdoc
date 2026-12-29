@@ -211,6 +211,45 @@ class TestCreateConsentRecord:
         assert record.expires_at is None
         assert record.scope == ["lab_results", "prescriptions"]
 
+    async def test_a_doctor_records_consent_for_each_named_operation(
+        self, session_factory, facility_id, user_id, patient_id
+    ):
+        """There was no purpose for an operation, so a surgeon could not record consent (QA 29 Dec 2026)."""
+        async with session_factory() as db:
+            surgery = {row.purpose_code: row.id for row in await service.list_consent_purposes(db)}["surgery"]
+
+            async def record(roles, scope):
+                return await service.create_consent_record(
+                    db, patient_id=patient_id, facility_id=facility_id, created_by=user_id, purpose_id=surgery,
+                    granted_by_type="patient", channel="written", actor_roles=roles, scope=scope,
+                )
+
+            for roles, scope, status, code in (
+                (["receptionist"], ["Appendicectomy"], 403, "doctor_records_treatment_consent"),
+                (["doctor"], None, 422, "treatment_required"),
+                (["doctor"], ["...."], 422, "treatment_required"),
+            ):
+                with pytest.raises(HTTPException) as refused:
+                    await record(roles, scope)
+                assert (refused.value.status_code, refused.value.detail["code"]) == (status, code)
+
+            first = await record(["doctor"], ["  Appendicectomy "])
+            assert first.scope == ["Appendicectomy"]
+            with pytest.raises(HTTPException) as repeated:
+                await record(["doctor"], ["appendicectomy"])
+            assert repeated.value.status_code == 409
+            assert (await record(["doctor"], ["Hernia repair"])).scope == ["Hernia repair"]
+
+            withdrawal = await service.withdraw_consent(
+                db, first.id, withdrawn_by_type="patient", withdrawn_by_user_id=user_id,
+                reason="Changed their mind", facility_id=facility_id,
+            )
+            assert withdrawal.cascaded_actions is None
+            assert await service.find_active_consent(
+                db, patient_id=patient_id, purpose_code="clinical_review"
+            ) is None
+            await db.rollback()
+
 
 class TestTransitionConsentStatus:
     async def test_requested_to_granted_succeeds(

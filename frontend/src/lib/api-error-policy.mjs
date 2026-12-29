@@ -159,9 +159,9 @@ function ownRefusalMessage(code, payload, domainCode) {
 const CODE_SENTENCES = {
   insufficient_stock: (p) =>
     p.short_by
-      ? `Not enough stock: short by ${p.short_by}. Reduce the quantity or tick partial fulfilment.`
+      ? `Not enough stock: short by ${p.short_by}. Reduce the quantity or tick "Keep the rest open".`
       : p.available !== undefined && p.requested !== undefined
-        ? `Not enough stock: ${p.available} available, ${p.requested} requested. Reduce the quantity or tick partial fulfilment.`
+        ? `Not enough stock: ${p.available} available, ${p.requested} requested. Reduce the quantity or tick "Keep the rest open".`
         : "Not enough stock for this quantity.",
   batch_expired: () => "This batch has expired and cannot be dispensed. Choose another batch.",
   allergy_conflict: () => "The patient has a recorded allergy to this medicine. Review the allergy before dispensing.",
@@ -211,7 +211,8 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
  * an id, markup or a stack is not.
  */
 function plainDetailMessage(code, payload) {
-  if (![400, 404, 409, 422].includes(code)) return undefined;
+  // 413 and 415 are a file that is too large or of the wrong kind.
+  if (![400, 404, 409, 413, 415, 422].includes(code)) return undefined;
   const text = typeof payload === "string" ? payload : payload && typeof payload === "object" && typeof payload.detail === "string" ? payload.detail : undefined;
   if (!text) return undefined;
   const trimmed = text.trim();
@@ -222,6 +223,41 @@ function plainDetailMessage(code, payload) {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/** Pydantic's own sentences, in the words of the person filling in the form. */
+const VALIDATION_SENTENCES = [
+  [/^Field required$/i, () => "is required"],
+  [/^Input should be less than or equal to (-?[\d.]+)$/, (n) => `must be ${n} or less`],
+  [/^Input should be greater than or equal to (-?[\d.]+)$/, (n) => `must be ${n} or more`],
+  [/^Input should be less than (-?[\d.]+)$/, (n) => `must be less than ${n}`],
+  [/^Input should be greater than (-?[\d.]+)$/, (n) => `must be more than ${n}`],
+  [/^(?:String|List|Value) should have at least 1 (?:character|item)/, () => "is required"],
+  [/^String should have at least (\d+) characters/, (n) => `needs at least ${n} characters`],
+  [/^String should have at most (\d+) characters/, (n) => `can have at most ${n} characters`],
+  [/^Input should be a valid integer/, () => "must be a whole number"],
+  [/^Input should be a valid (?:number|decimal)/, () => "must be a number"],
+  [/^Input should be a valid (date|datetime)/, (kind) => (kind === "date" ? "must be a valid date" : "must be a valid date and time")],
+  [/^Input should be a valid UUID/, () => "must be chosen from the list"],
+  [/^Input should be (?:a valid (?:string|boolean|list|dictionary)|None)/, () => "isn't filled in correctly"],
+  [/^String should match pattern/, () => "isn't in the expected format"],
+];
+
+/** Five boxes were outlined and three were named (QA, 24 Dec 2026). */
+const VALIDATION_SHOWN = 6;
+
+const FIELD_UNITS = { cm: "cm", mm: "mm", kg: "kg", g: "g", ml: "mL", bpm: "beats a minute", pct: "%", c: "°C", days: "days", mmhg: "mmHg" };
+
+/** Written in capitals on every form. */
+const FIELD_CAPITALS = { bp: "BP", hb: "Hb", spo2: "SpO₂", lmp: "LMP", edd: "EDD", rch: "RCH", ifa: "IFA", mrp: "MRP", grn: "GRN", abha: "ABHA", uhid: "UHID" };
+
+/** "fundal_height_cm" -> "fundal height (cm)", "bp_systolic" -> "BP systolic". */
+function fieldName(raw) {
+  const perDecilitre = /_g_dl$/.test(raw);
+  const words = raw.replace(/_id$|_g_dl$/, "").split("_").map((word) => FIELD_CAPITALS[word] ?? word);
+  if (perDecilitre) return `${words.join(" ")} (g/dL)`;
+  const unit = words.length > 1 ? FIELD_UNITS[words[words.length - 1]] : undefined;
+  return unit ? `${words.slice(0, -1).join(" ")} (${unit})` : words.join(" ");
+}
+
 function validationSummary(payload) {
   // api() hands over the envelope's `error.message`, which for a FastAPI 422
   // is the bare list; tests and older callers pass `{detail: [...]}`.
@@ -230,7 +266,7 @@ function validationSummary(payload) {
     : payload && typeof payload === "object" && Array.isArray(payload.detail) ? payload.detail : null;
   if (!items) return undefined;
   const parts = [];
-  for (const item of items.slice(0, 3)) {
+  for (const item of items.slice(0, VALIDATION_SHOWN)) {
     if (!item || typeof item !== "object") continue;
     const rawLoc = Array.isArray(item.loc) ? item.loc : [];
     // Pydantic @model_validator on a list element emits loc=["body", "items", 0]
@@ -244,11 +280,19 @@ function validationSummary(payload) {
     const loc = isListElementModelError
       ? []
       : rawLoc.filter((part) => typeof part === "string" && part !== "body");
-    const field = loc.length ? loc[loc.length - 1].replace(/_/g, " ") : "";
+    const field = loc.length ? fieldName(loc[loc.length - 1]) : "";
     if (!item || typeof item.msg !== "string") {
       // Still name the field: "check the highlighted fields" with nothing
       // highlighted left people guessing (QA 17 Oct 2026).
       if (field) parts.push(`${field}: check this value`);
+      continue;
+    }
+    const plain = VALIDATION_SENTENCES.map(([pattern, say]) => {
+      const match = pattern.exec(item.msg);
+      return match ? say(match[1]) : undefined;
+    }).find(Boolean);
+    if (plain) {
+      parts.push(field ? `${field} ${plain}` : `A value ${plain}`);
       continue;
     }
     const reason = item.msg.replace(/^Value error, /, "").replace(/\b([a-z]+)_([a-z_]+)\b/g, (m) => m.replace(/_/g, " "));
@@ -259,6 +303,7 @@ function validationSummary(payload) {
     parts.push(field ? `${field}: ${reason}` : reason);
   }
   if (!parts.length) return undefined;
+  if (items.length > VALIDATION_SHOWN) parts.push(`${items.length - VALIDATION_SHOWN} more to correct`);
   const text = parts.join("; ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 }

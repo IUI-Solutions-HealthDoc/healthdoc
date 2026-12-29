@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.auth.deps import DbUser
 from app.mch import router as mch
@@ -86,7 +87,7 @@ async def test_a_pregnancy_is_followed_to_delivery_and_counted_without_names(db)
     )
     assert preg.status == "delivered" and preg.delivery.newborns[0].birth_weight_g == 2600
     with pytest.raises(HTTPException) as closed:
-        await mch.record_anc_visit(preg.id, mch.AncVisitCreate(visit_date=today), current_user=nurse, db=db,
+        await mch.record_anc_visit(preg.id, mch.AncVisitCreate(visit_date=today, notes="Routine check"), current_user=nurse, db=db,
                                    idempotency_key=_key())
     assert closed.value.detail["code"] == "pregnancy_closed"
 
@@ -102,7 +103,7 @@ async def test_a_retry_replays_and_a_reading_must_be_whole(db):
                                    current_user=nurse, db=db, idempotency_key=_key())
     assert half.value.detail["code"] == "bp_incomplete"
     with pytest.raises(HTTPException) as future:
-        await mch.record_anc_visit(first.id, mch.AncVisitCreate(visit_date=datetime.now(UTC).date() + timedelta(days=2)),
+        await mch.record_anc_visit(first.id, mch.AncVisitCreate(visit_date=datetime.now(UTC).date() + timedelta(days=2), notes="Routine check"),
                                    current_user=nurse, db=db, idempotency_key=_key())
     assert future.value.detail["code"] == "visit_in_future"
 
@@ -115,7 +116,7 @@ async def test_only_doctors_and_nurses_write_and_other_facilities_cannot_see(db)
     preg = await mch.register_pregnancy(mch.PregnancyCreate(patient_id=mother), current_user=nurse, db=db, idempotency_key=_key())
     assert [p.id for p in await mch.list_pregnancies(mother, current_user=admin, db=db)] == [preg.id]
     with pytest.raises(HTTPException) as hidden:
-        await mch.record_anc_visit(preg.id, mch.AncVisitCreate(visit_date=datetime.now(UTC).date()),
+        await mch.record_anc_visit(preg.id, mch.AncVisitCreate(visit_date=datetime.now(UTC).date(), notes="Routine check"),
                                    current_user=other_nurse, db=db, idempotency_key=_key())
     assert hidden.value.status_code == 404
 
@@ -214,3 +215,20 @@ async def test_a_consistent_early_visit_is_recorded(db):
         current_user=nurse, db=db, idempotency_key=_key(),
     )
     assert len(preg.anc_visits) == 1
+
+
+def test_a_visit_with_only_a_date_is_refused():
+    """It read as care that was given and said nothing about it (QA, 24 Dec 2026)."""
+    today = datetime.now(UTC).date()
+    for empty in ({}, {"notes": "   "}):
+        with pytest.raises(ValidationError, match="at least one finding"):
+            mch.AncVisitCreate(visit_date=today, **empty)
+    assert mch.AncVisitCreate(visit_date=today, ifa_tablets=0).ifa_tablets == 0
+
+
+def test_a_reason_for_the_record_says_something():
+    for junk in ("xyz", "aaaaaaaaaa"):
+        with pytest.raises(ValidationError, match="real words"):
+            mch.RiskFlag(high_risk=True, reason=junk)
+        with pytest.raises(ValidationError, match="real words"):
+            mch.PregnancyEnd(reason=junk)

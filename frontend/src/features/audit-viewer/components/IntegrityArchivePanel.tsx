@@ -6,11 +6,23 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import { StatusChip } from "@/components/ui/StatusChip";
+import { formatDateRange } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import { VERIFICATION_STATUS_LABELS } from "../constants";
 import { formatDateTime, truncateHash } from "../lib/formatters";
 import type { AuditIntegrityCheck, AuditLogArchive } from "../types";
+
+/** "audit_logs_2026_11" is the store for one month: show the month. */
+function partitionTitle(name: string, locale: "en" | "hi"): string {
+  const match = /_(\d{4})_(\d{2})$/.exec(name);
+  if (!match) return name;
+  return new Intl.DateTimeFormat(locale === "hi" ? "hi-IN" : "en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1)));
+}
 
 type Props = {
   checks: AuditIntegrityCheck[];
@@ -27,7 +39,7 @@ export function IntegrityArchivePanel({
   verifying = false,
   onRunVerify,
 }: Props) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (loading) {
     return (
       <Typography sx={{ color: meridian.textSecondary, p: 2 }}>{t("audit.integrity.loading")}</Typography>
@@ -76,7 +88,7 @@ export function IntegrityArchivePanel({
                 }}
               >
                 <Stack direction="row" sx={{ justifyContent: "space-between", gap: 1, mb: 0.75 }}>
-                  <Typography sx={{ fontWeight: 700, fontSize: "0.875rem" }}>{c.partition_name}</Typography>
+                  <Typography sx={{ fontWeight: 700, fontSize: "0.875rem" }}>{partitionTitle(c.partition_name, locale)}</Typography>
                   <StatusChip
                     status={c.chain_valid ? "verified" : "failed"}
                     label={c.chain_valid ? t("audit.ui.chainValid") : t("audit.ui.chainBroken")}
@@ -114,14 +126,14 @@ export function IntegrityArchivePanel({
                 }}
               >
                 <Stack direction="row" sx={{ justifyContent: "space-between", gap: 1, mb: 0.75 }}>
-                  <Typography sx={{ fontWeight: 700, fontSize: "0.875rem" }}>{a.partition_name}</Typography>
+                  <Typography sx={{ fontWeight: 700, fontSize: "0.875rem" }}>{partitionTitle(a.partition_name, locale)}</Typography>
                   <StatusChip
                     status={a.verification_status}
                     label={VERIFICATION_STATUS_LABELS[a.verification_status]}
                   />
                 </Stack>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
-                  {a.period_start} → {a.period_end} · {a.row_count.toLocaleString("en-IN")}{" "}{t("audit.ui.rows")}</Typography>
+                  {formatDateRange(a.period_start, a.period_end, locale)} · {a.row_count.toLocaleString("en-IN")}{" "}{t("audit.ui.rows")}</Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, fontFamily: "ui-monospace, monospace" }}>
                   {a.object_storage_bucket}/{a.object_storage_key}
                 </Typography>

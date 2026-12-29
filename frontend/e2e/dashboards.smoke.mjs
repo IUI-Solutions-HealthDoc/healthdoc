@@ -135,6 +135,7 @@ const ROLE_DASHBOARDS = [
       { path: "/immunization", expectCalls: true },
       { path: "/ot", expectCalls: true },
       { path: "/programs", expectCalls: true },
+      { path: "/inventory", expectCalls: true },
       { path: "/blood-bank", expectCalls: true },
       { path: "/forms", expectCalls: true },
     ],
@@ -145,6 +146,7 @@ const ROLE_DASHBOARDS = [
     landingPath: "/nurse/ward-dashboard",
     dashboards: [
       { path: "/mch", expectCalls: false, expectedText: "Maternal and child health" },
+      { path: "/inventory", expectCalls: true },
       { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },
       { path: "/laundry", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/laundry/batches" }] },

@@ -23,7 +23,7 @@ function harness({ withdraw, transition }) {
       "../i18nLabels": {
         consentStatusLabel: () => "",
         consentChannelLabel: () => "",
-        consentPurposeLabel: () => "",
+        consentRecordTitle: () => "",
         consentGrantedByLabel: (_t, v) => `consent.grantedBy.${v}`,
       },
       "../lib/formatters": { formatDate: () => "", formatDateTime: () => "" },

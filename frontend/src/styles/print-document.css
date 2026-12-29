@@ -51,8 +51,24 @@
   /* A document shown in a dialog prints alone: the page behind the dialog is a
      sibling of it under <body>, and would otherwise follow as blank sheets. */
   body:has(> .MuiDialog-root [data-print-document]) > *:not(.MuiDialog-root),
-  .MuiDialog-root:has([data-print-document]) .MuiDialogTitle-root {
+  .MuiDialog-root:has([data-print-document]) .MuiDialogTitle-root,
+  .MuiDialog-root:has([data-print-document]) .MuiBackdrop-root {
     display: none !important;
+  }
+
+  /* On screen the dialog scrolls; on paper it has to run on to the next sheet. */
+  .MuiDialog-root:has([data-print-document]),
+  .MuiDialog-root:has([data-print-document]) .MuiDialog-container,
+  .MuiDialog-root:has([data-print-document]) .MuiDialog-paper,
+  .MuiDialog-root:has([data-print-document]) .MuiDialogContent-root {
+    position: static !important;
+    display: block !important;
+    height: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
   }
 
   #portal-document-print-root,

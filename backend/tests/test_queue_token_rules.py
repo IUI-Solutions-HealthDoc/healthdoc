@@ -277,3 +277,16 @@ async def test_display_heading_names_the_hospital_and_its_clock(db, queue):
     assert set(board) == {"hospital_name", "hospital_name_hi", "timezone", "department_name",
                           "department_name_hi", "waiting_by_queue"}
     assert (await service.display_board_context(db, uuid.uuid4()))["hospital_name"] is None
+
+
+async def test_a_paused_queue_stays_on_the_wall_screen_while_patients_wait(db, queue, opd_visit):
+    """They are still in the room; their doctor used to vanish from the board."""
+    visit = await opd_visit()
+    token = await _issue(db, queue, visit)
+    queue.is_open = False
+    await db.flush()
+    [row] = (await service.display_board_context(db, queue.department_id))["waiting_by_queue"]
+    assert row["paused"] is True and row["next_tokens"] == [token.token_display]
+    token.status = "completed"
+    await db.flush()
+    assert (await service.display_board_context(db, queue.department_id))["waiting_by_queue"] == []

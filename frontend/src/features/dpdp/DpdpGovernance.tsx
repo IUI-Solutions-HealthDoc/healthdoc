@@ -297,7 +297,7 @@ export function DpdpGovernance() {
               type="button"
               disabled={busy || !appointee || (publishContact && (!contact.trim() || contactUnreachable))}
               onClick={() => void submitAppointment()}
-              className="mt-4 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+              className="mt-4 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
             >
               {dpo ? t("dpdp.dpoAppointSuccessorButton") : t("dpdp.dpoAppointButton")}
             </button>

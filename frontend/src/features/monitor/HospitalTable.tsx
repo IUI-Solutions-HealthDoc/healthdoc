@@ -42,7 +42,7 @@ const SORTS: { value: HospitalSort; label: MessageKey }[] = [
   { value: "stock", label: "monitor.sort.stock" },
 ];
 
-const HEAD = "px-1.5 py-2 align-bottom font-sans font-medium";
+const HEAD = "px-1 py-2 align-bottom font-sans font-medium";
 const HEAD_RIGHT = `${HEAD} text-right`;
 const GROUP = "border-b border-l border-border px-1.5 py-1.5 text-center font-sans font-semibold";
 /** Starts a new group of columns. */
@@ -172,9 +172,9 @@ export function HospitalTable({
 
       <div className="overflow-hidden rounded border border-border">
         <div className="max-h-[34rem] overflow-auto">
-          <table className="w-full min-w-[56rem] table-fixed text-xs">
+          <table className="w-full min-w-[50rem] table-fixed text-xs">
             <colgroup>
-              {["7%", "18%", "7%", "7%", "5%", "6%", "7.5%", "7%", "6%", "7%", "7%", "5.5%", "6%", "9%"].map(
+              {["7%", "16%", "7%", "7%", "5%", "6.5%", "8.5%", "7%", "6.5%", "7%", "7%", "5.5%", "7%", "9%"].map(
                 (width, index) => (
                   <col key={index} style={{ width }} />
                 ),

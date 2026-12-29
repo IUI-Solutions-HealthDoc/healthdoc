@@ -122,7 +122,7 @@ function ResultSession({ order, patientId, patientLabel, onSaved }: Props) {
   }
 
   return <Stack spacing={2} aria-label={t("doctor.ui.outsideResultDetails")}>
-    <Typography component="h3" sx={{ fontWeight: 700 }}>{t("doctor.ui.outsideResultsOrderNumber", { order_number: order.order_number })}</Typography>
+    <Typography component="h3" sx={{ fontWeight: 700 }}>{t("doctor.ui.outsideResultsOrderNumber", { order_number: `${order.item_label} (${order.order_number})` })}</Typography>
     <Typography>{patientLabel || translate("doctor.msg.patientRecordPatientid", undefined, { patientId })}</Typography>
     <Alert severity="info">{t("doctor.ui.recordingAnOutsideReportCompletesThe")}</Alert>
     <Box>

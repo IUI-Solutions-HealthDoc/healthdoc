@@ -107,6 +107,7 @@ test("a second dose within the hour is asked about, and goes through once confir
     "@/features/doctor/components/PatientAllergyBanner": { PatientAllergyBanner: "allergies" },
     "@/lib/dates": { localDateTimeNow: () => "2026-12-29T10:30" },
     "@/lib/i18n": { useLocale: () => ({ t: (key, vars) => translate(key, undefined, vars) }), translate },
+    "@/components/ui/toast": { toast: { success() {} } },
   }).default);
   let done = 0;
   const props = {

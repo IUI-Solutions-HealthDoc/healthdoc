@@ -12,6 +12,7 @@ a rural facility going offline must not break registration.
 import base64
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
@@ -25,10 +26,12 @@ from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common import captcha
+from app.common.clinical_write import clinical_write
 from app.common.config import get_settings
 from app.common.db import get_db
 from app.common.enums import AbhaProfileTokenKind, IdentityStatus
-from app.common.security import current_aes_key_version, decrypt_pii, encrypt_pii
+from app.common.idempotency import RequiredIdempotencyKey
+from app.common.security import current_aes_key_version, decrypt_pii, encrypt_pii, keyed_digest
 from app.integrations.abdm.client import (
     AbdmAuthError,
     AbdmNotConfigured,
@@ -719,6 +722,56 @@ async def _refuse_identity_clash(
         )
 
 
+class _WriteFingerprint(BaseModel):
+    digest: str
+
+
+class _SealedReply(BaseModel):
+    sealed: str
+
+
+async def _identity_write[Reply: BaseModel](
+    db: AsyncSession,
+    key: str,
+    endpoint: str,
+    payload: BaseModel,
+    actor: CurrentDbUser,
+    model: type[Reply],
+    write: Callable[[], Awaitable[Reply]],
+    *,
+    ends_session: Callable[[Reply], bool] = lambda _reply: False,
+) -> Reply:
+    """Run an ABHA write once per Idempotency-Key and answer a repeat with the
+    first reply (schema doc 4A.1): after a lost answer the OTP is spent, so the
+    same press must not fail or bind twice.
+
+    The receipt keeps neither what was typed nor whose ABHA it was in clear:
+    the request is a keyed digest, because an Aadhaar number or an OTP is short
+    enough to guess from a plain hash, and the reply is encrypted.
+    """
+
+    async def sealed() -> _SealedReply:
+        reply = await write()
+        return _SealedReply(sealed=base64.b64encode(encrypt_pii(reply.model_dump_json())).decode())
+
+    receipt = await clinical_write(
+        db, key, f"POST /abdm/abha{endpoint}",
+        _WriteFingerprint(digest=keyed_digest("abha-write", payload.model_dump_json())),
+        actor, _SealedReply, sealed, status=200,
+    )
+    reply = model.model_validate_json(decrypt_pii(base64.b64decode(receipt.sealed)))
+    # Consume the OTP session only after the identity and its event are durable.
+    # A failed commit must not destroy the patient's successful OTP session.
+    if ends_session(reply):
+        try:
+            await otp_session.finish(payload.session_id)
+        except Exception:
+            # Redis still expires this session; do not tell the desk a committed
+            # identity write failed. Never log the credential or transaction id.
+            log.error("ABHA identity committed; OTP session cleanup failed")
+    return reply
+
+
 async def _persist_verified_identity(
     *,
     db: AsyncSession,
@@ -726,24 +779,14 @@ async def _persist_verified_identity(
     session_id: str,
     purpose: OtpPurpose,
     issued: identity_service.AbhaIssued,
-    consume_session: bool = True,
 ) -> uuid.UUID:
-    """Bind a successful OTP result without ever exposing its token to a client."""
+    """Bind a successful OTP result without ever exposing its token to a client.
+    Flushes only: `_identity_write` commits it together with its receipt."""
     session = await _bound_otp_session(db, current_db_user, session_id, purpose)
 
     patient_id = uuid.UUID(session.patient_id)
     patient = await _get_patient_or_404(db, patient_id, current_db_user.facility_id)
     await _bind_issued_identity(db, current_db_user, patient, issued)
-    # Consume proof only after the identity and its event are durable. A failed
-    # database commit must not destroy the patient's successful OTP session.
-    await db.commit()
-    if consume_session:
-        try:
-            await otp_session.finish(session_id)
-        except Exception:
-            # Redis still expires this session; do not tell the desk a committed
-            # identity write failed. Never log the credential or transaction id.
-            log.error("ABHA identity committed; OTP session cleanup failed")
     return patient.id
 
 
@@ -968,8 +1011,18 @@ async def enrol_verify_otp(
     payload: OtpVerifyRequest,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
 ) -> AbhaIssuedOut:
     """Present the OTP and receive a newly created ABHA."""
+    return await _identity_write(
+        db, idempotency_key, "/enrol/aadhaar/verify-otp", payload, current_db_user, AbhaIssuedOut,
+        lambda: _verify_enrolment_otp(payload, current_db_user, db),
+    )
+
+
+async def _verify_enrolment_otp(
+    payload: OtpVerifyRequest, current_db_user: CurrentDbUser, db: AsyncSession
+) -> AbhaIssuedOut:
     try:
         # Check ownership BEFORE spending an OTP at the gateway, not only
         # after it has already been consumed by a different staff account.
@@ -1019,7 +1072,6 @@ async def enrol_verify_otp(
         session_id=payload.session_id,
         purpose=OtpPurpose.ENROL_BY_AADHAAR,
         issued=issued,
-        consume_session=False,
     )
     return AbhaIssuedOut(
         abha_number=issued.abha_number,
@@ -1085,6 +1137,7 @@ async def enrol_by_demographics(
     payload: DemographicEnrolRequest,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
 ) -> AbhaIssuedOut:
     """Create (or fetch) an ABHA from Aadhaar demographics and bind it here.
 
@@ -1092,6 +1145,15 @@ async def enrol_by_demographics(
     the details against the Aadhaar number and ABHA returns the new or existing
     number with its default address (Case 1 and Case 3 of CRT_ABHA_305).
     """
+    return await _identity_write(
+        db, idempotency_key, "/enrol/demographic", payload, current_db_user, AbhaIssuedOut,
+        lambda: _enrol_by_demographics(payload, current_db_user, db),
+    )
+
+
+async def _enrol_by_demographics(
+    payload: DemographicEnrolRequest, current_db_user: CurrentDbUser, db: AsyncSession
+) -> AbhaIssuedOut:
     patient = await _get_patient_or_404(db, payload.patient_id, current_db_user.facility_id)
     shown = await _declaration_for(db, current_db_user, patient, payload.consent.language)
     if payload.consent.declaration_sha256 != shown["sha256"]:
@@ -1179,7 +1241,6 @@ async def enrol_by_demographics(
         },
     )
     await _bind_issued_identity(db, current_db_user, patient, issued)
-    await db.commit()
     return AbhaIssuedOut(
         abha_number=issued.abha_number,
         abha_address=issued.abha_address,
@@ -1475,8 +1536,18 @@ async def enrol_by_driving_licence(
     payload: DrivingLicenceEnrolRequest,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
 ) -> DrivingLicenceEnrolmentOut:
     """CRT_ABHA_405-408: submit the checked licence; show the enrolment number."""
+    return await _identity_write(
+        db, idempotency_key, "/enrol/driving-licence", payload, current_db_user, DrivingLicenceEnrolmentOut,
+        lambda: _enrol_by_driving_licence(payload, current_db_user, db),
+    )
+
+
+async def _enrol_by_driving_licence(
+    payload: DrivingLicenceEnrolRequest, current_db_user: CurrentDbUser, db: AsyncSession
+) -> DrivingLicenceEnrolmentOut:
     await _licence_session(db, current_db_user, payload.session_id, payload.patient_id)
     try:
         state, district = lgd.require(payload.state_code, payload.district_code)
@@ -1531,7 +1602,6 @@ async def enrol_by_driving_licence(
             "operator_verified": True,
         },
     )
-    await db.commit()
     return DrivingLicenceEnrolmentOut(
         enrolment_number=enrolled.enrolment_number,
         enrolment_state=enrolled.enrolment_state,
@@ -1675,6 +1745,16 @@ async def enrol_mobile_verify_otp(
     payload: OtpVerifyRequest,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
+) -> AbhaIssuedOut:
+    return await _identity_write(
+        db, idempotency_key, "/enrol/mobile/verify-otp", payload, current_db_user, AbhaIssuedOut,
+        lambda: _verify_enrolment_mobile(payload, current_db_user, db),
+    )
+
+
+async def _verify_enrolment_mobile(
+    payload: OtpVerifyRequest, current_db_user: CurrentDbUser, db: AsyncSession
 ) -> AbhaIssuedOut:
     session = await _bound_otp_session(
         db, current_db_user, payload.session_id, OtpPurpose.ENROL_BY_AADHAAR
@@ -1767,6 +1847,17 @@ async def enrol_submit_abha_address(
     payload: EnrolmentAddressSubmit,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
+) -> AbhaIssuedOut:
+    return await _identity_write(
+        db, idempotency_key, "/enrol/abha-address", payload, current_db_user, AbhaIssuedOut,
+        lambda: _submit_abha_address(payload, current_db_user, db),
+        ends_session=lambda _reply: True,
+    )
+
+
+async def _submit_abha_address(
+    payload: EnrolmentAddressSubmit, current_db_user: CurrentDbUser, db: AsyncSession
 ) -> AbhaIssuedOut:
     session = await _enrolment_continuation_session(
         db, current_db_user, payload.session_id, payload.patient_id
@@ -1812,9 +1903,7 @@ async def enrol_submit_abha_address(
         ) from exc
     except identity_service.AbdmIdentityError as exc:
         raise _identity_error(exc) from exc
-    return await _finish_enrolment_address(
-        db, current_db_user, patient, payload.session_id, bound
-    )
+    return await _finish_enrolment_address(db, current_db_user, patient, bound)
 
 
 @router.post(
@@ -1826,6 +1915,7 @@ async def enrol_keep_abha_address(
     payload: EnrolmentAddressKeep,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
 ) -> AbhaIssuedOut:
     """CRT_ABHA_112 (a): proceed with the address this ABHA already has.
 
@@ -1833,6 +1923,16 @@ async def enrol_keep_abha_address(
     choosing one. The chart is not trusted to have caught up: if it holds no
     address, ABDM is asked before anything is written.
     """
+    return await _identity_write(
+        db, idempotency_key, "/enrol/abha-address/keep", payload, current_db_user, AbhaIssuedOut,
+        lambda: _keep_abha_address(payload, current_db_user, db),
+        ends_session=lambda _reply: True,
+    )
+
+
+async def _keep_abha_address(
+    payload: EnrolmentAddressKeep, current_db_user: CurrentDbUser, db: AsyncSession
+) -> AbhaIssuedOut:
     session = await _enrolment_continuation_session(
         db, current_db_user, payload.session_id, payload.patient_id
     )
@@ -1861,13 +1961,11 @@ async def enrol_keep_abha_address(
         raise HTTPException(502, {"code": "abdm_rejected", "message": "ABDM declined the request"}) from exc
     except identity_service.AbdmIdentityError as exc:
         raise _identity_error(exc) from exc
-    return await _finish_enrolment_address(
-        db, current_db_user, patient, payload.session_id, bound
-    )
+    return await _finish_enrolment_address(db, current_db_user, patient, bound)
 
 
 async def _finish_enrolment_address(
-    db: AsyncSession, current_db_user: CurrentDbUser, patient: Patient, session_id: str, bound: str
+    db: AsyncSession, current_db_user: CurrentDbUser, patient: Patient, bound: str
 ) -> AbhaIssuedOut:
     await _refuse_identity_clash(
         db, patient, Patient.abha_address, bound, "duplicate_abha_address", "ABHA address"
@@ -1875,11 +1973,6 @@ async def _finish_enrolment_address(
     patient.abha_address = bound
     patient.updated_by = current_db_user.id
     await db.flush()
-    await db.commit()
-    try:
-        await otp_session.finish(session_id)
-    except Exception:
-        log.error("ABHA address committed; OTP session cleanup failed")
     return AbhaIssuedOut(
         abha_number=patient.abha_number or "",
         abha_address=bound,
@@ -2035,7 +2128,6 @@ async def _patient_or_registration_desk(
 async def _offer_registration(
     db: AsyncSession,
     actor: CurrentDbUser,
-    session_id: str,
     issued: identity_service.AbhaIssued,
 ) -> AbhaIssuedOut:
     """The proved ABHA of someone with no chart yet: what to fill the form with,
@@ -2069,10 +2161,6 @@ async def _offer_registration(
             "charts_shown": [str(c.patient_id) for c in (*offer.linked_charts, *offer.returning_charts)],
         },
     )
-    try:
-        await otp_session.finish(session_id)
-    except Exception:
-        log.error("ABHA verified for registration; OTP session cleanup failed")
     return AbhaIssuedOut(
         abha_number=issued.abha_number,
         abha_address=offer.abha_address,
@@ -2158,8 +2246,19 @@ async def login_verify_otp(
     payload: OtpVerifyRequest,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
 ) -> AbhaIssuedOut:
     """The OTP proves the patient holds this ABHA."""
+    return await _identity_write(
+        db, idempotency_key, "/login/verify-otp", payload, current_db_user, AbhaIssuedOut,
+        lambda: _verify_login_otp(payload, current_db_user, db),
+        ends_session=lambda reply: reply.next_step != "account_select",
+    )
+
+
+async def _verify_login_otp(
+    payload: OtpVerifyRequest, current_db_user: CurrentDbUser, db: AsyncSession
+) -> AbhaIssuedOut:
     try:
         session = await _bound_otp_session(
             db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA, unregistered=True
@@ -2199,7 +2298,7 @@ async def login_verify_otp(
             accounts=[{"abha_number": number, "name": name} for number, name in issued.account_choices],
         )
     if session.patient_id is None:
-        return await _offer_registration(db, current_db_user, payload.session_id, issued)
+        return await _offer_registration(db, current_db_user, issued)
 
     linked_patient_id = await _persist_verified_identity(
         db=db,
@@ -2234,8 +2333,19 @@ async def login_select_account(
     payload: LoginAccountSelect,
     current_db_user: CurrentDbUser,
     db: DbSession,
+    idempotency_key: RequiredIdempotencyKey,
 ) -> AbhaIssuedOut:
     """Bind the account the desk selected. A number ABDM did not return is refused."""
+    return await _identity_write(
+        db, idempotency_key, "/login/select-account", payload, current_db_user, AbhaIssuedOut,
+        lambda: _select_login_account(payload, current_db_user, db),
+        ends_session=lambda _reply: True,
+    )
+
+
+async def _select_login_account(
+    payload: LoginAccountSelect, current_db_user: CurrentDbUser, db: AsyncSession
+) -> AbhaIssuedOut:
     session = await _bound_otp_session(
         db, current_db_user, payload.session_id, OtpPurpose.LOGIN_BY_ABHA, unregistered=True
     )
@@ -2260,7 +2370,7 @@ async def login_select_account(
     except identity_service.AbdmIdentityError as exc:
         raise _identity_error(exc) from exc
     if session.patient_id is None:
-        return await _offer_registration(db, current_db_user, payload.session_id, issued)
+        return await _offer_registration(db, current_db_user, issued)
     linked_patient_id = await _persist_verified_identity(
         db=db,
         current_db_user=current_db_user,

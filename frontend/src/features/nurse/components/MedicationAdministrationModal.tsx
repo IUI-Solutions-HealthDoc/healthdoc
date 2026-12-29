@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
 import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
+import { toast } from "@/components/ui/toast";
 import { localDateTimeNow } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 import type { MedicationRecord, MedicationStatus } from "@/components/tables/EMARTable";
@@ -134,6 +135,13 @@ export default function MedicationAdministrationModal({
       return;
     }
 
+    // A blank dose was read back as the prescribed one, so the chart claimed an
+    // amount the nurse never entered.
+    if (status === "given" && !doseGiven.trim()) {
+      setError(translate("nurse.msg.enterTheDoseGiven"));
+      return;
+    }
+
     if (isCorrection && (!correctionReason.trim() || correctionReason.trim().length < 10)) {
       setError(translate("nurse.msg.doseCorrectionReasonMustBeAt"));
       return;
@@ -164,6 +172,7 @@ export default function MedicationAdministrationModal({
         idempotencyKey: newIdempotencyKey(),
       });
 
+      toast.success(t("nurse.toastDoseSaved"));
       onSuccess();
       onClose();
     } catch (err) {

@@ -31,7 +31,7 @@ const TONE: Record<ExpiryBucket, string> = {
  * Three requests for three buckets would race each other across a midnight
  * boundary and could show a batch in two buckets at once.
  */
-export function ExpiryTracker() {
+export function ExpiryTracker({ refreshKey = 0 }: { refreshKey?: number }) {
   const { locale, t } = useLocale();
   const [batches, setBatches] = useState<ExpiringBatch[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +40,9 @@ export function ExpiryTracker() {
     let cancelled = false;
     expiryTracker(90)
       .then((response) => {
-        if (!cancelled) setBatches(response.items);
+        if (cancelled) return;
+        setBatches(response.items);
+        setError(null);
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -50,7 +52,8 @@ export function ExpiryTracker() {
     return () => {
       cancelled = true;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a language change must not read it again
+  }, [refreshKey]);
 
   const grouped = useMemo(() => {
     const groups: Record<ExpiryBucket, ExpiringBatch[]> = {

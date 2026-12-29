@@ -23,6 +23,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
+import { toast } from "@/components/ui/toast";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { BatchAvailability, MedicineSearchResult } from "@/features/pharmacy/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
@@ -34,7 +35,7 @@ import { useLocale } from "@/lib/i18n";
 import { createAdjustment, decideAdjustment, listAdjustmentCandidates, listAdjustments } from "./api";
 import type { AdjustmentListRow, ApproverCandidate } from "./types";
 
-export function AdjustmentWorkspace() {
+export function AdjustmentWorkspace({ onStockChange }: { onStockChange?: () => void } = {}) {
   const { locale, t } = useLocale();
   const { user } = useCurrentUser();
   const [rows, setRows] = useState<AdjustmentListRow[] | null>(null);
@@ -138,13 +139,14 @@ export function AdjustmentWorkspace() {
 
   const wouldGoNegative = resultingQuantity !== null && resultingQuantity < 0;
 
-  const canSubmit =
-    Boolean(item && batch && firstApprover) &&
-    change !== "" &&
-    Number(change) !== 0 &&
-    reason.trim().length > 0 &&
-    !wouldGoNegative &&
-    !busy;
+  const missing = [
+    !item && t("inventory.col.item"),
+    item && !batch && t("inventory.adjustment.batch"),
+    (change === "" || Number(change) === 0) && t("inventory.adjustment.changeLabel"),
+    reason.trim().length === 0 && t("inventory.adjustment.reason"),
+    !firstApprover && t("inventory.adjustment.firstApprover"),
+  ].filter(Boolean);
+  const canSubmit = missing.length === 0 && !wouldGoNegative && !busy;
 
   const submit = async () => {
     if (!item || !batch || !firstApprover) return;
@@ -164,9 +166,10 @@ export function AdjustmentWorkspace() {
       setFirstApprover(null);
       setApproverTerm("");
       setTerm("");
+      toast.success(t("inventory.adjustment.proposedToast"));
       await reload();
     } catch (reason_) {
-      setError(
+      toast.error(
         reason_ instanceof ApiError ? reason_.message : t("inventory.err.proposeAdjustment"),
       );
     } finally {
@@ -178,9 +181,11 @@ export function AdjustmentWorkspace() {
     setBusy(true);
     try {
       await decideAdjustment(id, { approve, reason: null });
+      toast.success(t(approve ? "inventory.adjustment.approvedToast" : "inventory.adjustment.rejectedToast"));
+      if (approve) onStockChange?.();
       await reload();
     } catch (reason_) {
-      setError(reason_ instanceof ApiError ? reason_.message : t("inventory.err.recordDecision"));
+      toast.error(reason_ instanceof ApiError ? reason_.message : t("inventory.err.recordDecision"));
     } finally {
       setBusy(false);
     }
@@ -209,7 +214,7 @@ export function AdjustmentWorkspace() {
                 <span>{item.name}</span>
                 <button
                   type="button"
-                  className="text-xs text-blue-700 underline"
+                  className="text-xs text-primary underline"
                   onClick={() => {
                     setItem(null);
                     setBatch(null);
@@ -329,7 +334,7 @@ export function AdjustmentWorkspace() {
                 <span>{firstApprover.full_name}</span>
                 <button
                   type="button"
-                  className="text-xs text-blue-700 underline"
+                  className="text-xs text-primary underline"
                   onClick={() => setFirstApprover(null)}
                 >
                   {t("common.change")}
@@ -372,11 +377,16 @@ export function AdjustmentWorkspace() {
           </div>
         </div>
 
+        {missing.length > 0 ? (
+          <p className="mt-4 text-xs text-gray-600">
+            {t("inventory.adjustment.stillNeeded", { fields: missing.join(", ") })}
+          </p>
+        ) : null}
         <button
           type="button"
           disabled={!canSubmit}
           onClick={() => void submit()}
-          className="mt-5 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-3 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("inventory.adjustment.proposeButton")}
         </button>
@@ -413,7 +423,7 @@ export function AdjustmentWorkspace() {
                             : "bg-amber-100 text-amber-900"
                       }`}
                     >
-                      {row.status}
+                      {t(`inventory.adjustment.status.${row.status}`)}
                     </span>
                   </div>
 
@@ -448,7 +458,7 @@ export function AdjustmentWorkspace() {
                           type="button"
                           disabled={busy}
                           onClick={() => void decide(row.id, true)}
-                          className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                          className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                         >
                           {t("inventory.adjustment.countersign")}
                         </button>

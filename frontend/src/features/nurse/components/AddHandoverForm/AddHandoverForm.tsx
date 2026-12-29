@@ -5,14 +5,13 @@ import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
-import FormSection from "@/components/forms/FormSection";
 import SelectField from "@/components/forms/SelectField";
 import TextAreaField from "@/components/forms/TextAreaField";
 import FormActions from "@/components/forms/FormActions";
 
 import { AddHandoverFormProps } from "./AddHandoverForm.types";
 import { DEFAULT_VALUES, SHIFTS } from "./constants";
-import { addHandoverSchema, AddHandoverSchema } from "./validation";
+import { addHandoverSchema, type AddHandoverInput, type AddHandoverSchema } from "./validation";
 import { useLocale } from "@/lib/i18n";
 
 export default function AddHandoverForm({
@@ -31,7 +30,7 @@ export default function AddHandoverForm({
     reset,
     setValue,
     formState: { errors },
-  } = useForm<AddHandoverSchema>({
+  } = useForm<AddHandoverInput, unknown, AddHandoverSchema>({
     resolver: zodResolver(addHandoverSchema),
     defaultValues: {
       ...DEFAULT_VALUES,
@@ -61,18 +60,18 @@ export default function AddHandoverForm({
   };
 
   return (
-    <FormSection title={t("nurse.handoverTitle")} description={t("nurse.handoverDescription")}>
-      {/* Enabled now that POST /nursing/handover-notes exists. It was inert,
-          and said so, for as long as the table had no writer. */}
+    // No title of its own: it opens under the page's "Shift handover", and two
+    // headings for one thing were reported (NUR-17).
+    <section aria-label={t("nurse.ward.recordHandover")} className="surface-card p-6">
       <form onSubmit={handleSubmit(submitHandler)} className="space-y-6" noValidate>
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label={t("nurse.handoverShift")}
             required
-            options={SHIFTS.map((shift) => ({
-              label: t(`hod.roster.shift.${shift}`),
-              value: shift,
-            }))}
+            options={[
+              { value: "", label: t("nurse.handoverSelectShift") },
+              ...SHIFTS.map((shift) => ({ label: t(`hod.roster.shift.${shift}`), value: shift })),
+            ]}
             registration={register("shift")}
             error={errors.shift}
           />
@@ -146,6 +145,6 @@ export default function AddHandoverForm({
           onReset={handleReset}
         />
       </form>
-    </FormSection>
+    </section>
   );
 }

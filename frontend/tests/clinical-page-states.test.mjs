@@ -102,7 +102,7 @@ test("forms page: only one search runs at a time and its verdict is applied once
   await first; await flush();
   tree = page.render();
   assert.match(flat(tree), /UHID: UHID-A/);
-  assert.equal(button(tree, "Find").props.disabled, false);
+  assert.equal(button(tree, "Find patient").props.disabled, false);
 });
 
 test("forms page: a failed history read is reported and never rendered as an empty history", async () => {

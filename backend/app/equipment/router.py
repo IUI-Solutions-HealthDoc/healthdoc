@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.given_reason import OptionalReason
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
@@ -89,7 +90,7 @@ class EquipmentDepartmentChange(BaseModel):
 
 class StatusChange(BaseModel):
     status: Status
-    reason: str | None = Field(default=None, max_length=500)
+    reason: OptionalReason = Field(default=None, max_length=500)
 
 
 class EquipmentOut(BaseModel):

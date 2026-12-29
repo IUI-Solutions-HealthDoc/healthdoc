@@ -57,6 +57,14 @@ export function verifyLabResult(itemId: string): Promise<LabResult> {
   });
 }
 
+/** Takes back an entry nobody has released yet, so it is entered again. */
+export function returnLabResult(itemId: string, reason: string): Promise<LabOrderItem> {
+  return api<LabOrderItem>(`/pathology/order-items/${itemId}/results/return`, {
+    method: "PUT",
+    body: JSON.stringify({ reason: reason.trim() }),
+  });
+}
+
 export function amendLabResult(
   itemId: string,
   amendmentReason: string,

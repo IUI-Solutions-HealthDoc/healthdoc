@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_valida
 
 from app.billing.schemes import canonical_scheme_code
 from app.common.enums import ChargeCategory, PaymentMode, PaymentStatus
+from app.common.given_reason import GivenReason
 
 # Money fields serialize as JSON strings, not numbers — schema doc §4.2:
 # "amount as string (JSON floats corrupt paise)". quantity is not money —
@@ -92,11 +93,11 @@ class InvoiceSchemeUpdate(BaseModel):
 
 class InvoiceDiscountUpdate(BaseModel):
     discount_amount: Money = Field(..., ge=0)
-    reason: str = Field(..., min_length=3, max_length=300)
+    reason: GivenReason = Field(..., min_length=3, max_length=300)
 
 
 class InvoiceCancelRequest(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=300)
+    reason: GivenReason = Field(..., min_length=3, max_length=300)
     reissue: bool = Field(
         default=False,
         description="When true, creates a fresh draft replacement invoice for the same visit.",
@@ -259,7 +260,7 @@ class RefundCreate(BaseModel):
     """Body for POST /billing/payments/{payment_id}/refunds."""
 
     amount: Money = Field(..., gt=0, description="Must not exceed the payment's un-refunded balance.")
-    reason: str = Field(..., min_length=1)
+    reason: GivenReason = Field(..., min_length=1)
 
 
 class RefundOut(BaseModel):

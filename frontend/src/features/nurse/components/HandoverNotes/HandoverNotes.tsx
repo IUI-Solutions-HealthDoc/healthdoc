@@ -38,12 +38,8 @@ export default function HandoverNotes({
   }
 
   return (
-    <section className="surface-card p-6">
-      <div className="mb-6">
-        <h2 className="text-xl font-semibold">{t("nurse.ui.handoverNotes")}</h2>
-        <p className="text-sm text-muted-foreground">{t("nurse.ui.shiftHandoverInformationForTheSelected")}</p>
-      </div>
-
+    // No title: the page already says "Shift handover" right above (NUR-17).
+    <section aria-label={t("nurse.ui.handoverNotes")} className="surface-card p-6">
       <div className="space-y-5">
         {notes.map((note) => (
           <div key={note.id} className="rounded-xl border border-border p-5">

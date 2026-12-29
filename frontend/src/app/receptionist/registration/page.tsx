@@ -91,6 +91,9 @@ export default function Page() {
                   full_name: selected.full_name,
                   uhid: selected.uhid,
                   thid: selected.thid ?? null,
+                  sex: selected.sex,
+                  dob: selected.dob,
+                  age_years: selected.age_years,
                 }}
               />
             </div>

@@ -74,10 +74,8 @@ async def test_a_first_dispense_cannot_exceed_the_course_without_a_reason(db_ses
     await _prescribe(db_session, pharmacy_seed)
     detail = await _refused(_dispense(db_session, pharmacy_seed, "11"), "exceeds_course")
     assert (detail["course"], detail["requested"]) == ("10", "11")
-    await _refused(
-        _dispense(db_session, pharmacy_seed, "11", item={"quantity_override_reason": "ok"}),
-        "exceeds_course",
-    )
+    with pytest.raises(ValueError, match="real words"):
+        await _dispense(db_session, pharmacy_seed, "11", item={"quantity_override_reason": "ok"})
 
     history = await list_dispenses_for_prescription(
         db_session,
@@ -89,6 +87,19 @@ async def test_a_first_dispense_cannot_exceed_the_course_without_a_reason(db_ses
 
     given = await _dispense(db_session, pharmacy_seed, "10")
     assert given.status == "dispensed"
+
+
+@pytest.mark.asyncio
+async def test_the_rest_of_a_course_stays_open_when_asked(db_session, pharmacy_seed):
+    """100 of 400 capsules closed the prescription, so the other 300 could never be given (29 Dec 2026)."""
+    await _prescribe(db_session, pharmacy_seed)
+    part = await _dispense(db_session, pharmacy_seed, "4", allow_partial=True)
+    assert part.status == "partially_dispensed"
+    assert (part.items[0].quantity_prescribed, part.items[0].quantity_dispensed) == (Decimal(10), Decimal(4))
+
+    await _refused(_dispense(db_session, pharmacy_seed, "7"), "over_dispense")
+    rest = await _dispense(db_session, pharmacy_seed, "6")
+    assert rest.status == "dispensed"
 
 
 @pytest.mark.asyncio
@@ -170,6 +181,24 @@ async def test_a_controlled_drug_needs_a_second_person(db_session, inventory_see
         )
     ).scalars().all()
     assert told == [str(witness)]
+
+
+@pytest.mark.asyncio
+async def test_a_witness_is_clinical_or_pharmacy_staff(db_session, inventory_seed, monkeypatch):
+    """A patient's or an auditor's login could be named as the witness (29 Dec 2026)."""
+    async def nobody():
+        return frozenset()
+
+    monkeypatch.setattr("app.users.directory.controlled_drug_witness_subs", nobody)
+    await _prescribe(db_session, inventory_seed)
+    await _control(db_session, inventory_seed["medicine_id"])
+    await _refused(
+        _dispense(
+            db_session, inventory_seed, "2", controlled_drug_verified=True,
+            controlled_drug_witness_id=inventory_seed["second_pharmacist_id"],
+        ),
+        "controlled_witness_required",
+    )
 
 
 @pytest.mark.asyncio

@@ -11,9 +11,10 @@ const sbarText = z
 export const addHandoverSchema = z.object({
   admission_id: z.guid({ error: () => translate("nurse.msg.patientIsRequired") }),
 
-  shift: z.enum(["morning", "evening", "night"], {
+  // Any string goes in, so that the form can start with no shift chosen.
+  shift: z.string().pipe(z.enum(["morning", "evening", "night"], {
     error: () => translate("nurse.msg.chooseAShift"),
-  }),
+  })),
 
   situation: sbarText,
 
@@ -26,4 +27,5 @@ export const addHandoverSchema = z.object({
   handed_over_to: z.guid({ error: () => translate("nurse.msg.chooseTheReceivingNurse") }),
 });
 
+export type AddHandoverInput = z.input<typeof addHandoverSchema>;
 export type AddHandoverSchema = z.infer<typeof addHandoverSchema>;

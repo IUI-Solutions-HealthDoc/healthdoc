@@ -103,7 +103,7 @@ async def test_a_ward_without_a_department_or_elsewhere_is_refused(db_session, i
 
 
 async def test_a_return_names_one_source():
-    line = dict(item_id=uuid.uuid4(), batch_id=uuid.uuid4(), quantity=1, return_reason="x", disposition="damaged")
+    line = dict(item_id=uuid.uuid4(), batch_id=uuid.uuid4(), quantity=1, return_reason="Patient went home", disposition="damaged")
     for source in ({}, {"patient_id": uuid.uuid4(), "ward_id": uuid.uuid4()}):
         with pytest.raises(ValidationError, match="patient or the ward"):
             PharmacyReturnCreate(**line, **source)

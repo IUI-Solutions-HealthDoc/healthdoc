@@ -206,6 +206,14 @@ export function ProgramsDashboard() {
       setVisitError(t("programs.errVisitDateFuture"));
       return;
     }
+    if (visitForm.scheduled_date < activeEnrolment.enrolment_date) {
+      setVisitError(t("programs.errVisitBeforeEnrolment", { date: formatDate(activeEnrolment.enrolment_date, locale) }));
+      return;
+    }
+    if (![visitForm.hba1c, visitForm.bp_systolic, visitForm.bp_diastolic, visitForm.weight_kg, visitForm.clinical_summary].some((v) => v.trim())) {
+      setVisitError(t("programs.errVisitEmpty"));
+      return;
+    }
 
     const hba1cRaw = visitForm.hba1c.trim();
     if (hba1cRaw) {

@@ -18,6 +18,7 @@ import { useDoctorQueue } from "../hooks/useDoctorQueue";
 import { BreakGlassGate } from "./BreakGlassGate";
 import { DoctorQueuePanel } from "./DoctorQueuePanel";
 import { PatientSummarySidebar } from "./PatientSummarySidebar";
+import { usePageTitle } from "@/lib/use-page-title";
 
 /**
  * Week 2 — doctor dashboard. Queue worklist + patient summary side-by-side
@@ -25,6 +26,7 @@ import { PatientSummarySidebar } from "./PatientSummarySidebar";
  */
 export function DoctorDashboard() {
   const { t } = useLocale();
+  usePageTitle(t("sidebar.doctorQueue"));
   const { patients, loading, error, selected, select } = useDoctorQueue();
   const [emergencyArrivals, setEmergencyArrivals] = useState<EmergencyWorklistItem[]>([]);
   const [profile, setProfile] = useState<MyProfile | null>(null);
@@ -167,9 +169,11 @@ export function DoctorDashboard() {
         const old = emergencyArrivals.filter((a) => a.stale);
         return old.length > 0 ? (
           <Alert severity="warning" sx={{ borderRadius: "12px" }}>
-            {old.length}{" "}{t("doctor.ui.emergencyVisit")}{old.length === 1 ? "" : "s"}{" "}{t("doctor.ui.openedMoreThan24HoursAgo")}{" "}
-            {old.length === 1 ? "is" : "are"}{" "}{t("doctor.ui.stillOpen")}{" "}
-            {old.map((a) => `${a.visit_number} (${formatDateTime(a.arrival_time)})`).join(", ")}{t("doctor.ui.closeOrDischargeThemFromThe")}</Alert>
+            {t("doctor.staleEmergencyVisits", {
+              count: old.length,
+              visits: old.map((a) => `${a.visit_number} (${formatDateTime(a.arrival_time)})`).join(", "),
+            })}
+          </Alert>
         ) : null;
       })()}
 

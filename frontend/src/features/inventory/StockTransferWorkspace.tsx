@@ -35,17 +35,8 @@ import {
   listStockTransfers,
   receiveStockTransfer,
 } from "./api";
+import { STORE_TYPES, storeTypeLabel } from "./labels";
 import type { StockLocation, StockLocationType, StockTransfer, StockTransferStatus } from "./types";
-
-const STORE_TYPES: StockLocationType[] = [
-  "central",
-  "pharmacy",
-  "ward",
-  "lab",
-  "radiology",
-  "emergency",
-  "ot",
-];
 
 interface DraftLine {
   item_id: string;
@@ -63,7 +54,7 @@ function statusTone(status: StockTransferStatus): string {
   return "bg-gray-100 text-gray-700";
 }
 
-export function StockTransferWorkspace() {
+export function StockTransferWorkspace({ onStockChange }: { onStockChange?: () => void } = {}) {
   const { locale, t } = useLocale();
   const [locations, setLocations] = useState<StockLocation[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[] | null>(null);
@@ -157,12 +148,16 @@ export function StockTransferWorkspace() {
     (l) => l.quantity !== "" && Number(l.quantity) > Number(l.available),
   );
   const ready = lines.filter((l) => Number(l.quantity) > 0);
-  const canSubmit =
-    Boolean(fromId && toId) &&
-    fromId !== toId &&
-    ready.length > 0 &&
-    overdrawn.length === 0 &&
-    !busy;
+  // Every batch on the list needs a quantity: one left empty used to be left
+  // out of the transfer without a word.
+  const missing = !fromId || !toId
+    ? t("inventory.transfer.missingStores")
+    : lines.length === 0
+      ? t("inventory.transfer.missingLines")
+      : ready.length < lines.length
+        ? t("inventory.transfer.missingQuantity")
+        : null;
+  const canSubmit = !missing && overdrawn.length === 0 && !busy;
 
   const submit = async () => {
     setBusy(true);
@@ -182,7 +177,7 @@ export function StockTransferWorkspace() {
       toast.success(t("inventory.transfer.createdToast"));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.createTransfer"));
+      toast.error(reason instanceof ApiError ? reason.message : t("inventory.err.createTransfer"));
     } finally {
       setBusy(false);
     }
@@ -195,7 +190,7 @@ export function StockTransferWorkspace() {
       if (success) toast.success(success);
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : failure);
+      toast.error(reason instanceof ApiError ? reason.message : failure);
     } finally {
       setBusy(false);
     }
@@ -211,7 +206,7 @@ export function StockTransferWorkspace() {
       toast.success(t("inventory.store.addedToast"));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.addStore"));
+      toast.error(reason instanceof ApiError ? reason.message : t("inventory.err.addStore"));
     } finally {
       setBusy(false);
     }
@@ -271,7 +266,7 @@ export function StockTransferWorkspace() {
                 >
                   {STORE_TYPES.map((lt) => (
                     <option key={lt} value={lt}>
-                      {lt}
+                      {storeTypeLabel(lt, t)}
                     </option>
                   ))}
                 </select>
@@ -280,7 +275,7 @@ export function StockTransferWorkspace() {
                 type="button"
                 disabled={busy || newStoreName.trim().length < 2}
                 onClick={() => void handleAddStore()}
-                className="rounded bg-blue-700 px-3 py-1.5 text-xs text-white disabled:bg-gray-300"
+                className="rounded bg-primary px-3 py-1.5 text-xs text-white disabled:bg-gray-300"
               >
                 {t("inventory.store.addStoreButton")}
               </button>
@@ -305,7 +300,7 @@ export function StockTransferWorkspace() {
               <option value="">{t("common.selectEllipsis")}</option>
               {locations.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name}{l.location_type ? ` (${l.location_type})` : ""}
+                  {l.name}{l.location_type ? ` (${storeTypeLabel(l.location_type, t)})` : ""}
                 </option>
               ))}
             </select>
@@ -324,7 +319,7 @@ export function StockTransferWorkspace() {
                 .filter((l) => l.id !== fromId)
                 .map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.name}{l.location_type ? ` (${l.location_type})` : ""}
+                    {l.name}{l.location_type ? ` (${storeTypeLabel(l.location_type, t)})` : ""}
                   </option>
                 ))}
             </select>
@@ -335,6 +330,7 @@ export function StockTransferWorkspace() {
           <input
             className="w-full rounded border border-gray-300 p-2 text-sm sm:max-w-sm"
             placeholder={t("inventory.transfer.searchPlaceholder")}
+            aria-label={t("inventory.transfer.searchPlaceholder")}
             value={term}
             onFocus={() => setBrowsing(true)}
             onChange={(e) => setTerm(e.target.value)}
@@ -388,7 +384,7 @@ export function StockTransferWorkspace() {
               )}
               <button
                 type="button"
-                className="mt-1 text-xs text-blue-700 underline"
+                className="mt-1 text-xs text-primary underline"
                 onClick={() => setPicking(null)}
               >
                 {t("common.cancel")}
@@ -410,6 +406,7 @@ export function StockTransferWorkspace() {
                     </span>
                     <input
                       type="number" min="0" step="0.01" placeholder={t("inventory.po.qtyPlaceholder")}
+                      aria-label={t("inventory.po.qtyLabel", { name: line.item_name })}
                       className={`w-24 rounded border p-1 ${
                         over ? "border-red-400" : "border-gray-300"
                       }`}
@@ -422,7 +419,7 @@ export function StockTransferWorkspace() {
                     />
                     <button
                       type="button"
-                      className="text-xs text-blue-700 underline"
+                      className="text-xs text-primary underline"
                       onClick={() => setLines((cur) => cur.filter((_, i) => i !== index))}
                     >
                       {t("common.remove")}
@@ -439,11 +436,12 @@ export function StockTransferWorkspace() {
           </ul>
         ) : null}
 
+        {missing ? <p className="mt-4 text-xs text-gray-600">{missing}</p> : null}
         <button
           type="button"
           disabled={!canSubmit}
           onClick={() => void submit()}
-          className="mt-5 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-3 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("inventory.transfer.create")}
         </button>
@@ -473,7 +471,7 @@ export function StockTransferWorkspace() {
                     </span>
                   </span>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(transfer.status)}`}>
-                    {transfer.status}
+                    {t(`inventory.transfer.status.${transfer.status}`)}
                   </span>
                 </div>
 
@@ -494,12 +492,12 @@ export function StockTransferWorkspace() {
                         type="button" disabled={busy}
                         onClick={() =>
                           void act(
-                            () => dispatchStockTransfer(transfer.id),
+                            () => dispatchStockTransfer(transfer.id).then(() => onStockChange?.()),
                             t("inventory.err.dispatch"),
                             t("inventory.transfer.dispatchedToast"),
                           )
                         }
-                        className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                        className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                       >
                         {t("inventory.transfer.dispatch")}
                       </button>
@@ -523,12 +521,12 @@ export function StockTransferWorkspace() {
                       type="button" disabled={busy}
                       onClick={() =>
                         void act(
-                          () => receiveStockTransfer(transfer.id),
+                          () => receiveStockTransfer(transfer.id).then(() => onStockChange?.()),
                           t("inventory.err.receive"),
                           t("inventory.transfer.receivedToast"),
                         )
                       }
-                      className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                      className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                     >
                       {t("inventory.transfer.confirmReceipt")}
                     </button>

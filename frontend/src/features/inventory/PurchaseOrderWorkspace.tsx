@@ -24,11 +24,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { searchMedicines } from "@/features/pharmacy/api";
 import { getMe } from "@/features/session/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
-import { ApiError } from "@/lib/api";
-import { api } from "@/lib/api";
-import { formatDate } from "@/lib/dates";
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
+import { toast } from "@/components/ui/toast";
+import { api, ApiError } from "@/lib/api";
+import { formatDate, localToday } from "@/lib/dates";
 import { formatQuantity, formatQuantityDiff } from "@/lib/format-quantity";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import {
   createPurchaseOrder,
@@ -52,6 +54,11 @@ function statusTone(status: PurchaseOrderStatus): string {
   return "bg-amber-100 text-amber-900";
 }
 
+/** The server's limits: whole packs, and a price in rupees and paise. */
+const WHOLE = /^[1-9]\d*$/;
+const MAX_QUANTITY = 1_000_000;
+const PRICE = /^\d{1,8}(\.\d{1,2})?$/;
+
 /** Ordered minus received, per line. Both are decimal strings from the server. */
 function outstanding(quantity: string, received: string): string {
   // Displayed only. Never sent back — the server owns this arithmetic, and two
@@ -64,6 +71,8 @@ export function PurchaseOrderWorkspace() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<PurchaseOrder | null>(null);
   const [busy, setBusy] = useState(false);
   const [meId, setMeId] = useState<string | null>(null);
 
@@ -126,30 +135,58 @@ export function PurchaseOrderWorkspace() {
     };
   }, [term, browsing, t]);
 
-  const readyLines = useMemo(
-    () => lines.filter((l) => l.item_id && Number(l.quantity) > 0),
-    [lines],
-  );
+  // What is still missing, in the order of the form. A line without a quantity
+  // used to be left out of the order without a word (30 Dec 2026).
+  const missing: MessageKey | null = useMemo(() => {
+    if (!supplierId) return "inventory.po.needSupplier";
+    if (expectedDate && expectedDate < localToday()) return "inventory.po.needFutureDate";
+    if (lines.length === 0) return "inventory.po.needItem";
+    if (lines.some((l) => !WHOLE.test(l.quantity.trim()) || Number(l.quantity) > MAX_QUANTITY)) {
+      return "inventory.po.needQuantity";
+    }
+    if (lines.some((l) => l.unit_price.trim() && !PRICE.test(l.unit_price.trim()))) return "inventory.po.needPrice";
+    return null;
+  }, [supplierId, expectedDate, lines]);
+
+  const addSupplier = async () => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      const created = await api<Supplier>("/pharmacy/suppliers", {
+        method: "POST", body: JSON.stringify({ name: newSupplier.trim() }), idempotencyKey: null,
+      });
+      setSuppliers((list) => list.some((s) => s.id === created.id) ? list : [...list, created]);
+      setSupplierId(created.id);
+      setNewSupplier("");
+      toast.success(t("inventory.po.supplierAdded", { name: created.name }));
+    } catch (reason) {
+      setFormError(reason instanceof ApiError ? reason.message : t("inventory.po.supplierFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async () => {
-    if (!supplierId || readyLines.length === 0) return;
+    if (missing) return;
     setBusy(true);
+    setFormError(null);
     try {
-      await createPurchaseOrder({
+      const order = await createPurchaseOrder({
         supplier_id: supplierId,
         expected_date: expectedDate || null,
-        items: readyLines.map((l) => ({
+        items: lines.map((l) => ({
           item_id: l.item_id,
-          quantity: l.quantity,
+          quantity: l.quantity.trim(),
           unit_price: l.unit_price.trim() || null,
         })),
       });
       setSupplierId("");
       setExpectedDate("");
       setLines([]);
+      toast.success(t("inventory.po.raised", { number: order.po_number }));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.raiseOrder"));
+      setFormError(reason instanceof ApiError ? reason.message : t("inventory.err.raiseOrder"));
     } finally {
       setBusy(false);
     }
@@ -158,10 +195,13 @@ export function PurchaseOrderWorkspace() {
   const move = async (id: string, target: "approved" | "sent" | "cancelled") => {
     setBusy(true);
     try {
-      await transitionPurchaseOrder(id, target);
+      const order = await transitionPurchaseOrder(id, target);
+      setCancelling(null);
+      toast.success(t(`inventory.po.done.${target}`, { number: order.po_number }));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.updateOrder"));
+      // Next to the orders, not at the top of the tab, where nobody was looking.
+      toast.error(reason instanceof ApiError ? reason.message : t("inventory.err.updateOrder"));
     } finally {
       setBusy(false);
     }
@@ -198,14 +238,8 @@ export function PurchaseOrderWorkspace() {
             <span className="mt-2 flex gap-2">
               <input value={newSupplier} maxLength={200} onChange={(e) => setNewSupplier(e.target.value)}
                 placeholder={t("inventory.ui.newSupplierName")} aria-label={t("inventory.ui.newSupplierName")} className="flex-1 rounded border border-gray-300 p-2" />
-              <button type="button" disabled={newSupplier.trim().length < 2}
-                onClick={() => void api<Supplier>("/pharmacy/suppliers", {
-                  method: "POST", body: JSON.stringify({ name: newSupplier.trim() }), idempotencyKey: null,
-                }).then((created) => {
-                  setSuppliers((list) => list.some((s) => s.id === created.id) ? list : [...list, created]);
-                  setSupplierId(created.id);
-                  setNewSupplier("");
-                })}
+              <button type="button" disabled={busy || newSupplier.trim().length < 2}
+                onClick={() => void addSupplier()}
                 className="rounded border border-gray-300 px-3 text-sm disabled:opacity-50">{t("inventory.ui.addSupplier")}</button>
             </span>
           </label>
@@ -213,6 +247,7 @@ export function PurchaseOrderWorkspace() {
             <span className="block text-gray-700">{t("inventory.po.expectedDelivery")}</span>
             <input
               type="date"
+              min={localToday()}
               className="mt-1 w-full rounded border border-gray-300 p-2"
               value={expectedDate}
               onChange={(e) => setExpectedDate(e.target.value)}
@@ -264,7 +299,8 @@ export function PurchaseOrderWorkspace() {
               <li key={line.item_id} className="flex flex-wrap items-center gap-3 text-sm">
                 <span className="flex-1">{line.item_name}</span>
                 <input
-                  type="number" min="0" step="0.01" placeholder={t("inventory.po.qtyPlaceholder")}
+                  type="number" min="1" max={MAX_QUANTITY} step="1" placeholder={t("inventory.po.qtyPlaceholder")}
+                  aria-label={t("inventory.po.qtyLabel", { name: line.item_name })}
                   className="w-24 rounded border border-gray-300 p-1"
                   value={line.quantity}
                   onChange={(e) =>
@@ -275,6 +311,7 @@ export function PurchaseOrderWorkspace() {
                 />
                 <input
                   type="number" min="0" step="0.01" placeholder={t("inventory.po.unitPricePlaceholder")}
+                  aria-label={t("inventory.po.unitPriceLabel", { name: line.item_name })}
                   className="w-28 rounded border border-gray-300 p-1"
                   value={line.unit_price}
                   onChange={(e) =>
@@ -285,7 +322,7 @@ export function PurchaseOrderWorkspace() {
                 />
                 <button
                   type="button"
-                  className="text-xs text-blue-700 underline"
+                  className="text-xs text-primary underline"
                   onClick={() => setLines((cur) => cur.filter((_, i) => i !== index))}
                 >
                   {t("common.remove")}
@@ -295,11 +332,17 @@ export function PurchaseOrderWorkspace() {
           </ul>
         ) : null}
 
+        {missing && (supplierId || lines.length > 0) ? (
+          <p className="mt-4 text-xs text-gray-600">{t(missing)}</p>
+        ) : null}
+        {formError ? (
+          <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{formError}</p>
+        ) : null}
         <button
           type="button"
-          disabled={busy || !supplierId || readyLines.length === 0}
+          disabled={busy || missing !== null}
           onClick={() => void submit()}
-          className="mt-5 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-4 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("inventory.po.raiseOrder")}
         </button>
@@ -324,11 +367,11 @@ export function PurchaseOrderWorkspace() {
                       {po.expected_date
                         ? ` · ${t("inventory.expectedLabel", { date: formatDate(po.expected_date, locale) })}`
                         : ""}
-                      {po.created_by_name ? ` · Raised by ${po.created_by_name}` : ""}
+                      {po.created_by_name ? ` · ${t("inventory.po.raisedBy", { name: po.created_by_name })}` : ""}
                     </span>
                   </div>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(po.status)}`}>
-                    {po.status.replace("_", " ")}
+                    {t(`inventory.po.status.${po.status}`)}
                   </span>
                 </div>
 
@@ -352,13 +395,13 @@ export function PurchaseOrderWorkspace() {
                       // order; the server refuses it too.
                       po.created_by && po.created_by === meId ? (
                         <span className="self-center text-xs text-gray-600">
-                          You raised this order. A different user must approve it.
+                          {t("inventory.po.otherMustApprove")}
                         </span>
                       ) : (
                         <button
                           type="button" disabled={busy}
                           onClick={() => void move(po.id, "approved")}
-                          className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                          className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                         >
                           {t("common.approve")}
                         </button>
@@ -367,17 +410,17 @@ export function PurchaseOrderWorkspace() {
                       <button
                         type="button" disabled={busy}
                         onClick={() => void move(po.id, "sent")}
-                        className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                        className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                       >
                         {t("inventory.po.markSent")}
                       </button>
                     )}
                     <button
                       type="button" disabled={busy}
-                      onClick={() => void move(po.id, "cancelled")}
+                      onClick={() => setCancelling(po)}
                       className="rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
                     >
-                      {t("common.cancel")}
+                      {t("inventory.po.cancelOrder")}
                     </button>
                   </div>
                 ) : null}
@@ -392,6 +435,26 @@ export function PurchaseOrderWorkspace() {
           </ul>
         )}
       </section>
+
+      <Modal
+        open={cancelling !== null}
+        onClose={() => setCancelling(null)}
+        disableClose={busy}
+        title={t("inventory.po.cancelTitle", { number: cancelling?.po_number ?? "" })}
+        actions={
+          <>
+            <Button variant="outlined" disabled={busy} onClick={() => setCancelling(null)}>{t("inventory.po.keepOrder")}</Button>
+            <Button
+              variant="contained" color="error" disabled={busy}
+              onClick={() => cancelling && void move(cancelling.id, "cancelled")}
+            >
+              {t("inventory.po.cancelOrder")}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm">{t("inventory.po.cancelBody")}</p>
+      </Modal>
     </div>
   );
 }

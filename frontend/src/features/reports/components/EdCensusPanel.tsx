@@ -70,7 +70,7 @@ export function EdCensusPanel() {
           </Typography>
           <Chip label={t("reports.ed.active247")} size="small" color="error" sx={{ height: 20, fontSize: "0.7rem", fontWeight: 700 }} />
         </Box>
-        <IconButton size="small" onClick={loadData} disabled={loading}>
+        <IconButton size="small" aria-label={t("common.refresh")} onClick={loadData} disabled={loading}>
           <RefreshIcon fontSize="small" />
         </IconButton>
       </Box>

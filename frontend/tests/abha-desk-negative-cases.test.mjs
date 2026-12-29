@@ -34,6 +34,13 @@ const PROFILE = {
   photo: "data:image/jpeg;base64,/9j/",
 };
 
+/** The real key holder: one key per attempt, counted across the panel. */
+let keyCount = 0;
+const retryKeys = (runtime) => compile(new URL("../src/lib/useRetryKey.ts", import.meta.url), {
+  react: { ...runtime.react, useMemo: (compute) => compute() },
+  "@/lib/api": { newIdempotencyKey: () => `attempt-${++keyCount}` },
+});
+
 /** The panel's own child modules, compiled for real against the same stubs. */
 function panelParts(runtime, api) {
   const consent = compile(source("AbhaConsentDeclaration.tsx"), runtime);
@@ -41,6 +48,7 @@ function panelParts(runtime, api) {
   const demographic = compile(source("DemographicAbhaEnrolment.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
+    "@/lib/useRetryKey": retryKeys(runtime),
     "./AbhaConsentDeclaration": consent,
     "./api": api,
     "./patientValidation": compile(source("patientValidation.ts"), {}),
@@ -48,6 +56,7 @@ function panelParts(runtime, api) {
   const licence = compile(source("DrivingLicenceAbhaEnrolment.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
+    "@/lib/useRetryKey": retryKeys(runtime),
     "./AbhaConsentDeclaration": consent,
     "./api": api,
     "./OtpResend": resend,
@@ -58,6 +67,7 @@ function panelParts(runtime, api) {
   const login = compile(source("AbhaLogin.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
+    "@/lib/useRetryKey": retryKeys(runtime),
     "@/lib/api-error-policy.mjs": errorPolicy,
     "./api": api,
     "./OtpResend": resend,
@@ -82,6 +92,7 @@ function desk(apiStubs) {
   const h = componentHarness((runtime) => compile(source("AbhaIdentityPanel.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
+    "@/lib/useRetryKey": retryKeys(runtime),
     "./api": api,
     "./patientValidation": compile(source("patientValidation.ts"), {}),
     ...panelParts(runtime, api),
@@ -208,6 +219,7 @@ test("switching patient discards the remembered identifier and open session", as
   assert.ok(button(tree, "Resend OTP"));
   const h = componentHarness((runtime) => compile(source("AbhaIdentityPanel.tsx"), {
     ...runtime, "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "k" },
+    "@/lib/useRetryKey": retryKeys(runtime),
     "./api": {}, "./patientValidation": compile(source("patientValidation.ts"), {}),
     ...panelParts(runtime, {}),
   }).AbhaIdentityPanel);
@@ -362,6 +374,7 @@ function demographicDesk(apiStubs, patient) {
   const h = componentHarness((runtime) => compile(source("AbhaIdentityPanel.tsx"), {
     ...runtime,
     "@/lib/api": { ApiError: TestApiError, newIdempotencyKey: () => "synthetic-key" },
+    "@/lib/useRetryKey": retryKeys(runtime),
     "./api": api,
     "./patientValidation": compile(source("patientValidation.ts"), {}),
     ...panelParts(runtime, api),
@@ -586,8 +599,23 @@ test("a taken address offers NHA's two ways on, and the existing one can be kept
   assert.equal(own(tree).value, "");
   assert.equal(alertText(tree), "");
   await button(tree, "Proceed with the existing ABHA address").props.onClick(); await flush(); tree = d.render();
-  assert.deepEqual(d.calls.find((c) => c.name === "keepEnrolmentAbhaAddress").args, ["patient-A", "s1", "synthetic-key"]);
+  assert.deepEqual(d.calls.find((c) => c.name === "keepEnrolmentAbhaAddress").args.slice(0, 2), ["patient-A", "s1"]);
   assert.match(content(tree), /91111122223333@sbx/);
+});
+
+test("an answer lost on the way is asked for again with the same key, a changed one is not", async () => {
+  const lost = new TypeError("Failed to fetch");
+  let { d, tree } = await atTheAddress({ submitEnrolmentAbhaAddress: async () => { throw lost; } });
+  const sentKeys = () => d.calls.filter((c) => c.name === "submitEnrolmentAbhaAddress").map((c) => c.args.at(-1));
+  own(tree).onChange({ target: { value: "ram.kumar1" } }); tree = d.render();
+  for (let press = 0; press < 2; press += 1) {
+    await button(tree, "Save ABHA address").props.onClick(); await flush(); tree = d.render();
+  }
+  own(tree).onChange({ target: { value: "ram.kumar2" } }); tree = d.render();
+  await button(tree, "Save ABHA address").props.onClick(); await flush();
+  const [first, again, changed] = sentKeys();
+  assert.equal(again, first, "the server gives the first answer instead of refusing a spent OTP session");
+  assert.notEqual(changed, first, "another address is another request");
 });
 
 test("a linked ABHA is shown with every detail ABDM holds", async () => {

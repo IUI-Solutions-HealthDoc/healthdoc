@@ -22,6 +22,7 @@ import {
   getWards,
 } from "@/features/ipd/api/ipd";
 import AddIntakeOutputForm from "@/features/nurse/components/AddIntakeOutputForm";
+import IntakeOutput from "@/features/nurse/components/IntakeOutput";
 import AddVitalsForm from "@/features/nurse/components/AddVitalsForm";
 import AddHandoverForm from "@/features/nurse/components/AddHandoverForm";
 import HandoverNotes from "@/features/nurse/components/HandoverNotes";
@@ -63,6 +64,13 @@ const TASK_PAGE_SIZE = 50;
 function istDateString(offsetDays = 0): string {
   const date = new Date(Date.now() + offsetDays * 86_400_000);
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
+}
+
+/** The most older orders counted; past that the screen says "200+". */
+const OLDER_LIMIT = 200;
+
+function dayBefore(isoDate: string): string {
+  return new Date(Date.parse(`${isoDate}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
 function isoToIstDate(iso: string): string {
@@ -119,7 +127,11 @@ export default function Page() {
   const [selectedBedId, setSelectedBedId] = useState<string | null>(null);
   const [discharges, setDischarges] = useState<Discharge[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [taskRange, setTaskRange] = useState<TaskDateRange>("7d");
+  const [taskRange, setTaskRange] = useState<TaskDateRange>("all");
+  /** Open orders placed before the chosen period. A period filter must never
+   * make waiting work look done (bug sheet, 29 Dec 2026). */
+  const [olderOpen, setOlderOpen] = useState(0);
+  const [patientOrders, setPatientOrders] = useState<Order[]>([]);
   const [taskPage, setTaskPage] = useState(0);
   const [taskQueueStatus, setTaskQueueStatus] = useState<
     "loading" | "connected" | "error"
@@ -160,8 +172,11 @@ export default function Page() {
     refresh: refreshIncidents,
   } = useIncidents(selectedPatientId);
 
+  // A slow list for the last ward must not replace the one now chosen.
+  const taskRequest = useRef(0);
   const loadTasks = useCallback(
     async (wardId: string, range: TaskDateRange, page: number) => {
+      const request = ++taskRequest.current;
       setTaskQueueStatus("loading");
       try {
         const today = istDateString(0);
@@ -174,16 +189,17 @@ export default function Page() {
                 ? istDateString(-29)
                 : undefined;
         const dateTo = range === "all" ? undefined : today;
-        const taskRows = await getNursingTasks({
-          wardId: wardId || undefined,
-          dateFrom,
-          dateTo,
-          limit: TASK_PAGE_SIZE,
-          offset: page * TASK_PAGE_SIZE,
-        });
+        const ward = wardId || undefined;
+        const [taskRows, olderRows] = await Promise.all([
+          getNursingTasks({ wardId: ward, dateFrom, dateTo, limit: TASK_PAGE_SIZE, offset: page * TASK_PAGE_SIZE }),
+          dateFrom ? getNursingTasks({ wardId: ward, dateTo: dayBefore(dateFrom), limit: OLDER_LIMIT }) : [],
+        ]);
+        if (request !== taskRequest.current) return;
         setOrders(taskRows.map(toOrder));
+        setOlderOpen(olderRows.length);
         setTaskQueueStatus("connected");
       } catch (reason) {
+        if (request !== taskRequest.current) return;
         console.error("Unable to load nursing tasks", reason);
         setTaskQueueStatus("error");
       }
@@ -264,28 +280,33 @@ export default function Page() {
       setMedications([]);
       setSummary(null);
       setHandovers([]);
+      setPatientOrders([]);
       setDetailError(null);
       return;
     }
     setDetailLoading(true);
     setDetailError(null);
-    const [vitalsResult, fluidResult, emarResult, summaryResult, handoverResult] =
+    const [vitalsResult, fluidResult, emarResult, summaryResult, handoverResult, ordersResult] =
       await Promise.allSettled([
         getPatientVitals(bed.occupant.patient_id),
         getAdmissionFluidBalance(bed.occupant.admission_id),
         getAdmissionMedicationAdministrations(bed.occupant.admission_id),
         getAdmissionSummary(bed.occupant.admission_id),
         getAdmissionHandoverNotes(bed.occupant.admission_id),
+        // Their own read: taken from the ward's list, an order on another page
+        // or outside the chosen period was missing here.
+        getNursingTasks({ patientId: bed.occupant.patient_id, limit: OLDER_LIMIT }),
       ]);
     setVitals(vitalsResult.status === "fulfilled" ? vitalsResult.value : []);
     setFluidBalance(fluidResult.status === "fulfilled" ? fluidResult.value : null);
     setMedications(emarResult.status === "fulfilled" ? emarResult.value : []);
     setSummary(summaryResult.status === "fulfilled" ? summaryResult.value : null);
     setHandovers(handoverResult.status === "fulfilled" ? handoverResult.value : []);
+    setPatientOrders(ordersResult.status === "fulfilled" ? ordersResult.value.map(toOrder) : []);
     // Loaded here rather than on mount, so it is read once a patient is open.
     void loadHandoverCandidates();
     if (
-      [vitalsResult, fluidResult, emarResult, summaryResult, handoverResult].some(
+      [vitalsResult, fluidResult, emarResult, summaryResult, handoverResult, ordersResult].some(
         (entry) => entry.status === "rejected",
       )
     ) {
@@ -310,29 +331,32 @@ export default function Page() {
     setOpenActions([]);
   }
 
+  /** The same order can be in the ward's list and in the open patient's. */
+  function replaceOrder(task: NursingTask) {
+    const swap = (current: Order[]) => current.map((order) => (order.id === task.id ? toOrder(task) : order));
+    setOrders(swap);
+    setPatientOrders(swap);
+  }
+
   async function acceptOrder(orderId: string) {
     try {
       const accepted = await acceptNursingTask(orderId);
-      setOrders((current) =>
-        current.map((order) => (order.id === accepted.id ? toOrder(accepted) : order)),
-      );
-      toast.success("Order accepted");
+      replaceOrder(accepted);
+      toast.success(t("nurse.taskAccepted"));
     } catch (reason) {
       console.error("Unable to accept nursing task", reason);
-      toast.error(getUserFacingError(reason, "Unable to accept nursing task"));
+      toast.error(getUserFacingError(reason, t("nurse.taskAcceptFailed")));
     }
   }
 
   async function checkOff(orderId: string) {
     try {
       const completed = await completeNursingTask(orderId);
-      setOrders((current) =>
-        current.map((order) => (order.id === completed.id ? toOrder(completed) : order)),
-      );
-      toast.success("Order marked completed");
+      replaceOrder(completed);
+      toast.success(t("nurse.taskCompleted"));
     } catch (reason) {
       console.error("Unable to complete nursing task", reason);
-      toast.error(getUserFacingError(reason, "Unable to complete nursing task"));
+      toast.error(getUserFacingError(reason, t("nurse.taskCompleteFailed")));
     }
   }
 
@@ -345,10 +369,6 @@ export default function Page() {
   const vacantCount = wardBeds.filter((bed) => bed.status === "vacant").length;
   const cleaningCount = wardBeds.filter((bed) => bed.status === "cleaning").length;
   const maintenanceCount = wardBeds.filter((bed) => bed.status === "maintenance").length;
-  const patientOrders = occupant
-    ? orders.filter((order) => order.patient_id === occupant.patient_id)
-    : [];
-
   const wardName = (wardId: string | null) => {
     const ward = (wards ?? []).find((w) => w.id === wardId);
     if (!ward) return wardId ? wardId.slice(0, 8) : "—";
@@ -407,9 +427,9 @@ export default function Page() {
 
       <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
         <Metric
-          label="Total beds"
+          label={t("nurse.metricTotalBeds")}
           value={wardBeds.length}
-          detail={reservedCount > 0 ? `${reservedCount} reserved` : "In selected ward"}
+          detail={reservedCount > 0 ? t("nurse.metricReserved", { count: reservedCount }) : t("nurse.metricInWard")}
         />
         <Metric
           label={t("nurse.metricOccupiedBeds")}
@@ -422,14 +442,14 @@ export default function Page() {
           detail={t("nurse.metricVacantDetail")}
         />
         <Metric
-          label="Cleaning"
+          label={t("nurse.metricCleaning")}
           value={cleaningCount}
-          detail="Awaiting housekeeping turnover"
+          detail={t("nurse.metricCleaningDetail")}
         />
         <Metric
-          label="Out of Service"
+          label={t("nurse.metricOutOfService")}
           value={maintenanceCount}
-          detail="Under maintenance"
+          detail={t("nurse.metricOutOfServiceDetail")}
         />
         <Metric
           label={t("nurse.metricDischargesToday")}
@@ -447,15 +467,16 @@ export default function Page() {
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
-                { value: "today", label: "Today" },
-                { value: "7d", label: "7d" },
-                { value: "30d", label: "30d" },
-                { value: "all", label: "All" },
+                { value: "all", label: t("nurse.taskRange.all") },
+                { value: "today", label: t("common.today") },
+                { value: "7d", label: t("nurse.taskRange.days", { count: 7 }) },
+                { value: "30d", label: t("nurse.taskRange.days", { count: 30 }) },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={taskRange === opt.value}
                 onClick={() => {
                   setTaskRange(opt.value);
                   setTaskPage(0);
@@ -478,7 +499,29 @@ export default function Page() {
         >
           {taskQueueStatus === "error" ? t("nurse.taskQueueError") : taskQueueStatus === "connected" ? t("nurse.taskQueueReady") : t("common.loading")}
         </p>
-        <TaskQueue orders={orders} onAccept={acceptOrder} onCheckOff={checkOff} />
+        {olderOpen > 0 ? (
+          <p role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-warning-muted px-4 py-3 text-sm text-warning">
+            {t("nurse.taskOlderOpen", { count: olderOpen >= OLDER_LIMIT ? `${OLDER_LIMIT}+` : String(olderOpen) })}
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => { setTaskRange("all"); setTaskPage(0); }}
+            >
+              {t("nurse.taskShowAll")}
+            </button>
+          </p>
+        ) : null}
+        {/* While loading or after a failed read an empty list says nothing. */}
+        {orders.length > 0 || taskQueueStatus === "connected" ? (
+          <TaskQueue
+            orders={orders}
+            onAccept={acceptOrder}
+            onCheckOff={checkOff}
+            emptyText={olderOpen > 0 ? t("nurse.taskNoneInPeriod") : undefined}
+          />
+        ) : taskQueueStatus === "loading" ? (
+          <p className="surface-card p-6 text-sm text-muted-foreground">{t("common.loading")}</p>
+        ) : null}
         {(taskPage > 0 || orders.length >= TASK_PAGE_SIZE) && (
           <div className="flex items-center justify-end gap-2 text-xs">
             <button
@@ -487,16 +530,16 @@ export default function Page() {
               onClick={() => setTaskPage((p) => Math.max(0, p - 1))}
               className="rounded-md border border-border px-2.5 py-1 disabled:opacity-40 hover:bg-muted"
             >
-              Previous
+              {t("common.previous")}
             </button>
-            <span className="text-muted-foreground">Page {taskPage + 1}</span>
+            <span className="text-muted-foreground">{t("nurse.taskPage", { page: taskPage + 1 })}</span>
             <button
               type="button"
               disabled={orders.length < TASK_PAGE_SIZE}
               onClick={() => setTaskPage((p) => p + 1)}
               className="rounded-md border border-border px-2.5 py-1 disabled:opacity-40 hover:bg-muted"
             >
-              Next
+              {t("common.next")}
             </button>
           </div>
         )}
@@ -603,6 +646,7 @@ export default function Page() {
             {openActions.includes("fluid") ? (
               <AddIntakeOutputForm
                 admissionId={occupant.admission_id}
+                admittedAt={occupant.admitted_at}
                 isSubmitting={isSubmittingFluid}
                 onSubmit={async (data) => {
                   const ok = await submitIntakeOutput(data);
@@ -614,6 +658,7 @@ export default function Page() {
                 }}
               />
             ) : null}
+            {fluidBalance ? <IntakeOutput key={occupant.admission_id} entries={fluidBalance.entries} /> : null}
           </section>
 
           <section className="space-y-4">
@@ -660,11 +705,9 @@ export default function Page() {
                     closeAction("handover");
                     return true;
                   } catch (reason) {
-                    // Surfaced, never swallowed: a handover that silently
-                    // failed to save is worse than one never attempted.
-                    setDetailError(
-                      reason instanceof ApiError ? reason.message : t("nurse.ward.handoverFailed"),
-                    );
+                    // A toast, not the page's own alert: that one stands above
+                    // the vitals, out of sight of the button just pressed.
+                    toast.error(getUserFacingError(reason, t("nurse.ward.handoverFailed")));
                     return false;
                   }
                 }}
@@ -690,6 +733,7 @@ export default function Page() {
             {openActions.includes("transfer") ? (
               <AddPatientMovementForm
                 admissionId={occupant.admission_id}
+                patient={{ ageYears: occupant.patient_age, sex: occupant.patient_sex }}
                 wards={wards ?? []}
                 beds={allBeds}
                 isSubmitting={isSubmittingTransfer}
@@ -752,6 +796,7 @@ export default function Page() {
               <IncidentReportForm
                 patientId={occupant.patient_id}
                 admissionId={occupant.admission_id}
+                admittedAt={occupant.admitted_at}
                 wardId={selectedWard || undefined}
                 onSuccess={() => {
                   closeAction("incident");

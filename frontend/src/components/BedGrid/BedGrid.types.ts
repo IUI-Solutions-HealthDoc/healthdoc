@@ -26,6 +26,8 @@ export interface BedOccupant {
   patient_id: string;
   patient_name: string | null;
   uhid: string | null;
+  patient_age?: number | null;
+  patient_sex?: string | null;
   admitted_at: string;
 }
 

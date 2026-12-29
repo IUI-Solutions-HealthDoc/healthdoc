@@ -136,3 +136,8 @@ async def test_missing_allergy_returns_none_rather_than_raising(db):
         db, uuid.uuid4(), status=AllergyStatus.INACTIVE.value,
         row_version=1, updated_by=uuid.uuid4(),
     ) is None
+
+
+def test_an_allergy_cannot_start_in_the_future():
+    with pytest.raises(ValueError, match="cannot be in the future"):
+        _payload(uuid.uuid4(), onset_date="2999-01-01")

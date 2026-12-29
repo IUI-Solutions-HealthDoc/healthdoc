@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 
 import { API_BASE_URL, formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
+import { usePageTitle } from "@/lib/use-page-title";
 
 interface FacilityAvailability {
   facility_id: string;
@@ -52,6 +53,7 @@ async function readData<T>(response: Response): Promise<T> {
 
 export function PublicAvailability() {
   const { t } = useLocale();
+  usePageTitle(t("availability.title"));
   const [states, setStates] = useState<string[] | null>(null);
   const [state, setState] = useState("");
   const [district, setDistrict] = useState("");

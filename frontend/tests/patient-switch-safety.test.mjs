@@ -52,6 +52,7 @@ function harness(kind) {
       jsxs: (type, props, key) => ({ type, props, key }),
     },
     "@/lib/api": { ApiError: class extends Error {}, newIdempotencyKey: () => "synthetic-key", formatDateTime: (iso) => iso },
+    "@/lib/useRetryKey": { useRetryKey: () => ({ keyFor: () => "synthetic-key", saved() {} }) },
   };
   let component;
   if (kind === "abha") {

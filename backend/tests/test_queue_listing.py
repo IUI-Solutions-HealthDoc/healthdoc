@@ -15,6 +15,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
 
 from app.common.enums import QueuePriority
 from app.departments.models import Department
@@ -382,6 +383,33 @@ async def test_two_doctors_cannot_share_a_room_in_one_shift(db, seed, monkeypatc
                                       shift="night", roster_date=TODAY, **scope)
 
 
+async def test_a_doctor_cannot_return_to_a_room_given_to_another(db, seed, monkeypatch):
+    """Mark the first unavailable, give the room to a second, mark the first
+    available again: both were then in one room (HOD sheet, bug 3)."""
+    dept, room, doctor = seed
+    doctor.department_id = dept.id
+    second = await _staff(db, dept.facility_id, dept.id, "Dr. Priya Agarwal")
+    monkeypatch.setattr("app.users.directory.doctor_subs", _only(doctor.keycloak_sub, second.keycloak_sub))
+    scope = dict(caller_facility_id=dept.facility_id, caller_roles=["admin"], caller_department_id=None)
+    first = await service.create_roster_entry(db, staff_user_id=doctor.id, department_id=dept.id, room_id=room.id,
+                                              shift="evening", roster_date=TODAY, **scope)
+    await service.update_roster_availability(db, first.id, False, **scope)
+    replacement = await service.create_roster_entry(
+        db, staff_user_id=second.id, department_id=dept.id, room_id=room.id,
+        shift="evening", roster_date=TODAY, **scope)
+
+    with pytest.raises(service.HTTPException) as clash:
+        await service.update_roster_availability(db, first.id, True, **scope)
+    assert clash.value.detail["code"] == "room_already_assigned"
+    await db.refresh(first)
+    assert first.is_available is False
+
+    # Once the second doctor is out, the first can come back.
+    await service.update_roster_availability(db, replacement.id, False, **scope)
+    back, _event = await service.update_roster_availability(db, first.id, True, **scope)
+    assert back.is_available is True
+
+
 async def test_room_can_be_added_to_an_existing_roster_row(db, seed, monkeypatch):
     dept, room, doctor = seed
     doctor.department_id = dept.id
@@ -410,3 +438,35 @@ async def test_room_can_be_added_to_an_existing_roster_row(db, seed, monkeypatch
     assert foreign.value.status_code == 403
     cleared = await service.update_roster_room(db, entry.id, None, **scope)
     assert cleared.room_id is None
+
+
+@pytest.mark.parametrize(
+    ("sex", "age_years", "priority", "refused"),
+    [
+        ("male", 46, "pregnant", True),
+        ("female", 30, "pregnant", False),
+        ("male", 46, "senior_citizen", True),
+        ("male", 60, "senior_citizen", False),
+        ("male", 46, "follow_up_recall", False),
+    ],
+)
+async def test_a_priority_must_fit_the_patient(db, sex, age_years, priority, refused):
+    # A man of 46 was given "Pregnant patient" priority at the desk (30 Dec 2026).
+    patient = Patient(
+        id=uuid.uuid4(), facility_id=uuid.uuid4(), full_name="Priority Case", uhid=f"IN-TS-{uuid.uuid4().hex[:8]}", sex=sex, age_years=age_years,
+        identity_path="demographics_only", created_by=uuid.uuid4(),
+    )
+    visit = Visit(
+        id=uuid.uuid4(), facility_id=patient.facility_id, patient_id=patient.id, visit_type="opd",
+        visit_number=f"V-{uuid.uuid4().hex[:8]}", visit_date=datetime.now(UTC), created_by=uuid.uuid4(),
+    )
+    db.add_all([patient, visit])
+    await db.flush()
+    check = service._refuse_unfitting_priority(db, visit_id=visit.id, priority=priority, today=date(2026, 12, 30))
+    if not refused:
+        await check
+        return
+    with pytest.raises(HTTPException) as answer:
+        await check
+    assert answer.value.status_code == 422
+    assert answer.value.detail["code"] == "priority_not_for_patient"

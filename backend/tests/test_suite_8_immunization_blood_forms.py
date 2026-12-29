@@ -185,6 +185,14 @@ async def test_immunization_catalogue_and_patient_due_schedule(db):
     assert dup_dose.value.status_code == 409
     assert dup_dose.value.detail["code"] == "duplicate_immunization_dose"
 
+    # A dose from before the patient was born, or still to come, stood on the certificate (QA, 28 Dec 2026).
+    for when, refusal in ((-30, "before the patient was born"), (120, "in the future")):
+        given = datetime.combine(child.dob, datetime.min.time(), tzinfo=timezone.utc) + timedelta(days=when, hours=9)
+        with pytest.raises(ValueError, match=refusal):
+            await record_administration(
+                db, record_payload.model_copy(update={"dose_number": 2, "administered_at": given}), staff.id
+            )
+
     # 4c. R2A-7: Adult patient schedule omits paediatric vaccines past max_age_days (e.g. BCG, Pentavalent)
     adult_schedule = await get_patient_schedule(db, adult.id)
     adult_due_codes = {item.vaccine_code for item in adult_schedule.due}

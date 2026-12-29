@@ -77,7 +77,7 @@ async def test_only_an_admin_retires_and_a_retired_machine_stays_retired(db):
     _facility, admin, nurse = await _setup(db)
     machine = await _register(db, admin)
     with pytest.raises(HTTPException) as refused:
-        await _status(db, nurse, machine.id, "retired", "old")
+        await _status(db, nurse, machine.id, "retired", "Too old")
     assert refused.value.status_code == 403
     await _status(db, admin, machine.id, "retired", "Condemned")
     with pytest.raises(HTTPException) as refused:
@@ -98,7 +98,7 @@ async def test_another_facilitys_machine_is_not_found(db):
     _g, other_admin, _m = await _setup(db)
     machine = await _register(db, admin)
     with pytest.raises(HTTPException) as refused:
-        await _status(db, other_admin, machine.id, "down", "x")
+        await _status(db, other_admin, machine.id, "down", "No power")
     assert refused.value.status_code == 404
 
 

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.given_reason import GivenReason, OptionalReason
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
@@ -52,7 +53,7 @@ class DietOrderCreate(BaseModel):
 
 
 class DietStop(BaseModel):
-    reason: str = Field(min_length=1, max_length=500)
+    reason: GivenReason = Field(min_length=1, max_length=500)
 
 
 class DietOrderOut(BaseModel):
@@ -84,8 +85,8 @@ class MealCreate(BaseModel):
 
 class MealCorrection(BaseModel):
     status: MealStatus
-    notes: str | None = Field(default=None, max_length=500)
-    correction_reason: str = Field(min_length=1, max_length=500)
+    notes: OptionalReason = Field(default=None, max_length=500)
+    correction_reason: GivenReason = Field(min_length=1, max_length=500)
 
 
 class BulkMealCreate(BaseModel):

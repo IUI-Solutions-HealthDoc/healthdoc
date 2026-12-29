@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertCircle,
   AlertTriangle,
@@ -413,10 +414,10 @@ export function BloodBankPage() {
 
       {/* Issue Reserved Crossmatch Modal */}
       {issueTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!issueBusy) setIssueTarget(null); }} labelledBy="window-title-bloodbankpage-1">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-foreground">
+              <h3 id="window-title-bloodbankpage-1" className="text-base font-bold text-foreground">
                 Issue Crossmatched Blood Unit
               </h3>
               <button
@@ -484,17 +485,17 @@ export function BloodBankPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Haemovigilance Adverse Reaction Modal */}
       {reactionTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!reactionBusy) setReactionTarget(null); }} labelledBy="window-title-bloodbankpage-2">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-5 w-5 text-destructive" />
-                <h3 className="text-base font-bold text-foreground">
+                <h3 id="window-title-bloodbankpage-2" className="text-base font-bold text-foreground">
                   Log Transfusion Reaction
                 </h3>
               </div>
@@ -567,7 +568,7 @@ export function BloodBankPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
     </PageShell>
   );

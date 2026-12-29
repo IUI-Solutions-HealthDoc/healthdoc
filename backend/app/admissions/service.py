@@ -198,17 +198,19 @@ def _check_ward_eligibility(
 async def find_admittable_visits(
     db: AsyncSession, *, facility_id: UUID, q: str, limit: int = 20, include_admitted: bool = False,
 ) -> list[dict]:
-    """Open visits a ward can admit, found by UHID, THID, visit number or name.
+    """Open visits a ward can admit, found by UHID, THID, mobile, visit number or name.
 
     The Admit form offered only "paste Visit UUID", so an emergency patient
     was admitted with an id copied out of a network response (QA 16 Oct 2026).
     """
     from app.common.search import escape_like
+    from app.patients.schemas import mobile_in_search
 
     term = q.strip()
     if len(term) < 2:
         return []
     like = f"%{escape_like(term)}%"
+    mobile = mobile_in_search(term)
     admitted = select(Admission.patient_id).where(Admission.status == "admitted")
     conditions = [Visit.facility_id == facility_id, Visit.status.notin_(CLOSED_VISIT_STATUSES)]
     if not include_admitted:
@@ -223,6 +225,7 @@ async def find_admittable_visits(
                 Patient.thid.ilike(like, escape="\\"),
                 Visit.visit_number.ilike(like, escape="\\"),
                 Patient.full_name.ilike(like, escape="\\"),
+                *([Patient.mobile == mobile] if mobile else []),
             ),
         )
         .order_by(Visit.created_at.desc())
@@ -286,6 +289,8 @@ async def describe_admissions(db: AsyncSession, admissions: list[Admission]) -> 
             "bed_id": a.bed_id, "admitted_at": a.admitted_at, "reason": a.reason, "status": a.status,
             "patient_name": patient.full_name if patient else None,
             "patient_identifier": (patient.uhid or patient.thid) if patient else None,
+            "patient_age": _patient_age_years(patient),
+            "patient_sex": patient.sex if patient else None,
             "visit_number": visit.visit_number if visit else None,
             "ward_name": ward.name if ward else None,
             "ward_name_hi": ward.name_hi if ward else None,
@@ -702,7 +707,7 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
         select(
             Bed.id, Bed.bed_number, Bed.status,
             Admission.id, Admission.patient_id, Admission.admitted_at,
-            Patient.full_name, Patient.uhid,
+            Patient,
         )
         .select_from(Bed)
         .outerjoin(
@@ -716,14 +721,16 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
 
     grid = []
     for (bed_id, bed_number, bed_status,
-         admission_id, patient_id, admitted_at, full_name, uhid) in rows.all():
+         admission_id, patient_id, admitted_at, patient) in rows.all():
         occupant = None
         if admission_id is not None:
             occupant = {
                 "admission_id": admission_id,
                 "patient_id": patient_id,
-                "patient_name": full_name,
-                "uhid": uhid,
+                "patient_name": patient.full_name if patient else None,
+                "uhid": patient.uhid if patient else None,
+                "patient_age": _patient_age_years(patient),
+                "patient_sex": patient.sex if patient else None,
                 "admitted_at": admitted_at,
             }
         grid.append({

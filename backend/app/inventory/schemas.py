@@ -5,13 +5,23 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.common.given_reason import OptionalReason
 
 
 class PurchaseOrderItemCreate(BaseModel):
     item_id: UUID
-    quantity: Decimal = Field(gt=0)
-    unit_price: Decimal | None = Field(default=None, ge=0)
+    quantity: Decimal = Field(gt=0, le=1_000_000)
+    unit_price: Decimal | None = Field(default=None, ge=0, le=10_000_000, decimal_places=2)
+
+    @field_validator("quantity")
+    @classmethod
+    def _whole_units(cls, value: Decimal) -> Decimal:
+        # A supplier delivers whole tablets, vials and packs, as in an indent.
+        if value != value.to_integral_value():
+            raise ValueError("Enter a whole number.")
+        return value
 
 
 class PurchaseOrderCreate(BaseModel):
@@ -85,7 +95,7 @@ class StockTransferCreate(BaseModel):
 
 
 class StockTransferAction(BaseModel):
-    reason: str | None = Field(default=None, max_length=500)
+    reason: OptionalReason = Field(default=None, max_length=500)
 
 
 class StockTransferItemOut(BaseModel):

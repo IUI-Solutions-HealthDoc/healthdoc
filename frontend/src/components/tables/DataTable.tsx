@@ -24,6 +24,11 @@ export interface DataTableColumn<T> {
   width?: number | string;
   /** Allow cell text to wrap across lines instead of forcing horizontal scroll. */
   wrap?: boolean;
+  /**
+   * Keep this last column in view while the table scrolls sideways. For the
+   * buttons of a row: at 1280 px "Start consultation" was cut off (30 Dec 2026).
+   */
+  pinned?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -148,6 +153,7 @@ export function DataTable<T>({
                     py: 1.5,
                     px: dense ? 1.25 : 2,
                     whiteSpace: "nowrap",
+                    ...(col.pinned ? { right: 0, zIndex: 3 } : null),
                   }}
                 >
                   {col.sortable ? (
@@ -237,6 +243,16 @@ export function DataTable<T>({
                           fontWeight: 500,
                           whiteSpace: col.wrap ? "normal" : "nowrap",
                           verticalAlign: "middle",
+                          // Solid colours: the cells scrolling past would show through a tint.
+                          ...(col.pinned
+                            ? {
+                                position: "sticky",
+                                right: 0,
+                                zIndex: 1,
+                                backgroundColor: isSelected ? "#f0f2f6" : meridian.surface,
+                                "tr:hover &&": { backgroundColor: isSelected ? "#ebeef3" : "#f7f8fa" },
+                              }
+                            : null),
                         }}
                       >
                         {col.render

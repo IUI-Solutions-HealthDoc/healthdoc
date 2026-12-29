@@ -20,6 +20,7 @@ import {
 import { AdmissionChecklistPanel } from "./AdmissionChecklistPanel";
 import { NoVitals } from "./NoVitals";
 import { formatDateTime } from "@/lib/api";
+import { sexLabel } from "@/lib/sex-label";
 import { useLocale, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -92,7 +93,7 @@ export function AdmissionChartDrawer({
   open,
   onClose,
 }: AdmissionChartDrawerProps) {
-  const { t, localizeField } = useLocale();
+  const { t, locale, localizeField } = useLocale();
   const { user } = useAuth();
   const isDoctor = Boolean(user?.roles?.includes("doctor"));
   const [chart, setChart] = React.useState<AdmissionChart | null>(null);
@@ -164,7 +165,7 @@ export function AdmissionChartDrawer({
                 }}
               />
             </Stack>
-            <Typography sx={{ fontSize: "0.8125rem", color: "#93c5fd", mt: 0.5 }}>{t("ipd.ui.uhid")}{" "}{chart?.patient.uhid || t("doctor.soapStatusPending")} · {chart?.patient.sex || ""} · {formatAge(chart?.patient.age_years)}
+            <Typography sx={{ fontSize: "0.8125rem", color: "#93c5fd", mt: 0.5 }}>{t("ipd.ui.uhid")}{" "}{chart?.patient.uhid || t("doctor.soapStatusPending")} · {sexLabel(t, chart?.patient.sex)} · {formatAge(chart?.patient.age_years)}
             </Typography>
           </Box>
           <IconButton
@@ -186,10 +187,7 @@ export function AdmissionChartDrawer({
             <Typography sx={{ fontSize: "0.6875rem", color: "#93c5fd" }}>{t("ipd.chartAdmissionTime")}</Typography>
             <Typography sx={{ fontWeight: 600 }}>
               {chart?.admission.admitted_at
-                ? new Date(chart.admission.admitted_at).toLocaleString([], {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })
+                ? formatDateTime(chart.admission.admitted_at, undefined, locale)
                 : "--"}
             </Typography>
           </Box>

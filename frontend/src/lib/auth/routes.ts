@@ -41,8 +41,10 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
   // job, not a side effect of registering a patient. The registration
   // invoice is still created server-side by create_visit.
   [ROLES.RECEPTIONIST]: ["/receptionist", "/consent"],
-  [ROLES.DOCTOR]: ["/doctor", "/consent", "/ipd", "/lab", "/radiology", "/ot", "/programs", "/immunization", "/blood-bank", "/forms", "/equipment", "/mch", "/kitchen"],
-  [ROLES.NURSE]: ["/nurse", "/ipd", "/consent", "/ot", "/programs", "/immunization", "/forms", "/equipment", "/mch", "/kitchen", "/laundry", "/housekeeping"],
+  [ROLES.DOCTOR]: ["/doctor", "/consent", "/ipd", "/lab", "/radiology", "/ot", "/programs", "/immunization", "/blood-bank", "/forms", "/equipment", "/mch", "/kitchen", "/inventory"],
+  // /inventory shows doctors and nurses only the indents: they ask the store
+  // for stock, as the server and the design allow.
+  [ROLES.NURSE]: ["/nurse", "/ipd", "/consent", "/ot", "/programs", "/immunization", "/forms", "/equipment", "/mch", "/kitchen", "/laundry", "/housekeeping", "/inventory"],
   [ROLES.LAB_TECH]: ["/lab", "/blood-bank", "/admin/maintenance", "/equipment"],
   [ROLES.RADIOLOGY_TECH]: ["/radiology", "/admin/maintenance", "/equipment"],
   [ROLES.PHARMACIST]: ["/pharmacy", "/inventory"],

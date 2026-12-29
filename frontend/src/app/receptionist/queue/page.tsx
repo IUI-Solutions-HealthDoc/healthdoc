@@ -27,6 +27,7 @@ import type {
 import { ScanShareDeskModal } from "@/features/receptionist/ScanShareDeskModal";
 import { PageHeading } from "@/components/common/PageHeading";
 import { RefreshButton } from "@/components/common/RefreshButton";
+import { formatDate } from "@/lib/dates";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { workflowStatusLabel } from "@/lib/workflow-status";
 
@@ -72,7 +73,7 @@ function LoadFailure({
  * receptionist answers "how long is the wait for Dr X" from.
  */
 export default function Page() {
-  const { t, localizeField } = useLocale();
+  const { t, locale, localizeField } = useLocale();
   const priorityLabel = useCallback(
     (code: string) => {
       if ((QUEUE_PRIORITIES as readonly string[]).includes(code)) {
@@ -537,7 +538,7 @@ export default function Page() {
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {t("receptionist.staleReviewDescription", {
-                  cutoff: staleReport?.cutoff_date ?? t("common.today"),
+                  cutoff: staleReport ? formatDate(staleReport.cutoff_date, locale) : t("common.today"),
                 })}
               </p>
             </div>

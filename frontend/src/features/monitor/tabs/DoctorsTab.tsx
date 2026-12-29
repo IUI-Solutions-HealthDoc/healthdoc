@@ -146,20 +146,25 @@ export function DoctorsTab() {
           </label>
         </div>
         <div className="overflow-x-auto rounded border border-border">
-          <table className="min-w-full text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+          <table className="w-full min-w-[46rem] table-fixed text-sm">
+            <colgroup>
+              {["20%", "13%", "12%", "7%", "6.5%", "6.5%", "7%", "8.5%", "7%", "5.5%", "7%"].map((width, index) => (
+                <col key={index} style={{ width }} />
+              ))}
+            </colgroup>
+            <thead className="bg-muted/40 text-left align-bottom text-[11px] leading-tight text-muted-foreground">
               <tr>
-                <th className="min-w-[11rem] px-3 py-2">{t("monitor.ops.doctor")}</th>
-                <th className="min-w-[8rem] px-3 py-2">{t("monitor.ops.department")}</th>
-                <th className="px-3 py-2">{t("monitor.ops.today")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.rostered")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.present")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.absent")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.extra")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.attendance")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.patientsSeen")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.perDay")}</th>
-                <th className="px-2 py-2 text-right">{t("monitor.ops.medianWait")}</th>
+                <th className="px-3 py-2">{t("monitor.ops.doctor")}</th>
+                <th className="px-2 py-2">{t("monitor.ops.department")}</th>
+                <th className="px-2 py-2">{t("monitor.ops.today")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.rostered")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.present")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.absent")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.extra")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.attendance")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.patientsSeen")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.perDay")}</th>
+                <th className="px-1.5 py-2 text-right">{t("monitor.ops.medianWait")}</th>
               </tr>
             </thead>
             <tbody>
@@ -172,7 +177,7 @@ export function DoctorsTab() {
               ) : (
                 doctors.map((d) => (
                   <tr key={d.user_id} className="border-t border-border align-top">
-                    <td className="min-w-[11rem] px-3 py-2">
+                    <td className="break-words px-3 py-2">
                       <p className="font-medium">{d.name}</p>
                       <p className="text-xs text-muted-foreground">
                         {[d.designation, d.facility ? facilityName(null, d.facility) : null].filter(Boolean).join(" · ")}
@@ -183,8 +188,8 @@ export function DoctorsTab() {
                           : t("monitor.ops.lastActiveNone")}
                       </p>
                     </td>
-                    <td className="px-3 py-2">{d.department ?? "—"}</td>
-                    <td className="whitespace-nowrap px-3 py-2">
+                    <td className="break-words px-2 py-2">{d.department ?? "—"}</td>
+                    <td className="px-2 py-2">
                       {d.on_duty_today ? (
                         <span
                           className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${d.present_today ? "border-emerald-300 bg-emerald-100 text-emerald-800" : "border-amber-300 bg-amber-100 text-amber-900"}`}
@@ -198,16 +203,16 @@ export function DoctorsTab() {
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{d.rostered_days}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{d.present_days}</td>
-                    <td className={`px-2 py-2 text-right tabular-nums ${d.absent_days ? "text-red-700" : ""}`}>{d.absent_days}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{d.extra_days}</td>
-                    <td className={`px-2 py-2 text-right font-semibold tabular-nums ${percentTone(d.attendance_percent)}`}>
+                    <td className="px-1.5 py-2 text-right tabular-nums">{d.rostered_days}</td>
+                    <td className="px-1.5 py-2 text-right tabular-nums">{d.present_days}</td>
+                    <td className={`px-1.5 py-2 text-right tabular-nums ${d.absent_days ? "text-red-700" : ""}`}>{d.absent_days}</td>
+                    <td className="px-1.5 py-2 text-right tabular-nums">{d.extra_days}</td>
+                    <td className={`px-1.5 py-2 text-right font-semibold tabular-nums ${percentTone(d.attendance_percent)}`}>
                       {d.attendance_percent === null ? "—" : `${d.attendance_percent}%`}
                     </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{whole.format(d.patients_seen)}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{d.patients_per_day ?? "—"}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">
+                    <td className="px-1.5 py-2 text-right tabular-nums">{whole.format(d.patients_seen)}</td>
+                    <td className="px-1.5 py-2 text-right tabular-nums">{d.patients_per_day ?? "—"}</td>
+                    <td className="px-1.5 py-2 text-right tabular-nums">
                       {d.median_wait_minutes === null ? "—" : `${Math.round(d.median_wait_minutes)} ${t("monitor.ops.min")}`}
                     </td>
                   </tr>

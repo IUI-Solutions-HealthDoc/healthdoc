@@ -364,7 +364,7 @@ export default function AppointmentsPage() {
             onClick={() => setSelectedDate(todayStr)}
             className={`rounded-md px-3 py-1.5 text-xs font-medium ${
               selectedDate === todayStr
-                ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                ? "bg-primary text-white"
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400"
             }`}
           >

@@ -63,6 +63,8 @@ export interface QueueToken {
   provider_name?: string;
   department?: string;
   department_hi?: string | null;
+  /** False while the head of department has paused this doctor's queue. */
+  queue_is_open?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +327,8 @@ export interface DraftOrder {
   /** radiology only — radiology_order_items.modality + scan_type (both required). */
   modality?: Modality;
   scan_type?: string;
+  /** radiology only: what the scan should answer, for whoever performs and reports it. */
+  clinical_indication?: string;
   /** procedure only — procedures.procedure_name + setting. */
   procedure_name?: string;
   setting?: ProcedureSetting;
@@ -342,6 +346,8 @@ export interface CreateOrderInput {
   patient_id: string;
   order_type: OrderType;
   priority: OrderPriority;
+  /** The name alone: an order for an outside centre has no detail row to hold it. */
+  requested_item: string;
 }
 
 /** POST /pathology/order-items — mirrors backend LabOrderItemCreate. */
@@ -359,6 +365,7 @@ export interface CreateRadiologyOrderItemInput {
   order_id: string;
   modality: Modality;
   scan_type: string;
+  clinical_indication?: string;
   machine_id?: string;
   test_code?: string;
 }

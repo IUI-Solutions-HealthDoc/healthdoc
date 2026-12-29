@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, newIdempotencyKey } from "@/lib/api";
+import { useRetryKey } from "@/lib/useRetryKey";
 import { apiErrorCode } from "@/lib/api-error-policy.mjs";
 import { useLocale, translate } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n";
@@ -90,6 +91,8 @@ export function AbhaLogin({ patientId, abhaNumber, onVerified, onCreateNew }: Pr
   // The identifier the OTP went out for, in memory only, so a resend can supply
   // it again: the server never stores it, and an Aadhaar number leaves the screen.
   const requested = useRef<AbhaLoginIdentifier | null>(null);
+  // One key per attempt, so an answer lost on the way can be asked for again.
+  const retry = useRetryKey();
 
   // Searching shows every ABHA on a number, so it carries an image check
   // (VRFY_ABHA_301). One challenge is good for one request.
@@ -232,14 +235,15 @@ export function AbhaLogin({ patientId, abhaNumber, onVerified, onCreateNew }: Pr
   function verifyOtp() {
     if (!session) return;
     begin();
-    void run(() => verifyAbhaLoginOtp(session.session_id, otp, newIdempotencyKey()), verified, refused("receptionist.msg.abdmCouldNotVerifyTheOtp"));
+    void run(() => verifyAbhaLoginOtp(session.session_id, otp, retry.keyFor(["login", session.session_id, otp])), verified, refused("receptionist.msg.abdmCouldNotVerifyTheOtp"));
   }
 
   function chooseAccount() {
     if (!session || !account) return;
     begin();
     void run(
-      () => selectAbhaLoginAccount(patientId, session.session_id, account, newIdempotencyKey()),
+      () => selectAbhaLoginAccount(patientId, session.session_id, account,
+        retry.keyFor(["account", session.session_id, account])),
       verified,
       refused("receptionist.msg.abdmCouldNotConfirmThatAccount"),
     );

@@ -30,6 +30,7 @@ export interface RadiologyOrderItem {
   contrast_used?: boolean;
   radiation_dose?: string | null;
   is_critical_finding?: boolean;
+  priority?: string | null;
   patient_id?: string | null;
   patient_name?: string | null;
   patient_uhid?: string | null;

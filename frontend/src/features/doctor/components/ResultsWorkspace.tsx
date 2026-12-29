@@ -35,10 +35,19 @@ function LocalResultsWorkspace() {
   const {
     items,
     counts,
+    total,
     loading,
     error,
+    refresh,
     filter,
     setFilter,
+    searchText,
+    setSearchText,
+    searching,
+    page,
+    setPage,
+    rowsPerPage,
+    setRowsPerPage,
     selected,
     select,
     close,
@@ -73,8 +82,18 @@ function LocalResultsWorkspace() {
       <ResultsWorklistPanel
         items={items}
         loading={loading}
+        failed={error !== null}
+        onRefresh={() => void refresh()}
         filter={filter}
         counts={counts}
+        search={searchText}
+        onSearchChange={setSearchText}
+        searching={searching}
+        page={page}
+        rowsPerPage={rowsPerPage}
+        total={total}
+        onPageChange={setPage}
+        onRowsPerPageChange={setRowsPerPage}
         selectedId={selected?.id ?? null}
         onFilterChange={setFilter}
         onSelect={select}

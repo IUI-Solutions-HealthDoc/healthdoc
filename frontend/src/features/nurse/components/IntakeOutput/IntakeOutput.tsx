@@ -1,107 +1,72 @@
-import { IntakeOutputProps, EntryType } from "./IntakeOutput.types";
+"use client";
+
+import { useState } from "react";
+
 import { formatDateTime } from "@/lib/api";
-import { useLocale, translate } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
+import type { FluidEntry } from "@/features/nurse/types";
 
-const ENTRY_TYPE_LABELS: Record<EntryType, string> = {
-  get intake_oral() { return translate("nurse.msg.oralIntake"); },
-  intake_iv: "IV Intake",
-  get output_urine() { return translate("nurse.msg.urineOutput"); },
-  get output_drain() { return translate("nurse.msg.drainOutput"); },
-  get output_other() { return translate("nurse.msg.otherOutput"); },
+const TYPE: Record<FluidEntry["entry_type"], MessageKey> = {
+  intake_oral: "nurse.msg.oralIntake",
+  intake_iv: "nurse.msg.ivIntake",
+  output_urine: "nurse.msg.urineOutput",
+  output_drain: "nurse.msg.drainOutput",
+  output_other: "nurse.msg.otherOutput",
 };
+const SHORT_LIST = 10;
 
-function isIntake(entryType: EntryType): boolean {
-  return entryType.startsWith("intake_");
-}
-
-export default function IntakeOutput({
-  admissionId,
-  records,
-}: IntakeOutputProps) {
+/**
+ * Every fluid entry behind the totals, newest first. The screen showed only
+ * the sums, so a wrong entry could not be found (bug sheet, 29 Dec 2026).
+ */
+export default function IntakeOutput({ entries }: { entries: FluidEntry[] }) {
   const { t, locale } = useLocale();
-  if (!admissionId) {
-    return (
-      <div className="surface-card p-6">
-        <p className="text-sm text-muted-foreground">{t("nurse.ui.selectAPatientToViewIntake")}</p>
-      </div>
-    );
+  const [showAll, setShowAll] = useState(false);
+
+  if (entries.length === 0) {
+    return <p className="surface-card p-4 text-sm text-muted-foreground">{t("nurse.fluid.none")}</p>;
   }
-
-  if (records.length === 0) {
-    return (
-      <div className="surface-card p-6">
-        <p className="text-sm text-muted-foreground">{t("nurse.ui.noIntakeOutputRecordsAvailable")}</p>
-      </div>
-    );
-  }
-
-  // UI-only aggregate — not a stored field. Each row is a single intake or
-  // output entry (per schema), so totals are computed here for a quick summary.
-  const totalIntake = records
-    .filter((r) => isIntake(r.entry_type))
-    .reduce((sum, r) => sum + r.volume_ml, 0);
-
-  const totalOutput = records
-    .filter((r) => !isIntake(r.entry_type))
-    .reduce((sum, r) => sum + r.volume_ml, 0);
+  const shown = showAll ? entries : entries.slice(0, SHORT_LIST);
 
   return (
-    <section className="surface-card overflow-hidden">
-      <div className="border-b border-border p-6">
-        <h2 className="text-xl font-semibold">{t("nurse.ui.intakeOutput")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t("nurse.ui.fluidBalanceForTheSelectedPatient")}</p>
-
-        <div className="mt-4 flex gap-6 text-sm">
-          <span>{t("nurse.ui.totalIntake")}{" "}<span className="font-semibold">{t("nurse.ui.totalintakeMl", { totalIntake })}</span>
-          </span>
-          <span>{t("nurse.ui.totalOutput")}{" "}<span className="font-semibold">{t("nurse.ui.totaloutputMl", { totalOutput })}</span>
-          </span>
-          <span>{t("nurse.ui.netBalance")}{" "}
-            <span className="font-semibold">{t("nurse.ui.totaloutputMl", { totalOutput: totalIntake - totalOutput })}</span>
-          </span>
-        </div>
-      </div>
-
+    <div className="surface-card overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="min-w-full">
-          <thead className="bg-muted">
+        <table className="min-w-full text-sm">
+          <caption className="sr-only">{t("nurse.fluid.caption")}</caption>
+          <thead className="bg-muted text-left">
             <tr>
-              <th className="px-4 py-3 text-left text-sm font-semibold">{t("common.ui.time")}</th>
-              <th className="px-4 py-3 text-left text-sm font-semibold">{t("equipment.category")}</th>
-              <th className="px-4 py-3 text-left text-sm font-semibold">{t("nurse.ui.volumeMl")}</th>
-              <th className="px-4 py-3 text-left text-sm font-semibold">{t("mch.notes")}</th>
+              <th className="px-4 py-2.5 font-semibold">{t("common.ui.time")}</th>
+              <th className="px-4 py-2.5 font-semibold">{t("nurse.fluid.type")}</th>
+              <th className="px-4 py-2.5 text-right font-semibold">{t("nurse.ui.volumeMl")}</th>
+              <th className="px-4 py-2.5 font-semibold">{t("mch.notes")}</th>
+              <th className="px-4 py-2.5 font-semibold">{t("nurse.fluid.recordedBy")}</th>
             </tr>
           </thead>
-
           <tbody>
-            {records.map((record) => (
-              <tr key={record.id} className="border-t border-border">
-                <td className="px-4 py-4" suppressHydrationWarning>
-                  {formatDateTime(record.recorded_at, undefined, locale)}
-                </td>
-
-                <td className="px-4 py-4">
-                  <span
-                    className={
-                      isIntake(record.entry_type)
-                        ? "rounded-full bg-info-muted px-2 py-1 text-xs font-medium text-info"
-                        : "rounded-full bg-warning-muted px-2 py-1 text-xs font-medium text-warning"
-                    }
-                  >
-                    {ENTRY_TYPE_LABELS[record.entry_type]}
-                  </span>
-                </td>
-
-                <td className="px-4 py-4 font-medium">{record.volume_ml}</td>
-
-                <td className="px-4 py-4 text-muted-foreground">
-                  {record.notes ?? "-"}
-                </td>
-              </tr>
-            ))}
+            {shown.map((entry) => {
+              const intake = entry.entry_type.startsWith("intake_");
+              return (
+                <tr key={entry.id} className="border-t border-border align-top">
+                  <td className="px-4 py-2.5" suppressHydrationWarning>{formatDateTime(entry.recorded_at, undefined, locale)}</td>
+                  <td className="px-4 py-2.5">
+                    <span className={`rounded-full px-2 py-1 text-xs font-medium ${intake ? "bg-info-muted text-info" : "bg-warning-muted text-warning"}`}>
+                      {t(TYPE[entry.entry_type])}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-right font-medium tabular-nums">{intake ? "+" : "−"}{entry.volume_ml}</td>
+                  <td className="break-words px-4 py-2.5 text-muted-foreground">{entry.notes || "—"}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{entry.created_by_name ?? "—"}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
-    </section>
+      {entries.length > SHORT_LIST ? (
+        <button type="button" className="px-4 py-3 text-sm underline" onClick={() => setShowAll((all) => !all)}>
+          {showAll ? t("nurse.fluid.showLatest", { count: SHORT_LIST }) : t("nurse.fluid.showAll", { count: entries.length })}
+        </button>
+      ) : null}
+    </div>
   );
 }

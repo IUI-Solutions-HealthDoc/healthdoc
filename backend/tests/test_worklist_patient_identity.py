@@ -82,3 +82,26 @@ async def test_another_facilitys_patient_is_never_named(db):
     facility, _, _ = await _world(db)
     _, _, foreign = await _world(db)
     assert await patient_briefs(db, [foreign.id], facility.id) == {}
+
+
+async def test_unfinished_stat_orders_come_first_in_both_worklists(db):
+    facility, user, patient = await _world(db)
+    caller = SimpleNamespace(id=user.id, facility_id=facility.id)
+    rows = [("stat", "released"), ("stat", "placed"), ("urgent", "placed"), ("routine", "placed")]
+    for minutes, (priority, status) in enumerate(rows):
+        for kind in ("lab", "radiology"):
+            order = await _order(db, facility, user, patient, kind)
+            order.priority = priority
+            common = {"id": uuid.uuid4(), "order_id": order.id, "status": status, "created_by": user.id,
+                      "accession_number": f"A-{uuid.uuid4().hex[:8]}",
+                      "created_at": datetime(2026, 12, 29, 10, minutes, tzinfo=UTC)}
+            db.add(LabOrderItem(test_name="CBC", sample_type="blood", **common) if kind == "lab"
+                   else RadiologyOrderItem(modality="xray", scan_type="Chest PA", **common))
+    await db.flush()
+    lab = await lab_router.list_lab_order_items(
+        current_db_user=caller, page=1, page_size=20, status=None, db=db)
+    scans = await rad_router.list_radiology_order_items(
+        current_db_user=caller, page=1, page_size=20, status=None, db=db, current_user=None)
+    expected = [("stat", "placed"), ("urgent", "placed"), ("routine", "placed"), ("stat", "released")]
+    assert [(i.priority, i.status) for i in lab.items] == expected
+    assert [(i.priority, i.status) for i in scans.items] == expected

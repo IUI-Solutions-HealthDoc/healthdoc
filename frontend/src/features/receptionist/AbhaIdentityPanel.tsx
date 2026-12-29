@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, newIdempotencyKey } from "@/lib/api";
+import { useRetryKey } from "@/lib/useRetryKey";
 import { useLocale, translate } from "@/lib/i18n";
 
 import {
@@ -88,6 +89,9 @@ function PatientAbhaIdentity({ patient, linkedAbha }: Props) {
   const [resendsRemaining, setResendsRemaining] = useState<number | null>(null);
   const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(null);
   const lifecycle = useRef({ active: false, generation: 0, pending: false });
+  // One key per attempt: an answer lost on the way is asked for again with the
+  // same key, because the OTP behind it is already spent.
+  const retry = useRetryKey();
   // The Aadhaar number the OTP was requested for, kept in memory only so a
   // resend can re-supply it (the server never stores it). Cleared with the
   // session and never rendered after the request leaves the screen.
@@ -255,7 +259,8 @@ function PatientAbhaIdentity({ patient, linkedAbha }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const result = await verifyAbhaEnrolmentOtp(sessionId, otp, mobileNormalised, newIdempotencyKey());
+      const result = await verifyAbhaEnrolmentOtp(sessionId, otp, mobileNormalised,
+        retry.keyFor(["enrol", sessionId, otp, mobileNormalised]));
       if (!isCurrent(generation)) return;
       if (!result.linked || result.linked_patient_id !== patient.id) {
         setError(translate("receptionist.msg.abdmDidNotConfirmIdentityBinding"));
@@ -330,7 +335,7 @@ function PatientAbhaIdentity({ patient, linkedAbha }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const result = await verifyEnrolmentMobileOtp(sessionId, otp, newIdempotencyKey());
+      const result = await verifyEnrolmentMobileOtp(sessionId, otp, retry.keyFor(["mobile", sessionId, otp]));
       if (!isCurrent(generation)) return;
       setSuggestions(result.suggested_addresses ?? []);
       if (result.address_ending) setAddressEnding(result.address_ending);
@@ -359,8 +364,8 @@ function PatientAbhaIdentity({ patient, linkedAbha }: Props) {
     setError(null);
     try {
       const result = address === null
-        ? await keepEnrolmentAbhaAddress(patient.id, sessionId, newIdempotencyKey())
-        : await submitEnrolmentAbhaAddress(patient.id, sessionId, address, newIdempotencyKey());
+        ? await keepEnrolmentAbhaAddress(patient.id, sessionId, retry.keyFor(["keep", sessionId]))
+        : await submitEnrolmentAbhaAddress(patient.id, sessionId, address, retry.keyFor(["address", sessionId, address]));
       if (!isCurrent(generation)) return;
       setLinked(result);
       setSessionId(null);

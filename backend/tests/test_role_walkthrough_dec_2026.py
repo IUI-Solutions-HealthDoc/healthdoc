@@ -150,6 +150,12 @@ def test_a_result_prints_what_was_measured_and_never_a_made_up_normal():
         {"name": "Platelets", "value": "1250000", "unit": None, "reference_range": None, "flag": None},
         {"name": "Growth", "value": None, "unit": None, "reference_range": None, "flag": None}]
     assert result_rows(None) == []
+    # High or low only against the plain range the lab typed (bug sheet, 29 Dec 2026).
+    flags = {typed: result_rows({"Hb": {"value": value, "reference_range": typed}})[0]["flag"]
+             for value, typed in ((9.2, "12 - 16"), (17, "12 to 16"), (200, "< 200"), (200, "≤ 200"),
+                                  (38, ">= 40"), (5, "M 13-17, F 12-15"), ("negative", "0 - 1"))}
+    assert flags == {"12 - 16": "abnormal_low", "12 to 16": "abnormal_high", "< 200": "abnormal_high",
+                     "≤ 200": None, ">= 40": "abnormal_low", "M 13-17, F 12-15": None, "0 - 1": None}
 
 
 @pytest.mark.asyncio

@@ -27,6 +27,7 @@ from app.appointments.schemas import (
 )
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.given_reason import GivenReason
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
@@ -257,7 +258,7 @@ class RequestConfirm(BaseModel):
 
 
 class RequestDecline(BaseModel):
-    reason: str = Field(min_length=1, max_length=500)
+    reason: GivenReason = Field(min_length=1, max_length=500)
 
 
 @contextmanager

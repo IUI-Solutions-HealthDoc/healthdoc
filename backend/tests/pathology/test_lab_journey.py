@@ -85,3 +85,34 @@ def test_lab_order_to_critical_alert_and_dual_verification(client_as):
     # No approved haemoglobin rule is configured, so the result is stored
     # without a critical alert. The retired 7–20 placeholder must not fire.
     assert asyncio.run(_critical_notification_count(item_id)) == 0
+
+
+def test_a_mistyped_result_is_sent_back_and_entered_again_without_releasing_it(client_as):
+    order_id = seed_order_chain([DOCTOR.sub, LAB_TECH.sub, VERIFYING_TECH.sub])
+    item_id = client_as(DOCTOR).post(
+        f"/api/v1/pathology/order-items?order_id={order_id}",
+        json={"test_name": "Serum iron", "sample_type": "blood"},
+    ).json()["data"]["id"]
+    base = f"/api/v1/pathology/order-items/{item_id}"
+    tech = client_as(LAB_TECH)
+    tech.put(f"{base}/sample-collection", json={"barcode": f"LABRET-{uuid.uuid4().hex[:10]}"})
+    assert tech.put(f"{base}/results/return", json={"reason": "typed 300 for 30"}).status_code == 404
+    assert tech.post(f"{base}/results", json={"result_data": {"Iron": 300}}).status_code == 201
+
+    checker = client_as(VERIFYING_TECH)
+    assert checker.put(f"{base}/results/return", json={"reason": " "}).status_code == 422
+    sent_back = checker.put(f"{base}/results/return", json={"reason": "typed 300 for 30"})
+    assert sent_back.status_code == 200, sent_back.text
+    assert sent_back.json()["data"]["status"] == "in_progress"
+
+    again = client_as(LAB_TECH).post(f"{base}/results", json={"result_data": {"Iron": 30}})
+    assert again.status_code == 201, again.text
+    assert again.json()["data"]["version"] == 2
+    checker = client_as(VERIFYING_TECH)
+    assert checker.put(f"{base}/results/verify", json={}).status_code == 200
+    # Released results are amended, which keeps the released version on record.
+    assert checker.put(f"{base}/results/return", json={"reason": "typed 300 for 30"}).status_code == 409
+
+    history = checker.get(f"{base}/results/history").json()["data"]["items"]
+    assert [(v["version"], v["status"], v["is_current"], v["amendment_reason"]) for v in history] == [
+        (1, "preliminary", False, "typed 300 for 30"), (2, "final", True, None)]

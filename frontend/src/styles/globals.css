@@ -379,7 +379,16 @@
     color: #000000 !important;
   }
 
-  body * {
+  /* Only while this document is on the page: a stylesheet stays loaded after the
+     screen it came with is left, and an unscoped rule then blanked every other
+     print (kitchen tally, immunization certificate; QA 24-28 Dec 2026). */
+  :where(body:has(#opd-fee-receipt,
+    #portal-document-print-root,
+    #scan-share-slip-print-root,
+    #prescription-print-root,
+    #lab-report-print-root,
+    #radiology-report-print-root,
+    #discharge-summary-print-root)) * {
     visibility: hidden;
   }
 

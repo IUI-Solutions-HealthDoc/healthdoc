@@ -149,15 +149,18 @@ def _resolve_related_id(obj: Any, attr_name: str | None) -> UUID | None:
     return getattr(obj, attr_name, None)
 
 
-def _blame_user(obj: Any) -> UUID | None:
+def _blame_user(obj: Any, *, created: bool) -> UUID | None:
     """Who made this change, from the row itself (Blame mixin).
 
-    Routes that never set the request's audit actor wrote rows with no user:
-    the auditor saw "—" against three doctor-review entries (QA 12 Oct 2026).
-    The row already records its author; the request context still wins when
-    present, because it also carries the role and address.
+    Only for work outside a signed-in request (jobs, scripts): a request names
+    its own user, role and address, see app.auth.deps.get_current_db_user.
+
+    An update never names the record's creator. That person may be off duty,
+    and "nobody named" is a gap the auditor can ask about while the wrong name
+    is one they can't see.
     """
-    return getattr(obj, "updated_by", None) or getattr(obj, "created_by", None)
+    updated_by = getattr(obj, "updated_by", None)
+    return updated_by or (getattr(obj, "created_by", None) if created else None)
 
 
 def _resolve_patient(session: Session, obj: Any, patient_field: str | None) -> UUID | None:
@@ -304,7 +307,7 @@ def _capture_audit_diffs(session: Session, flush_context, instances) -> None:
                 "patient_id": _resolve_patient(session, obj, patient_field),
                 "visit_id": _resolve_related_id(obj, visit_field),
                 "department_id": _resolve_related_id(obj, department_field),
-                "blame_user": _blame_user(obj),
+                "blame_user": _blame_user(obj, created=False),
                 "old_value": _column_snapshot(obj, want_old=True),
                 "new_value": _column_snapshot(obj, want_old=False),
             }
@@ -357,7 +360,7 @@ def _write_captured_audit_entries(session: Session, flush_context) -> None:
             entry["resource_id"] = getattr(obj, "id", None)
             entry["facility_id"] = getattr(obj, entry["facility_field"], None)
             entry["patient_id"] = _resolve_patient(session, obj, entry["patient_field"])
-            entry["blame_user"] = _blame_user(obj)
+            entry["blame_user"] = _blame_user(obj, created=True)
             entry["visit_id"] = _resolve_related_id(obj, entry["visit_field"])
             entry["department_id"] = _resolve_related_id(obj, entry["department_field"])
 

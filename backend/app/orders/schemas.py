@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.common.business_date import latest_date_anywhere
+from app.common.given_reason import OptionalReason
 
 _SC_ONLY_INSULIN_PATTERN = re.compile(
     r"\b(lantus|glargine|detemir|degludec|aspart|lispro|mixtard|humalog|novorapid|tresiba|toujeo|levemir|novomix|apidra|insulatard)\b",
@@ -66,6 +67,9 @@ class OrderCreate(BaseModel):
     order_type: str = Field(..., description="lab | radiology | pharmacy | procedure | blood")
     priority: str = Field(default="routine", description="routine | urgent | stat")
     ordered_at: datetime | None = None
+    #: The test, scan or procedure by name; the only record of it when the
+    #: work goes to an outside centre.
+    requested_item: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
 
 class OrderOut(BaseModel):
@@ -84,6 +88,11 @@ class OrderOut(BaseModel):
     ordered_at: datetime
     created_at: datetime
     updated_at: datetime
+    #: The test, scan or procedure that was ordered, and the number on its
+    #: sample or film. Only the encounter's order list fills them in.
+    item_name: str | None = None
+    accession_number: str | None = None
+    requested_item: str | None = None
     model_config = {"from_attributes": True}
 
 
@@ -153,7 +162,8 @@ class PrescriptionItemCreate(BaseModel):
     medicine_name: str
     dosage: str | None = None
     frequency: str | None = None
-    duration_days: int | None = None
+    #: A year at most: 400 days of an antibiotic went through (29 Dec 2026).
+    duration_days: int | None = Field(default=None, ge=1, le=365)
     route: str | None = None
     instructions: str | None = None
     priority: str = "routine"
@@ -161,7 +171,7 @@ class PrescriptionItemCreate(BaseModel):
     #: with an allergy conflict (app.allergies.service.AllergyConflict).
     #: Ignored if there was no conflict. Anaphylaxis can never be
     #: overridden regardless of what's passed here.
-    override_reason: str | None = None
+    override_reason: OptionalReason = None
 
     @field_validator("dosage")
     @classmethod
@@ -297,5 +307,14 @@ class ResultWorklistItemOut(BaseModel):
     is_critical: bool = False
 
 
+class ResultWorklistCountsOut(BaseModel):
+    """How many items each tab holds for the same search, over every page."""
+
+    total: int
+    unread: int
+    critical: int
+
+
 class ResultWorklistOut(BaseModel):
     items: list[ResultWorklistItemOut]
+    counts: ResultWorklistCountsOut

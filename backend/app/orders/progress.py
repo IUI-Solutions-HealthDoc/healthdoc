@@ -2,7 +2,7 @@
 
 Only the item moved to 'released'. The order itself stayed 'placed' or
 'accepted' for good, so the ward's list of pending orders and the inpatient
-chart kept showing a verified blood count as still to do.
+chart kept showing a verified blood count, or a cancelled scan, as still to do.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ FINISHED = {"released", "cancelled"}
 
 
 async def close_order_if_fulfilled(db: AsyncSession, order_id: UUID, *, actor_id: UUID) -> None:
-    """Complete the order once every item is released or cancelled.
+    """Close the order once every item is released or cancelled.
 
     The caller has written its item. The order row is locked first, so of two
     items released at the same moment the second sees the first."""
@@ -31,7 +31,13 @@ async def close_order_if_fulfilled(db: AsyncSession, order_id: UUID, *, actor_id
     statuses: list[str] = []
     for item in (LabOrderItem, RadiologyOrderItem):
         statuses += (await db.execute(select(item.status).where(item.order_id == order_id))).scalars()
-    if "released" not in statuses or not set(statuses) <= FINISHED:
+    if not statuses or not set(statuses) <= FINISHED:
+        return
+    if "released" not in statuses:
+        # Everything in it was cancelled: nobody has to do anything any more.
+        order.status = "cancelled"
+        order.updated_by = actor_id
+        await db.flush()
         return
 
     from app.nursing.service import complete_order

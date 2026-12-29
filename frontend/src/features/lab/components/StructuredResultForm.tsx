@@ -121,6 +121,13 @@ export default function StructuredResultForm({
           setError(t("lab.structured.errInvalidNumber", { name: a.analyte_name }));
           return;
         }
+        // The same rule as the server: only a test whose own limits go below
+        // zero (base excess) can have a negative value.
+        const limits = [a.reference_low, a.reference_high, a.critical_low, a.critical_high].filter((v) => v !== null);
+        if (num < 0 && limits.length > 0 && Math.min(...limits) >= 0) {
+          setError(t("lab.structured.errNegative", { name: a.analyte_name }));
+          return;
+        }
       }
     }
 
@@ -218,6 +225,7 @@ export default function StructuredResultForm({
                   <input
                     type={analyte.value_type === "numeric" ? "number" : "text"}
                     step="any"
+                    aria-label={analyte.unit ? `${analyte.analyte_name} (${analyte.unit})` : analyte.analyte_name}
                     required={analyte.is_required}
                     placeholder={t("lab.structured.valuePlaceholder")}
                     className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:border-primary"

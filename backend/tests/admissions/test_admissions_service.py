@@ -321,6 +321,10 @@ class TestWardRules:
         patient = await db.get(Patient, visit.patient_id)
         found = await service.find_admittable_visits(db, facility_id=visit.facility_id, q=patient.full_name[:4])
         assert [row["visit_id"] for row in found] == [visit.id]
+        patient.mobile = "+919811100003"
+        await db.flush()
+        by_mobile = await service.find_admittable_visits(db, facility_id=visit.facility_id, q="98111 00003")
+        assert [row["visit_id"] for row in by_mobile] == [visit.id]
         await service.admit_patient(db, visit_id=visit.id, ward_id=ward.id, bed_id=bed.id, created_by=doctor.id)
         assert await service.find_admittable_visits(db, facility_id=visit.facility_id, q=patient.full_name[:4]) == []
         described = await service.describe_admissions(db, await service.list_admissions(db, facility_id=visit.facility_id))

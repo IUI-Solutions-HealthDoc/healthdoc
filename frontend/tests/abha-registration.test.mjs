@@ -76,6 +76,7 @@ function reception(stubs = {}) {
       "./PatientCardModal": { PatientCardModal: () => null },
       "./AbhaIdentityPanel": { AbhaIdentityPanel: ({ patient, linkedAbha }) => ({ type: "abha-panel", props: { patient, linkedAbha } }) },
     };
+    shared["@/lib/useRetryKey"] = compile(at("lib/useRetryKey.ts"), shared);
     shared["./BirthField"] = compile(desk("BirthField.tsx"), shared);
     shared["./ageText"] = compile(desk("ageText.ts"), shared);
     shared["./relationships"] = compile(desk("relationships.ts"), shared);

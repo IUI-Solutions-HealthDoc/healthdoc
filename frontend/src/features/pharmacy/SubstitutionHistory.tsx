@@ -6,6 +6,7 @@ import { DataTable, type DataTableColumn } from "@/components/tables/DataTable";
 import { ErrorState } from "@/components/ui/AsyncState";
 import { formatDateTime, getUserFacingError } from "@/lib/api";
 import { formatQuantity } from "@/lib/format-quantity";
+import { medicineWithStrength } from "@/lib/medicine-name";
 import { useLocale } from "@/lib/i18n";
 import { listDecidedSubstitutions } from "./api";
 import type { DecidedSubstitution } from "./types";
@@ -42,7 +43,7 @@ export function SubstitutionHistory({ reload }: { reload: number }) {
     ) },
     { key: "prescribed", label: t("pharmacy.col.prescribed"), render: (row) => row.prescribed_medicine_name },
     { key: "substitute", label: t("doctor.ui.requestedSubstitute"), render: (row) => (
-      <><p>{[row.substitute_medicine_name, row.substitute_strength].filter(Boolean).join(" ")}</p>
+      <><p>{medicineWithStrength(row.substitute_medicine_name, row.substitute_strength)}</p>
         {row.substitute_reason ? <p className="text-xs text-muted-foreground">{row.substitute_reason}</p> : null}</>
     ) },
     { key: "decision", label: t("doctor.pharmacyApprovals.decision"), render: (row) => row.decision === "approved"

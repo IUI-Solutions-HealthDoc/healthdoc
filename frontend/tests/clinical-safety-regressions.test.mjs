@@ -204,7 +204,7 @@ test("late consent transition cannot show success in a different patient's works
       "../i18nLabels": {
         consentStatusLabel: () => "status",
         consentChannelLabel: () => "channel",
-        consentPurposeLabel: () => "purpose",
+        consentRecordTitle: () => "purpose",
         consentGrantedByLabel: () => "patient",
       },
       "../lib/formatters": { formatDate: () => "", formatDateTime: () => "" },
