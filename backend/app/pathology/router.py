@@ -48,6 +48,7 @@ from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
 from app.orders.progress import close_order_if_fulfilled
+from app.orders.worklist_order import urgent_first
 from app.pathology.models import CriticalAlert, LabAnalyte, LabOrderItem, LabResult, LabSpecimenEvent
 from app.users.models import User
 from app.pathology.analyte_service import evaluate_result_analytes, get_analytes_for_test
@@ -69,6 +70,7 @@ from app.pathology.schemas import (
     LabResultCreate,
     LabResultHistoryOut,
     LabResultOut,
+    LabResultReturn,
     LabResultVerify,
     LabSpecimenEventOut,
     LisIngestRequest,
@@ -250,7 +252,7 @@ async def collect_sample(
         .where(LabOrderItem.barcode == payload.barcode)
     )).scalar()
     if duplicate:
-        raise HTTPException(status_code=409, detail="Duplicate barcode")
+        raise HTTPException(status_code=409, detail="This barcode is already on another sample. Scan the label on this one.")
 
     item.status = "in_progress"
     item.specimen_status = "collected"
@@ -295,7 +297,7 @@ async def specimen_collect(
         .where(LabOrderItem.barcode == payload.barcode)
     )).scalar()
     if duplicate:
-        raise HTTPException(status_code=409, detail="Duplicate barcode")
+        raise HTTPException(status_code=409, detail="This barcode is already on another sample. Scan the label on this one.")
 
     item.status = "in_progress"
     item.specimen_status = "collected"
@@ -503,7 +505,7 @@ async def list_lab_order_items(
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar()
     result = await db.execute(
-        query.order_by(LabOrderItem.created_at.desc())
+        query.order_by(*urgent_first(LabOrderItem))
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
@@ -786,7 +788,7 @@ async def enter_result(
     result = LabResult(
         id=uuid.uuid4(),
         lab_order_item_id=item_id,
-        version=1,
+        version=await _next_version(db, item_id),
         is_current=True,
         result_data=evaluated_data,
         remarks=payload.remarks,
@@ -865,6 +867,50 @@ async def verify_result(
     result_out = LabResultOut.model_validate(current)
     result_out.tat_minutes = int(tat_delta.total_seconds() // 60)
     return result_out
+
+
+async def _next_version(db: AsyncSession, item_id: uuid.UUID) -> int:
+    """1, unless an earlier entry was sent back for correction."""
+    last = await db.scalar(select(func.max(LabResult.version)).where(LabResult.lab_order_item_id == item_id))
+    return (last or 0) + 1
+
+
+@router.put(
+    "/order-items/{item_id}/results/return",
+    response_model=LabOrderItemOut,
+    dependencies=[Depends(require_roles("lab_tech"))],
+)
+async def return_result_for_correction(
+    current_db_user: CurrentDbUser,
+    item_id: uuid.UUID,
+    payload: LabResultReturn,
+    db: AsyncSession = Depends(get_db),
+):
+    """Take back an entry that nobody has released yet, so it is entered again.
+
+    Without this a wrong value could only be corrected by releasing it first.
+    The entry stays in the history with the reason. Any lab professional may
+    do it, the one who mistyped it too: it releases nothing.
+    """
+    item = await _get_scoped_lab_item(db, item_id, current_db_user.facility_id, for_update=True)
+    current = (await db.execute(
+        select(LabResult)
+        .where(LabResult.lab_order_item_id == item_id, LabResult.is_current.is_(True))
+    )).scalar_one_or_none()
+    if current is None:
+        raise HTTPException(status_code=404, detail="No result found for this item")
+    if current.status != "preliminary":
+        raise HTTPException(status_code=409, detail="This result is already released. Amend it instead.")
+
+    current.is_current = False
+    current.amendment_reason = payload.reason
+    item.status = "in_progress"
+    await _write_audit_log(db, table_name="lab_results", row_id=current.id,
+                            action="update", actor_id=current_db_user.id,
+                            facility_id=current_db_user.facility_id)
+    await db.flush()
+    await db.refresh(item)
+    return item
 
 
 # --- #218: report amendment (version rows, locked originals, history API) ---
@@ -1015,7 +1061,7 @@ async def ingest_lis_result(
     result = LabResult(
         id=uuid.uuid4(),
         lab_order_item_id=item.id,
-        version=1,
+        version=await _next_version(db, item.id),
         is_current=True,
         result_data=evaluated_data,
         remarks=remark,
@@ -1336,6 +1382,28 @@ async def _publish_critical_alert(
             pass
 
 
+async def _taken_back_alerts(db: AsyncSession, alerts: list[CriticalAlert]) -> set[uuid.UUID]:
+    """Alerts whose value the lab took back before release.
+
+    They stay on the list, because the corrected value may be critical too,
+    but a clinician must see that the number itself no longer stands.
+    """
+    rows = (await db.execute(
+        select(LabOrderItem.order_id, LabResult.is_current, LabResult.status, LabResult.result_data)
+        .join(LabOrderItem, LabOrderItem.id == LabResult.lab_order_item_id)
+        .where(LabOrderItem.order_id.in_({alert.order_id for alert in alerts}))
+    )).all() if alerts else []
+    standing: set[tuple] = set()
+    returned: set[tuple] = set()
+    for order_id, is_current, status, data in rows:
+        if not is_current and status != "preliminary":
+            continue
+        for code, info in (data.get("_analytes") or {}).items():
+            (standing if is_current else returned).add((order_id, code, info.get("value")))
+    gone = returned - standing
+    return {a.id for a in alerts if (a.order_id, a.analyte_code, float(a.value)) in gone}
+
+
 async def _alert_accessions(db: AsyncSession, alerts: list[CriticalAlert]) -> dict[uuid.UUID, str]:
     """The sample or scan number behind each alert.
 
@@ -1426,11 +1494,12 @@ async def list_critical_alerts(
         ward_by_patient = dict(ward_rows)
 
     accessions = await _alert_accessions(db, items)
+    taken_back = await _taken_back_alerts(db, items)
     enriched: list[CriticalAlertOut] = []
     for x in items:
         out = CriticalAlertOut.model_validate(x)
         brief = briefs.get(x.patient_id)
-        updates: dict[str, object] = {"accession_number": accessions.get(x.id)}
+        updates: dict[str, object] = {"accession_number": accessions.get(x.id), "taken_back": x.id in taken_back}
         if brief is not None:
             updates["patient_name"] = brief.patient_name
             updates["patient_uhid"] = brief.patient_uhid

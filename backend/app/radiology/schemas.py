@@ -50,7 +50,8 @@ class RadiologyOrderItemOut(BaseModel):
     contrast_used: bool = False
     radiation_dose: str | None = None
     is_critical_finding: bool = False
-    # Joined for the worklist (app.common.patient_brief); absent on writes.
+    # Joined for the worklist (app.common.patient_brief + orders); absent on writes.
+    priority: str | None = None
     patient_id: uuid.UUID | None = None
     patient_name: str | None = None
     patient_uhid: str | None = None

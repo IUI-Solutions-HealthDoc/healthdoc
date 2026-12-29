@@ -60,14 +60,15 @@ type EvaluatedAnalyte = {
   delta_warning?: boolean;
 };
 
-function flagBadgeStyle(flag?: string): { bg: string; fg: string; label: string } | null {
+function flagBadgeStyle(flag: string | undefined, t: ReturnType<typeof useLocale>["t"]): { bg: string; fg: string; label: string } | null {
   if (!flag || flag === "normal") return null;
-  if (flag.startsWith("critical")) {
-    return { bg: "#fee2e2", fg: "#b91c1c", label: flag === "critical_low" ? "CRITICAL L" : "CRITICAL H" };
-  }
-  if (flag === "abnormal_low") return { bg: "#fef3c7", fg: "#92400e", label: "L" };
-  if (flag === "abnormal_high") return { bg: "#fef3c7", fg: "#92400e", label: "H" };
-  return { bg: "#e2e8f0", fg: "#334155", label: flag.toUpperCase() };
+  const critical = { bg: "#fee2e2", fg: "#b91c1c" };
+  const abnormal = { bg: "#fef3c7", fg: "#92400e" };
+  if (flag === "critical_low") return { ...critical, label: t("lab.flag.criticalLow") };
+  if (flag === "critical_high") return { ...critical, label: t("lab.flag.criticalHigh") };
+  if (flag === "abnormal_low") return { ...abnormal, label: t("lab.flag.low") };
+  if (flag === "abnormal_high") return { ...abnormal, label: t("lab.flag.high") };
+  return { bg: "#e2e8f0", fg: "#334155", label: flag.replaceAll("_", " ").toUpperCase() };
 }
 
 function formatRange(low?: number | null, high?: number | null): string {
@@ -102,7 +103,7 @@ export function LabResultViewer({ result }: LabResultViewerProps) {
             </Box>
             <Box component="tbody">
               {structuredEntries.map(([code, info]) => {
-                const badge = flagBadgeStyle(info.flag);
+                const badge = flagBadgeStyle(info.flag, t);
                 return (
                   <Box component="tr" key={code}>
                     <Box component="td" sx={{ ...cellSx, fontWeight: 500 }}>

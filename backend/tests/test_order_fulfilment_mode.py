@@ -210,3 +210,17 @@ async def test_no_row_means_enabled(db, encounter):
     order = await _place(db, enc, patient, doctor, "pharmacy")
 
     assert order.fulfilment_mode == "internal"
+
+
+async def test_an_outside_order_keeps_the_name_of_the_test(db, encounter):
+    """No department row holds it, so the referral used to say "lab" and nothing else."""
+    from app.orders.external_referrals import list_external_referrals
+
+    enc, patient, doctor, facility_id = encounter
+    await _disable(db, facility_id, "lab")
+    await service.create_order(db, OrderCreate(
+        encounter_id=enc.id, patient_id=patient.id, created_by=doctor.id, order_type="lab",
+        requested_item=" Serum iron "))
+    page = await list_external_referrals(db, caller_id=doctor.id, facility_id=facility_id,
+                                         caller_roles=["doctor"], state="pending", limit=10, offset=0)
+    assert [row.requested_item for row in page.items] == ["Serum iron"]

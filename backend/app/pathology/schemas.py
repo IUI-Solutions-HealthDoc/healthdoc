@@ -77,6 +77,11 @@ class LabResultVerify(BaseModel):
     remarks: str | None = None
 
 
+class LabResultReturn(BaseModel):
+    """Body for PUT /pathology/order-items/{item_id}/results/return."""
+    reason: GivenReason = Field(..., min_length=1)
+
+
 class LabResultAmend(BaseModel):
     """Body for PUT /pathology/order-items/{item_id}/results/amend (#218)."""
     result_data: dict | None = None
@@ -249,6 +254,8 @@ class CriticalAlertOut(BaseModel):
     ward_name: str | None = None
     #: The number printed on the sample or scan, which staff can look up.
     accession_number: str | None = None
+    #: The lab took this value back before release and enters it again.
+    taken_back: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

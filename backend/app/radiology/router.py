@@ -29,6 +29,7 @@ from app.files.scanner import require_clean
 from app.files.service import INFECTED_FILE, MAX_FILE_SIZE_BYTES, sniff_content_type
 from app.orders.models import Order
 from app.orders.progress import close_order_if_fulfilled
+from app.orders.worklist_order import urgent_first
 from app.radiology.fhir import build_diagnostic_report_bundle
 from app.radiology.models import RadiologyAttachment, RadiologyOrderItem, RadiologyReport
 from app.radiology.schemas import (
@@ -462,7 +463,7 @@ async def list_radiology_order_items(
     stage_counts = {st: int(cnt) for st, cnt in stage_rows}
 
     query = (
-        select(RadiologyOrderItem, Order.patient_id)
+        select(RadiologyOrderItem, Order.patient_id, Order.priority)
         .join(Order, Order.id == RadiologyOrderItem.order_id)
         .where(Order.facility_id == current_db_user.facility_id)
     )
@@ -471,14 +472,14 @@ async def list_radiology_order_items(
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar()
     result = await db.execute(
-        query.order_by(RadiologyOrderItem.created_at.desc())
+        query.order_by(*urgent_first(RadiologyOrderItem))
         .offset((page - 1) * page_size).limit(page_size)
     )
     rows = result.all()
-    briefs = await patient_briefs(db, (pid for _, pid in rows), current_db_user.facility_id)
+    briefs = await patient_briefs(db, (pid for _, pid, _ in rows), current_db_user.facility_id)
     items = []
-    for item, pid in rows:
-        out = RadiologyOrderItemOut.model_validate(item)
+    for item, pid, priority in rows:
+        out = RadiologyOrderItemOut.model_validate(item).model_copy(update={"priority": priority})
         if pid in briefs:
             out = out.model_copy(update=briefs[pid].model_dump())
         items.append(out)

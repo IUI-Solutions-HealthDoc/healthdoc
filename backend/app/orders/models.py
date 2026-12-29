@@ -55,6 +55,9 @@ class Order(Base, UUIDPk, Timestamps, Blame):
     priority = Column(String(50), nullable=False, server_default=OrderPriority.ROUTINE.value)
     status = Column(String(50), nullable=False, server_default=OrderStatus.PLACED.value)
     ordered_at = Column(DateTime(timezone=True), nullable=False)
+    # 0128: what the doctor asked for, in their words. An order for an outside
+    # lab has no department row that could hold it.
+    requested_item = Column(Text, nullable=True)
 
     # 0027 — who will actually fulfil this order.
     #

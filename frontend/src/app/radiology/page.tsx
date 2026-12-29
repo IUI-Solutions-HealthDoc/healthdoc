@@ -2,6 +2,7 @@
 
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
+import { PriorityBadge } from "@/components/common/PriorityBadge";
 import { useCallback, useEffect, useState } from "react";
 
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
@@ -440,7 +441,7 @@ function RadiologyPageContent() {
                         <td className="px-4 py-3 text-sm"><PatientIdentityCell row={item} /></td>
                         <td className="px-4 py-3">
                           <div className="text-sm font-medium">
-                            {item.scan_type}
+                            {item.scan_type} <PriorityBadge priority={item.priority} />
                             <OutsourcedBadge processing={item.processing} partner={item.partner_lab} />
                           </div>
                           <div className="text-xs uppercase text-muted-foreground">
@@ -495,9 +496,15 @@ function RadiologyPageContent() {
               <div>
                 <h2 className="text-lg font-semibold">{selected.scan_type}</h2>
                 <p className="text-xs text-muted-foreground">
-                  {selected.accession_number} · <StatusChip status={selected.status} />
+                  {selected.accession_number} · <StatusChip status={selected.status} />{" "}
+                  <PriorityBadge priority={selected.priority} />
                 </p>
                 <p className="mt-1 text-sm"><PatientIdentityCell row={selected} /></p>
+                {selected.clinical_indication ? (
+                  <p className="mt-2 rounded-md bg-muted/40 p-2 text-sm">
+                    <span className="font-medium">{t("doctor.orderScanReason")}:</span> {selected.clinical_indication}
+                  </p>
+                ) : null}
               </div>
 
               {!canOperate && (selected.status === "placed" || selected.status === "scheduled") && (

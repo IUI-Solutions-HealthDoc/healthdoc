@@ -166,6 +166,7 @@ async def create_order(db: AsyncSession, payload: OrderCreate) -> Order:
         patient_id=visit.patient_id,
         order_type=payload.order_type,
         priority=payload.priority,
+        requested_item=payload.requested_item or None,
         status="placed",
         ordered_at=payload.ordered_at or datetime.now(UTC),
         created_by=payload.created_by,

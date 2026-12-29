@@ -246,6 +246,7 @@ do not merge out of order.**
 | 0125 | close_finished_orders | data only: UPDATE orders SET status, completed_at, completed_by | Lab and radiology orders whose results were released stayed "placed" or "accepted", so the ward's list of pending orders never got shorter. New ones are closed when the last result is released. |
 | 0126 | dose_entered_in_error | ALTER medication_administration: CHECK on status gains `entered_in_error`, allowed only with correction_of_id | A dose recorded for the wrong patient could only be corrected to "held" or "refused", both of which say something that did not happen. |
 | 0127 | indent_decision_reason | ALTER indents ADD decision_reason text; CHECK on status gains `cancelled` | A refused indent gave no reason and still read "approved by". Whoever raised one could not take it back. |
+| 0128 | order_requested_item | ALTER orders ADD requested_item text NULL | An order for an outside lab has no lab or imaging row, so the name of the test was lost. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -760,6 +761,7 @@ accepted_by    UUID NULL → users                -- 0045. happened and lost who
 completed_at   timestamptz NULL                 -- 0045. carry the evidence; null until the
 completed_by   UUID NULL → users                -- 0045. corresponding transition occurs.
 completion_note text NULL                       -- 0045. Optional remark recorded at completion.
+requested_item text NULL                        -- 0128. What the doctor asked for, in their words.
 fulfilment_mode varchar(50) NOT NULL DEFAULT 'internal'  -- 0027. FulfilmentMode enum.
                                                 -- Set by orders/service._fulfilment_mode:
                                                 -- 'external_referral' when the module that

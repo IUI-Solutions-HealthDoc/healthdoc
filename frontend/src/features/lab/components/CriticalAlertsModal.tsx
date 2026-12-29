@@ -218,6 +218,12 @@ export function CriticalAlertsModal({
                     )}
                   </div>
 
+                  {alert.taken_back ? (
+                    <p className="mt-3 rounded-md bg-warning-muted p-2 text-xs font-medium text-warning">
+                      {t("lab.critical.takenBack")}
+                    </p>
+                  ) : null}
+
                   <div className="mt-4 pt-3 border-t border-border/60">
                     {isUnack ? (
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">

@@ -120,7 +120,8 @@ export function useResults() {
     setDetailLoading(true);
     try {
       if (item.order_type === "lab") {
-        const rows = await getLabResults(item.id);
+        // An entry the lab took back before release was never a result.
+        const rows = (await getLabResults(item.id)).filter((r) => r.is_current || r.status !== "preliminary");
         if (!isOpen()) return;
         setLabVersions(rows);
         setViewingVersion((rows.find((r) => r.is_current) ?? rows[0])?.version ?? null);

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.common.business_date import latest_date_anywhere
 from app.common.given_reason import OptionalReason
@@ -67,6 +67,9 @@ class OrderCreate(BaseModel):
     order_type: str = Field(..., description="lab | radiology | pharmacy | procedure | blood")
     priority: str = Field(default="routine", description="routine | urgent | stat")
     ordered_at: datetime | None = None
+    #: The test, scan or procedure by name; the only record of it when the
+    #: work goes to an outside centre.
+    requested_item: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
 
 class OrderOut(BaseModel):
@@ -89,6 +92,7 @@ class OrderOut(BaseModel):
     #: sample or film. Only the encounter's order list fills them in.
     item_name: str | None = None
     accession_number: str | None = None
+    requested_item: str | None = None
     model_config = {"from_attributes": True}
 
 
