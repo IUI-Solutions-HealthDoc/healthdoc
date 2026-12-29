@@ -1,6 +1,6 @@
 "use client";
 
-import { frequencyLabel, formatAgeSex, routeLabel } from "../lib/formatters";
+import { frequencyLabel, formatAgeSex, formatDateTime, routeLabel } from "../lib/formatters";
 import type { DraftPrescriptionItem, EncounterContext } from "../types";
 import { useLocale } from "@/lib/i18n";
 
@@ -11,15 +11,19 @@ export interface PrescriptionPrintViewProps {
   /** Active allergy substance names for the printed Rx header. */
   allergyNames?: string[];
   facilityName: string;
+  /** When a saved prescription was written; now for one not saved yet. */
+  writtenAt?: string;
+  /** The prescriber's registration number, which a prescription has to carry. */
+  registration?: string | null;
 }
 
 /**
  * Hidden by default; visible only in @media print (see prescription-print.css).
  * Rendered plain HTML so the printed Rx is clean B/W, not the app chrome.
  */
-export function PrescriptionPrintView({ context, items, notes, allergyNames = [], facilityName }: PrescriptionPrintViewProps) {
+export function PrescriptionPrintView({ context, items, notes, allergyNames = [], facilityName, writtenAt, registration }: PrescriptionPrintViewProps) {
   const { t } = useLocale();
-  const now = new Date().toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const written = formatDateTime(writtenAt ?? new Date().toISOString());
 
   return (
     <div className="rx-print" aria-hidden="true">
@@ -42,7 +46,7 @@ export function PrescriptionPrintView({ context, items, notes, allergyNames = []
         <div style={{ textAlign: "right" }}>
           <div>{context.provider_name}</div>
           <div>{t("doctor.ui.visitValue", { value: context.visit_number ?? "—" })}</div>
-          <div>{now}</div>
+          <div>{written}</div>
         </div>
       </div>
 
@@ -97,6 +101,7 @@ export function PrescriptionPrintView({ context, items, notes, allergyNames = []
       <div style={{ marginTop: 48, textAlign: "right", fontSize: 12 }}>
         <div>_____________________________</div>
         <div>{context.provider_name}</div>
+        {registration ? <div>{t("doctor.printRegistration", { number: registration })}</div> : null}
       </div>
     </div>
   );

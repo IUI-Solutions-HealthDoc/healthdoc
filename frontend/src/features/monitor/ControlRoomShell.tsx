@@ -81,7 +81,7 @@ function Shell({ children }: { children: ReactNode }) {
           <p className="text-sm text-muted-foreground">
             {/* The time of the data, not of the page load: "updated 3:37 pm"
                 over a 3:33 pm capture overstated how fresh it was (QA 16 Oct 2026). */}
-            {area} · {t("monitor.dataFrom")} {captured ? formatDateTime(captured, "Asia/Kolkata", locale) : t("monitor.never")}
+            {area} · {captured ? `${t("monitor.dataFrom")} ${formatDateTime(captured, "Asia/Kolkata", locale)}` : t("monitor.noDataYet")}
           </p>
           {board.error ? (
             <p className="text-sm text-danger" role="alert">

@@ -7,4 +7,6 @@ export const MEDICATION_STATUS_STYLES: Record<MedicationStatus, string> = {
   // decision; refused is the patient's.
   held: "bg-warning-muted text-warning",
   refused: "bg-danger-muted text-danger",
+  // Nothing happened to the patient, so no warning colour.
+  entered_in_error: "bg-muted text-muted-foreground",
 };

@@ -60,7 +60,6 @@ export function StaffRolePicker({
       <Box>
         <Autocomplete<RealmRole, true>
           multiple
-          disableCloseOnSelect
           size="small"
           disabled={disabled}
           options={[...FACILITY_STAFF_ROLES]}

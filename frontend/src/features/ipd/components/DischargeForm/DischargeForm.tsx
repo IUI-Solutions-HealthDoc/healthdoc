@@ -13,19 +13,27 @@ import FormActions from "@/components/forms/FormActions";
 import TextField from "@/components/forms/TextField";
 
 import { DischargeFormProps } from "./DischargeForm.types";
-import { DEFAULT_VALUES, DISCHARGE_TYPE_LABELS, MODULE_LABELS } from "./constants";
+import { DEFAULT_VALUES, DISCHARGE_TYPE_LABELS } from "./constants";
 import {
   addDischargeSchema,
   AddDischargeSchema,
   DISCHARGE_TYPES,
   DischargeType,
 } from "./validation";
+import { getDischargeCheck, type DischargeCheck } from "@/features/ipd/api/ipd";
+import { formatDateTime } from "@/lib/api";
 import { localDateTimeNow } from "@/lib/dates";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
+
+const BILL_KEYS: Record<DischargeCheck["bill_status"], MessageKey> = {
+  none: "ipd.dischargeCheck.billNone",
+  not_issued: "ipd.dischargeCheck.billNotIssued",
+  unpaid: "ipd.dischargeCheck.billUnpaid",
+  settled: "ipd.dischargeCheck.billSettled",
+};
 
 export default function DischargeForm({
   admissionId,
-  notificationPreview,
   isSubmitting = false,
   onSubmit,
   onReset,
@@ -36,6 +44,10 @@ export default function DischargeForm({
   // message at all (QA 16 Oct 2026).
   const [serverError, setServerError] = useState<{ code?: string; message: string } | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
+  // What is still open, shown before the discharge instead of after a refusal.
+  // Without it (the request failed) the server still refuses and asks.
+  const [check, setCheck] = useState<DischargeCheck | null>(null);
+  const loadCheck = () => getDischargeCheck(admissionId).then(setCheck, () => setCheck(null));
 
   const {
     register,
@@ -55,27 +67,46 @@ export default function DischargeForm({
   const isEmergencyType =
     dischargeType === "dama" || dischargeType === "deceased";
 
+  const planned = dischargeType === "discharged" || dischargeType === "transferred";
+  const noDecision = Boolean(planned && check?.doctor_decision_required && !check.doctor_decision);
+  const openItems = dischargeType === "discharged" ? check?.open_checklist_items ?? [] : [];
+  const refusedForOpenPoints =
+    serverError?.code === "checklist_incomplete" || serverError?.code === "doctor_decision_missing";
+  const mustConfirm = noDecision || openItems.length > 0 || refusedForOpenPoints;
+  // Only what the form shows is confirmed. A decision withdrawn in the meantime
+  // is refused by the server and then listed.
+  const nothingListed = check === null && refusedForOpenPoints;
+
   const handleReset = () => {
     reset({ ...DEFAULT_VALUES, admission_id: admissionId, discharged_at: localDateTimeNow() });
     setShowPreview(false);
+    setCheck(null);
     setServerError(null);
     setAcknowledged(false);
   };
 
   const submitHandler = async (data: AddDischargeSchema) => {
     if (!showPreview) {
+      // Read now, not when the form opened: the doctor may have decided since.
+      await loadCheck();
       setShowPreview(true);
       return;
     }
 
+    if (mustConfirm && !acknowledged) {
+      setServerError((current) => refusedForOpenPoints ? current : { code: "confirm", message: t("ipd.dischargeCheck.confirmFirst") });
+      return;
+    }
     const outcome = await onSubmit({
       ...data,
-      acknowledge_incomplete_checklist: serverError?.code === "checklist_incomplete" ? acknowledged : undefined,
+      acknowledge_incomplete_checklist: openItems.length > 0 || nothingListed ? acknowledged : undefined,
+      acknowledge_no_doctor_decision: noDecision || nothingListed ? acknowledged : undefined,
     });
     if (outcome.ok) {
       handleReset();
       return;
     }
+    await loadCheck();
     setServerError({ code: outcome.code, message: outcome.message });
     setAcknowledged(false);
   };
@@ -143,37 +174,52 @@ export default function DischargeForm({
           {errors.follow_up_date && <p className="text-xs text-danger">{errors.follow_up_date.message}</p>}
         </div>
 
-        {serverError && (
-          <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 px-4 py-3 text-sm text-danger">
-            <p>{serverError.message}</p>
-            {serverError.code === "checklist_incomplete" && (
-              <label className="flex items-start gap-2 text-foreground">
-                <input type="checkbox" className="mt-0.5" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
+        {showPreview && (
+          <div className="surface-muted space-y-2 p-4 text-sm">
+            <h3 className="font-semibold">{t("ipd.dischargeCheck.heading")}</h3>
+            <ul className="space-y-1">
+              {check && planned && check.doctor_decision_required ? (
+                <li className={noDecision ? "text-danger" : undefined}>
+                  {check.doctor_decision
+                    ? t("ipd.dischargeCheck.decidedBy", {
+                        name: check.doctor_decision.doctor_name ?? "—",
+                        date: formatDateTime(check.doctor_decision.decided_at),
+                      })
+                    : t("ipd.dischargeCheck.noDecision")}
+                </li>
+              ) : null}
+              {openItems.length > 0 ? (
+                <li className="text-danger">
+                  {t("ipd.dischargeCheck.openItems", { count: openItems.length, items: openItems.join("; ") })}
+                </li>
+              ) : null}
+              {check ? (
+                <li className={check.bill_status === "settled" || check.bill_status === "none" ? undefined : "text-warning"}>
+                  {t(BILL_KEYS[check.bill_status])}
+                </li>
+              ) : null}
+              <li className="text-muted-foreground">{t("ipd.dischargeCheck.whatHappens")}</li>
+            </ul>
+            {mustConfirm ? (
+              <label className="flex items-start gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={acknowledged}
+                  onChange={(e) => {
+                    setAcknowledged(e.target.checked);
+                    setServerError((current) => (current?.code === "confirm" ? null : current));
+                  }}
+                />
                 <span>{t("ipd.dischargeWithOpenChecklist")}</span>
               </label>
-            )}
+            ) : null}
           </div>
         )}
 
-        {showPreview && (
-          <div className="surface-muted space-y-2 p-4">
-            <h3 className="text-sm font-semibold">
-              {t("ipd.dischargePreviewHeading")}
-            </h3>
-
-            <ul className="space-y-1 text-sm">
-              {notificationPreview.map((n) => (
-                <li
-                  key={n.target_module}
-                  className="flex items-center justify-between"
-                >
-                  <span>{MODULE_LABELS[n.target_module] ?? n.target_module}</span>
-                  <span className="text-xs capitalize text-muted-foreground">
-                    {n.status}
-                  </span>
-                </li>
-              ))}
-            </ul>
+        {serverError && (
+          <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 px-4 py-3 text-sm text-danger">
+            <p>{serverError.message}</p>
           </div>
         )}
 

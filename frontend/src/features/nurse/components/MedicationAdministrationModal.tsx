@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, ApiError, newIdempotencyKey } from "@/lib/api";
+import { api, ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { apiErrorCode } from "@/lib/api-error-policy.mjs";
+import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
 import { localDateTimeNow } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 import type { MedicationRecord, MedicationStatus } from "@/components/tables/EMARTable";
@@ -27,6 +29,13 @@ function normalizeEmarRoute(raw?: string | null): string {
   if (key === "rectal" || key === "pr") return "rectal";
   if (key === "sublingual" || key === "sl") return "sublingual";
   return "other";
+}
+
+/** `given_at` from the refusal, wherever the API client nested the payload. */
+function recentDoseTime(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const value = payload as { given_at?: unknown; detail?: unknown };
+  return typeof value.given_at === "string" ? value.given_at : recentDoseTime(value.detail);
 }
 
 interface MedicationAdministrationModalProps {
@@ -69,12 +78,18 @@ export default function MedicationAdministrationModal({
   const [notes, setNotes] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set once the server says this medicine was already given within the hour.
+  // The nurse then has to say that a second dose is meant.
+  const [recentDose, setRecentDose] = useState<{ givenAt: string | null } | null>(null);
+  const [repeatConfirmed, setRepeatConfirmed] = useState(false);
 
   // Initialize or prefill state when opened
   useEffect(() => {
     if (!isOpen) return;
 
     setError(null);
+    setRecentDose(null);
+    setRepeatConfirmed(false);
     if (correctionRecord) {
       setPrescriptionItemId(correctionRecord.prescription_item_id);
       setStatus(correctionRecord.status);
@@ -140,6 +155,7 @@ export default function MedicationAdministrationModal({
         correction_of_id: isCorrection ? correctionRecord?.id : null,
         is_correction: isCorrection,
         correction_reason: isCorrection ? correctionReason.trim() : null,
+        confirm_repeat: Boolean(recentDose) && repeatConfirmed,
       };
 
       await api("/nursing/medication-administrations", {
@@ -152,7 +168,10 @@ export default function MedicationAdministrationModal({
       onClose();
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.code === 409) {
+        if (apiErrorCode(err.payload) === "dose_recently_given") {
+          setRecentDose({ givenAt: recentDoseTime(err.payload) });
+          setRepeatConfirmed(false);
+        } else if (err.code === 409) {
           setError(translate("nurse.msg.cannotRecordDoseMessage", undefined, { message: err.message }));
         } else {
           setError(err.message);
@@ -204,26 +223,30 @@ export default function MedicationAdministrationModal({
             className="mt-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
           >
             <div className="font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
-              Verify Patient Identity Before Administration
+              {t("nurse.medicationModal.verifyIdentity")}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-foreground">
-              <span>{patientName || "Unnamed Patient"}</span>
+              <span>{patientName || t("nurse.ward.unnamedPatient")}</span>
               {patientUhid && (
                 <span className="font-mono text-xs text-muted-foreground">
-                  UHID: {patientUhid}
+                  {t("nurse.ui.uhidUhid", { uhid: patientUhid })}
                 </span>
               )}
               {(wardName || bedNumber) && (
                 <span className="text-xs text-muted-foreground">
-                  {[wardName, bedNumber ? `Bed ${bedNumber}` : null].filter(Boolean).join(" / ")}
+                  {[wardName, bedNumber ? t("nurse.ui.bedValue", { value: bedNumber }) : null].filter(Boolean).join(" / ")}
                 </span>
               )}
             </div>
           </div>
         )}
 
+        <div className="mt-4">
+          <PatientAllergyBanner patientId={patientId} />
+        </div>
+
         {error && (
-          <div className="mt-4 rounded-md bg-danger/10 border border-danger/30 p-3 text-sm text-danger">
+          <div role="alert" className="mt-4 rounded-md bg-danger/10 border border-danger/30 p-3 text-sm text-danger">
             {error}
           </div>
         )}
@@ -244,6 +267,8 @@ export default function MedicationAdministrationModal({
                 onChange={(e) => {
                   const id = e.target.value;
                   setPrescriptionItemId(id);
+                  setRecentDose(null);
+                  setRepeatConfirmed(false);
                   const found = prescriptionItems.find((p) => p.id === id);
                   if (found) {
                     if (found.dosage) setDoseGiven(found.dosage);
@@ -277,6 +302,7 @@ export default function MedicationAdministrationModal({
                 <option value="given">{t("nurse.ui.given")}</option>
                 <option value="held">{t("nurse.ui.held")}</option>
                 <option value="refused">{t("nurse.ui.refused")}</option>
+                {isCorrection ? <option value="entered_in_error">{t("nurse.dose.enteredInErrorOption")}</option> : null}
               </select>
             </label>
 
@@ -365,6 +391,25 @@ export default function MedicationAdministrationModal({
             />
           </label>
 
+          {recentDose ? (
+            <div role="alert" className="space-y-2 rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
+              <p className="font-semibold">
+                {recentDose.givenAt
+                  ? t("nurse.medicationModal.recentDoseAt", { at: formatDateTime(recentDose.givenAt) })
+                  : t("nurse.medicationModal.recentDose")}
+              </p>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={repeatConfirmed}
+                  onChange={(e) => setRepeatConfirmed(e.target.checked)}
+                />
+                <span>{t("nurse.medicationModal.confirmRepeat")}</span>
+              </label>
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
             <button
               type="button"
@@ -376,7 +421,11 @@ export default function MedicationAdministrationModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || (!isCorrection && prescriptionItems.length === 0)}
+              disabled={
+                submitting ||
+                (!isCorrection && prescriptionItems.length === 0) ||
+                (Boolean(recentDose) && !repeatConfirmed)
+              }
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
             >
               {submitting

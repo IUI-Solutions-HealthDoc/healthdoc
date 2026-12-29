@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDateTime } from "@/lib/api";
-import { useLocale, type MessageKey, translate } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import {
   getPortalDocuments,
@@ -10,6 +10,7 @@ import {
   type PortalDocumentItem,
   type PortalDocumentDetail,
 } from "../api";
+import { authorLabel, PortalDocumentBody } from "./PortalDocumentBody";
 
 const CATEGORY_KEYS: { id: string; labelKey: MessageKey }[] = [
   { id: "all", labelKey: "patientPortal.documents.cat.all" },
@@ -47,7 +48,7 @@ export function ReleasedDocumentsTab() {
   // Detail Modal State
   const [activeDoc, setActiveDoc] = useState<PortalDocumentDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [_detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const loadDocuments = useCallback(async (cat: string) => {
     setLoading(true);
@@ -121,6 +122,10 @@ export function ReleasedDocumentsTab() {
         </div>
       )}
 
+      {detailError ? (
+        <p role="alert" className="rounded-md border border-danger/30 bg-danger-muted p-4 text-sm text-danger">{detailError}</p>
+      ) : null}
+
       {/* Empty State */}
       {!loading && !error && documents.length === 0 && (
         <div className="surface-card p-8 text-center">
@@ -161,8 +166,8 @@ export function ReleasedDocumentsTab() {
                 </div>
                 <h3 className="mt-3 text-base font-semibold text-foreground">{doc.title}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {doc.doctor_name ? `Dr. ${doc.doctor_name}` : t("patientPortal.documents.attendingPhysician")} ·{" "}
-                  {doc.facility_name ?? t("patientPortal.ui.healthdocMedicalCenter")}
+                  {[doc.doctor_name ? `${t(authorLabel(doc.document_type))}: ${doc.doctor_name}` : null, doc.facility_name]
+                    .filter(Boolean).join(" · ")}
                 </p>
                 <div className="mt-3 rounded-md bg-muted/40 p-2.5 text-xs text-muted-foreground">
                   <span className="font-medium text-foreground">{t("patientPortal.documents.summaryLabel")} </span>
@@ -218,7 +223,7 @@ export function ReleasedDocumentsTab() {
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-border p-4">
               <div>
-                <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("patientPortal.documents.modal.verifiedDoc")}</span>
+                <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("patientPortal.documents.modal.fromRecords")}</span>
                 <h2 id="doc-preview-title" className="text-lg font-bold text-foreground">
                   {activeDoc.title}
                 </h2>
@@ -256,10 +261,11 @@ export function ReleasedDocumentsTab() {
                 <div className="print-header flex items-start justify-between border-b-2 border-primary pb-3">
                   <div>
                     <h1 className="print-header-logo text-xl font-extrabold text-primary">
-                      {activeDoc.facility_name ?? t("patientPortal.ui.healthdocMedicalCenter")}
+                      {activeDoc.facility_name ?? "—"}
                     </h1>
-                    <p className="print-header-facility text-xs text-muted-foreground">
-                      {activeDoc.facility_address ?? t("patientPortal.ui.nationalHighway44BengaluruKarnataka560100")}{" "}{t("patientPortal.ui.nabhAccredited")}</p>
+                    {activeDoc.facility_address ? (
+                      <p className="print-header-facility text-xs text-muted-foreground">{activeDoc.facility_address}</p>
+                    ) : null}
                   </div>
                   <div className="text-right">
                     <p className="print-header-doc-title text-sm font-bold uppercase text-primary">
@@ -273,7 +279,7 @@ export function ReleasedDocumentsTab() {
                 <div className="print-patient-banner grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-xs md:grid-cols-4">
                   <div>
                     <span className="block font-semibold uppercase text-muted-foreground">{t("field.uhid")}</span>
-                    <span className="font-bold text-foreground">{activeDoc.patient_uhid ?? "HD-PAT-ME"}</span>
+                    <span className="font-bold text-foreground">{activeDoc.patient_uhid ?? "—"}</span>
                   </div>
                   <div>
                     <span className="block font-semibold uppercase text-muted-foreground">{t("common.ui.patientName")}</span>
@@ -281,199 +287,15 @@ export function ReleasedDocumentsTab() {
                   </div>
                   <div>
                     <span className="block font-semibold uppercase text-muted-foreground">{t("patientPortal.ui.ageGender")}</span>
-                    <span className="font-medium text-foreground">{activeDoc.patient_age_gender ?? t("patientPortal.ui.adult")}</span>
+                    <span className="font-medium text-foreground">{activeDoc.patient_age_gender ?? "—"}</span>
                   </div>
                   <div>
-                    <span className="block font-semibold uppercase text-muted-foreground">{t("common.doctor")}</span>
-                    <span className="font-medium text-foreground">
-                      {activeDoc.doctor_name ? `Dr. ${activeDoc.doctor_name}` : t("patientPortal.documents.attendingPhysician")}
-                    </span>
+                    <span className="block font-semibold uppercase text-muted-foreground">{t(authorLabel(activeDoc.document_type))}</span>
+                    <span className="font-medium text-foreground">{activeDoc.doctor_name ?? "—"}</span>
                   </div>
                 </div>
 
-                {/* Specific Document Payload Rendering */}
-                <div className="space-y-4">
-                  {/* Prescriptions Table */}
-                  {activeDoc.document_type === "prescription" && (
-                    <div>
-                      <h4 className="border-b border-border pb-1 text-sm font-semibold uppercase text-primary">{t("patientPortal.ui.prescribedMedicationsRx")}</h4>
-                      {Array.isArray((activeDoc.content as Record<string, unknown>).items) ? (
-                        <table className="print-table mt-2 w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-border bg-muted/40">
-                              <th className="p-2">#</th>
-                              <th className="p-2">{t("patientPortal.ui.medicineGeneric")}</th>
-                              <th className="p-2">{t("patientPortal.ui.doseRoute")}</th>
-                              <th className="p-2">{t("doctor.ui.frequency")}</th>
-                              <th className="p-2">{t("doctor.ui.duration")}</th>
-                              <th className="p-2">{t("doctor.ui.instructions")}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {((activeDoc.content as Record<string, unknown>).items as Array<Record<string, unknown>>).map((item, idx) => (
-                              <tr key={idx} className="border-b border-border">
-                                <td className="p-2 font-medium">{idx + 1}</td>
-                                <td className="p-2 font-semibold">{String(item.medicine_name ?? translate("nurse.actionMedication"))}</td>
-                                <td className="p-2">{String(item.dosage ?? translate("patientPortal.msg.standard"))} ({String(item.route ?? translate("nurse.ui.oral"))})</td>
-                                <td className="p-2">{String(item.frequency ?? translate("patientPortal.msg.daily"))}</td>
-                                <td className="p-2">{t("patientPortal.ui.valueDays", { value: String(item.duration_days ?? "5") })}</td>
-                                <td className="p-2 text-muted-foreground">{String(item.instructions ?? translate("patientPortal.msg.afterFood"))}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      ) : (
-                        <p className="mt-2 text-xs text-muted-foreground">{activeDoc.summary}</p>
-                      )}
-                      {(activeDoc.content as Record<string, unknown>).notes ? (
-                        <div className="mt-3 rounded border border-border bg-muted/20 p-2 text-xs">
-                          <span className="font-semibold">{t("patientPortal.ui.doctorSAdviceNotes")}{" "}</span>
-                          {String((activeDoc.content as Record<string, unknown>).notes)}
-                        </div>
-                      ) : null}
-                    </div>
-                  )}
-
-                  {/* Lab Reports */}
-                  {activeDoc.document_type === "lab_report" && (
-                    <div>
-                      <h4 className="border-b border-border pb-1 text-sm font-semibold uppercase text-primary">{t("patientPortal.ui.investigationFindings")}</h4>
-                      <div className="mt-2 space-y-2 text-xs">
-                        <div className="flex justify-between border-b border-border py-1.5">
-                          <span className="font-medium text-muted-foreground">{t("patientPortal.ui.testPanel")}</span>
-                          <span className="font-bold text-foreground">
-                            {String((activeDoc.content as Record<string, unknown>).test_name ?? activeDoc.title)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between border-b border-border py-1.5">
-                          <span className="font-medium text-muted-foreground">{t("patientPortal.ui.observedValue")}</span>
-                          <span className="font-bold text-primary">
-                            {String((activeDoc.content as Record<string, unknown>).result_value ?? translate("mch.mode.normal"))}
-                          </span>
-                        </div>
-                        <div className="flex justify-between border-b border-border py-1.5">
-                          <span className="font-medium text-muted-foreground">{t("patientPortal.ui.referenceRange")}</span>
-                          <span>{String((activeDoc.content as Record<string, unknown>).reference_range ?? "N/A")}</span>
-                        </div>
-                        {(activeDoc.content as Record<string, unknown>).notes ? (
-                          <div className="py-2">
-                            <span className="block font-semibold">{t("patientPortal.ui.pathologistInterpretation")}</span>
-                            <p className="mt-1 text-muted-foreground">{String((activeDoc.content as Record<string, unknown>).notes)}</p>
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Radiology Reports */}
-                  {activeDoc.document_type === "radiology" && (
-                    <div className="space-y-3 text-xs">
-                      <div>
-                        <h4 className="border-b border-border pb-1 text-sm font-semibold uppercase text-primary">{t("patientPortal.ui.imagingModalityFindings")}</h4>
-                        <div className="mt-2 space-y-2">
-                          <div>
-                            <span className="font-semibold text-muted-foreground">{t("patientPortal.ui.modalityStudy")}{" "}</span>
-                            <span className="font-bold">{String((activeDoc.content as Record<string, unknown>).modality ?? translate("patientPortal.msg.radiograph"))}</span>
-                          </div>
-                          <div className="rounded bg-muted/20 p-2">
-                            <span className="font-semibold block text-foreground">{t("patientPortal.ui.findings")}</span>
-                            <p className="mt-1 text-muted-foreground">
-                              {String((activeDoc.content as Record<string, unknown>).findings ?? activeDoc.summary)}
-                            </p>
-                          </div>
-                          <div className="rounded border border-primary/20 bg-primary/5 p-2">
-                            <span className="font-bold text-primary block">{t("patientPortal.ui.impression")}</span>
-                            <p className="mt-1 text-foreground font-medium">
-                              {String((activeDoc.content as Record<string, unknown>).impression ?? translate("patientPortal.msg.noAcuteAbnormalityDetected"))}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Discharge Summaries */}
-                  {activeDoc.document_type === "discharge_summary" && (
-                    <div className="space-y-3 text-xs">
-                      <h4 className="border-b border-border pb-1 text-sm font-semibold uppercase text-primary">{t("patientPortal.ui.inpatientStayDischargeSummary")}</h4>
-                      <div className="grid grid-cols-2 gap-2 border-b border-border pb-2">
-                        <div>
-                          <span className="text-muted-foreground">{t("patientPortal.ui.admissionDate")}{" "}</span>
-                          <span className="font-semibold">{String((activeDoc.content as Record<string, unknown>).admission_date ?? "—")}</span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">{t("patientPortal.ui.dischargeDate")}{" "}</span>
-                          <span className="font-semibold">{String((activeDoc.content as Record<string, unknown>).discharge_date ?? "—")}</span>
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="font-semibold">{t("patientPortal.ui.finalDiagnoses")}</span>
-                        <p className="text-muted-foreground">{String((activeDoc.content as Record<string, unknown>).final_diagnosis ?? activeDoc.summary)}</p>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="font-semibold">{t("patientPortal.ui.hospitalCourseTreatment")}</span>
-                        <p className="text-muted-foreground">{String((activeDoc.content as Record<string, unknown>).course_summary ?? translate("patientPortal.msg.patientManagedConservativelyWithSatisfactoryRecovery"))}</p>
-                      </div>
-                      <div className="space-y-1 rounded bg-muted/20 p-2">
-                        <span className="font-semibold text-foreground">{t("patientPortal.ui.dischargeAdviceFollowUp")}</span>
-                        <p className="text-muted-foreground">{String((activeDoc.content as Record<string, unknown>).discharge_advice ?? translate("patientPortal.msg.followUpInOpdAfter7"))}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Vaccination Certificates */}
-                  {activeDoc.document_type === "vaccine" && (
-                    <div className="space-y-3 text-xs">
-                      <h4 className="border-b border-border pb-1 text-sm font-semibold uppercase text-primary">{t("patientPortal.ui.immunizationCertificate")}</h4>
-                      <div className="grid grid-cols-2 gap-2 rounded border border-border p-3">
-                        <div>
-                          <span className="text-muted-foreground block">{t("immunization.col.vaccineName")}</span>
-                          <span className="font-bold text-foreground text-sm">
-                            {String((activeDoc.content as Record<string, unknown>).vaccine_name ?? activeDoc.title)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground block">{t("patientPortal.ui.doseSequence")}</span>
-                          <span className="font-bold text-foreground text-sm">{t("patientPortal.ui.doseValue", { value: String((activeDoc.content as Record<string, unknown>).dose_number ?? "1") })}</span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground block">{t("patientPortal.ui.batchLotNumber")}</span>
-                          <span className="font-mono font-medium">
-                            {String((activeDoc.content as Record<string, unknown>).batch_number ?? "COV-78829")}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground block">{t("patientPortal.ui.nextDueDate")}</span>
-                          <span className="font-medium text-primary">
-                            {String((activeDoc.content as Record<string, unknown>).next_due_date ?? translate("ipd.checklist.complete"))}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Digital Verification & Doctor Signature Block */}
-                <div className="print-signature-block avoid-break mt-6 flex items-end justify-between border-t border-border pt-4 text-xs">
-                  <div className="space-y-1">
-                    <div className="inline-flex items-center gap-1 font-semibold text-success">
-                      <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                        <path
-                          fillRule="evenodd"
-                          d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                          clipRule="evenodd"
-                        />
-                      </svg>{t("patientPortal.ui.verifiedDigitalHealthRecord")}</div>
-                    <p className="text-muted-foreground text-[10px]">{t("patientPortal.ui.dpdpActCompliantElectronicRecordSigned", { date: formatDateTime(activeDoc.date) })}</p>
-                  </div>
-                  <div className="text-center">
-                    <div className="print-signature-line mb-1 h-8 w-44 border-b border-foreground/60"></div>
-                    <p className="font-bold text-foreground">
-                      {activeDoc.doctor_name ? `Dr. ${activeDoc.doctor_name}` : t("patientPortal.ui.authorizedMedicalOfficer")}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">{t("patientPortal.ui.regNoMci201884729")}</p>
-                  </div>
-                </div>
+                <PortalDocumentBody document={activeDoc} />
 
                 {/* Print Footer */}
                 <div className="print-footer text-[9px] text-muted-foreground">

@@ -365,7 +365,7 @@ export function PatientSearch({ onSelect, selectLabel, emptyHint }: Props) {
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
-                    <PatientAvatar patientId={exactMatch.id} name={exactMatch.full_name} size="md" />
+                    <PatientAvatar patientId={exactMatch.id} photoFileId={exactMatch.photo_file_id} name={exactMatch.full_name} size="md" />
                     <div>
                       <p className="font-bold text-foreground text-base">{exactMatch.full_name}</p>
                       <p className="font-mono text-sm text-muted-foreground font-semibold">
@@ -384,6 +384,7 @@ export function PatientSearch({ onSelect, selectLabel, emptyHint }: Props) {
                       onClick={() =>
                         setCardPatient({
                           id: exactMatch.id,
+                          photo_file_id: exactMatch.photo_file_id,
                           full_name: exactMatch.full_name,
                           uhid: exactMatch.uhid,
                           thid: exactMatch.thid,
@@ -436,7 +437,7 @@ export function PatientSearch({ onSelect, selectLabel, emptyHint }: Props) {
                       </td>
                       <td className="px-4 py-3 font-medium">
                         <div className="flex items-center gap-2.5">
-                          <PatientAvatar patientId={patient.id} name={patient.full_name} size="sm" />
+                          <PatientAvatar patientId={patient.id} photoFileId={patient.photo_file_id} name={patient.full_name} size="sm" />
                           <span>{patient.full_name}</span>
                         </div>
                       </td>
@@ -455,6 +456,7 @@ export function PatientSearch({ onSelect, selectLabel, emptyHint }: Props) {
                             onClick={() =>
                               setCardPatient({
                                 id: patient.id,
+                                photo_file_id: patient.photo_file_id,
                                 full_name: patient.full_name,
                                 uhid: patient.uhid,
                                 thid: patient.thid,

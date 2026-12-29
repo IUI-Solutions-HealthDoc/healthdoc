@@ -13,7 +13,6 @@ import {
   amendRadiologyReport,
   cancelScan,
   draftRadiologyReport,
-  getRadiologyFhirBundle,
   getRadiologyReports,
   listOrderItemAttachments,
   listRadiologyWork,
@@ -177,9 +176,6 @@ function RadiologyPageContent() {
   const [rescheduleSlot, setRescheduleSlot] = useState("");
   const [rescheduleMachine, setRescheduleMachine] = useState("");
 
-  const [fhirBundle, setFhirBundle] = useState<Record<string, unknown> | null>(null);
-  const [fhirError, setFhirError] = useState<string | null>(null);
-  const [fhirLoading, setFhirLoading] = useState(false);
 
   const [attachments, setAttachments] = useState<RadiologyAttachment[]>([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
@@ -272,8 +268,6 @@ function RadiologyPageContent() {
       setCancelReason("");
       setRescheduleSlot("");
       setRescheduleMachine(item.machine_id ?? "");
-      setFhirBundle(null);
-      setFhirError(null);
       await loadReports(item.id);
       void loadAttachments(item.id);
     },
@@ -351,29 +345,6 @@ function RadiologyPageContent() {
     },
     [refresh, selected, syncSelected],
   );
-
-  const loadFhir = useCallback(async () => {
-    if (!selected) return;
-    setFhirLoading(true);
-    setFhirError(null);
-    try {
-      setFhirBundle(await getRadiologyFhirBundle(selected.id));
-    } catch (e) {
-      setFhirBundle(null);
-      setFhirError(e instanceof ApiError ? e.message : t("radiology.errLoadFhir"));
-    } finally {
-      setFhirLoading(false);
-    }
-  }, [selected, t]);
-
-  useEffect(() => {
-    if (selected && (selected.status === "released" || selected.status === "reporting")) {
-      void loadFhir();
-    } else {
-      setFhirBundle(null);
-      setFhirError(null);
-    }
-  }, [loadFhir, selected]);
 
   // Counted per stage, not from the rows on screen: those are already
   // filtered, so every other tab's count vanished (QA 12 Oct 2026).
@@ -1027,31 +998,6 @@ function RadiologyPageContent() {
                 </div>
               )}
 
-              {(selected.status === "reporting" || selected.status === "released") && (
-                <div className="border-t border-border pt-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium">{t("radiology.fhirBundleTitle")}</p>
-                    <button
-                      type="button"
-                      className="text-xs underline"
-                      disabled={fhirLoading}
-                      onClick={() => void loadFhir()}
-                    >
-                      {fhirLoading ? t("common.loading") : t("common.refresh")}
-                    </button>
-                  </div>
-                  {fhirError ? (
-                    <p className="mt-2 text-xs text-danger">{fhirError}</p>
-                  ) : fhirBundle ? (
-                    <pre className="mt-2 max-h-48 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs">
-                      {JSON.stringify(fhirBundle, null, 2)}
-                    </pre>
-                  ) : fhirLoading ? (
-                    <p className="mt-2 text-xs text-muted-foreground">{t("radiology.loadingFhirBundle")}</p>
-                  ) : null}
-                </div>
-              )}
-
               <div className="border-t border-border pt-4">
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-1.5">
@@ -1094,8 +1040,6 @@ function RadiologyPageContent() {
                             <span>{t("radiology.ui.valueKb", { value: (att.file_size_bytes / 1024).toFixed(1) })}</span>
                             <span>•</span>
                             <span className="truncate max-w-[120px]">{att.mime_type}</span>
-                            <span>•</span>
-                            <span className="font-mono text-[10px]" title={`SHA-256: ${att.checksum_sha256}`}>{t("radiology.ui.shaValue", { value: att.checksum_sha256.slice(0, 8) })}</span>
                           </div>
                         </div>
                         <button

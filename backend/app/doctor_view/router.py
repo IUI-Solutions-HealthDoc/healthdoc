@@ -218,10 +218,12 @@ async def my_patients(
         day = when.astimezone(zone).date()
         figures = days[day]
         patients_per_day[day].add(visit.patient_id)
-        if visit.visit_type == "opd":
-            figures.opd += 1
-        elif visit.visit_type == "ipd":
+        # A patient admitted from outpatients keeps that visit, so the ward round
+        # and not the visit says that this was inpatient care.
+        if visit.visit_type == "ipd" or enc.encounter_type == "ward_round":
             figures.ipd += 1
+        elif visit.visit_type == "opd":
+            figures.opd += 1
         else:
             figures.other_visits += 1
         figures.prescriptions += prescription_count[enc.id]

@@ -5,6 +5,8 @@ import { useLocale } from "@/lib/i18n";
 
 type MedicationRowProps = {
   medication: MedicationRecord;
+  /** A later row corrects this one; the later row is what counts. */
+  corrected?: boolean;
   onCorrect?: (medication: MedicationRecord) => void;
   onAcknowledge?: (medication: MedicationRecord) => void;
 };
@@ -16,6 +18,7 @@ function formatTime(iso: string | null): string {
 
 export default function MedicationRow({
   medication,
+  corrected = false,
   onCorrect,
   onAcknowledge,
 }: MedicationRowProps) {
@@ -72,10 +75,13 @@ export default function MedicationRow({
 
       <td className="px-4 py-3">
         <span
-          className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${MEDICATION_STATUS_STYLES[medication.status]}`}
+          className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${MEDICATION_STATUS_STYLES[medication.status]} ${corrected ? "line-through opacity-60" : ""}`}
         >
           {MEDICATION_STATUS_LABELS[medication.status]}
         </span>
+        {corrected ? (
+          <p className="mt-1 max-w-xs text-xs font-medium text-muted-foreground">{t("nurse.dose.correctedLater")}</p>
+        ) : null}
 
         {/* The reason is the point of a held or refused dose — the API
             requires one, so never show the status without it. */}
@@ -109,7 +115,7 @@ export default function MedicationRow({
       </td>
 
       <td className="px-4 py-3 text-right">
-        {onCorrect && (
+        {onCorrect && !corrected && medication.status !== "entered_in_error" && (
           <button
             type="button"
             onClick={() => onCorrect(medication)}

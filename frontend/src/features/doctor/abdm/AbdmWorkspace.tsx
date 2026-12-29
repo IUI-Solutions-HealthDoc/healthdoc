@@ -11,6 +11,7 @@ import {
 } from "./api";
 import { PageHeading } from "@/components/common/PageHeading";
 import { localToday } from "@/lib/dates";
+import { formatAbhaNumber } from "@/lib/format-abha";
 import { sexLabel } from "@/lib/sex-label";
 import { ExternalRecordViewer } from "./ExternalRecordViewer";
 import { DocumentSharing } from "./DocumentSharing";
@@ -34,10 +35,6 @@ const STATUS_LABELS: Record<string, MessageKey> = {
   expired: "doctor.abdm.statusExpired",
   failed: "doctor.abdm.statusFailed",
 };
-
-function formatAbhaNumber(value: string): string {
-  return value.replace(/^(\d{2})(\d{4})(\d{4})(\d{4})$/, "$1-$2-$3-$4");
-}
 
 /** Every detail NHA's HIU_FLOW_102 and HIU_FLOW_104 look for on one request. */
 function ConsentDetails({ request, patientName, abhaNumber }: {

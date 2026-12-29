@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { canRolesAccessPath, getDefaultRouteForRole, isPublicPath } from "@/lib/auth/routes";
 import { workspaceRoles } from "@/lib/auth";
@@ -30,6 +30,21 @@ export default function MainLayout({
     desktop.addEventListener("change", sync);
     return () => desktop.removeEventListener("change", sync);
   }, []);
+
+  // A page opened from a link starts at its top; Back returns to where the
+  // reader was, which the browser restores by itself.
+  const wentBack = useRef(false);
+  useEffect(() => {
+    const onPopState = () => {
+      wentBack.current = true;
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  useEffect(() => {
+    if (!wentBack.current && !window.location.hash) window.scrollTo(0, 0);
+    wentBack.current = false;
+  }, [pathname]);
 
   useEffect(() => {
     if (isLoading) return;

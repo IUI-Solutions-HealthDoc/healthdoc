@@ -12,6 +12,7 @@ import { getPatient, getQueueToken } from "@/features/doctor/api";
 import { doctorPageSx } from "@/features/doctor/panelSx";
 import type { EncounterContext } from "@/features/doctor/types";
 import { api } from "@/lib/api";
+import { listEmergencyWorklist } from "@/features/emergency/api";
 import { getMe } from "@/features/session/api";
 import { useAuth } from "@/providers/auth-provider";
 
@@ -45,6 +46,7 @@ export default function Page() {
     const params = new URLSearchParams(window.location.search);
     const tokenId = params.get("token");
     const visitId = params.get("visit_id");
+    const wardRound = params.get("ward_round") === "1";
 
     if (!tokenId && !visitId) {
       setMessage({
@@ -105,6 +107,11 @@ export default function Page() {
           }
           const isEmergency = visit.visit_type === "emergency";
           const isIpd = visit.visit_type === "ipd";
+          // Without the triage the consultation still opens; it only starts empty.
+          const triage = isEmergency && !wardRound
+            ? (await listEmergencyWorklist().catch(() => [])).find((item) => item.visit_id === visit.id)
+            : undefined;
+          if (cancelled) return;
           setMessage(null);
           setContext({
             visit_id: visit.id,
@@ -116,8 +123,12 @@ export default function Page() {
             sex: patient.sex || "unknown",
             provider_user_id: me.id,
             provider_name: me.full_name || translate("doctor.msg.attendingDoctor"),
-            department: isEmergency ? translate("role.emergency") : isIpd ? translate("doctor.msg.inpatient") : "OPD",
-            token_display: isEmergency ? `EMERGENCY · ${visit.visit_number}` : visit.visit_number,
+            ward_round: wardRound,
+            emergency: isEmergency,
+            triage_acuity: triage?.acuity_level ?? null,
+            triage_complaint: triage?.chief_complaint ?? null,
+            department: wardRound || isIpd ? translate("doctor.msg.inpatient") : isEmergency ? translate("role.emergency") : "OPD",
+            token_display: isEmergency && !wardRound ? `EMERGENCY · ${visit.visit_number}` : visit.visit_number,
           });
         }
       } catch (e) {

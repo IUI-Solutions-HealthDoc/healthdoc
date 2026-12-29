@@ -1,3 +1,4 @@
+import type { EmergencyAcuity } from "@/features/emergency/api";
 import { translate } from "@/lib/i18n";
 /**
  * Doctor module — entity + input types. Field names follow schema v3.5 §3
@@ -156,6 +157,16 @@ export interface EncounterContext {
   department: string;
   department_hi?: string | null;
   token_display: string;
+  /** An emergency visit: its note starts as one. */
+  emergency?: boolean;
+  /** What the triage nurse recorded, for an emergency visit already triaged. */
+  triage_acuity?: EmergencyAcuity | null;
+  triage_complaint?: string | null;
+  /**
+   * Opened from the ward: write a ward round for an admitted patient instead of
+   * showing the visit's finished consultation, which is read-only.
+   */
+  ward_round?: boolean;
 }
 
 /**

@@ -44,6 +44,7 @@ function mount({ controlled, createDispense, candidates = async () => [] }) {
       "@/components/common/PaediatricDoseNotice": { PaediatricDoseNotice: () => null },
       "@/components/common/ModuleCapabilityGate": { ModuleCapabilityGate: pass },
       "@/components/common/PageHeading": { PageHeading: () => null },
+      "@/features/doctor/components/PatientAllergyBanner": { PatientAllergyBanner: () => null },
       "@/features/pharmacy/ExpiryTracker": { ExpiryTracker: () => null },
       "@/features/pharmacy/WitnessPicker": compile(picker, shared),
       "@/lib/dates": { formatDate: String },

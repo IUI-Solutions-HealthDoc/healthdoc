@@ -22,12 +22,12 @@ from app.common.db import get_db
 from app.emergency.schemas import (
     EmergencyMetricsOut, EmergencyPatientCreate, EmergencyPatientOut,
     EmergencyReTriageRequest, EmergencyTriageCreate, EmergencyTriageOut,
-    EmergencyTriageUpdate, EmergencyWorklistItem, PromotionOut,
+    EmergencyTriageUpdate, EmergencyWorklistItem, IdentityCases, PromotionOut,
     PromotionRequest, UnmergeRequest,
 )
 from app.emergency.service import (
     TriageRefused, approve_promotion, create_triage, generate_thid, get_emergency_metrics,
-    get_emergency_worklist, list_active_triages, re_triage, request_promotion,
+    get_emergency_worklist, list_active_triages, list_identity_cases, re_triage, request_promotion,
     unmerge_promotion, update_triage,
 )
 
@@ -151,6 +151,23 @@ async def _create_emergency_patient(
         },
     )
     return EmergencyPatientOut.model_validate(patient)
+
+
+@router.get(
+    "/patients/identity-cases",
+    response_model=IdentityCases,
+    dependencies=[Depends(require_roles("supervisor"))],
+)
+async def get_identity_cases(
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> IdentityCases:
+    """Charts on a temporary number, and the promotions waiting or done."""
+    return IdentityCases.model_validate(
+        await list_identity_cases(
+            db, facility_id=current_db_user.facility_id, user_id=current_db_user.id
+        )
+    )
 
 
 @router.post(

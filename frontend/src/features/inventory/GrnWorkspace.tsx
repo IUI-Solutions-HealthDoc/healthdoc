@@ -22,7 +22,8 @@ import { searchMedicines } from "@/features/pharmacy/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
-import { formatDate } from "@/lib/dates";
+import { formatDate, localToday } from "@/lib/dates";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale } from "@/lib/i18n";
 
 import {
@@ -87,7 +88,8 @@ export function GrnWorkspace() {
   const [purchaseOrderId, setPurchaseOrderId] = useState("");
   const [supplierId, setSupplierId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [receivedDate, setReceivedDate] = useState("");
+  const [receivedDate, setReceivedDate] = useState(() => localToday());
+  const [storeFor, setStoreFor] = useState<Record<string, string>>({});
   const [lines, setLines] = useState<GrnItemDraft[]>([{ ...EMPTY_LINE }]);
 
   const [newStore, setNewStore] = useState("");
@@ -197,7 +199,12 @@ export function GrnWorkspace() {
     return t("inventory.grn.lineNeeds", { fields: missing.join(", ") });
   };
 
+  /** The batches that had expired before they arrived: they go back. */
+  const expiredOnArrival = (line: GrnItemDraft) =>
+    Boolean(line.expiry_date && receivedDate) && line.expiry_date < receivedDate;
+
   const canSubmit =
+    !lines.some(expiredOnArrival) &&
     Boolean(supplierId) &&
     Boolean(receivedDate) &&
     readyLines.length > 0 &&
@@ -236,7 +243,7 @@ export function GrnWorkspace() {
       setPurchaseOrderId("");
       setSupplierId("");
       setInvoiceNumber("");
-      setReceivedDate("");
+      setReceivedDate(localToday());
       setLines([{ ...EMPTY_LINE }]);
       toast.success(t("inventory.grn.recordedToast"));
       await reload();
@@ -498,8 +505,12 @@ export function GrnWorkspace() {
                     required
                     className="mt-1 w-full rounded border border-gray-300 p-2"
                     value={line.expiry_date}
+                    aria-invalid={expiredOnArrival(line)}
                     onChange={(event) => updateLine(index, { expiry_date: event.target.value })}
                   />
+                  {expiredOnArrival(line) ? (
+                    <span role="alert" className="text-xs text-danger">{t("inventory.grn.expiredOnArrival")}</span>
+                  ) : null}
                 </label>
                 <label className="text-sm">
                   <span className="block text-gray-700">{t("inventory.field.quantity")} *</span>
@@ -612,6 +623,21 @@ export function GrnWorkspace() {
                   </span>
                 </div>
 
+                {row.items.length > 0 ? (
+                  <ul className="mt-1.5 space-y-0.5 text-xs text-gray-700">
+                    {row.items.map((line, index) => (
+                      <li key={index}>
+                        {t("inventory.grn.lineDetail", {
+                          item: line.item_name,
+                          quantity: formatQuantity(line.quantity),
+                          batch: line.batch_number ?? "—",
+                          expiry: line.expiry_date ? formatDate(line.expiry_date, locale) : "—",
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
                 {row.status === "draft" || row.status === "received" ? (
                   <div className="mt-3 border-t border-gray-100 pt-3">
                     <p className="text-xs text-amber-900">{t("inventory.grn.notInStockYet")}</p>
@@ -626,21 +652,31 @@ export function GrnWorkspace() {
                           {t("inventory.grn.selfVerifyBlocked")}
                         </span>
                       ) : (
-                        <select
-                          className="rounded border border-gray-300 p-1 text-sm"
-                          defaultValue=""
-                          onChange={(event) => {
-                            if (event.target.value) void verify(row.id, event.target.value);
-                          }}
-                          disabled={busy || locations.length === 0}
-                        >
-                          <option value="">{t("inventory.grn.verifyIntoStore")}</option>
-                          {locations.map((location) => (
-                            <option key={location.id} value={location.id}>
-                              {location.name}{location.location_type ? ` (${location.location_type})` : ""}
-                            </option>
-                          ))}
-                        </select>
+                        <>
+                          {/* Choosing a store used to post the stock at once. */}
+                          <select
+                            aria-label={t("inventory.grn.verifyIntoStore")}
+                            className="rounded border border-gray-300 p-1 text-sm"
+                            value={storeFor[row.id] ?? ""}
+                            onChange={(event) => setStoreFor((current) => ({ ...current, [row.id]: event.target.value }))}
+                            disabled={busy || locations.length === 0}
+                          >
+                            <option value="">{t("inventory.grn.verifyIntoStore")}</option>
+                            {locations.map((location) => (
+                              <option key={location.id} value={location.id}>
+                                {location.name}{location.location_type ? ` (${location.location_type})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={busy || !storeFor[row.id]}
+                            onClick={() => void verify(row.id, storeFor[row.id])}
+                            className="rounded bg-blue-700 px-2.5 py-1 text-xs text-white disabled:bg-gray-300"
+                          >
+                            {t("inventory.grn.addToStock")}
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"

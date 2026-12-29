@@ -1,6 +1,7 @@
 """Facility-safe DPDP governance APIs."""
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Annotated
@@ -18,15 +19,18 @@ from app.common.idempotency import (
     record_idempotent_response,
 )
 from app.dpdp import service
+from app.dpdp.models import DataProtectionOfficer, PatientGrievance
 from app.dpdp.schemas import (
     ConsentManagerOut,
     DpoAppointmentCreate,
+    DpoCandidate,
     DpoOut,
     GrievanceCreate,
     GrievanceListOut,
     GrievanceOut,
     GrievanceTransition,
 )
+from app.users.directory import realm_role_members
 
 router = APIRouter(prefix="/dpdp", tags=["dpdp"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -37,6 +41,29 @@ def _require_key(value: str | None) -> str:
     if not value:
         raise missing_idempotency_key()
     return value
+
+
+async def _dpos_out(db: AsyncSession, rows: list[DataProtectionOfficer]) -> list[DpoOut]:
+    names = await service.staff_names(db, (row.user_id for row in rows))
+    return [
+        DpoOut.model_validate(row).model_copy(update={"user_name": names.get(row.user_id)})
+        for row in rows
+    ]
+
+
+async def _grievances_out(
+    db: AsyncSession, rows: list[PatientGrievance]
+) -> list[GrievanceOut]:
+    labels = await service.patient_labels(db, (row.patient_id for row in rows))
+    out = []
+    for row in rows:
+        name, uhid = labels.get(row.patient_id, (None, None))
+        out.append(
+            GrievanceOut.model_validate(row).model_copy(
+                update={"patient_name": name, "patient_uhid": uhid}
+            )
+        )
+    return out
 
 
 def _raise_resource_not_found(exc: service.ResourceNotFound) -> None:
@@ -74,7 +101,7 @@ async def appoint_dpo(
         raise HTTPException(status_code=404, detail="dpo_not_found") from None
     except service.DpoConflict as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
-    response = DpoOut.model_validate(row)
+    [response] = await _dpos_out(db, [row])
     await record_idempotent_response(
         db, key, endpoint, 201, response.model_dump(mode="json"), user.id
     )
@@ -91,7 +118,30 @@ async def get_active_dpo(user: CurrentDbUser, db: DbSession) -> DpoOut | None:
         row = await service.get_active_dpo(db, facility_id=user.facility_id)
     except service.DpoNotFound:
         return None
-    return DpoOut.model_validate(row)
+    [out] = await _dpos_out(db, [row])
+    return out
+
+
+@router.get(
+    "/dpo/candidates",
+    response_model=list[DpoCandidate],
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def list_dpo_candidates(user: CurrentDbUser, db: DbSession) -> list[DpoCandidate]:
+    """Staff who can be appointed. Patients with a portal login and the
+    platform's own accounts share the users table and were on this list."""
+    not_staff = frozenset().union(
+        *await asyncio.gather(
+            *(realm_role_members(role) for role in ("patient", "superadmin", "monitor"))
+        )
+    )
+    rows = await service.dpo_candidates(
+        db, facility_id=user.facility_id, not_staff=not_staff
+    )
+    return [
+        DpoCandidate(id=row.id, full_name=row.full_name, designation=row.designation)
+        for row in rows
+    ]
 
 
 @router.get(
@@ -101,7 +151,7 @@ async def get_active_dpo(user: CurrentDbUser, db: DbSession) -> DpoOut | None:
 )
 async def list_dpo_history(user: CurrentDbUser, db: DbSession) -> list[DpoOut]:
     rows = await service.list_dpo_history(db, facility_id=user.facility_id)
-    return [DpoOut.model_validate(row) for row in rows]
+    return await _dpos_out(db, rows)
 
 
 @router.post(
@@ -130,7 +180,7 @@ async def deactivate_dpo(
         raise HTTPException(status_code=404, detail="dpo_not_found") from None
     except service.DpoConflict as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
-    response = DpoOut.model_validate(row)
+    [response] = await _dpos_out(db, [row])
     await record_idempotent_response(
         db, key, endpoint, 200, response.model_dump(mode="json"), user.id
     )
@@ -164,7 +214,7 @@ async def create_grievance(
         )
     except service.ResourceNotFound as exc:
         _raise_resource_not_found(exc)
-    response = GrievanceOut.model_validate(row)
+    [response] = await _grievances_out(db, [row])
     await record_idempotent_response(
         db, key, endpoint, 201, response.model_dump(mode="json"), user.id
     )
@@ -197,7 +247,7 @@ async def list_grievances(
         page_size=page_size,
     )
     return GrievanceListOut(
-        items=[GrievanceOut.model_validate(row) for row in rows],
+        items=await _grievances_out(db, rows),
         page=page,
         page_size=page_size,
         total=total,
@@ -218,7 +268,8 @@ async def get_grievance(
         )
     except service.GrievanceNotFound:
         raise HTTPException(status_code=404, detail="grievance_not_found") from None
-    return GrievanceOut.model_validate(row)
+    [out] = await _grievances_out(db, [row])
+    return out
 
 
 @router.post(
@@ -253,7 +304,7 @@ async def transition_grievance(
         _raise_resource_not_found(exc)
     except service.GrievanceConflict as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
-    response = GrievanceOut.model_validate(row)
+    [response] = await _grievances_out(db, [row])
     await record_idempotent_response(
         db, key, endpoint, 200, response.model_dump(mode="json"), user.id
     )

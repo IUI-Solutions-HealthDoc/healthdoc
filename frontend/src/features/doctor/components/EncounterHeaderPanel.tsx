@@ -11,6 +11,7 @@ import { meridian } from "@/styles/theme";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { ENCOUNTER_TYPE_OPTIONS } from "../constants";
 import { formatAgeSex, formatTime } from "../lib/formatters";
+import { ACUITY_BADGE_KEYS } from "@/features/emergency/api";
 import { doctorPanelSx } from "../panelSx";
 import type { EncounterContext, EncounterType } from "../types";
 
@@ -62,7 +63,10 @@ export function EncounterHeaderPanel({
           onChange={(e) => onEncounterTypeChange(e.target.value as EncounterType)}
           sx={{ minWidth: 190 }}
         >
-          {ENCOUNTER_TYPE_OPTIONS.map((o) => (
+          {/* A ward round needs an admission, so it is offered only from the ward. */}
+          {ENCOUNTER_TYPE_OPTIONS.filter(
+            (o) => o.value !== "ward_round" || context.ward_round || encounterType === "ward_round",
+          ).map((o) => (
             <MenuItem key={o.value} value={o.value}>
               {t(("doctor.encounterType." + o.value) as MessageKey)}
             </MenuItem>
@@ -78,6 +82,9 @@ export function EncounterHeaderPanel({
         />
         <Meta label={t("doctor.visitId")} value={context.visit_number ?? "—"} />
         <Meta label={t("doctor.startedAt")} value={formatTime(startedAt)} />
+        {context.triage_acuity ? (
+          <Meta label={t("doctor.triagePriority")} value={t(ACUITY_BADGE_KEYS[context.triage_acuity])} />
+        ) : null}
       </Stack>
     </Box>
   );

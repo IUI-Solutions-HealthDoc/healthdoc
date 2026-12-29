@@ -243,6 +243,8 @@ do not merge out of order.**
 | 0122 | monitor_record_access | CREATE monitor_record_access | A control-room officer's written reason for opening one hospital's patient records, valid for one hour. |
 | 0123 | visit_departments_backfill | DATA visits | Fills department_id on older visits saved without one: from the queue first joined, the ward admitted to, or the department of the first doctor seen. Visits with none of these stay NULL. |
 | 0124 | meal_corrections | ALTER meal_services ADD corrected_from, corrected_at, corrected_by → users, correction_reason; CHECK all or none | What a corrected meal record first said, who changed it, when and why. Earlier corrections are filled in from the audit log, and `recorded_by` goes back to the person who recorded the meal. |
+| 0125 | close_finished_orders | data only: UPDATE orders SET status, completed_at, completed_by | Lab and radiology orders whose results were released stayed "placed" or "accepted", so the ward's list of pending orders never got shorter. New ones are closed when the last result is released. |
+| 0126 | dose_entered_in_error | ALTER medication_administration: CHECK on status gains `entered_in_error`, allowed only with correction_of_id | A dose recorded for the wrong patient could only be corrected to "held" or "refused", both of which say something that did not happen. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1490,7 +1492,7 @@ register becomes a filing cabinet nobody learns from. Nothing is ever deleted.
 prescription_item_id UUID NOT NULL → prescription_items · admission_id UUID NOT NULL → admissions
 patient_id UUID NOT NULL → patients
 scheduled_at timestamptz NULL · administered_at timestamptz NOT NULL DEFAULT now()
-status varchar(30) NOT NULL          -- given|held|refused
+status varchar(30) NOT NULL          -- given|held|refused|entered_in_error (0126, corrections only)
 dose_given varchar(100) NULL · reason text NULL · notes text NULL
 route varchar(30) NULL
 correction_of_id UUID NULL REFERENCES medication_administration(id)

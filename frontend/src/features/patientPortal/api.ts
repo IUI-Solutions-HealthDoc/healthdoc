@@ -1,3 +1,4 @@
+import type { GrievanceStatus, GrievanceType } from "@/features/dpdp/types";
 import { api } from "@/lib/api";
 
 export interface PortalBinding {
@@ -171,5 +172,37 @@ export function cancelPortalAppointment(id: string, reason: string | null): Prom
 export function withdrawPortalAppointmentRequest(id: string): Promise<PortalAppointmentRequest> {
   return api<PortalAppointmentRequest>(`/patient-portal/me/appointment-requests/${id}/withdraw`, {
     method: "POST", idempotencyKey: null,
+  });
+}
+
+export interface PortalConcern {
+  id: string;
+  number: string;
+  concern_type: GrievanceType;
+  description: string;
+  status: GrievanceStatus;
+  created_at: string;
+  answer_by: string;
+  resolution: string | null;
+}
+
+export interface PortalDataProtection {
+  /** Both null when the hospital has published no officer. */
+  officer_name: string | null;
+  officer_contact: string | null;
+  response_days: number;
+  concerns: PortalConcern[];
+}
+
+export function getPortalDataProtection(): Promise<PortalDataProtection> {
+  return api<PortalDataProtection>("/patient-portal/me/data-protection");
+}
+
+export function raisePortalConcern(
+  body: { concern_type: GrievanceType; description: string },
+  idempotencyKey: string,
+): Promise<PortalConcern> {
+  return api<PortalConcern>("/patient-portal/me/concerns", {
+    method: "POST", idempotencyKey, body: JSON.stringify(body),
   });
 }

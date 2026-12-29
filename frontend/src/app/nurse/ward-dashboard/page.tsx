@@ -52,9 +52,10 @@ import {
 } from "@/features/nurse/api/nursing";
 import { ApiError, formatDateTime, getUserFacingError } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
-import { useLocale, translate } from "@/lib/i18n";
+import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
+import { useLocale } from "@/lib/i18n";
 
-type PatientAction = "vitals" | "fluid" | "transfer" | "incident" | "handover" | null;
+type PatientAction = "vitals" | "fluid" | "transfer" | "incident" | "handover";
 type TaskDateRange = "today" | "7d" | "30d" | "all";
 
 const TASK_PAGE_SIZE = 50;
@@ -135,7 +136,12 @@ export default function Page() {
   const [summary, setSummary] = useState<DischargeSummary | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [activeAction, setActiveAction] = useState<PatientAction>(null);
+  // Several forms can be open at once: opening the handover used to close a
+  // half-filled fluid entry and lose what the nurse had typed.
+  const [openActions, setOpenActions] = useState<PatientAction[]>([]);
+  const toggleAction = (action: PatientAction) =>
+    setOpenActions((open) => (open.includes(action) ? open.filter((a) => a !== action) : [...open, action]));
+  const closeAction = (action: PatientAction) => setOpenActions((open) => open.filter((a) => a !== action));
 
   const { submitVitals, isSubmitting: isSubmittingVitals } = useAddVitals();
   const { submitIntakeOutput, isSubmitting: isSubmittingFluid } = useAddIntakeOutput();
@@ -225,7 +231,7 @@ export default function Page() {
     if (!bed) return;
     setSelectedWard(bed.ward_id ?? "");
     setSelectedBedId(bed.bed_id);
-    setActiveAction("vitals");
+    setOpenActions(["vitals"]);
   }, [allBeds]);
 
   useEffect(() => {
@@ -295,13 +301,13 @@ export default function Page() {
   function changeWard(wardId: string) {
     setSelectedWard(wardId);
     setSelectedBedId(null);
-    setActiveAction(null);
+    setOpenActions([]);
     setTaskPage(0);
   }
 
   function selectBed(bed: Bed) {
     setSelectedBedId(bed.bed_id);
-    setActiveAction(null);
+    setOpenActions([]);
   }
 
   async function acceptOrder(orderId: string) {
@@ -363,7 +369,7 @@ export default function Page() {
           <button
             type="button"
             className="rounded-md border border-border px-3 py-2 text-sm"
-            onClick={() => setActiveAction(activeAction === "incident" ? null : "incident")}
+            onClick={() => toggleAction("incident")}
           >
             {t("nurse.reportIncident")}
           </button>
@@ -379,10 +385,10 @@ export default function Page() {
         </p>
       ) : null}
 
-      {activeAction === "incident" && !occupant ? (
+      {openActions.includes("incident") && !occupant ? (
         <IncidentReportForm
           wardId={selectedWard || undefined}
-          onSuccess={() => setActiveAction(null)}
+          onSuccess={() => closeAction("incident")}
         />
       ) : null}
 
@@ -470,7 +476,7 @@ export default function Page() {
           data-status={taskQueueStatus}
           className={taskQueueStatus === "error" ? "text-sm text-danger" : "sr-only"}
         >
-          {taskQueueStatus === "error" ? t("nurse.taskQueueError") : translate("nurse.msg.nursingApiTaskqueuestatus", undefined, { taskQueueStatus })}
+          {taskQueueStatus === "error" ? t("nurse.taskQueueError") : taskQueueStatus === "connected" ? t("nurse.taskQueueReady") : t("common.loading")}
         </p>
         <TaskQueue orders={orders} onAccept={acceptOrder} onCheckOff={checkOff} />
         {(taskPage > 0 || orders.length >= TASK_PAGE_SIZE) && (
@@ -529,10 +535,8 @@ export default function Page() {
                 {t("nurse.ward.admittedBadge", { date: formatDateTime(occupant.admitted_at) })}
               </span>
             </div>
-            <p className="text-xs text-muted-foreground">
-              {t("nurse.ward.admissionLabel")}{" "}
-              <span className="font-mono">{occupant.admission_id}</span>
-            </p>
+            {/* Before anything is given or recorded, not only in the IPD chart. */}
+            <PatientAllergyBanner key={occupant.patient_id} patientId={occupant.patient_id} />
           </section>
 
           {detailLoading ? (
@@ -553,14 +557,12 @@ export default function Page() {
               <button
                 type="button"
                 className="rounded-md border border-border px-3 py-2 text-sm"
-                onClick={() => setActiveAction(activeAction === "vitals" ? null : "vitals")}
+                onClick={() => toggleAction("vitals")}
               >
                 {t("nurse.ward.recordVitals")}
               </button>
             </div>
-            <VitalsTimeline records={vitals} />
-            <VitalsChart records={vitals} />
-            {activeAction === "vitals" ? (
+            {openActions.includes("vitals") ? (
               <AddVitalsForm
                 patientId={occupant.patient_id}
                 admissionId={occupant.admission_id}
@@ -569,12 +571,14 @@ export default function Page() {
                   const ok = await submitVitals(data);
                   if (ok) {
                     setVitals(await getPatientVitals(occupant.patient_id));
-                    setActiveAction(null);
+                    closeAction("vitals");
                   }
                   return ok;
                 }}
               />
             ) : null}
+            <VitalsTimeline records={vitals} />
+            <VitalsChart records={vitals} />
           </section>
 
           <section className="space-y-4">
@@ -586,7 +590,7 @@ export default function Page() {
               <button
                 type="button"
                 className="rounded-md border border-border px-3 py-2 text-sm"
-                onClick={() => setActiveAction(activeAction === "fluid" ? null : "fluid")}
+                onClick={() => toggleAction("fluid")}
               >
                 {t("nurse.ward.addIntakeOutput")}
               </button>
@@ -596,7 +600,7 @@ export default function Page() {
               <Metric label={t("nurse.ward.fluidOutput")} value={fluidBalance?.total_output_ml ?? 0} detail={t("nurse.ward.fluidMl")} />
               <Metric label={t("nurse.ward.fluidNet")} value={fluidBalance?.net_ml ?? 0} detail={t("nurse.ward.fluidMl")} />
             </div>
-            {activeAction === "fluid" ? (
+            {openActions.includes("fluid") ? (
               <AddIntakeOutputForm
                 admissionId={occupant.admission_id}
                 isSubmitting={isSubmittingFluid}
@@ -604,7 +608,7 @@ export default function Page() {
                   const ok = await submitIntakeOutput(data);
                   if (ok) {
                     setFluidBalance(await getAdmissionFluidBalance(occupant.admission_id));
-                    setActiveAction(null);
+                    closeAction("fluid");
                   }
                   return ok;
                 }}
@@ -637,13 +641,12 @@ export default function Page() {
               <button
                 type="button"
                 className="rounded-md border border-border px-3 py-2 text-sm"
-                onClick={() => setActiveAction(activeAction === "handover" ? null : "handover")}
+                onClick={() => toggleAction("handover")}
               >
                 {t("nurse.ward.recordHandover")}
               </button>
             </div>
-            <HandoverNotes admissionId={occupant.admission_id} notes={handovers} />
-            {activeAction === "handover" ? (
+            {openActions.includes("handover") ? (
               <AddHandoverForm
                 admissionId={occupant.admission_id}
                 recipientOptions={handoverCandidates}
@@ -654,7 +657,7 @@ export default function Page() {
                     await addHandover(data);
                     toast.success(t("nurse.toastHandoverSaved"));
                     setHandovers(await getAdmissionHandoverNotes(occupant.admission_id));
-                    setActiveAction(null);
+                    closeAction("handover");
                     return true;
                   } catch (reason) {
                     // Surfaced, never swallowed: a handover that silently
@@ -667,6 +670,7 @@ export default function Page() {
                 }}
               />
             ) : null}
+            <HandoverNotes admissionId={occupant.admission_id} notes={handovers} />
           </section>
 
           <section className="space-y-4">
@@ -678,11 +682,28 @@ export default function Page() {
               <button
                 type="button"
                 className="rounded-md border border-border px-3 py-2 text-sm"
-                onClick={() => setActiveAction(activeAction === "transfer" ? null : "transfer")}
+                onClick={() => toggleAction("transfer")}
               >
                 {t("nurse.ward.transferPatient")}
               </button>
             </div>
+            {openActions.includes("transfer") ? (
+              <AddPatientMovementForm
+                admissionId={occupant.admission_id}
+                wards={wards ?? []}
+                beds={allBeds}
+                isSubmitting={isSubmittingTransfer}
+                onSubmit={async (data) => {
+                  const ok = await submitPatientMovement(data);
+                  if (ok) {
+                    setSelectedBedId(null);
+                    closeAction("transfer");
+                    await loadBase();
+                  }
+                  return ok;
+                }}
+              />
+            ) : null}
             <div className="surface-card p-5">
               {summary?.movements.length ? (
                 <ol className="space-y-3 text-sm">
@@ -711,23 +732,6 @@ export default function Page() {
                 <p className="text-sm text-muted-foreground">{t("nurse.ward.noTransfers")}</p>
               )}
             </div>
-            {activeAction === "transfer" ? (
-              <AddPatientMovementForm
-                admissionId={occupant.admission_id}
-                wards={wards ?? []}
-                beds={allBeds}
-                isSubmitting={isSubmittingTransfer}
-                onSubmit={async (data) => {
-                  const ok = await submitPatientMovement(data);
-                  if (ok) {
-                    setSelectedBedId(null);
-                    setActiveAction(null);
-                    await loadBase();
-                  }
-                  return ok;
-                }}
-              />
-            ) : null}
           </section>
 
           <section className="space-y-4">
@@ -739,27 +743,27 @@ export default function Page() {
               <button
                 type="button"
                 className="rounded-md border border-border px-3 py-2 text-sm"
-                onClick={() => setActiveAction(activeAction === "incident" ? null : "incident")}
+                onClick={() => toggleAction("incident")}
               >
                 {t("nurse.reportIncident")}
               </button>
             </div>
-            <IncidentListPanel
-              incidents={incidents}
-              loading={incidentsLoading}
-              error={incidentsError}
-            />
-            {activeAction === "incident" ? (
+            {openActions.includes("incident") ? (
               <IncidentReportForm
                 patientId={occupant.patient_id}
                 admissionId={occupant.admission_id}
                 wardId={selectedWard || undefined}
                 onSuccess={() => {
-                  setActiveAction(null);
+                  closeAction("incident");
                   void refreshIncidents();
                 }}
               />
             ) : null}
+            <IncidentListPanel
+              incidents={incidents}
+              loading={incidentsLoading}
+              error={incidentsError}
+            />
           </section>
 
           <section className="space-y-4">

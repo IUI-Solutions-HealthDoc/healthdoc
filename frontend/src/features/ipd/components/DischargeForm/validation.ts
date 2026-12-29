@@ -25,6 +25,7 @@ export const addDischargeSchema = z
     // Set after the server reports open mandatory checklist items and the
     // ward confirms discharging anyway.
     acknowledge_incomplete_checklist: z.boolean().optional(),
+    acknowledge_no_doctor_decision: z.boolean().optional(),
   })
   .refine(
     (data) => !data.follow_up_date || !data.discharged_at || data.follow_up_date.slice(0, 10) >= data.discharged_at.slice(0, 10),

@@ -340,6 +340,17 @@ class GrnCreate(BaseModel):
     received_date: date
     items: list[GrnItemCreate] = Field(min_length=1)
 
+    @model_validator(mode="after")
+    def not_expired_on_arrival(self) -> "GrnCreate":
+        """An expired delivery goes back to the supplier. It used to be taken
+        into stock without a word."""
+        for item in self.items:
+            if item.expiry_date < self.received_date:
+                raise ValueError(
+                    f"Batch {item.batch_number} had already expired on {self.received_date:%d %b %Y}"
+                )
+        return self
+
 
 class GrnUpdate(BaseModel):
     supplier_id: UUID | None = None
@@ -530,6 +541,13 @@ class StockLocationListOut(BaseModel):
 # "adjust 40 units of 3f2a…-…" is not reviewable, and a reviewer who cannot
 # read what they are signing is not a control.
 
+class GrnListLine(BaseModel):
+    item_name: str
+    batch_number: str | None
+    expiry_date: date | None
+    quantity: Decimal
+
+
 class GrnListItem(BaseModel):
     id: UUID
     supplier_id: UUID
@@ -541,6 +559,8 @@ class GrnListItem(BaseModel):
     created_by: UUID | None = None
     created_by_name: str | None = None
     line_count: int
+    #: What the second person checks against the delivery before it counts.
+    items: list[GrnListLine] = []
     created_at: datetime
     #: There is no verified_at column — verification is visible only as
     #: status='verified'. Worth knowing when reading this screen: the GRN does

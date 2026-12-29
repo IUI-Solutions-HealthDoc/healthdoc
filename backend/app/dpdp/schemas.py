@@ -55,12 +55,23 @@ class DpoAppointmentCreate(BaseModel):
         return self
 
 
+class DpoCandidate(BaseModel):
+    """A member of staff who can be appointed."""
+
+    id: uuid.UUID
+    full_name: str
+    designation: str | None
+
+
 class DpoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     facility_id: uuid.UUID
     user_id: uuid.UUID
+    #: The auditor reads this register and may not list staff accounts, so the
+    #: name comes with the appointment instead of an id they can't look up.
+    user_name: str | None = None
     appointed_at: datetime
     contact_published: bool
     published_contact: str | None
@@ -111,6 +122,8 @@ class GrievanceOut(BaseModel):
     id: uuid.UUID
     grievance_number: str
     patient_id: uuid.UUID
+    patient_name: str | None = None
+    patient_uhid: str | None = None
     facility_id: uuid.UUID
     grievance_type: str
     description: str

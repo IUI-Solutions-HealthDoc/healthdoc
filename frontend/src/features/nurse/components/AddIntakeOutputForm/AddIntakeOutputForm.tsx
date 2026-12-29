@@ -40,6 +40,7 @@ export default function AddIntakeOutputForm({
 
     defaultValues: {
       ...DEFAULT_VALUES,
+      recorded_at: localDateTimeNow(),
       admission_id: admissionId,
     },
   });
@@ -53,6 +54,7 @@ export default function AddIntakeOutputForm({
   const handleReset = () => {
     reset({
       ...DEFAULT_VALUES,
+      recorded_at: localDateTimeNow(),
       admission_id: admissionId,
     });
   };
@@ -119,7 +121,7 @@ export default function AddIntakeOutputForm({
 
         <FormActions
           isSubmitting={isSubmitting}
-          submitLabel={t("immunization.record.saveRecord")}
+          submitLabel={t("nurse.ui.saveIntakeOutput")}
           resetLabel={t("common.reset")}
           onReset={handleReset}
         />

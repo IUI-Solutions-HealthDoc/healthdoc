@@ -577,7 +577,7 @@ async def create_indent_endpoint(
     response_model=IndentOut,
     dependencies=[
         Depends(require_module("pharmacy")),
-        Depends(require_roles("hod")),
+        Depends(require_roles("hod", "admin")),
     ],
 )
 async def approve_indent_endpoint(
@@ -597,6 +597,7 @@ async def approve_indent_endpoint(
         return existing.response_body
     result = await approve_indent(
         db, indent_id, payload, current_user_id=current_user.id, facility_id=current_user.facility_id,
+        decides_for_any_department="admin" in current_user.roles,
     )
     response_body = result.model_dump(mode="json")
     await record_idempotent_response(

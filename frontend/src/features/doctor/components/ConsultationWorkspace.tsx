@@ -14,12 +14,12 @@ import Typography from "@mui/material/Typography";
 import { Button } from "@/components/ui/Button";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { meridian } from "@/styles/theme";
-import { getPendingAdmissions, type PendingAdmissionItem } from "@/features/ipd/api/ipd";
+import { getEncounterDispositions, type ClinicalDisposition } from "@/features/ipd/api/ipd";
 import { listDiagnoses } from "../api/consultation";
 import { listOrders } from "../api/orders";
 import { listPrescriptions, type SavedPrescription } from "../api/prescriptions";
 import { useConsultation } from "../hooks/useConsultation";
-import { formatDateTime, frequencyLabel, routeLabel } from "../lib/formatters";
+import { formatDateTime } from "../lib/formatters";
 import { doctorButtonSx, doctorPanelSx } from "../panelSx";
 import type { ActiveEncounter, CreateDiagnosisInput, EncounterContext, PlacedOrder } from "../types";
 import { ChiefComplaintPanel } from "./ChiefComplaintPanel";
@@ -28,22 +28,28 @@ import { EncounterHeaderPanel } from "./EncounterHeaderPanel";
 import { OrdersPanel } from "./OrdersPanel";
 import { PatientAllergyBanner } from "./PatientAllergyBanner";
 import { PrescriptionWorkspace } from "./PrescriptionWorkspace";
+import { SavedPrescriptions } from "./SavedPrescriptions";
 import { SoapNotePanel } from "./SoapNotePanel";
 import { SpecialtyEncounterPanel } from "./SpecialtyEncounterPanel";
 import { StaleWritePanel } from "./StaleWritePanel";
 import { VitalsPanel } from "./VitalsPanel";
-import { ClinicalDispositionPanel } from "@/features/ipd/components/ClinicalDispositionPanel";
+import {
+  ClinicalDispositionPanel,
+  DISPOSITION_LABELS,
+} from "@/features/ipd/components/ClinicalDispositionPanel";
 import { useLocale } from "@/lib/i18n";
 
 export interface ConsultationWorkspaceProps {
   context: EncounterContext;
 }
 
-function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }) {
+function CompletedEncounterSummary({ context, encounter }: { context: EncounterContext; encounter: ActiveEncounter }) {
+  const { t } = useLocale();
   const [diagnoses, setDiagnoses] = useState<Array<CreateDiagnosisInput & { id: string }>>([]);
   const [orders, setOrders] = useState<PlacedOrder[]>([]);
   const [prescriptions, setPrescriptions] = useState<SavedPrescription[]>([]);
-  const [dispositions, setDispositions] = useState<PendingAdmissionItem[]>([]);
+  // null: the decision could not be read, which is not the same as none recorded.
+  const [dispositions, setDispositions] = useState<ClinicalDisposition[] | null>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -53,22 +59,18 @@ function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }
       listDiagnoses(encounter.id),
       listOrders(encounter.id),
       listPrescriptions(encounter.id),
-      getPendingAdmissions(),
+      getEncounterDispositions(encounter.id),
     ])
       .then(([dxRes, ordRes, rxRes, dispRes]) => {
         if (!live) return;
         setDiagnoses(dxRes.status === "fulfilled" ? dxRes.value : []);
         setOrders(ordRes.status === "fulfilled" ? ordRes.value : []);
         setPrescriptions(rxRes.status === "fulfilled" ? rxRes.value : []);
-        if (dispRes.status === "fulfilled") {
-          setDispositions(
-            dispRes.value.filter(
-              (d) => d.encounter_id === encounter.id || d.visit_id === encounter.visit_id,
-            ),
-          );
-        } else {
-          setDispositions([]);
-        }
+        setDispositions(
+          dispRes.status === "fulfilled"
+            ? dispRes.value.filter((d) => d.status !== "cancelled")
+            : null,
+        );
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -76,7 +78,7 @@ function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }
     return () => {
       live = false;
     };
-  }, [encounter.id, encounter.visit_id]);
+  }, [encounter.id]);
 
   return (
     <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -147,47 +149,7 @@ function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }
                 No prescriptions recorded.
               </Typography>
             ) : (
-              <Stack spacing={1}>
-                {prescriptions.map((rx) => (
-                  <Box
-                    key={rx.id}
-                    sx={{
-                      borderRadius: "10px",
-                      border: `1px solid ${meridian.border}`,
-                      p: 1.25,
-                      backgroundColor: meridian.surface,
-                    }}
-                  >
-                    {rx.items.map((item) => (
-                      <Typography key={item.id} sx={{ fontSize: "0.8125rem" }}>
-                        <strong>{item.medicine_name}</strong>
-                        {[
-                          item.dosage,
-                          item.frequency ? frequencyLabel(item.frequency) : null,
-                          item.duration_days ? `${item.duration_days}d` : null,
-                          item.route ? routeLabel(item.route) : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")
-                          ? ` — ${[
-                              item.dosage,
-                              item.frequency ? frequencyLabel(item.frequency) : null,
-                              item.duration_days ? `${item.duration_days}d` : null,
-                              item.route ? routeLabel(item.route) : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}`
-                          : ""}
-                      </Typography>
-                    ))}
-                    {rx.notes && (
-                      <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 0.5 }}>
-                        Notes: {rx.notes}
-                      </Typography>
-                    )}
-                  </Box>
-                ))}
-              </Stack>
+              <SavedPrescriptions prescriptions={prescriptions} context={context} />
             )}
           </Box>
 
@@ -195,16 +157,19 @@ function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
               Clinical Disposition
             </Typography>
-            {dispositions.length === 0 ? (
+            {dispositions === null ? (
               <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                No pending admission disposition recorded for this encounter.
+                {t("doctor.summaryDispositionFailed")}
+              </Typography>
+            ) : dispositions.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+                {t("doctor.summaryNoDisposition")}
               </Typography>
             ) : (
               <Stack spacing={0.5}>
                 {dispositions.map((disp) => (
-                  <Typography key={disp.disposition_id} sx={{ fontSize: "0.8125rem" }}>
-                    <strong>Admit</strong> ({disp.priority.toUpperCase()})
-                    {disp.recommended_ward_name ? ` → ${disp.recommended_ward_name}` : ""}
+                  <Typography key={disp.id} sx={{ fontSize: "0.8125rem" }}>
+                    <strong>{t(DISPOSITION_LABELS[disp.disposition_type])}</strong>
                     {disp.reason ? ` — ${disp.reason}` : ""}
                   </Typography>
                 ))}
@@ -245,6 +210,7 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
     dirty,
     autoSaveStatus,
     complete,
+    startNextRound,
   } = useConsultation(context);
   const { t } = useLocale();
 
@@ -311,13 +277,13 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
         <>
           <VitalsPanel encounter={encounter} />
           <DiagnosesPanel encounter={encounter} />
-          <SpecialtyEncounterPanel encounter={encounter} />
+          <SpecialtyEncounterPanel encounter={encounter} ageYears={context.age_years} />
           <OrdersPanel encounter={encounter} patientLabel={`${context.patient_name} · ${context.uhid || context.patient_id}`} />
           <PrescriptionWorkspace context={context} encounter={encounter} />
           <ClinicalDispositionPanel context={context} encounter={encounter} />
         </>
       ) : ended && encounter ? (
-        <CompletedEncounterSummary encounter={encounter} />
+        <CompletedEncounterSummary context={context} encounter={encounter} />
       ) : !ended ? (
         <Alert severity="info">{t("doctor.saveBeforeChildren")}</Alert>
       ) : null}
@@ -364,16 +330,26 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
               {saving ? t("doctor.statusSaving") : t("doctor.saveEncounter")}
             </Button>
             <Button variant="outlined" sx={doctorButtonSx} disabled={!canComplete || completing || saving || ended} onClick={askComplete}>
-              {completing ? t("doctor.completing") : t("doctor.completeConsultation")}
+              {completing
+                ? t("doctor.completing")
+                : t(encounterType === "ward_round" ? "doctor.completeWardRound" : "doctor.completeConsultation")}
             </Button>
+            {ended && context.ward_round ? (
+              <Button variant="contained" sx={doctorButtonSx} onClick={startNextRound}>
+                {t("doctor.nextWardRound")}
+              </Button>
+            ) : null}
           </Stack>
         </Stack>
       </Box>
       <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} aria-labelledby="complete-consultation-title">
-        <DialogTitle id="complete-consultation-title">{t("doctor.completeConfirmTitle")}</DialogTitle>
+        <DialogTitle id="complete-consultation-title">{t(encounterType === "ward_round" ? "doctor.completeWardRoundTitle" : "doctor.completeConfirmTitle")}</DialogTitle>
         <DialogContent>
           <Typography sx={{ fontSize: "0.875rem", mb: 1 }}>
-            {t("doctor.completeConfirmBody", { name: context.patient_name })}
+            {t(
+              encounterType === "ward_round" ? "doctor.completeWardRoundBody" : "doctor.completeConfirmBody",
+              { name: context.patient_name },
+            )}
           </Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
             {t("doctor.completeChiefComplaint", { complaint: chiefComplaint.trim() })}
@@ -386,7 +362,7 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
         </DialogContent>
         <DialogActions>
           <Button variant="outlined" onClick={() => setConfirmOpen(false)}>{t("common.cancel")}</Button>
-          <Button variant="contained" onClick={() => void confirmComplete()}>{t("doctor.completeConfirmAction")}</Button>
+          <Button variant="contained" onClick={() => void confirmComplete()}>{t(encounterType === "ward_round" ? "doctor.completeWardRound" : "doctor.completeConfirmAction")}</Button>
         </DialogActions>
       </Dialog>
     </Box>

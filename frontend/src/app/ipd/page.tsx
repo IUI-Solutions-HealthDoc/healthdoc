@@ -8,6 +8,7 @@ import DischargeForm from "@/features/ipd/components/DischargeForm";
 import AddPatientMovementForm from "@/components/AddPatientMovementForm";
 import BedGrid from "@/components/BedGrid";
 import { AdmissionChartDrawer } from "@/features/ipd/components/AdmissionChartDrawer";
+import { RecentDischarges } from "@/features/ipd/components/RecentDischarges";
 import { AdmissionPicker } from "@/features/ipd/components/AdmissionPicker";
 
 import { useAddAdmission, useAddDischarge } from "@/features/ipd/hooks";
@@ -21,13 +22,12 @@ import {
   getPendingDischarges,
   cancelClinicalDisposition,
   type Admission,
-  type Discharge,
+  type DischargeListItem,
   type PendingAdmissionItem,
   type PendingDischargeItem,
 } from "@/features/ipd/api/ipd";
 import { toast } from "@/components/ui/toast";
 import { getUserFacingError } from "@/lib/api";
-import { DEFAULT_NOTIFICATION_PREVIEW } from "@/features/ipd/constants";
 
 import type { Ward } from "@/features/nurse/components/WardSelector/WardSelector.types";
 import { flattenBedGrids, type Bed } from "@/components/BedGrid/BedGrid.types";
@@ -47,7 +47,7 @@ export default function IpdPage() {
   const [wards, setWards] = useState<Ward[]>([]);
   const [beds, setBeds] = useState<Bed[]>([]);
   const [admissions, setAdmissions] = useState<Admission[]>([]);
-  const [discharges, setDischarges] = useState<Discharge[]>([]);
+  const [discharges, setDischarges] = useState<DischargeListItem[]>([]);
   const [pendingAdmissions, setPendingAdmissions] = useState<PendingAdmissionItem[]>([]);
   const [pendingDischarges, setPendingDischarges] = useState<PendingDischargeItem[]>([]);
   const [dismissingId, setDismissingId] = useState<string | null>(null);
@@ -55,6 +55,8 @@ export default function IpdPage() {
   const [chartAdmissionId, setChartAdmissionId] = useState<string | null>(null);
   const [selectedWardFilter, setSelectedWardFilter] = useState<string>("all");
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Stays until the next step: a toast is gone before a nurse looks up.
+  const [done, setDone] = useState<string | null>(null);
 
   const { submitAdmission, isSubmitting: isAdmitting } = useAddAdmission();
   const { submitDischarge, isSubmitting: isDischarging } = useAddDischarge();
@@ -144,7 +146,7 @@ export default function IpdPage() {
         ).map((entry) => (
           <button
             key={entry.id}
-            onClick={() => setTab(entry.id)}
+            onClick={() => { setDone(null); setTab(entry.id); }}
             className={`px-4 py-2 text-sm font-medium ${
               tab === entry.id
                 ? "border-b-2 border-primary text-primary font-bold"
@@ -155,6 +157,10 @@ export default function IpdPage() {
           </button>
         ))}
       </div>
+
+      {done && (
+        <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">{done}</p>
+      )}
 
       {loadError && (
         <div className="surface-card border border-destructive p-4 text-sm text-destructive">
@@ -284,6 +290,11 @@ export default function IpdPage() {
 
             {/* Render BedGrid */}
             <BedGrid
+              wardNames={
+                selectedWardFilter === "all"
+                  ? Object.fromEntries(wards.map((ward) => [ward.id, localizeField(ward.name, ward.name_hi)]))
+                  : undefined
+              }
               beds={
                 selectedWardFilter === "all"
                   ? beds
@@ -446,6 +457,9 @@ export default function IpdPage() {
                     <p className="text-xs text-slate-500">
                       {item.patient_uhid} · {localizeField(item.ward_name, item.ward_name_hi ?? null)} {t("ipd.bedShort")} {item.bed_number}
                     </p>
+                    {item.disposition_type === "transfer" && (
+                      <p className="mt-2 text-xs font-semibold text-amber-800">{t("ipd.dispositionTransfer")}</p>
+                    )}
                     {item.recommended_by_name && (
                       <p className="mt-2 text-xs text-slate-700">
                         <strong className="text-slate-900">{t("ipd.doctorLabel")}:</strong> {item.recommended_by_name}
@@ -487,6 +501,7 @@ export default function IpdPage() {
             const res = await submitAdmission(data);
             if (res.ok) {
               setAdmitDispositionId(null);
+              setDone(t("ipd.doneAdmitted"));
               await loadData();
             }
             return res;
@@ -530,12 +545,12 @@ export default function IpdPage() {
             <DischargeForm
               key={selectedAdmission.id}
               admissionId={selectedAdmission.id}
-              notificationPreview={DEFAULT_NOTIFICATION_PREVIEW}
               isSubmitting={isDischarging}
               onReset={() => setSelectedAdmissionId("")}
               onSubmit={async (data) => {
                 const outcome = await submitDischarge(data);
                 if (outcome.ok) {
+                  setDone(t("ipd.doneDischarged", { name: selectedAdmission.patient_name ?? t("common.patient") }));
                   setSelectedAdmissionId("");
                   await loadData();
                 }
@@ -543,6 +558,8 @@ export default function IpdPage() {
               }}
             />
           )}
+
+          {!selectedAdmission && tab === "discharge" && <RecentDischarges discharges={discharges} />}
         </div>
       )}
 

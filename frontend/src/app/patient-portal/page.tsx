@@ -8,8 +8,10 @@ import {
   type PortalDashboard,
 } from "@/features/patientPortal/api";
 import { AppointmentRequestsTab } from "@/features/patientPortal/components/AppointmentRequestsTab";
+import { DataProtectionSection } from "@/features/patientPortal/components/DataProtectionSection";
 import { ReleasedDocumentsTab } from "@/features/patientPortal/components/ReleasedDocumentsTab";
 import { ApiError, formatDateTime } from "@/lib/api";
+import { formatAbhaNumber } from "@/lib/format-abha";
 import { useLocale, translate } from "@/lib/i18n";
 
 type ViewState =
@@ -249,7 +251,7 @@ export default function Page() {
               <section className="grid gap-4 md:grid-cols-2">
                 <article className="surface-card p-5">
                   <p className="text-sm text-muted-foreground">{t("receptionist.abha.title")}</p>
-                  <p className="mt-2 text-xl font-semibold">{view.data.abha.abha_number ?? t("doctor.abdm.notLinked")}</p>
+                  <p className="mt-2 text-xl font-semibold">{view.data.abha.abha_number ? formatAbhaNumber(view.data.abha.abha_number) : t("doctor.abdm.notLinked")}</p>
                   <p className="mt-2 text-sm text-muted-foreground">
                     {view.data.abha.linked_at
                       ? translate("patientPortal.msg.linkedLinkedAt", undefined, { linked_at: formatDateTime(view.data.abha.linked_at) })
@@ -273,7 +275,7 @@ export default function Page() {
           <section className="grid gap-4 md:grid-cols-2">
             <article className="surface-card p-5">
               <p className="text-sm text-muted-foreground">{t("receptionist.abha.title")}</p>
-              <p className="mt-2 text-xl font-semibold">{view.data.abha.abha_number ?? t("doctor.abdm.notLinked")}</p>
+              <p className="mt-2 text-xl font-semibold">{view.data.abha.abha_number ? formatAbhaNumber(view.data.abha.abha_number) : t("doctor.abdm.notLinked")}</p>
               <p className="mt-2 text-sm text-muted-foreground">
                 {view.data.abha.linked_at
                   ? translate("patientPortal.msg.linkedLinkedAt", undefined, { linked_at: formatDateTime(view.data.abha.linked_at) })
@@ -383,6 +385,8 @@ export default function Page() {
               </div>
             )}
           </section>
+
+          <DataProtectionSection />
         </div>
       )}
     </>
