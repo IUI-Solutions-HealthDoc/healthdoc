@@ -25,6 +25,7 @@ import { useLocale } from "@/lib/i18n";
 
 export default function AddIntakeOutputForm({
   admissionId,
+  admittedAt,
   isSubmitting = false,
   onSubmit,
 }: AddIntakeOutputFormProps) {
@@ -34,6 +35,7 @@ export default function AddIntakeOutputForm({
     handleSubmit,
     reset,
     setValue,
+    setError,
     formState: { errors },
   } = useForm<AddIntakeOutputSchema>({
     resolver: zodResolver(addIntakeOutputSchema),
@@ -59,7 +61,13 @@ export default function AddIntakeOutputForm({
     });
   };
 
+  const earliest = localDateTimeNow(new Date(admittedAt));
+
   const submitHandler = async (data: AddIntakeOutputSchema) => {
+    if (new Date(data.recorded_at) < new Date(earliest)) {
+      setError("recorded_at", { message: t("nurse.beforeAdmission") }, { shouldFocus: true });
+      return;
+    }
     const success = await onSubmit(data);
 
     if (success) {
@@ -105,6 +113,7 @@ export default function AddIntakeOutputForm({
           <DateTimeField
             label={t("nurse.ui.recordedAt")}
             required
+            min={earliest}
             max={localDateTimeNow()}
             registration={register("recorded_at")}
             error={errors.recorded_at}

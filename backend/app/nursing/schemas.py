@@ -228,17 +228,20 @@ class IntakeOutputOut(BaseModel):
     volume_ml: int
     notes: str | None
     created_by: UUID
+    created_by_name: str | None = None
     created_at: datetime
 
 
 class FluidBalanceOut(BaseModel):
-    """Running totals for one admission. Direction is decided by entry_type,
-    which is why volume_ml is stored unsigned."""
+    """Running totals for one admission, with the entries behind them, newest
+    first. Direction is decided by entry_type, which is why volume_ml is stored
+    unsigned."""
 
     admission_id: UUID
     total_intake_ml: int
     total_output_ml: int
     net_ml: int
+    entries: list[IntakeOutputOut]
 
 
 # ============================================================ order check-off (#210)

@@ -397,7 +397,8 @@ function EquipmentRow({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               maxLength={500}
-              placeholder={t("equipment.reasonPlaceholder")}
+              aria-label={t(next === "working" ? "equipment.repairNote" : "equipment.reasonPlaceholder")}
+              placeholder={t(next === "working" ? "equipment.repairNote" : "equipment.reasonPlaceholder")}
               className="min-w-64 flex-1 rounded-md border border-border px-2 py-1 text-xs"
             />
           ) : null}

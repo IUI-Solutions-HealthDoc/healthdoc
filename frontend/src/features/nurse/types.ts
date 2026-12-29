@@ -88,8 +88,13 @@ export type IntakeOutputRecord = {
   created_at?: string;
 };
 
+/** One fluid entry, with who recorded it. */
+export type FluidEntry = IntakeOutputRecord & { created_by_name?: string | null };
+
 export type FluidBalance = {
   admission_id: string;
+  /** Newest first. */
+  entries: FluidEntry[];
   total_intake_ml: number;
   total_output_ml: number;
   net_ml: number;

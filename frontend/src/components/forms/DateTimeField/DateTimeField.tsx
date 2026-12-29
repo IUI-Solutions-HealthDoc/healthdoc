@@ -5,6 +5,7 @@ export default function DateTimeField({
   registration,
   error,
   required = false,
+  min,
   max,
 }: DateTimeFieldProps) {
 
@@ -21,6 +22,7 @@ export default function DateTimeField({
       <input
         id={fieldId}
         type="datetime-local"
+        min={min}
         max={max}
         aria-required={required || undefined}
         aria-invalid={!!error}

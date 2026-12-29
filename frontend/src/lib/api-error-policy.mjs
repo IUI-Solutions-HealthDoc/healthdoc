@@ -222,6 +222,33 @@ function plainDetailMessage(code, payload) {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/** Pydantic's own sentences, in the words of the person filling in the form. */
+const VALIDATION_SENTENCES = [
+  [/^Field required$/i, () => "is required"],
+  [/^Input should be less than or equal to (-?[\d.]+)$/, (n) => `must be ${n} or less`],
+  [/^Input should be greater than or equal to (-?[\d.]+)$/, (n) => `must be ${n} or more`],
+  [/^Input should be less than (-?[\d.]+)$/, (n) => `must be less than ${n}`],
+  [/^Input should be greater than (-?[\d.]+)$/, (n) => `must be more than ${n}`],
+  [/^(?:String|List|Value) should have at least 1 (?:character|item)/, () => "is required"],
+  [/^String should have at least (\d+) characters/, (n) => `needs at least ${n} characters`],
+  [/^String should have at most (\d+) characters/, (n) => `can have at most ${n} characters`],
+  [/^Input should be a valid integer/, () => "must be a whole number"],
+  [/^Input should be a valid (?:number|decimal)/, () => "must be a number"],
+  [/^Input should be a valid (date|datetime)/, (kind) => (kind === "date" ? "must be a valid date" : "must be a valid date and time")],
+  [/^Input should be a valid UUID/, () => "must be chosen from the list"],
+  [/^Input should be (?:a valid (?:string|boolean|list|dictionary)|None)/, () => "isn't filled in correctly"],
+  [/^String should match pattern/, () => "isn't in the expected format"],
+];
+
+const FIELD_UNITS = { cm: "cm", mm: "mm", kg: "kg", g: "g", ml: "mL", bpm: "beats a minute", pct: "%", c: "°C", days: "days", mmhg: "mmHg" };
+
+/** "fundal_height_cm" -> "fundal height (cm)". */
+function fieldName(raw) {
+  const words = raw.replace(/_id$/, "").split("_");
+  const unit = words.length > 1 ? FIELD_UNITS[words[words.length - 1]] : undefined;
+  return unit ? `${words.slice(0, -1).join(" ")} (${unit})` : words.join(" ");
+}
+
 function validationSummary(payload) {
   // api() hands over the envelope's `error.message`, which for a FastAPI 422
   // is the bare list; tests and older callers pass `{detail: [...]}`.
@@ -244,11 +271,19 @@ function validationSummary(payload) {
     const loc = isListElementModelError
       ? []
       : rawLoc.filter((part) => typeof part === "string" && part !== "body");
-    const field = loc.length ? loc[loc.length - 1].replace(/_/g, " ") : "";
+    const field = loc.length ? fieldName(loc[loc.length - 1]) : "";
     if (!item || typeof item.msg !== "string") {
       // Still name the field: "check the highlighted fields" with nothing
       // highlighted left people guessing (QA 17 Oct 2026).
       if (field) parts.push(`${field}: check this value`);
+      continue;
+    }
+    const plain = VALIDATION_SENTENCES.map(([pattern, say]) => {
+      const match = pattern.exec(item.msg);
+      return match ? say(match[1]) : undefined;
+    }).find(Boolean);
+    if (plain) {
+      parts.push(field ? `${field} ${plain}` : `A value ${plain}`);
       continue;
     }
     const reason = item.msg.replace(/^Value error, /, "").replace(/\b([a-z]+)_([a-z_]+)\b/g, (m) => m.replace(/_/g, " "));
@@ -259,6 +294,7 @@ function validationSummary(payload) {
     parts.push(field ? `${field}: ${reason}` : reason);
   }
   if (!parts.length) return undefined;
+  if (items.length > 3) parts.push(`${items.length - 3} more to correct`);
   const text = parts.join("; ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 }

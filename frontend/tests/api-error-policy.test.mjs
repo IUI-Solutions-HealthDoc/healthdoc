@@ -166,7 +166,7 @@ test("the bare 422 list api() passes is summarised, not replaced by generic copy
   const message = userFacingApiError(422, [
     { type: "greater_than_equal", loc: ["body", "weight_kg"], msg: "Input should be greater than or equal to 20", input: 15 },
   ]);
-  assert.equal(message, "Weight kg: Input should be greater than or equal to 20.");
+  assert.equal(message, "Weight (kg) must be 20 or more.");
 });
 
 test("a code-only refusal is explained with its quantities, never its ids", () => {

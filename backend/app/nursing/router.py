@@ -509,6 +509,8 @@ async def report_incident(
     if payload.admission_id is not None:
         await _require_admission_scope(
             db, payload.admission_id, current_db_user.facility_id, patient_id=payload.patient_id)
+        service.require_after_admission(
+            await db.get(Admission, payload.admission_id), payload.occurred_at)
     if payload.ward_id is not None:
         ward = await db.get(Ward, payload.ward_id)
         if ward is None or ward.facility_id != current_db_user.facility_id:

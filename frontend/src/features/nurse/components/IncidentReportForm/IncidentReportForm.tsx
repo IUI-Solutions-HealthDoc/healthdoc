@@ -1,19 +1,16 @@
 import { useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { useLocale, translate } from "@/lib/i18n";
+import { getUserFacingError } from "@/lib/api";
+import { localDateTimeNow } from "@/lib/dates";
 import { reportIncident } from "@/features/nurse/api/nursing";
 import { INCIDENT_TYPES, SEVERITIES } from "./constants";
 import { IncidentType, IncidentSeverity, IncidentReportFormProps } from "./IncidentReportForm.types";
 
-/** datetime-local's own format, in this machine's time zone. */
-function localNowMinute(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
 export default function IncidentReportForm({
   patientId,
   admissionId,
+  admittedAt,
   departmentId,
   wardId,
   onSuccess,
@@ -28,6 +25,8 @@ export default function IncidentReportForm({
   const [error, setError] = useState<string | null>(null);
   const [reportedRef, setReportedRef] = useState<string | null>(null);
 
+  const earliest = admittedAt ? localDateTimeNow(new Date(admittedAt)) : undefined;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -41,6 +40,11 @@ export default function IncidentReportForm({
     // to answer 500 for it (QA 12 Oct 2026).
     if (new Date(occurredAt).getTime() > Date.now() + 5 * 60_000) {
       setError(translate("nurse.msg.theTimeTheIncidentOccurredCannot"));
+      return;
+    }
+
+    if (earliest && new Date(occurredAt) < new Date(earliest)) {
+      setError(t("nurse.beforeAdmission"));
       return;
     }
 
@@ -71,14 +75,14 @@ export default function IncidentReportForm({
       setImmediateAction("");
       onSuccess?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("nurse.incident.errFile"));
+      setError(getUserFacingError(err, t("nurse.incident.errFile")));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="surface-card space-y-4 p-6">
+    <form onSubmit={handleSubmit} noValidate className="surface-card space-y-4 p-6">
       <h2 className="text-lg font-semibold">{t("nurse.ui.reportAClinicalIncident")}</h2>
       <p className="text-sm text-muted-foreground">{t("nurse.ui.nabhDhsRegisterClinicalIncidentsPatient")}</p>
 
@@ -90,12 +94,13 @@ export default function IncidentReportForm({
         </p>
       )}
       {error && (
-        <p className="rounded bg-red-50 p-2 text-sm text-red-700">{error}</p>
+        <p role="alert" className="rounded bg-danger-muted p-2 text-sm text-danger">{error}</p>
       )}
 
       <div>
-        <label className="mb-1 block text-sm font-medium">{t("nurse.ui.incidentType")}</label>
+        <label htmlFor="incident-type" className="mb-1 block text-sm font-medium">{t("nurse.ui.incidentType")}<span aria-hidden className="text-danger"> *</span></label>
         <select
+          id="incident-type"
           value={incidentType}
           onChange={(e) => setIncidentType(e.target.value as IncidentType)}
           className="w-full rounded border border-border p-2 text-sm"
@@ -109,8 +114,9 @@ export default function IncidentReportForm({
       </div>
 
       <div>
-        <label className="mb-1 block text-sm font-medium">{t("nurse.ui.severity")}</label>
+        <label htmlFor="incident-severity" className="mb-1 block text-sm font-medium">{t("nurse.ui.severity")}<span aria-hidden className="text-danger"> *</span></label>
         <select
+          id="incident-severity"
           value={severity}
           onChange={(e) => setSeverity(e.target.value as IncidentSeverity)}
           className="w-full rounded border border-border p-2 text-sm"
@@ -124,20 +130,23 @@ export default function IncidentReportForm({
       </div>
 
       <div>
-        <label className="mb-1 block text-sm font-medium">{t("nurse.ui.occurredAt")}</label>
+        <label htmlFor="incident-time" className="mb-1 block text-sm font-medium">{t("nurse.ui.occurredAt")}<span aria-hidden className="text-danger"> *</span></label>
         <input
+          id="incident-time"
           type="datetime-local"
           value={occurredAt}
           onChange={(e) => setOccurredAt(e.target.value)}
-          max={localNowMinute()}
+          min={earliest}
+          max={localDateTimeNow()}
           className="w-full rounded border border-border p-2 text-sm"
           required
         />
       </div>
 
       <div>
-        <label className="mb-1 block text-sm font-medium">{t("nurse.ui.description")}</label>
+        <label htmlFor="incident-description" className="mb-1 block text-sm font-medium">{t("nurse.ui.description")}<span aria-hidden className="text-danger"> *</span></label>
         <textarea
+          id="incident-description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={3}
@@ -147,8 +156,9 @@ export default function IncidentReportForm({
       </div>
 
       <div>
-        <label className="mb-1 block text-sm font-medium">{t("nurse.ui.immediateActionTaken")}</label>
+        <label htmlFor="incident-action" className="mb-1 block text-sm font-medium">{t("nurse.ui.immediateActionTaken")}<span aria-hidden className="text-danger"> *</span></label>
         <textarea
+          id="incident-action"
           value={immediateAction}
           onChange={(e) => setImmediateAction(e.target.value)}
           rows={3}

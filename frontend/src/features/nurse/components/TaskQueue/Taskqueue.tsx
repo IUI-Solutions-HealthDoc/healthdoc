@@ -1,84 +1,33 @@
 "use client";
 
 import { formatDateTime } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import { Order, TaskQueueProps } from "./Taskqueue.types";
 import { PRIORITY_SORT_ORDER, PRIORITY_STYLES } from "./Taskqueue.constants";
 
-function formatAuditStamp(value?: string | null): string | null {
-  if (!value) return null;
-  return formatDateTime(value);
-}
-
-function formatAge(age?: number | null): string | null {
-  return age === null || age === undefined ? null : `${age} yrs`;
-}
-
-function humanizeSex(sex?: string | null): string | null {
-  if (!sex) return null;
-  switch (sex.toLowerCase()) {
-    case "male":
-    case "m":
-      return "Male";
-    case "female":
-    case "f":
-      return "Female";
-    case "other":
-      return "Other";
-    case "unknown":
-      return "Unknown";
-    default:
-      return sex.charAt(0).toUpperCase() + sex.slice(1);
-  }
-}
-
-function humanizeOrderType(type: string): string {
-  switch (type.toLowerCase()) {
-    case "lab":
-      return "Lab";
-    case "radiology":
-      return "Radiology";
-    case "procedure":
-      return "Procedure";
-    case "pharmacy":
-      return "Pharmacy";
-    case "blood":
-      return "Blood Bank";
-    default:
-      return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  }
-}
-
-function humanizePriority(priority: Order["priority"]): string {
-  switch (priority) {
-    case "stat":
-      return "STAT";
-    case "urgent":
-      return "Urgent";
-    case "routine":
-      return "Routine";
-    default:
-      return priority;
-  }
-}
-
-function humanizeStatus(status: Order["status"]): string {
-  switch (status) {
-    case "placed":
-      return "Placed";
-    case "accepted":
-      return "Accepted";
-    case "in_progress":
-      return "In Progress";
-    case "completed":
-      return "Completed";
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return String(status).replace(/_/g, " ");
-  }
-}
+const SEX: Record<string, MessageKey> = {
+  male: "common.sexMale", m: "common.sexMale",
+  female: "common.sexFemale", f: "common.sexFemale",
+  other: "common.sexOther", unknown: "common.sexUnknown",
+};
+const ORDER_TYPE: Record<string, MessageKey> = {
+  lab: "doctor.orderType.lab",
+  radiology: "doctor.orderType.radiology",
+  procedure: "doctor.orderType.procedure",
+  pharmacy: "doctor.orderType.pharmacy",
+  blood: "doctor.orderType.blood",
+};
+const PRIORITY: Record<Order["priority"], MessageKey> = {
+  stat: "doctor.orderPriority.stat",
+  urgent: "doctor.orderPriority.urgent",
+  routine: "doctor.orderPriority.routine",
+};
+const STATUS: Record<string, MessageKey> = {
+  placed: "nurse.taskStatus.placed",
+  accepted: "nurse.taskStatus.accepted",
+  in_progress: "nurse.taskStatus.inProgress",
+};
 
 function isPending(status: Order["status"]): boolean {
   return status !== "completed" && status !== "cancelled";
@@ -89,8 +38,12 @@ export default function TaskQueue({
   onAccept,
   onCheckOff,
   showHeader = false,
+  emptyText,
 }: TaskQueueProps) {
   const { t } = useLocale();
+  // A value this list doesn't know is shown as it came, not hidden.
+  const word = (map: Record<string, MessageKey>, value?: string | null) =>
+    value ? (map[value.toLowerCase()] ? t(map[value.toLowerCase()]) : value.replace(/_/g, " ")) : null;
 
   const pendingOrders = orders
     .filter((order) => isPending(order.status))
@@ -106,7 +59,7 @@ export default function TaskQueue({
   if (pendingOrders.length === 0) {
     return (
       <div className="surface-card p-6">
-        <p className="text-sm text-muted-foreground">{t("nurse.taskQueueEmpty")}</p>
+        <p className="text-sm text-muted-foreground">{emptyText ?? t("nurse.taskQueueEmpty")}</p>
       </div>
     );
   }
@@ -135,11 +88,9 @@ export default function TaskQueue({
             <tr>
               <th className="px-4 py-3 text-left">{t("nurse.taskColOrder")}</th>
               <th className="px-4 py-3 text-left">{t("nurse.taskColPatient")}</th>
-              <th className="px-4 py-3 text-left">{t("nurse.taskColType")}</th>
               <th className="px-4 py-3 text-left">{t("nurse.taskColPriority")}</th>
               <th className="px-4 py-3 text-left">{t("nurse.taskColStatus")}</th>
               <th className="px-4 py-3 text-left">{t("nurse.taskColOrdered")}</th>
-              <th className="px-4 py-3 text-left">{t("nurse.taskColAccepted")}</th>
               <th className="sticky right-0 bg-muted px-4 py-3 text-left">{t("nurse.taskColAction")}</th>
             </tr>
           </thead>
@@ -150,22 +101,22 @@ export default function TaskQueue({
               const diagnostic = order.order_type === "lab" || order.order_type === "radiology";
               const canComplete =
                 !diagnostic && (order.status === "accepted" || order.status === "in_progress");
-              const acceptedLabel = formatAuditStamp(order.accepted_at);
 
               return (
                 <tr key={order.id} className="border-b border-border last:border-none">
                   <td className="px-4 py-3 text-sm font-mono">
                     {order.order_number ?? order.id.slice(0, 8)}
+                    <span className="block font-sans text-xs text-muted-foreground">{word(ORDER_TYPE, order.order_type)}</span>
                   </td>
                   <td className="px-4 py-3 text-sm">
                     {order.patient_name ? (
                       <>
                         <span className="font-medium">{order.patient_name}</span>
-                        <span className="block min-w-[13rem] text-xs text-muted-foreground">
+                        <span className="block min-w-[11rem] text-xs text-muted-foreground">
                           {[
                             order.patient_uhid,
-                            formatAge(order.patient_age_years),
-                            humanizeSex(order.patient_sex),
+                            order.patient_age_years == null ? null : t("nurse.taskAge", { years: order.patient_age_years }),
+                            word(SEX, order.patient_sex),
                           ]
                             .filter(Boolean)
                             .join(" · ")}
@@ -173,7 +124,7 @@ export default function TaskQueue({
                         {order.ward_name ? (
                           <span className="block text-xs text-muted-foreground">
                             {order.ward_name}
-                            {order.bed_number ? ` · Bed ${order.bed_number}` : ""}
+                            {order.bed_number ? ` · ${t("nurse.taskBed", { bed: order.bed_number })}` : ""}
                           </span>
                         ) : null}
                       </>
@@ -181,23 +132,21 @@ export default function TaskQueue({
                       <span className="text-danger">{t("nurse.taskPatientUnknown")}</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-sm">{humanizeOrderType(order.order_type)}</td>
                   <td className="px-4 py-3 text-sm">
                     <span
                       className={`rounded-full px-2 py-1 text-xs font-medium ${PRIORITY_STYLES[order.priority]}`}
                     >
-                      {humanizePriority(order.priority)}
+                      {word(PRIORITY, order.priority)}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-sm">{humanizeStatus(order.status)}</td>
-                  <td className="px-4 py-3 text-sm whitespace-nowrap" suppressHydrationWarning>
+                  <td className="px-4 py-3 text-sm">{word(STATUS, order.status)}</td>
+                  <td className="px-4 py-3 text-sm" suppressHydrationWarning>
                     {formatDateTime(order.ordered_at)}
-                  </td>
-                  <td
-                    className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap"
-                    suppressHydrationWarning
-                  >
-                    {acceptedLabel ?? "—"}
+                    {order.accepted_at ? (
+                      <span className="block text-xs text-muted-foreground">
+                        {t("nurse.taskAcceptedAt", { time: formatDateTime(order.accepted_at) })}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="sticky right-0 bg-card px-4 py-3 text-sm">
                     <div className="flex flex-wrap items-center gap-2">

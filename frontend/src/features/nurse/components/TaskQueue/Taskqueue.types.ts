@@ -40,5 +40,7 @@ export interface TaskQueueProps {
   orders: Order[];
   onAccept?: (orderId: string) => void | Promise<void>;
   onCheckOff: (orderId: string) => void | Promise<void>;
+  /** Said when the list is empty, when it isn't the whole list. */
+  emptyText?: string;
   showHeader?: boolean;
 }
