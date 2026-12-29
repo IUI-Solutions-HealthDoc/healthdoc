@@ -242,6 +242,18 @@ class MyDocumentsOut(BaseModel):
     items: list[MyDocumentItem]
 
 
+def _age_text(patient: Patient, today: date) -> str | None:
+    """Age today from the birth date; the age typed at the desk only when there is none."""
+    if patient.dob is None:
+        return f"{patient.age_years} years" if patient.age_years is not None else None
+    months = (today.year - patient.dob.year) * 12 + today.month - patient.dob.month
+    months = max(months - (today.day < patient.dob.day), 0)
+    # A small child's age in years reads "0 years".
+    if months < 24:
+        return f"{months} month" if months == 1 else f"{months} months"
+    return f"{months // 12} years"
+
+
 class MyDocumentDetailOut(BaseModel):
     id: uuid.UUID
     document_type: str
@@ -251,6 +263,8 @@ class MyDocumentDetailOut(BaseModel):
     facility_name: str | None = None
     facility_address: str | None = None
     patient_uhid: str | None = None
+    # The temporary number, for a patient who has no permanent one yet.
+    patient_thid: str | None = None
     patient_name: str
     patient_age_gender: str | None = None
     status: str = "released"
@@ -490,7 +504,7 @@ async def get_my_document_detail(
     facility = await db.get(Facility, binding.facility_id)
     place = _place(facility)
     age_gender = " / ".join(part for part in (
-        f"{patient.age_years} years" if patient.age_years is not None else None,
+        _age_text(patient, await facility_today(db, binding.facility_id)),
         patient.sex.capitalize() if patient.sex else None,
     ) if part) or None
 
@@ -526,6 +540,7 @@ async def get_my_document_detail(
             facility_name=fac_name,
             facility_address=place,
             patient_uhid=patient.uhid,
+            patient_thid=patient.thid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
             status="released",
@@ -566,6 +581,7 @@ async def get_my_document_detail(
             facility_name=fac_name,
             facility_address=place,
             patient_uhid=patient.uhid,
+            patient_thid=patient.thid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
             status="released",
@@ -611,6 +627,7 @@ async def get_my_document_detail(
             facility_name=fac_name,
             facility_address=place,
             patient_uhid=patient.uhid,
+            patient_thid=patient.thid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
             status="released",
@@ -649,6 +666,7 @@ async def get_my_document_detail(
             facility_name=fac_name,
             facility_address=place,
             patient_uhid=patient.uhid,
+            patient_thid=patient.thid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
             status="released",
@@ -686,6 +704,7 @@ async def get_my_document_detail(
             facility_name=facility.name if facility is not None else None,
             facility_address=place,
             patient_uhid=patient.uhid,
+            patient_thid=patient.thid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
             status="released",

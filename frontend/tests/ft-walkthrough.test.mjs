@@ -60,6 +60,10 @@ const portalBody = compile(source("features/patientPortal/components/PortalDocum
   "react/jsx-runtime": jsxRuntime,
   "@/lib/api": { formatDateTime: String },
   "@/lib/dates": { formatDate: String },
+  "@/features/doctor/lib/formatters": {
+    frequencyLabel: (value) => ({ OD: "once daily" })[value] ?? value,
+    routeLabel: (value) => ({ oral: "Oral" })[value] ?? value,
+  },
   "@/features/lab/components/ResultRowsTable": compile(source("features/lab/components/ResultRowsTable.tsx"), {
     "react/jsx-runtime": jsxRuntime,
   }),
@@ -73,6 +77,8 @@ test("the patient portal fills no gap with sample text", () => {
   const prescription = shownDocument("prescription", { items: [{ medicine_name: "Synthetic medicine", dosage: "1 tab" }] });
   assert.match(prescription, /Synthetic medicine/);
   assert.doesNotMatch(prescription, /5 days|After food|Oral/);
+  // A patient reads "once daily", not the code the doctor picked.
+  assert.match(shownDocument("prescription", { items: [{ medicine_name: "Synthetic medicine", frequency: "OD", route: "oral" }] }), /Oral.*once daily/s);
   const lab = shownDocument("lab_report", { rows: [{ name: "Haemoglobin", value: "6.1", unit: "g/dL", reference_range: null, flag: "critical_low" }] });
   assert.match(lab, /6\.1/);
   assert.match(lab, new RegExp(translate("lab.flag.criticalLow")));

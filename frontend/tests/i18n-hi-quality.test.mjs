@@ -92,7 +92,7 @@ const ALLOW_SAME = new Set([
   "UHID:",
   "· UHID",
   "UHID: {uhid}",
-  "{patient_name} · UHID {uhid} · {accession_number}",
+  "{patient_name} · {uhid} · {accession_number}",
   "· BP:",
   "· SpO2:",
   "· RR:",

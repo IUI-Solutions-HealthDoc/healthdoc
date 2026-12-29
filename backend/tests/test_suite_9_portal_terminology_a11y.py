@@ -29,6 +29,7 @@ from app.orders.models import Order, Prescription, PrescriptionItem
 from app.pathology.models import LabOrderItem, LabResult
 from app.patients.models import Patient, PatientPortalBinding
 from app.patients.portal_self_router import (
+    _age_text,
     get_my_document_detail,
     get_my_documents,
 )
@@ -638,3 +639,18 @@ async def test_abdm_m1_scan_and_share_reception_ticket_flow(db, suite_9_seed):
     refreshed_ticket = await db.get(ScanShareTicket, ticket.id)
     assert refreshed_ticket.status == "checked_in"
     assert refreshed_ticket.counter == "Counter 4"
+
+
+@pytest.mark.parametrize(("dob", "age_years", "shown"), [
+    (date(1994, 6, 15), 31, "32 years"),
+    (date(1994, 12, 30), None, "31 years"),
+    (date(2026, 11, 29), None, "1 month"),
+    (date(2025, 3, 1), None, "21 months"),
+    (date(2026, 12, 29), 0, "0 months"),
+    (None, 45, "45 years"),
+    (None, None, None),
+])
+def test_portal_document_age_comes_from_the_birth_date(dob, age_years, shown):
+    """The portal printed "Unknown" for a patient registered with a birth date only."""
+    patient = Patient(dob=dob, age_years=age_years)
+    assert _age_text(patient, date(2026, 12, 29)) == shown
