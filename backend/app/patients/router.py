@@ -273,13 +273,20 @@ async def register_patient(
     return patient
 
 
+_REGISTER_SEARCH_ROLES = ("receptionist", "doctor", "nurse", "pharmacist", "admin")
+
+
 @router.post(
     "/search",
     response_model=PatientSearchResponse,
     # Doctor and nurse workspaces reuse the same masked, facility-scoped picker
     # for consent. Advertising /consent to them while denying this prerequisite
     # made the screen fail before it could request a single consent record.
-    dependencies=[Depends(require_roles("receptionist", "doctor", "nurse", "pharmacist", "admin"))],
+    # The lab needs it for one step only: naming the recipient of a crossmatch
+    # (test round, 30 Dec 2026: the blood bank screen answered 403 there).
+    dependencies=[
+        Depends(require_roles(*_REGISTER_SEARCH_ROLES, "lab_tech"))
+    ],
 )
 async def search_patients_endpoint(
     payload: PatientSearchRequest,
@@ -291,7 +298,14 @@ async def search_patients_endpoint(
     facility_id is always sourced from current_db_user — never from the
     request body (B4 fix: cross-facility search is consent-gated, not a
     default behaviour any receptionist can trigger by supplying a UUID).
+
+    A lab technician finds one patient by the number on the request form. They
+    can't look through the register by name, age or identity number.
     """
+    by_number = payload.uhid or payload.mobile
+    beyond = (payload.full_name, payload.dob, payload.age_years, payload.aadhaar_number, payload.abha_number)
+    if not set(_REGISTER_SEARCH_ROLES).intersection(current_db_user.roles) and (not by_number or any(beyond)):
+        raise HTTPException(403, "Search with the patient's UHID or mobile number.")
     results, total = await search_patients(
         db,
         full_name=payload.full_name,

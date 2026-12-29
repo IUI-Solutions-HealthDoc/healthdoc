@@ -79,6 +79,20 @@ def donor_scope(facility_id: uuid.UUID):
     return select(BloodDonor.id).join(User, User.id == BloodDonor.created_by).where(User.facility_id == facility_id)
 
 
+async def _refuse_known_bag(db: AsyncSession, facility_id: uuid.UUID, bag_number: str) -> None:
+    """Say which bag number is taken, but only for the hospital's own stock.
+
+    A number used elsewhere still fails on the unique column with the general
+    conflict message, so this can't be used to look into another hospital.
+    """
+    bag = bag_number.strip()
+    known = await db.scalar(
+        select(BloodUnit.id).where(BloodUnit.bag_number == bag, BloodUnit.donor_id.in_(donor_scope(facility_id)))
+    )
+    if known is not None:
+        raise ValueError(f"Bag number {bag} is already in the stock list")
+
+
 def require_issuable(unit: BloodUnit, today: date, *, allow_reserved: bool = False) -> None:
     allowed_statuses = (
         {BloodUnitStatus.AVAILABLE.value, BloodUnitStatus.RESERVED.value}
@@ -297,6 +311,8 @@ async def create_unit(
     if payload.blood_group != donor.blood_group:
         raise ValueError("Blood group must match the donor record")
 
+    await _refuse_known_bag(db, facility_id, payload.bag_number)
+
     unit_status = (
         BloodUnitStatus.AVAILABLE.value
         if payload.screening_status == "passed"
@@ -452,6 +468,7 @@ async def split_unit_components(
     for item in payload.components:
         if item.expiry_date < today:
             raise ValueError(f"Component {item.bag_number} expiry date cannot be in the past")
+        await _refuse_known_bag(db, facility_id, item.bag_number)
         child = BloodUnit(
             id=uuid.uuid4(),
             donor_id=parent.donor_id,

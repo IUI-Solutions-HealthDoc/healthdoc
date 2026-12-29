@@ -762,6 +762,14 @@ async function exerciseDashboard(context, role, dashboard) {
     if (observed.bad.length > 0) {
       failures.push(`${dashboard.path}: ${observed.bad.join(", ")}`);
     }
+    // A style sheet that doesn't arrive only shows up as "uncaught Event", which
+    // names nothing. Say which file it was next to a failure that already stands.
+    if (failures.length > 0 && observed.assetFailures.length > 0) {
+      failures.push(
+        `${dashboard.path}: page file(s) that did not load — ` +
+          observed.assetFailures.map((file) => `${file.type} ${file.path} (${file.status})`).join(", "),
+      );
+    }
     if (observed.missingBearer.length > 0) {
       failures.push(
         `${dashboard.path}: API request(s) had no Bearer token — ${observed.missingBearer.join(", ")}`,

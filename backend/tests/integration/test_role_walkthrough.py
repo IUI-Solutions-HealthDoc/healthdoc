@@ -413,3 +413,35 @@ def test_the_photo_is_served_on_the_applications_own_address(hospital, monkeypat
 
     elsewhere = Hospital(hospital._client_as)
     elsewhere.call("receptionist", "GET", f"/patients/{patient}/photo/content", 404)
+
+
+def test_the_lab_finds_a_crossmatch_recipient_by_number_only(hospital):
+    mobile = f"98{uuid.uuid4().int % 10**8:08d}"
+    found = {"mobile": mobile, "page": 1, "page_size": 5}
+    patient = hospital.call("receptionist", "POST", "/patients", 201, json={
+        "full_name": "Sunita Rao", "sex": "female", "age_years": 34, "mobile": mobile,
+        "identity_path": "demographics_only"})["id"]
+
+    reply = hospital.call("lab1", "POST", "/patients/search", json=found)
+    assert [row["id"] for row in reply["items"]] == [patient]
+
+    hospital.call("lab1", "POST", "/patients/search", 403, json={"full_name": "Sunita Rao", "age_years": 34})
+    hospital.call("lab1", "POST", "/patients/search", 403, json={**found, "full_name": "Sunita Rao", "age_years": 34})
+
+
+def test_a_donor_has_a_name_and_a_bag_number_is_used_once(hospital):
+    donor = {"full_name": "Asha Donor", "age_years": 30, "sex": "female", "blood_group": "O-",
+             "weight_kg": 62, "hemoglobin_g_dl": 13.8}
+    hospital.call("lab1", "POST", "/blood-bank/donors", 422, json={**donor, "full_name": "12345"})
+    first, second = (hospital.call("lab1", "POST", "/blood-bank/donors", 201, json=donor)["id"] for _ in range(2))
+
+    bag = f"BAG-{uuid.uuid4().hex[:8]}"
+    unit = {"bag_number": bag, "donor_id": first, "blood_group": "O-", "volume_ml": 350,
+            "expiry_date": (datetime.now(UTC).date() + timedelta(days=20)).isoformat(),
+            "screening_status": "passed", "component_type": "whole_blood"}
+    hospital.call("lab1", "POST", "/blood-bank/units", 201, json=unit)
+    client = hospital.as_("lab1")
+    again = client.post("/api/v1/blood-bank/units", json={**unit, "donor_id": second},
+                        headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert again.status_code == 400
+    assert again.json()["error"]["message"] == f"Bag number {bag} is already in the stock list"

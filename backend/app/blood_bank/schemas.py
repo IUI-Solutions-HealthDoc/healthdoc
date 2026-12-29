@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from app.common.enums import BloodComponentType, BloodGroup
 from app.common.given_reason import OptionalReason
+from app.patients.schemas import _validate_full_name
 
 _RH = {"+": "pos", "POS": "pos", "POSITIVE": "pos", "-": "neg", "NEG": "neg", "NEGATIVE": "neg"}
 
@@ -64,6 +65,9 @@ class BloodDonorCreate(BaseModel):
     hemoglobin_g_dl: float | None = Field(default=None, ge=5, le=25)
     last_donation_date: date | None = None
     remarks: str | None = None
+
+    # The same rule as every other person in the hospital's register.
+    _name = field_validator("full_name")(_validate_full_name)
 
     @field_validator("blood_group")
     @classmethod
