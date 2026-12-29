@@ -25,7 +25,7 @@ import { getFacilityCapabilities } from "@/features/admin/api";
 import type { FacilityCapabilities } from "@/features/admin/types";
 import { localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
-import { kpiSnapshotToMetricCardProps, kpiLabel, kpiUnit } from "@/lib/kpi";
+import { kpiGoodDirection, kpiSnapshotToMetricCardProps, kpiLabel, kpiUnit } from "@/lib/kpi";
 import { useAuth } from "@/providers/auth-provider";
 import { meridian } from "@/styles/theme";
 
@@ -186,7 +186,13 @@ export function MisDashboard() {
   }, [items]);
 
   const handlePeriod = (_: React.MouseEvent<HTMLElement>, next: KpiPeriod | null) => {
-    if (next) setPeriod(next);
+    if (!next) return;
+    // Custom starts from the days on screen, not from two empty boxes beside them.
+    if (next === "custom") {
+      setCustomFrom((current) => current || periodStart || localToday());
+      setCustomTo((current) => current || periodEnd || localToday());
+    }
+    setPeriod(next);
   };
 
   const handleExport = async (format: ExportFormat) => {
@@ -338,54 +344,43 @@ export function MisDashboard() {
             </ToggleButtonGroup>
             {period === "custom" ? (
               <Stack
-                direction={{ xs: "column", sm: "row" }}
+                direction="row"
                 spacing={1}
-                sx={{ width: { xs: "100%", sm: "auto" }, minWidth: 0 }}
+                sx={{ width: { xs: "100%", sm: "auto" }, minWidth: 0, alignItems: "flex-end" }}
               >
-                <TextField
-                  size="small"
-                  type="date"
-                  label={t("reports.kpi.from")}
-                  value={customFrom}
-                  onChange={(e) => setCustomFrom(e.target.value)}
-                  slotProps={{ inputLabel: { shrink: true } }}
-                  sx={{
-                    minWidth: { xs: 0, sm: 150 },
-                    flex: { xs: "1 1 auto", sm: "0 1 170px" },
-                    "& .MuiInputBase-root": {
-                      bgcolor: "rgb(255 255 255 / 0.95)",
-                      borderRadius: "10px",
-                      fontSize: "0.8125rem",
-                    },
-                    "& .MuiInputLabel-root": {
-                      color: "rgb(255 255 255 / 0.7)",
-                      "&.Mui-focused": { color: "#fff" },
-                    },
-                  }}
-                />
-                <TextField
-                  size="small"
-                  type="date"
-                  label={t("reports.kpi.to")}
-                  value={customTo}
-                  onChange={(e) => setCustomTo(e.target.value)}
-                  error={customRangeInvalid}
-                  helperText={customRangeInvalid ? t("reports.kpi.customRangeInvalid") : undefined}
-                  slotProps={{ inputLabel: { shrink: true } }}
-                  sx={{
-                    minWidth: { xs: 0, sm: 150 },
-                    flex: { xs: "1 1 auto", sm: "0 1 170px" },
-                    "& .MuiInputBase-root": {
-                      bgcolor: "rgb(255 255 255 / 0.95)",
-                      borderRadius: "10px",
-                      fontSize: "0.8125rem",
-                    },
-                    "& .MuiInputLabel-root": {
-                      color: "rgb(255 255 255 / 0.7)",
-                      "&.Mui-focused": { color: "#fff" },
-                    },
-                  }}
-                />
+                {([
+                  { id: "kpi-from", label: t("reports.kpi.from"), value: customFrom, set: setCustomFrom, min: undefined, max: customTo || localToday() },
+                  { id: "kpi-to", label: t("reports.kpi.to"), value: customTo, set: setCustomTo, min: customFrom || undefined, max: localToday() },
+                ]).map((field) => (
+                  // The name stands above its box. In MUI's border notch it was
+                  // white text lying half on the white box and half on the banner.
+                  <Box key={field.id} sx={{ minWidth: 0, flex: { xs: "1 1 0", sm: "0 1 160px" } }}>
+                    <Box
+                      component="label"
+                      htmlFor={field.id}
+                      sx={{ display: "block", mb: 0.5, fontSize: "0.75rem", fontWeight: 600, color: "rgb(255 255 255 / 0.88)" }}
+                    >
+                      {field.label}
+                    </Box>
+                    <TextField
+                      id={field.id}
+                      size="small"
+                      type="date"
+                      fullWidth
+                      value={field.value}
+                      onChange={(e) => field.set(e.target.value)}
+                      error={customRangeInvalid}
+                      slotProps={{ htmlInput: { min: field.min, max: field.max } }}
+                      sx={{
+                        "& .MuiInputBase-root": {
+                          bgcolor: "rgb(255 255 255 / 0.95)",
+                          borderRadius: "10px",
+                          fontSize: "0.8125rem",
+                        },
+                      }}
+                    />
+                  </Box>
+                ))}
               </Stack>
             ) : null}
             {canProduce ? (
@@ -477,6 +472,7 @@ export function MisDashboard() {
                   ? {
                       value: formatDeltaLabel(delta.value, code),
                       direction: delta.direction,
+                      good: kpiGoodDirection(code),
                       label: t("reports.kpi.inWindow"),
                     }
                   : undefined

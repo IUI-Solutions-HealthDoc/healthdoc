@@ -194,8 +194,8 @@ async def get_doctor_worklist(
 # now does ΓÇö one extra users lookup per request to get facility_id from a
 # keycloak_sub. The routers take CurrentDbUser directly instead.
 #
-# resolve_caller_full_context stays only because DbUser doesn't carry
-# department_id. Add it there and this can go too.
+# resolve_caller_full_context serves elevate_priority alone, which is given a
+# Keycloak subject. The routes read all three values from CurrentDbUser.
 
 async def resolve_caller_full_context(
     db: AsyncSession, keycloak_sub: str

@@ -309,7 +309,7 @@ _CREATE_TOKEN_ENDPOINT = "POST /queue/tokens"
 )
 async def create_token(
     payload: QueueTokenGenerateRequest,
-    user: CurrentUser,
+    current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     actor: AuditActor = Depends(get_current_actor_dependency),
@@ -317,14 +317,11 @@ async def create_token(
     if not idempotency_key:
         raise missing_idempotency_key()
  
-    caller_user_id, caller_facility_id, _caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
-    service.require_initial_priority_allowed(payload.priority, user.roles)
+    service.require_initial_priority_allowed(payload.priority, current_db_user.roles)
  
     request_hash = hash_request_body(payload)
     existing = await check_idempotency(
-        db, idempotency_key, _CREATE_TOKEN_ENDPOINT, request_hash, caller_user_id
+        db, idempotency_key, _CREATE_TOKEN_ENDPOINT, request_hash, current_db_user.id
     )
     if existing is not None:
         return existing.response_body
@@ -334,12 +331,12 @@ async def create_token(
         queue_id=payload.queue_id,
         visit_id=payload.visit_id,
         priority=payload.priority,
-        caller_facility_id=caller_facility_id,
+        caller_facility_id=current_db_user.facility_id,
     )
     response_body = QueueTokenOut.model_validate(token).model_dump(mode="json")
     await record_idempotent_response(
         db, idempotency_key, _CREATE_TOKEN_ENDPOINT, 201, response_body,
-        user_id=caller_user_id,
+        user_id=current_db_user.id,
     )
     return response_body
 
@@ -513,14 +510,10 @@ async def queue_display_stream(department_id: uuid.UUID, request: Request) -> Li
 )
 async def create_roster_entry(
     payload: RosterCreate,
-    user: CurrentUser,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
-    _caller_user_id, _caller_facility_id, caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
     entry = await service.create_roster_entry(
         db,
         staff_user_id=payload.staff_user_id,
@@ -530,7 +523,7 @@ async def create_roster_entry(
         roster_date=payload.roster_date,
         caller_facility_id=current_db_user.facility_id,
         caller_roles=current_db_user.roles,
-        caller_department_id=caller_department_id,
+        caller_department_id=current_db_user.department_id,
     )
     return RosterOut.model_validate(entry).model_dump(mode="json")
 
@@ -639,22 +632,18 @@ async def update_roster_room(
 async def update_roster_availability(
     roster_id: uuid.UUID,
     payload: RosterAvailabilityUpdate,
-    user: CurrentUser,
     current_db_user: CurrentDbUser,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
-    _caller_user_id, _caller_facility_id, caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
     entry, pending_event = await service.update_roster_availability(
         db,
         roster_id=roster_id,
         is_available=payload.is_available,
         caller_facility_id=current_db_user.facility_id,
         caller_roles=current_db_user.roles,
-        caller_department_id=caller_department_id,
+        caller_department_id=current_db_user.department_id,
     )
     if pending_event is not None:
         background_tasks.add_task(
@@ -670,17 +659,13 @@ async def update_roster_availability(
 )
 async def pause_queue(
     queue_id: uuid.UUID,
-    user: CurrentUser,
     current_db_user: CurrentDbUser,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
-    _caller_user_id, _caller_facility_id, caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
     queue, pending_event = await service.pause_queue(
-        db, queue_id, current_db_user.facility_id, current_db_user.roles, caller_department_id
+        db, queue_id, current_db_user.facility_id, current_db_user.roles, current_db_user.department_id
     )
     if pending_event is not None:
         background_tasks.add_task(
@@ -696,17 +681,13 @@ async def pause_queue(
 )
 async def resume_queue(
     queue_id: uuid.UUID,
-    user: CurrentUser,
     current_db_user: CurrentDbUser,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
-    _caller_user_id, _caller_facility_id, caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
     queue, pending_event = await service.resume_queue(
-        db, queue_id, current_db_user.facility_id, current_db_user.roles, caller_department_id
+        db, queue_id, current_db_user.facility_id, current_db_user.roles, current_db_user.department_id
     )
     if pending_event is not None:
         background_tasks.add_task(
@@ -756,21 +737,17 @@ async def get_pending_lab_orders(
 async def reassign_token(
     token_id: uuid.UUID,
     payload: TokenReassign,
-    user: CurrentUser,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
     actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> dict:
-    _caller_user_id, _caller_facility_id, caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
     new_token = await service.reassign_token(
         db,
         token_id=token_id,
         target_queue_id=payload.target_queue_id,
         caller_facility_id=current_db_user.facility_id,
         caller_roles=current_db_user.roles,
-        caller_department_id=caller_department_id,
+        caller_department_id=current_db_user.department_id,
     )
     return QueueTokenOut.model_validate(new_token).model_dump(mode="json")
 
@@ -783,20 +760,16 @@ async def reassign_token(
 async def hand_over_queue(
     queue_id: uuid.UUID,
     payload: QueueHandOver,
-    user: CurrentUser,
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    _caller_user_id, _caller_facility_id, caller_department_id = await service.resolve_caller_full_context(
-        db, user.sub
-    )
     moved = await service.hand_over_queue(
         db,
         source_queue_id=queue_id,
         target_queue_id=payload.target_queue_id,
         caller_facility_id=current_db_user.facility_id,
         caller_roles=current_db_user.roles,
-        caller_department_id=caller_department_id,
+        caller_department_id=current_db_user.department_id,
     )
     return {"queue_id": str(queue_id), "target_queue_id": str(payload.target_queue_id), "moved": moved, "closed": True}
 

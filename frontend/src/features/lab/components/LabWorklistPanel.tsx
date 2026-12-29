@@ -58,10 +58,7 @@ const WORKLIST_COLUMNS: MessageKey[] = [
   "field.patient",
   "lab.col.test",
   "lab.col.sample",
-  "lab.col.barcode",
-  "lab.col.specimen",
   "lab.col.status",
-  "lab.col.ordered",
   "lab.col.actions",
 ];
 
@@ -97,7 +94,7 @@ function StatusChip({ status }: { status: string }) {
           ? "bg-info-muted text-info"
           : "bg-muted text-muted-foreground";
   return (
-    <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
+    <span className={`inline-block rounded-md px-2 py-1 text-xs font-medium ${tone}`}>
       {LAB_STATUS_LABELS[status] ?? status.replaceAll("_", " ")}
     </span>
   );
@@ -121,7 +118,7 @@ function SpecimenStatusChip({ status, itemStatus }: { status?: string | null; it
             ? "bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-300"
             : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300";
   return (
-    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>
+    <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${tone}`}>
       {SPECIMEN_STATUS_LABELS[s] ?? s.replaceAll("_", " ")}
     </span>
   );
@@ -640,21 +637,24 @@ export function LabWorklistPanel() {
                         selectedId === row.id ? "bg-primary/10" : "hover:bg-muted/40"
                       }`}
                     >
-                      <td className="px-4 py-3 font-mono">{row.accession_number}</td>
+                      <td className="px-4 py-3">
+                        <span className="font-mono">{row.accession_number}</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">{formatDateTime(row.created_at)}</span>
+                      </td>
                       <td className="px-4 py-3"><PatientIdentityCell row={row} /></td>
                       <td className="px-4 py-3 font-medium">
                         {row.test_name}
                         <OutsourcedBadge processing={row.processing} partner={row.partner_lab} />
                       </td>
-                      <td className="px-4 py-3">{row.sample_type}</td>
-                      <td className="px-4 py-3">{row.barcode ?? t("lab.notCollected")}</td>
                       <td className="px-4 py-3">
                         <SpecimenStatusChip status={row.specimen_status} itemStatus={row.status} />
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {[row.sample_type, row.barcode].filter(Boolean).join(" · ")}
+                        </span>
                       </td>
                       <td className="px-4 py-3">
                         <StatusChip status={row.status} />
                       </td>
-                      <td className="px-4 py-3">{formatDateTime(row.created_at)}</td>
                       <td className="sticky right-0 bg-card px-4 py-3 text-right">
                         <button
                           type="button"

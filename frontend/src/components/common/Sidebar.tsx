@@ -265,10 +265,14 @@ const NAV_ITEMS: readonly NavItem[] = [
     roles: [ROLES.PHARMACIST, ROLES.ADMIN],
   },
   { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical",
-    areaByRole: { [ROLES.ADMIN]: "hospital_services" },
-    roles: [ROLES.PHARMACIST, ROLES.HOD, ROLES.ADMIN],
-    // A head of department gets only the indents there, and the page is titled so.
-    labelKeyByRole: { [ROLES.HOD]: "sidebar.departmentIndents" } },
+    areaByRole: { [ROLES.ADMIN]: "hospital_services", [ROLES.DOCTOR]: "hospital_services", [ROLES.NURSE]: "hospital_services" },
+    roles: [ROLES.PHARMACIST, ROLES.HOD, ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE],
+    // Everyone outside the store gets only the indents there, and the page is titled so.
+    labelKeyByRole: {
+      [ROLES.HOD]: "sidebar.departmentIndents",
+      [ROLES.DOCTOR]: "sidebar.departmentIndents",
+      [ROLES.NURSE]: "sidebar.departmentIndents",
+    } },
   // Patient portal
   { href: "/patient-portal", labelKey: "sidebar.myHealthRecord", icon: UserRound, area: "patient", roles: [ROLES.PATIENT] },
 ];

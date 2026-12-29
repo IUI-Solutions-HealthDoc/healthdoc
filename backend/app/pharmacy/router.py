@@ -93,6 +93,7 @@ from app.pharmacy.service import (
     verify_grn,
     create_indent,
     approve_indent,
+    cancel_indent,
     issue_indent,
     get_reorder_alerts,
     create_adjustment,
@@ -103,6 +104,10 @@ from app.wards.scope import is_department_scoped
 _CREATE_DISPENSE_ENDPOINT = "POST /pharmacy/dispenses"
 
 router = APIRouter(prefix="/pharmacy", tags=["pharmacy"])
+
+#: For the live stream, which checks the module itself instead of through a
+#: dependency that would hold a database connection while it stays open.
+_require_pharmacy = require_module("pharmacy")
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
@@ -176,7 +181,8 @@ async def get_prescription_dispenses_endpoint(
         Depends(require_module("pharmacy")),
         # HOD raises indents and picks medicines on the same search; without
         # the role it got a 403 that the screen showed as "no medicines".
-        Depends(require_roles("pharmacist", "admin", "doctor", "hod")),
+        # A nurse raises them too, for the ward.
+        Depends(require_roles("pharmacist", "admin", "doctor", "hod", "nurse")),
     ],
 )
 async def medicine_search(
@@ -401,10 +407,11 @@ _VERIFY_GRN_ENDPOINT = "POST /pharmacy/grn/{grn_id}/verify"
 _CREATE_INDENT_ENDPOINT = "POST /pharmacy/indents"
 _APPROVE_INDENT_ENDPOINT = "POST /pharmacy/indents/{indent_id}/approve"
 _ISSUE_INDENT_ENDPOINT = "POST /pharmacy/indents/{indent_id}/issue"
+_CANCEL_INDENT_ENDPOINT = "POST /pharmacy/indents/{indent_id}/cancel"
 
 
-class _IndentIssueFingerprint(BaseModel):
-    """Issuing takes no body, so the key is bound to the indent instead."""
+class _IndentActionFingerprint(BaseModel):
+    """Issuing and cancelling take no body, so the key is bound to the indent instead."""
 
     indent_id: UUID
 
@@ -622,7 +629,7 @@ async def issue_indent_endpoint(
 ) -> IndentOut:
     if not idempotency_key:
         raise missing_idempotency_key()
-    request_hash = hash_request_body(_IndentIssueFingerprint(indent_id=indent_id))
+    request_hash = hash_request_body(_IndentActionFingerprint(indent_id=indent_id))
     existing = await check_idempotency(
         db, idempotency_key, _ISSUE_INDENT_ENDPOINT, request_hash, current_user.id
     )
@@ -634,6 +641,39 @@ async def issue_indent_endpoint(
     response_body = result.model_dump(mode="json")
     await record_idempotent_response(
         db, idempotency_key, _ISSUE_INDENT_ENDPOINT, 200, response_body, current_user.id
+    )
+    return result
+
+
+@router.post(
+    "/indents/{indent_id}/cancel",
+    response_model=IndentOut,
+    dependencies=[
+        Depends(require_module("pharmacy")),
+        Depends(require_roles("pharmacist", "admin", "hod", "nurse", "doctor")),
+    ],
+)
+async def cancel_indent_endpoint(
+    indent_id: UUID,
+    current_user: CurrentDbUser,
+    db: DbSession,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+) -> IndentOut:
+    """Take back an indent that nobody has decided yet. Only its requester can."""
+    if not idempotency_key:
+        raise missing_idempotency_key()
+    request_hash = hash_request_body(_IndentActionFingerprint(indent_id=indent_id))
+    existing = await check_idempotency(
+        db, idempotency_key, _CANCEL_INDENT_ENDPOINT, request_hash, current_user.id
+    )
+    if existing is not None:
+        return existing.response_body
+    result = await cancel_indent(
+        db, indent_id, current_user_id=current_user.id, facility_id=current_user.facility_id,
+    )
+    response_body = result.model_dump(mode="json")
+    await record_idempotent_response(
+        db, idempotency_key, _CANCEL_INDENT_ENDPOINT, 200, response_body, current_user.id
     )
     return result
 
@@ -916,7 +956,7 @@ async def list_grns_endpoint(
 async def list_indents_endpoint(
     current_user: CurrentDbUser,
     db: DbSession,
-    status: str | None = Query(None, description="requested | approved | rejected | issued"),
+    status: str | None = Query(None, description="requested | approved | rejected | issued | cancelled"),
 ) -> IndentListOut:
     """Indents for this facility.
 

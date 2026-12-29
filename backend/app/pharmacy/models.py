@@ -188,13 +188,16 @@ class Indent(Base, UUIDPk, Timestamps, Blame):
         UUID(as_uuid=True), ForeignKey("departments.id"), nullable=False
     )
     status: Mapped[str] = mapped_column(String(50), nullable=False)
+    #: Whoever decided it, also when the decision was no.
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
+    #: Why it was refused. The ward and the pharmacist read it on the indent.
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('requested','approved','rejected','issued')",
+            "status IN ('requested','approved','rejected','issued','cancelled')",
             name="status",
         ),
         Index("ix_indents_facility_id", "facility_id"),

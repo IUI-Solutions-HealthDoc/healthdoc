@@ -29,6 +29,7 @@ import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { humanizeCode } from "@/lib/format-age";
+import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale, translate } from "@/lib/i18n";
 
 import {
@@ -281,7 +282,7 @@ export function HodDashboard() {
                 <ul className="mt-1 text-muted-foreground">
                   {a.items.map((item) => (
                     <li key={item.item_id}>
-                      {item.item_name ?? t("hod.ui.unnamedItem")} — {item.quantity_requested}
+                      {item.item_name ?? t("hod.ui.unnamedItem")} — {formatQuantity(item.quantity_requested)}
                     </li>
                   ))}
                 </ul>

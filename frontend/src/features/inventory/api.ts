@@ -117,11 +117,9 @@ export function createIndent(input: CreateIndentInput): Promise<Indent> {
 }
 
 /**
- * POST /pharmacy/indents/{id}/approve — HOD only.
- *
- * Not pharmacist, not admin: the endpoint is gated to `hod` alone. The head of
- * the requesting department owns the budget, so approval is a departmental
- * decision rather than a storekeeping one.
+ * POST /pharmacy/indents/{id}/approve — the department's HOD, or an admin when
+ * the HOD raised it. Not the pharmacist: the head of the requesting department
+ * owns the budget. A refusal needs a reason.
  */
 export function decideIndent(
   indentId: string,
@@ -137,6 +135,15 @@ export function decideIndent(
 /** POST /pharmacy/indents/{id}/issue — pharmacy hands the stock over. */
 export function issueIndent(indentId: string): Promise<Indent> {
   return api<Indent>(`/pharmacy/indents/${indentId}/issue`, {
+    method: "POST",
+    body: JSON.stringify({}),
+    idempotencyKey: newIdempotencyKey(),
+  });
+}
+
+/** POST /pharmacy/indents/{id}/cancel — whoever raised it takes it back. */
+export function cancelIndent(indentId: string): Promise<Indent> {
+  return api<Indent>(`/pharmacy/indents/${indentId}/cancel`, {
     method: "POST",
     body: JSON.stringify({}),
     idempotencyKey: newIdempotencyKey(),

@@ -162,6 +162,19 @@ export default function Page() {
 
   const ward = wards?.find((w) => w.id === wardId) ?? null;
 
+  // Cancel throws the draft away. It only hid the form, so the next ward
+  // opened with the last one's name, type and ages.
+  function closeWardForm() {
+    setWardName("");
+    setWardNameHi("");
+    setWardDeptId("");
+    setWardType("");
+    setWardAllowedSex("");
+    setWardMinAge("");
+    setWardMaxAge("");
+    setCreateOpen(false);
+  }
+
   async function createWard() {
     const trimmedName = wardName.trim();
     if (!trimmedName) return;
@@ -193,14 +206,7 @@ export default function Page() {
         }),
         idempotencyKey: newIdempotencyKey(),
       });
-      setWardName("");
-      setWardNameHi("");
-      setWardDeptId("");
-      setWardType("");
-      setWardAllowedSex("");
-      setWardMinAge("");
-      setWardMaxAge("");
-      setCreateOpen(false);
+      closeWardForm();
       await loadWards(created.id);
       setMessage(t("admin.wards.created", { name: created.name }));
     } catch (reason) {
@@ -261,7 +267,8 @@ export default function Page() {
             onClick={() => {
               setError(null);
               setMessage(null);
-              setCreateOpen((open) => !open);
+              if (createOpen) closeWardForm();
+              else setCreateOpen(true);
             }}
             className="inline-flex h-9 items-center rounded-md bg-primary px-3.5 text-sm font-medium text-white hover:opacity-95 disabled:opacity-50"
           >
@@ -280,7 +287,10 @@ export default function Page() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => setCreateOpen(false)}
+              onClick={() => {
+                setError(null);
+                closeWardForm();
+              }}
               className="text-xs text-muted-foreground underline"
             >
               {t("common.cancel")}

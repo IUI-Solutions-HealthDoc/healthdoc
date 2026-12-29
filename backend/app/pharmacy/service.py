@@ -2695,11 +2695,14 @@ async def approve_indent(
     new_status = "approved" if payload.approve else "rejected"
     await db.execute(
         text("""
-            UPDATE indents SET status = :status, approved_by = :user_id,
+            UPDATE indents SET status = :status, approved_by = :user_id, decision_reason = :reason,
                 updated_by = :user_id, updated_at = now()
             WHERE id = :id
         """),
-        {"status": new_status, "user_id": str(current_user_id), "id": str(indent_id)},
+        {
+            "status": new_status, "user_id": str(current_user_id), "id": str(indent_id),
+            "reason": payload.reason,
+        },
     )
 
     await write_audit_log(
@@ -2709,20 +2712,64 @@ async def approve_indent(
         new_value={"reason": payload.reason},
     )
 
-    items = (
+    return IndentOut(
+        id=indent_id, department_id=indent_row["department_id"], status=new_status,
+        approved_by=current_user_id, decision_reason=payload.reason,
+        items=await _indent_items(db, indent_id),
+    )
+
+
+async def _indent_items(db: AsyncSession, indent_id: UUID) -> list[IndentItemOut]:
+    rows = (
         await db.execute(
             text("SELECT id, item_id, quantity_requested FROM indent_items WHERE indent_id = :id"),
             {"id": str(indent_id)},
         )
     ).mappings().all()
-    items_out = [
-        IndentItemOut(id=i["id"], item_id=i["item_id"], quantity_requested=i["quantity_requested"])
-        for i in items
+    return [
+        IndentItemOut(id=row["id"], item_id=row["item_id"], quantity_requested=row["quantity_requested"])
+        for row in rows
     ]
 
+
+async def cancel_indent(
+    db: AsyncSession, indent_id: UUID, *, current_user_id: UUID, facility_id: UUID
+) -> IndentOut:
+    """Whoever raised an indent takes it back while nobody has decided it."""
+    row = (
+        await db.execute(
+            text("""
+                SELECT department_id, status, created_by FROM indents
+                WHERE id = :id AND facility_id = :facility_id FOR UPDATE
+            """),
+            {"id": str(indent_id), "facility_id": str(facility_id)},
+        )
+    ).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Indent not found")
+    if row["created_by"] != current_user_id:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "not_the_requester", "message": "Only the person who raised this indent can cancel it."},
+        )
+    if row["status"] != "requested":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "indent_already_decided",
+                    "message": "This indent has already been decided, so it can't be cancelled."},
+        )
+    await db.execute(
+        text("UPDATE indents SET status = 'cancelled', updated_by = :user_id, updated_at = now() WHERE id = :id"),
+        {"user_id": str(current_user_id), "id": str(indent_id)},
+    )
+    await write_audit_log(
+        db, facility_id=facility_id, user_id=current_user_id, action="cancel",
+        resource_type="indents", resource_id=indent_id,
+        old_value={"status": "requested"}, new_value={"status": "cancelled"},
+    )
     return IndentOut(
-        id=indent_id, department_id=indent_row["department_id"], status=new_status,
-        approved_by=current_user_id, items=items_out,
+        id=indent_id, department_id=row["department_id"], status="cancelled",
+        approved_by=None, items=await _indent_items(db, indent_id),
     )
 
 
@@ -3322,8 +3369,8 @@ async def list_indents(
             text("""
                 SELECT i.id, i.department_id, d.name AS department_name,
                        d.name_hi AS department_name_hi,
-                       i.status, i.approved_by, u.full_name AS approved_by_name,
-                       i.created_by, COALESCE(c.full_name, c.username) AS created_by_name,
+                       i.status, i.approved_by, COALESCE(u.full_name, u.username) AS approved_by_name,
+                       i.decision_reason, i.created_by, COALESCE(c.full_name, c.username) AS created_by_name,
                        COUNT(ii.id) AS line_count, i.created_at
                 FROM indents i
                 JOIN departments d ON d.id = i.department_id
@@ -3333,7 +3380,7 @@ async def list_indents(
                 WHERE i.facility_id = :facility_id
                   AND (CAST(:status AS text) IS NULL OR i.status = CAST(:status AS text))
                   AND (CAST(:department_id AS uuid) IS NULL OR i.department_id = CAST(:department_id AS uuid))
-                GROUP BY i.id, d.name, d.name_hi, u.full_name, c.full_name, c.username
+                GROUP BY i.id, d.name, d.name_hi, u.full_name, u.username, c.full_name, c.username
                 ORDER BY i.created_at DESC
                 LIMIT 200
             """),

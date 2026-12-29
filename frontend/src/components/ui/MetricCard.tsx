@@ -21,6 +21,11 @@ export type MetricDelta = {
   value: number | string;
   direction?: MetricDeltaDirection;
   label?: string;
+  /**
+   * Which way is good news. A longer wait is not, so its rise is red; "none"
+   * is a change that is neither, such as the number of patients in ED.
+   */
+  good?: "up" | "down" | "none";
 };
 
 export type MetricCardSize = "sm" | "md" | "lg";
@@ -81,15 +86,13 @@ function resolveDeltaDirection(
   return "neutral";
 }
 
-function deltaColors(direction: MetricDeltaDirection) {
-  switch (direction) {
-    case "up":
-      return { color: meridian.success, bg: "var(--success-muted)" };
-    case "down":
-      return { color: meridian.danger, bg: "var(--danger-muted)" };
-    default:
-      return { color: meridian.textSecondary, bg: meridian.muted };
+function deltaColors(direction: MetricDeltaDirection, good: MetricDelta["good"] = "up") {
+  if (direction === "neutral" || good === "none") {
+    return { color: meridian.textSecondary, bg: meridian.muted };
   }
+  return direction === good
+    ? { color: meridian.success, bg: "var(--success-muted)" }
+    : { color: meridian.danger, bg: "var(--danger-muted)" };
 }
 
 function DeltaIcon({ direction }: { direction: MetricDeltaDirection }) {
@@ -182,7 +185,7 @@ export const MetricCard = forwardRef<HTMLDivElement, MetricCardProps>(
     const direction = delta
       ? resolveDeltaDirection(delta.direction, delta.value)
       : null;
-    const colors = direction ? deltaColors(direction) : null;
+    const colors = direction ? deltaColors(direction, delta?.good) : null;
 
     return (
       <Paper

@@ -6,12 +6,15 @@
  * register of everything ordered with how much of it went out. A failed load
  * says so: an empty table would read as "nothing was ordered".
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
+import { TablePager } from "@/components/tables/TablePager";
+import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { usePagedRows } from "@/lib/use-paged-rows";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 import {
   RADIOLOGY_MODALITIES,
@@ -70,7 +73,8 @@ export default function Page() {
   const [testsError, setTestsError] = useState<string | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [partners, setPartners] = useState<Record<string, string>>({});
 
@@ -104,25 +108,37 @@ export default function Page() {
   useEffect(() => { void loadTests(); }, [loadTests]);
   useEffect(() => { void loadRegister(); }, [loadRegister]);
 
+  // The answer shows in the corner of the screen. It was written above the
+  // register, out of sight of the form and the list, so "Add test" looked dead.
   async function run(action: () => Promise<unknown>, done: string) {
     setBusy(true);
     setError(null);
-    setMessage(null);
     try {
       await action();
-      setMessage(done);
+      toast.success(done);
       await loadTests();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("diagnostics.errSave"));
+      const text = reason instanceof ApiError ? reason.message : t("diagnostics.errSave");
+      setError(text);
+      toast.error(text);
     } finally {
       setBusy(false);
     }
   }
 
-  const canAdd =
-    draft.code.trim() && draft.name.trim() && (draft.processing === "in_house" || draft.partner_lab.trim());
+  const missing = {
+    // The server takes letters, digits, ".", "_" and "-". A comma was refused
+    // with a message nobody saw.
+    code: !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(draft.code.trim()),
+    name: !draft.name.trim(),
+    partner: draft.processing === "outsourced" && !draft.partner_lab.trim(),
+    hours: draft.turnaround_hours !== "" && !(Number(draft.turnaround_hours) >= 1 && Number(draft.turnaround_hours) <= 720),
+    price: draft.price.trim() !== "" && !/^\d{1,8}(\.\d{1,2})?$/.test(draft.price.trim()),
+  };
+  const fieldError = (wrong: boolean, id: string, text: string) =>
+    tried && wrong ? <span id={id} className="mt-1 block max-w-44 text-xs text-danger">{text}</span> : null;
 
-  const add = () => run(async () => {
+  const save = () => run(async () => {
     await createDiagnosticTest({
       code: draft.code.trim(),
       name: draft.name.trim(),
@@ -135,7 +151,23 @@ export default function Page() {
       price: draft.price.trim() || null,
     });
     setDraft(EMPTY_DRAFT);
+    setTried(false);
+    setQuery(draft.code.trim());
   }, t("diagnostics.added", { name: draft.name.trim() }));
+
+  const add = () => {
+    setError(null);
+    setTried(true);
+    if (!Object.values(missing).some(Boolean)) void save();
+  };
+
+  const found = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return (tests ?? []).filter((test) =>
+      [test.code, test.name, test.partner_lab ?? ""].some((text) => text.toLowerCase().includes(term)));
+  }, [tests, query]);
+  const list = usePagedRows(found);
+  const ordered = usePagedRows(register?.items ?? []);
 
   const setSite = (test: DiagnosticTest, site: ProcessingSite) => {
     const partner = (partners[test.id] ?? test.partner_lab ?? "").trim();
@@ -153,9 +185,6 @@ export default function Page() {
   return (
     <PageShell>
       <PageHeader title={t("diagnostics.title")} subtitle={t("diagnostics.intro")} />
-
-      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-      {message ? <p role="status" className="text-sm text-success">{message}</p> : null}
 
       <section className="surface-card space-y-4 p-5">
         <h2 className="text-lg font-semibold">{t("diagnostics.registerTitle")}</h2>
@@ -244,7 +273,7 @@ export default function Page() {
                     </tr>
                   </thead>
                   <tbody>
-                    {register?.items.map((row) => (
+                    {ordered.visible.map((row) => (
                       <tr key={row.item_id} className="border-b border-border">
                         <td className="px-3 py-2 whitespace-nowrap">
                           {new Date(row.ordered_at).toLocaleString(locale === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}
@@ -267,6 +296,7 @@ export default function Page() {
                     ))}
                   </tbody>
                 </table>
+                <TablePager {...ordered.pager} />
                 {register?.truncated ? <p className="mt-2 text-xs text-amber-800">{t("diagnostics.truncated")}</p> : null}
               </div>
             )}
@@ -277,16 +307,20 @@ export default function Page() {
       <section className="surface-card space-y-4 p-5">
         <h2 className="text-lg font-semibold">{t("diagnostics.listTitle")}</h2>
         <p className="text-sm text-muted-foreground">{t("diagnostics.listIntro")}</p>
-        <div className="flex flex-wrap items-end gap-3 text-sm">
+        <div className="flex flex-wrap items-start gap-3 text-sm">
           <label htmlFor="diag-draft-code">
             <span className="block text-muted-foreground">{t("diagnostics.code")}</span>
             <input id="diag-draft-code" name="test_code" value={draft.code} maxLength={30} onChange={(e) => setDraft({ ...draft, code: e.target.value })}
-              placeholder="CBC" className="mt-1 w-24 rounded-md border border-border px-2 py-2" />
+              aria-invalid={tried && missing.code} aria-describedby="diag-draft-code-error"
+              placeholder="CBC" className={`mt-1 w-28 rounded-md border px-2 py-2 ${tried && missing.code ? "border-danger" : "border-border"}`} />
+            {fieldError(missing.code, "diag-draft-code-error", t(draft.code.trim() ? "diagnostics.badCode" : "diagnostics.needCode"))}
           </label>
           <label htmlFor="diag-draft-name">
             <span className="block text-muted-foreground">{t("diagnostics.name")}</span>
             <input id="diag-draft-name" name="test_name" value={draft.name} maxLength={160} onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              className="mt-1 w-56 rounded-md border border-border px-2 py-2" />
+              aria-invalid={tried && missing.name} aria-describedby="diag-draft-name-error"
+              className={`mt-1 w-56 rounded-md border px-2 py-2 ${tried && missing.name ? "border-danger" : "border-border"}`} />
+            {fieldError(missing.name, "diag-draft-name-error", t("diagnostics.needName"))}
           </label>
           <label htmlFor="diag-draft-category">
             <span className="block text-muted-foreground">{t("diagnostics.category")}</span>
@@ -325,30 +359,43 @@ export default function Page() {
             <label htmlFor="diag-draft-partner">
               <span className="block text-muted-foreground">{t("diagnostics.partnerLab")}</span>
               <input id="diag-draft-partner" name="test_partner_lab" value={draft.partner_lab} maxLength={160} onChange={(e) => setDraft({ ...draft, partner_lab: e.target.value })}
-                className="mt-1 w-48 rounded-md border border-border px-2 py-2" />
+                aria-invalid={tried && missing.partner} aria-describedby="diag-draft-partner-error"
+                className={`mt-1 w-48 rounded-md border px-2 py-2 ${tried && missing.partner ? "border-danger" : "border-border"}`} />
+              {fieldError(missing.partner, "diag-draft-partner-error", t("diagnostics.needPartner"))}
             </label>
           ) : null}
           <label htmlFor="diag-draft-tat">
             <span className="block text-muted-foreground">{t("diagnostics.tatHours")}</span>
             <input id="diag-draft-tat" name="test_turnaround_hours" value={draft.turnaround_hours} inputMode="numeric" onChange={(e) => setDraft({ ...draft, turnaround_hours: e.target.value.replace(/\D/g, "") })}
-              className="mt-1 w-20 rounded-md border border-border px-2 py-2" />
+              aria-invalid={tried && missing.hours} aria-describedby="diag-draft-tat-error"
+              className={`mt-1 w-20 rounded-md border px-2 py-2 ${tried && missing.hours ? "border-danger" : "border-border"}`} />
+            {fieldError(missing.hours, "diag-draft-tat-error", t("diagnostics.badHours"))}
           </label>
           <label htmlFor="diag-draft-price">
             <span className="block text-muted-foreground">{t("diagnostics.price")}</span>
             <input id="diag-draft-price" name="test_price" value={draft.price} inputMode="decimal" onChange={(e) => setDraft({ ...draft, price: e.target.value.replace(/[^\d.]/g, "") })}
-              className="mt-1 w-24 rounded-md border border-border px-2 py-2" />
+              aria-invalid={tried && missing.price} aria-describedby="diag-draft-price-error"
+              className={`mt-1 w-24 rounded-md border px-2 py-2 ${tried && missing.price ? "border-danger" : "border-border"}`} />
+            {fieldError(missing.price, "diag-draft-price-error", t("diagnostics.badPrice"))}
           </label>
-          <button type="button" disabled={busy || !canAdd} onClick={() => void add()}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={add}
+            className="mt-6 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
             {t("diagnostics.add")}
           </button>
         </div>
 
+        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
         {testsError ? <p role="alert" className="text-sm text-danger">{testsError}</p> : null}
         {tests === null && !testsError ? <p className="text-sm text-muted-foreground">{t("common.loading")}</p> : null}
         {tests && tests.length === 0 ? <p className="text-sm text-amber-800">{t("diagnostics.emptyList")}</p> : null}
         {tests && tests.length > 0 ? (
-          <div className="overflow-x-auto">
+          <div className="space-y-3">
+            <label htmlFor="diag-list-search" className="block text-sm">
+              <span className="block text-muted-foreground">{t("diagnostics.search")}</span>
+              <input id="diag-list-search" name="test_search" type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+                className="mt-1 w-full max-w-sm rounded-md border border-border px-2 py-2" />
+            </label>
+            <div className="overflow-x-auto">
             <table className="min-w-full border-collapse text-sm">
               <thead className="bg-muted">
                 <tr>
@@ -362,7 +409,7 @@ export default function Page() {
                 </tr>
               </thead>
               <tbody>
-                {tests.map((test) => (
+                {list.visible.map((test) => (
                   <tr key={test.id} className={`border-b border-border ${test.is_active ? "" : "opacity-50"}`}>
                     <td className="px-3 py-2 font-mono">{test.code}</td>
                     <td className="px-3 py-2">{test.name}</td>
@@ -404,6 +451,9 @@ export default function Page() {
                 ))}
               </tbody>
             </table>
+            </div>
+            {found.length === 0 ? <p className="text-sm text-muted-foreground">{t("diagnostics.noMatch")}</p> : null}
+            <TablePager {...list.pager} />
           </div>
         ) : null}
       </section>

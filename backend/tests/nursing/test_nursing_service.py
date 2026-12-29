@@ -204,6 +204,7 @@ async def test_fluid_balance_of_an_admission_with_no_records_is_zero(db):
     assert balance == {
         "admission_id": balance["admission_id"],
         "total_intake_ml": 0, "total_output_ml": 0, "net_ml": 0,
+        "entries": [],
     }
 
 

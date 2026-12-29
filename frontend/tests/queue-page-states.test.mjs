@@ -30,6 +30,7 @@ function setup() {
         formatDateTime: (value) => String(value),
         newIdempotencyKey: () => `key-${++keyCounter}`,
       },
+      "@/lib/dates": compile(new URL("../src/lib/dates.ts", import.meta.url), {}),
       "@/features/receptionist/api": Object.fromEntries(names.map((name) => [name, request(name)])),
       "@/features/receptionist/ScanShareDeskModal": { ScanShareDeskModal: () => null },
       "@/components/common/PageHeading": { PageHeading: () => null },
@@ -118,11 +119,11 @@ test("failed side lists say so instead of showing zero", async () => {
   await flush();
 
   button(tree, "Visits Awaiting Token").props.onClick();
-  button(tree, "Stale Visits").props.onClick();
+  button(tree, "Unfinished visits").props.onClick();
   tree = harness.render();
   const text = alerts(tree).join(" | ");
   assert.match(text, /Could not load visits awaiting a token/);
-  assert.match(text, /Could not load stale visits/);
+  assert.match(text, /Could not load the unfinished visits/);
   assert.equal(/\(0\)/.test(content(tree)), false, "no count is shown for a list that failed");
 });
 
@@ -168,17 +169,17 @@ test("reconciliation needs a reason and sends exactly the reviewed visits", asyn
   harness.take("listQueueTokens").resolve({ waiting_count: 0, now_serving: null, items: [] });
   await flush();
 
-  button(tree, "Stale Visits").props.onClick();
+  button(tree, "Unfinished visits").props.onClick();
   tree = harness.render();
-  button(tree, "Reconcile All (2)").props.onClick();
+  button(tree, "Close all (2)").props.onClick();
   tree = harness.render();
-  const confirm = button(tree, "Confirm reconciliation");
+  const confirm = button(tree, "Close these visits");
   assert.equal(confirm.props.disabled, true, "no reason, no reconciliation");
 
   const reason = nodes(tree).find((node) => node.type === "textarea");
   reason.props.onChange({ target: { value: "  Evening review of visits left open  " } });
   tree = harness.render();
-  button(tree, "Confirm reconciliation").props.onClick();
+  button(tree, "Close these visits").props.onClick();
   const sent = harness.take("reconcileStaleVisits");
   assert.deepEqual(sent.args[0], {
     visit_ids: ["s1", "s2"],

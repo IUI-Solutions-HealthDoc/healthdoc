@@ -68,7 +68,6 @@ const RADIOLOGY_COLUMNS: MessageKey[] = [
   "radiology.col.accession",
   "field.patient",
   "radiology.col.scan",
-  "radiology.col.slot",
   "radiology.col.status",
 ];
 
@@ -432,7 +431,12 @@ function RadiologyPageContent() {
                           selected?.id === item.id ? "bg-muted" : ""
                         }`}
                       >
-                        <td className="px-4 py-3 font-mono text-xs">{item.accession_number}</td>
+                        <td className="px-4 py-3 text-xs">
+                          <span className="font-mono">{item.accession_number}</span>
+                          <span className="mt-0.5 block text-muted-foreground">
+                            {item.scheduled_at ? formatDateTime(item.scheduled_at) : t("radiology.ui.noSlotYet")}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 text-sm"><PatientIdentityCell row={item} /></td>
                         <td className="px-4 py-3">
                           <div className="text-sm font-medium">
@@ -443,9 +447,6 @@ function RadiologyPageContent() {
                             {item.modality}
                             {item.machine_id ? ` · ${item.machine_id}` : ""}
                           </div>
-                        </td>
-                        <td className="px-4 py-3 text-xs">
-                          {item.scheduled_at ? formatDateTime(item.scheduled_at) : "—"}
                         </td>
                         <td className="px-4 py-3">
                           <StatusChip status={item.status} />

@@ -60,6 +60,7 @@ function tariffForm(outcomes, revision = null) {
     ),
     "@/components/ui/Modal": { Modal },
     "@/lib/api": { ApiError, formatMoney: (value) => `₹${value}`, newIdempotencyKey: () => `key-${++keys}` },
+    "@/lib/dates": compile(source("lib/dates.ts"), {}),
     "../api/chargeMaster": {
       createTariff: async (payload, key) => {
         sent.push({ payload, key });
@@ -119,7 +120,10 @@ test("a tariff save with an unknown outcome sends the user to the catalogue", as
 test("the tariff form marks what is required and clears an error as it is fixed", () => {
   const form = tariffForm([]);
   form.press("Review tariff");
-  for (const label of Object.keys(VALID)) {
+  const today = compile(source("lib/dates.ts"), {}).localToday();
+  assert.equal(form.field("Effective from").props.value, today, "a new price starts today unless told otherwise");
+  assert.equal(form.field("Effective from").props.required, true);
+  for (const label of Object.keys(VALID).filter((name) => name !== "Effective from")) {
     assert.equal(form.field(label).props.required, true, label);
     assert.equal(form.field(label).props.error, true, label);
     assert.equal(form.field(label).props.slotProps.inputLabel.shrink, true, label);

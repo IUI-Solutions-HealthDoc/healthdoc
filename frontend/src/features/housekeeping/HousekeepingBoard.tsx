@@ -325,8 +325,8 @@ function RaiseForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="grid gap-3 rounded border border-border p-4 text-sm md:grid-cols-6">
-      <p className="font-medium md:col-span-6">{t("housekeeping.raiseTitle")}</p>
+    <form onSubmit={submit} noValidate className="grid gap-3 rounded border border-border p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+      <p className="font-medium sm:col-span-2 lg:col-span-4">{t("housekeeping.raiseTitle")}</p>
       <label>
         <span className="text-muted-foreground">{t("housekeeping.ward")}</span>
         <select value={wardId} onChange={(e) => { setWardId(e.target.value); setBedId(""); }} className="mt-1 w-full rounded-md border border-border px-2 py-1.5">
@@ -357,12 +357,12 @@ function RaiseForm({
           <option value="urgent">{t("housekeeping.priority.urgent")}</option>
         </select>
       </label>
-      <label className="md:col-span-2">
+      <label className="sm:col-span-2 lg:col-span-4">
         <span className="text-muted-foreground">{t("housekeeping.notes")}</span>
         <input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500}
           className="mt-1 w-full rounded-md border border-border px-2 py-1.5" />
       </label>
-      <div className="flex flex-wrap items-center gap-2 md:col-span-6">
+      <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
         <span className="text-xs text-muted-foreground">{t("housekeeping.presetReasons")}:</span>
         {PRESET_REASONS.map((preset) => (
           <button
@@ -384,16 +384,16 @@ function RaiseForm({
         </label>
       </div>
       {bedId && (isolationProtocol || taskType === "terminal_clean") ? (
-        <p className="text-xs text-muted-foreground md:col-span-6">{t("housekeeping.holdsBed")}</p>
+        <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-4">{t("housekeeping.holdsBed")}</p>
       ) : null}
-      <div className="md:col-span-6">
+      <div className="sm:col-span-2 lg:col-span-4">
         <button type="submit" disabled={busy}
           className="rounded-md bg-primary px-3 py-1.5 font-medium text-white disabled:opacity-50">
           {t("housekeeping.raise")}
         </button>
       </div>
-      {error ? <p className="text-sm text-danger md:col-span-6" role="alert">{error}</p> : null}
-      {saved ? <p className="text-sm text-success md:col-span-6" role="status">{saved}</p> : null}
+      {error ? <p className="text-sm text-danger sm:col-span-2 lg:col-span-4" role="alert">{error}</p> : null}
+      {saved ? <p className="text-sm text-success sm:col-span-2 lg:col-span-4" role="status">{saved}</p> : null}
     </form>
   );
 }

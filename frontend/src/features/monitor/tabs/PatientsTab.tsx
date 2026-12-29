@@ -186,7 +186,7 @@ export function PatientsTab() {
           <ResponsiveContainer>
             <BarChart maxBarSize={40} data={waitDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} />
+              <XAxis dataKey="label" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
               <Tooltip />
               <Bar dataKey="visits" name={t("monitor.ops.visits")} fill={C.orange} />
@@ -213,7 +213,7 @@ export function PatientsTab() {
           <ResponsiveContainer>
             <BarChart maxBarSize={40} data={stayDistribution} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={0} />
+              <XAxis dataKey="label" interval={0} angle={-20} textAnchor="end" height={54} tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
               <Tooltip />
               <Bar dataKey="discharges" name={t("monitor.an.discharges")} fill={C.purple} />

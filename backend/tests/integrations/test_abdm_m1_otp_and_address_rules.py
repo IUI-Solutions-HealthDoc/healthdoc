@@ -267,7 +267,10 @@ async def test_the_desk_may_proceed_with_the_address_the_abha_already_has(desk, 
     assert kept.json()["next_step"] == "complete"
     assert len(desk["gateway"].calls) == before, "the chart already held it"
     again = await _post(desk, "/enrol/abha-address/keep", session_id=session_id)
-    assert again.status_code == 404
+    assert again.status_code == 200 and again.json() == kept.json(), "the same press, asked again"
+    desk["client"].headers["Idempotency-Key"] = str(uuid.uuid4())
+    later = await _post(desk, "/enrol/abha-address/keep", session_id=session_id)
+    assert later.status_code == 404
 
 
 async def test_keeping_an_address_the_chart_missed_asks_abdm(desk, db):

@@ -1,9 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Prescription queue (GET /pharmacy/queue)
@@ -381,7 +381,16 @@ class GrnOut(BaseModel):
 
 class IndentItemCreate(BaseModel):
     item_id: UUID
-    quantity_requested: Decimal = Field(gt=0)
+    quantity_requested: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+    @field_validator("quantity_requested")
+    @classmethod
+    def _whole_units(cls, value: Decimal) -> Decimal:
+        # A store hands over whole tablets, vials and packs. Half of one is a
+        # typing slip, and it could never be issued.
+        if value != value.to_integral_value():
+            raise ValueError("Enter a whole number.")
+        return value
 
 
 class IndentCreate(BaseModel):
@@ -400,12 +409,21 @@ class IndentOut(BaseModel):
     department_id: UUID
     status: str
     approved_by: UUID | None
+    decision_reason: str | None = None
     items: list[IndentItemOut]
 
 
 class IndentApprovalRequest(BaseModel):
     approve: bool
-    reason: str | None = None
+    #: Needed for a refusal: the ward has to know what to change.
+    reason: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _a_refusal_says_why(self) -> Self:
+        self.reason = (self.reason or "").strip() or None
+        if not self.approve and self.reason is None:
+            raise ValueError("Give the reason for the refusal.")
+        return self
 
 
 class ReorderAlertItem(BaseModel):
@@ -586,8 +604,10 @@ class IndentListItem(BaseModel):
     department_name: str
     department_name_hi: str | None = None
     status: str
+    #: Whoever decided it: approved or refused, as the status says.
     approved_by: UUID | None
     approved_by_name: str | None
+    decision_reason: str | None = None
     #: Who raised it: the HOD's own indents are shown but not decided by them.
     created_by: UUID | None = None
     created_by_name: str | None = None

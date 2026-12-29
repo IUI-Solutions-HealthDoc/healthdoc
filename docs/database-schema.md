@@ -245,6 +245,7 @@ do not merge out of order.**
 | 0124 | meal_corrections | ALTER meal_services ADD corrected_from, corrected_at, corrected_by → users, correction_reason; CHECK all or none | What a corrected meal record first said, who changed it, when and why. Earlier corrections are filled in from the audit log, and `recorded_by` goes back to the person who recorded the meal. |
 | 0125 | close_finished_orders | data only: UPDATE orders SET status, completed_at, completed_by | Lab and radiology orders whose results were released stayed "placed" or "accepted", so the ward's list of pending orders never got shorter. New ones are closed when the last result is released. |
 | 0126 | dose_entered_in_error | ALTER medication_administration: CHECK on status gains `entered_in_error`, allowed only with correction_of_id | A dose recorded for the wrong patient could only be corrected to "held" or "refused", both of which say something that did not happen. |
+| 0127 | indent_decision_reason | ALTER indents ADD decision_reason text; CHECK on status gains `cancelled` | A refused indent gave no reason and still read "approved by". Whoever raised one could not take it back. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -1097,7 +1098,7 @@ expiry_override_reason text NULL                -- 0013. trg_pharmacy_dispense_i
 **grn** `[Blame]` — `facility_id UUID NOT NULL → facilities · supplier_id → suppliers · invoice_number varchar(50) · received_date date NOT NULL · status varchar(30) (draft|received|verified|cancelled) · purchase_order_id UUID NULL → purchase_orders`
 > `purchase_order_id` remains optional for donations and emergency local purchases. When set, the API enforces facility, supplier, ordered-item and remaining-quantity agreement; verification advances the PO deterministically to `partially_received` or `received`.
 **grn_items** — `grn_id → grn CASCADE · item_id → inventory_items · batch_number · expiry_date · quantity numeric CHECK (>0) · unit_price numeric(12,2) · issue_rate_mrp numeric(12,2) NULL`
-**indents** `[Blame]` — `facility_id UUID NOT NULL → facilities · department_id → departments · status varchar(30) (requested|approved|rejected|issued) · approved_by UUID NULL → users`
+**indents** `[Blame]` — `facility_id UUID NOT NULL → facilities · department_id → departments · status varchar(30) (requested|approved|rejected|issued|cancelled) · approved_by UUID NULL → users · decision_reason text NULL (0127)`
 **indent_items** — `indent_id → indents CASCADE · item_id → inventory_items · quantity_requested numeric CHECK (>0)`
 **adjustments** `[Blame]` — dual sign-off:
 ```

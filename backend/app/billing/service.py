@@ -2286,15 +2286,15 @@ async def create_tariff(
     # duplicate for a general scheme too, even though SQL NULL is not equal.
     if versions and effective_from <= versions[0].effective_from:
         raise TariffOverlap(
-            f"Effective from {effective_from} must be after the latest tariff version's "
-            f"{versions[0].effective_from}. Retired history cannot be reused or back-dated."
+            f"This price must start after {versions[0].effective_from:%d %b %Y}, when the latest version of "
+            f"{charge_code} starts. Retired versions keep their dates and can't be used again."
         )
     open_rows = [row for row in versions if row.is_active and row.effective_to is None]
     if len(open_rows) > 1 or any(
         row.is_active and row.effective_to is not None and row.effective_to >= effective_from
         for row in versions
     ):
-        raise TariffOverlap("Existing tariff ranges overlap this revision. Review the catalogue before changing prices.")
+        raise TariffOverlap("The dates of the existing prices overlap this one. Check the catalogue before changing prices.")
     open_row = open_rows[0] if open_rows else None
 
     if open_row is not None:

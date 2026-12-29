@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Alert, Button, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { Modal } from "@/components/ui/Modal";
 import { ApiError, formatMoney, newIdempotencyKey } from "@/lib/api";
+import { formatDate, localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
 import { createTariff } from "../api/chargeMaster";
 import { CHARGE_CATEGORIES, chargeCategoryLabel } from "../lib/labels";
@@ -29,11 +30,15 @@ function dayAfter(date: string): string {
 export function TariffForm({ revision, onClose, onSaved }: {
   revision: ChargeMaster | null; onClose: () => void; onSaved: () => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  // A price starts today or later. A revision also starts after the version it replaces.
+  const today = localToday();
+  const afterCurrent = revision ? dayAfter(revision.effective_from) : today;
+  const earliest = afterCurrent > today ? afterCurrent : today;
   const [values, setValues] = useState({ charge_code: revision?.charge_code ?? "",
     description: revision?.description ?? "", description_hi: revision?.description_hi ?? "",
     charge_category: revision?.charge_category ?? "",
-    unit_price: "", effective_from: "", scheme_code: revision?.scheme_code ?? "" });
+    unit_price: "", effective_from: earliest, scheme_code: revision?.scheme_code ?? "" });
   const [errors, setErrors] = useState<Record<string, string[] | undefined>>({});
   const [review, setReview] = useState<TariffCreateInput | null>(null);
   const [error, setError] = useState<{ message: string; refused: boolean } | null>(null);
@@ -51,9 +56,11 @@ export function TariffForm({ revision, onClose, onSaved }: {
   function validate() {
     const parsed = tariffFormSchema.safeParse(values);
     if (!parsed.success) { setErrors(parsed.error.flatten().fieldErrors); return; }
-    if (revision && parsed.data.effective_from <= revision.effective_from) {
+    if (parsed.data.effective_from < earliest) {
       setErrors({
-        effective_from: [t("billing.tariff.form.effectiveAfterDate", { date: revision.effective_from })],
+        effective_from: [revision && earliest > today
+          ? t("billing.tariff.form.effectiveAfterDate", { date: formatDate(revision.effective_from, locale) })
+          : t("billing.tariff.form.effectiveNotPast")],
       });
       return;
     }
@@ -105,13 +112,13 @@ export function TariffForm({ revision, onClose, onSaved }: {
         <Typography>{review.description} · {chargeCategoryLabel(t, review.charge_category)}</Typography>
         <Typography>{t("billing.tariff.form.reviewDetails", {
           price: formatMoney(review.unit_price),
-          effectiveFrom: review.effective_from,
+          effectiveFrom: formatDate(review.effective_from, locale),
         })}</Typography>
         <Alert severity="warning">{t("billing.tariff.form.reviewWarning")}</Alert>
       </> : <>
         <Typography variant="body2">{t("billing.tariff.form.hint")}</Typography>
         {revision && <Alert severity="info">{t("billing.tariff.form.revisionInfo", {
-          effectiveFrom: revision.effective_from,
+          effectiveFrom: formatDate(revision.effective_from, locale),
           price: formatMoney(revision.unit_price),
         })}</Alert>}
         <TextField required label={t("billing.tariff.form.chargeCode")} value={values.charge_code} disabled={!!revision}
@@ -148,7 +155,7 @@ export function TariffForm({ revision, onClose, onSaved }: {
           error={!!errors.unit_price} helperText={errors.unit_price?.[0] ?? t("billing.tariff.form.unitPriceHint")}
           onChange={(e) => setField("unit_price", e.target.value)} />
         <TextField required label={t("billing.tariff.form.effectiveFrom")} type="date" value={values.effective_from}
-          slotProps={{ ...SHRUNK, htmlInput: { min: revision ? dayAfter(revision.effective_from) : undefined } }}
+          slotProps={{ ...SHRUNK, htmlInput: { min: earliest } }}
           error={!!errors.effective_from} helperText={errors.effective_from?.[0] ?? t("billing.tariff.form.effectiveFromHint")}
           onChange={(e) => setField("effective_from", e.target.value)} />
         <TextField label={t("billing.tariff.form.schemeCode")} value={values.scheme_code} disabled={!!revision}

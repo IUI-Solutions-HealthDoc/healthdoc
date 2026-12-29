@@ -42,7 +42,10 @@ const STOCK_TABS: Array<{ id: StockTab; labelKey: MessageKey }> = [
 function Inventory() {
   const { t } = useLocale();
   const { user, isLoading: authLoading } = useAuth();
-  const isHod = user?.role === "hod";
+  // The store's own work is the pharmacist's and the admin's. Everyone else
+  // who comes here asks the store for something, or decides such a request.
+  const runsStore = Boolean(user?.roles?.some((role) => role === "pharmacist" || role === "admin"));
+  const isHod = Boolean(user?.roles?.includes("hod"));
   const [tab, setTab] = useState<StockTab>("purchase-orders");
   const [indentPrefill, setIndentPrefill] = useState<DraftLine[] | undefined>(undefined);
   const stockMovement = useRef<HTMLElement>(null);
@@ -50,10 +53,9 @@ function Inventory() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    // HODs come here for their one exclusive action: deciding department
-    // indents. Reorder, expiry, purchasing and receiving reads are deliberately
-    // pharmacist/admin-only and must never be mounted for an HOD.
-    if (authLoading || isHod) return;
+    // Reorder, expiry, purchasing and receiving reads are pharmacist/admin-only
+    // and must never be mounted for a department.
+    if (authLoading || !runsStore) return;
     try {
       const response = await listReorderAlerts();
       setAlerts(response.items);
@@ -61,7 +63,7 @@ function Inventory() {
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : translate("inventory.msg.couldNotLoadInventoryAlerts"));
     }
-  }, [authLoading, isHod]);
+  }, [authLoading, runsStore]);
 
   useEffect(() => {
     void load();
@@ -71,13 +73,13 @@ function Inventory() {
     return <p className="p-6 text-sm text-muted-foreground">{t("common.loading")}</p>;
   }
 
-  if (isHod) {
+  if (!runsStore) {
     return (
       <div className="space-y-6 p-6">
         <div>
           <h1 className="text-3xl font-semibold">{t("inventory.indentsTitle")}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            {t("inventory.hodSubtitle")}
+            {t(isHod ? "inventory.hodSubtitle" : "inventory.staffIndentsSubtitle")}
           </p>
         </div>
         <IndentWorkspace />
@@ -116,8 +118,10 @@ function Inventory() {
         ) : null}
         {alerts && alerts.length > 0 ? (
           <div className="surface-card overflow-hidden">
+            {/* Its own scroll box: forty low items pushed the store's tabs off the page. */}
+            <div className="max-h-80 overflow-auto">
             <table className="min-w-full border-collapse text-sm">
-              <thead className="bg-muted">
+              <thead className="sticky top-0 bg-muted">
                 <tr>
                   <th className="px-4 py-3 text-left">{t("inventory.col.item")}</th>
                   <th className="px-4 py-3 text-right">{t("inventory.col.currentStock")}</th>
@@ -138,6 +142,7 @@ function Inventory() {
                 ))}
               </tbody>
             </table>
+            </div>
             <div className="border-t border-border p-3">
               <button
                 type="button"
@@ -146,7 +151,8 @@ function Inventory() {
                   setIndentPrefill(alerts.map((item) => ({
                     item_id: item.item_id,
                     item_name: item.item_name,
-                    quantity_requested: shortfall(item.reorder_level, item.current_stock),
+                    // Whole units only: the store can't hand over part of one.
+                    quantity_requested: String(Math.ceil(Number(shortfall(item.reorder_level, item.current_stock)))),
                   })));
                   setTab("indents");
                   stockMovement.current?.scrollIntoView({ behavior: "smooth", block: "start" });
