@@ -370,6 +370,7 @@ async def cancel_scan(
         reason=payload.reason.strip(),
     )
     await db.flush()
+    await close_order_if_fulfilled(db, item.order_id, actor_id=current_db_user.id)
     await db.refresh(item)
     return item
 
@@ -943,7 +944,7 @@ async def upload_order_attachment(
     if len(data) > MAX_FILE_SIZE_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=f"File exceeds maximum allowed size of {MAX_FILE_SIZE_BYTES} bytes",
+            detail=f"This file is too large. The limit is {MAX_FILE_SIZE_BYTES // (1024 * 1024)} MB.",
         )
 
     # The bytes decide. The browser's own label and the file name were accepted
@@ -954,7 +955,7 @@ async def upload_order_attachment(
     if mime_type not in ALLOWED_RADIOLOGY_MIMES:
         raise HTTPException(
             status_code=415,
-            detail="Unsupported attachment format. Upload JPEG, PNG, WebP, PDF, or DICOM (.dcm) files only.",
+            detail="This file type can't be attached. Choose a JPEG, PNG, WebP, PDF or DICOM (.dcm) file.",
         )
     scan_status = await require_clean(
         data, facility_id=current_db_user.facility_id, user_id=current_db_user.id

@@ -275,6 +275,8 @@ async def test_specimen_lifecycle_and_recollection(db):
     # Verify original item transitioned to recollected
     await db.refresh(item)
     assert item.specimen_status == "recollected"
+    # Closed, so it leaves the worklist and the order can complete on the new sample.
+    assert item.status == "cancelled"
 
     # 5. Check specimen audit event stream
     events = await list_specimen_events(current_db_user=tech_curr, item_id=item.id, db=db)

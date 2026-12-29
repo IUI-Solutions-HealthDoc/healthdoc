@@ -162,6 +162,10 @@ function RadiologyPageContent() {
   }, []);
   const [findings, setFindings] = useState("");
   const [impression, setImpression] = useState("");
+  // A template would replace a written report with one press.
+  const hasOwnText =
+    (findings.trim() !== "" || impression.trim() !== "") &&
+    !REPORT_TEMPLATES.some((tpl) => tpl.findings === findings && tpl.impression === impression);
   const [pacsStudyUid, setPacsStudyUid] = useState("");
   const [contrastUsed, setContrastUsed] = useState(false);
   const [radiationDose, setRadiationDose] = useState("");
@@ -794,15 +798,19 @@ function RadiologyPageContent() {
                             <button
                               key={tpl.id}
                               type="button"
+                              disabled={hasOwnText}
                               onClick={() => {
                                 setFindings(tpl.findings);
                                 setImpression(tpl.impression);
                               }}
-                              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+                              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
                             >
                               {tpl.label}
                             </button>
                           ))}
+                          {hasOwnText ? (
+                            <span className="text-xs text-muted-foreground">{t("radiology.templateNeedsEmpty")}</span>
+                          ) : null}
                         </div>
                       )}
                       <label className="block space-y-1 text-sm">
@@ -1026,7 +1034,7 @@ function RadiologyPageContent() {
                 </div>
 
                 {attachmentError && (
-                  <p className="mb-2 text-xs text-danger">{attachmentError}</p>
+                  <p role="alert" className="mb-2 text-xs text-danger">{attachmentError}</p>
                 )}
 
                 {attachmentsLoading ? (

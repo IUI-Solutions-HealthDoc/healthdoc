@@ -4097,8 +4097,8 @@ export const en = {
   "lab.ui.linkedRecollection": "Linked Recollection",
   "lab.ui.specimenTimeline": "Specimen Timeline",
   "lab.ui.specimenRejected": "Specimen Rejected:",
-  "lab.ui.theCollectedSampleDidNotMeet": "The collected sample did not meet lab quality standards. Order a linked recollection to notify phlebotomy.",
-  "lab.ui.orderRecollectionSpawnLinkedSpecimen": "Order Recollection (Spawn Linked Specimen)",
+  "lab.ui.theCollectedSampleDidNotMeet": "This sample can't be used for the test. Order a new one; it gets its own number.",
+  "lab.ui.orderRecollectionSpawnLinkedSpecimen": "Order a new sample",
   "lab.ui.sampleVerifiedReadyForBenchTesting": "✓ Sample verified & ready for bench testing",
   "lab.ui.rejectOnBenchDefect": "Reject on Bench Defect",
   "lab.ui.sampleBarcode": "Sample barcode",
@@ -6730,6 +6730,7 @@ export const en = {
   "lab.resultStatus.final": "released",
   "lab.resultStatus.corrected": "corrected",
   "lab.critical.takenBack": "The lab took this value back for correction. Go by the new result, or call the lab.",
+  "radiology.templateNeedsEmpty": "Clear the text first to use a template.",
 } as const;
 
 export type MessageKey = keyof typeof en;

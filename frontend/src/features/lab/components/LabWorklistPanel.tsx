@@ -469,10 +469,14 @@ export function LabWorklistPanel() {
     setBusy(true);
     setError(null);
     try {
-      const newLinkedItem = await recollectLabSpecimen(selected.id);
-      setMessage(translate("lab.msg.recollectionOrderedNewLinkedAccessionAccession", undefined, { accession_number: newLinkedItem.accession_number }));
-      void load();
-      selectRow(newLinkedItem);
+      const created = await recollectLabSpecimen(selected.id);
+      // The reply has no patient or order details, and the new sample may
+      // belong on another page: without this row the panel just closed.
+      const known = Object.fromEntries(Object.entries(created).filter(([, value]) => value != null));
+      const newSample = { ...selected, barcode: null, collected_at: null, rejection_reason: null, ...known };
+      setRows((current) => [newSample, ...(current ?? [])]);
+      selectRow(newSample);
+      setMessage(translate("lab.msg.recollectionOrderedNewLinkedAccessionAccession", undefined, { accession_number: created.accession_number }));
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : translate("lab.msg.failedToOrderSpecimenRecollection"));
     } finally {
@@ -924,7 +928,7 @@ export function LabWorklistPanel() {
             </div>
           ) : null}
 
-          {canManageResults && selected.status === "in_progress" ? (
+          {canManageResults && selected.status === "in_progress" && selected.specimen_status !== "rejected" ? (
             analytes === null ? (
               <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
             ) : analytes.length > 0 ? (

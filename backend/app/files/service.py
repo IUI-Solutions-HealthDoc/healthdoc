@@ -121,7 +121,7 @@ async def upload_file(
     if not data:
         raise HTTPException(422, "Empty file")
     if len(data) > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(413, f"File exceeds the {MAX_FILE_SIZE_BYTES} byte limit")
+        raise HTTPException(413, f"This file is too large. The limit is {MAX_FILE_SIZE_BYTES // (1024 * 1024)} MB.")
 
     content_type = sniff_content_type(data)
     if content_type is None:

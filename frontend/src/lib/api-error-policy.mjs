@@ -211,7 +211,8 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
  * an id, markup or a stack is not.
  */
 function plainDetailMessage(code, payload) {
-  if (![400, 404, 409, 422].includes(code)) return undefined;
+  // 413 and 415 are a file that is too large or of the wrong kind.
+  if (![400, 404, 409, 413, 415, 422].includes(code)) return undefined;
   const text = typeof payload === "string" ? payload : payload && typeof payload === "object" && typeof payload.detail === "string" ? payload.detail : undefined;
   if (!text) return undefined;
   const trimmed = text.trim();

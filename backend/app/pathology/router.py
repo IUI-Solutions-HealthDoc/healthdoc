@@ -413,6 +413,9 @@ async def specimen_recollect(
         )
 
     item.specimen_status = "recollected"
+    # The new sample takes over. Left "in progress", the old one stayed on the
+    # worklist for good and the order never closed, whatever the new one gave.
+    item.status = "cancelled"
 
     recollected_acc = await allocate_accession_number(
         db, prefix=LAB, facility_id=current_db_user.facility_id

@@ -4082,8 +4082,8 @@ export const hi = {
   "lab.ui.linkedRecollection": "जुड़ा हुआ पुनः संग्रह",
   "lab.ui.specimenTimeline": "नमूने की समयरेखा",
   "lab.ui.specimenRejected": "नमूना अस्वीकृत:",
-  "lab.ui.theCollectedSampleDidNotMeet": "लिया गया नमूना लैब के गुणवत्ता मानकों पर खरा नहीं उतरा। फ़्लेबोटॉमी को सूचित करने के लिए जुड़ा पुनः संग्रह ऑर्डर करें।",
-  "lab.ui.orderRecollectionSpawnLinkedSpecimen": "पुनः संग्रह ऑर्डर करें (जुड़ा नमूना बनाएँ)",
+  "lab.ui.theCollectedSampleDidNotMeet": "इस नमूने से जाँच नहीं हो सकती। नया नमूना मँगाएँ; उसे अपना नंबर मिलेगा।",
+  "lab.ui.orderRecollectionSpawnLinkedSpecimen": "नया नमूना मँगाएँ",
   "lab.ui.sampleVerifiedReadyForBenchTesting": "✓ नमूना सत्यापित और जाँच के लिए तैयार",
   "lab.ui.rejectOnBenchDefect": "दोष के कारण अस्वीकार करें",
   "lab.ui.sampleBarcode": "नमूने का बारकोड",
@@ -6715,4 +6715,5 @@ export const hi = {
   "lab.resultStatus.final": "जारी",
   "lab.resultStatus.corrected": "संशोधित",
   "lab.critical.takenBack": "लैब ने यह मान सुधार के लिए वापस लिया है। नया परिणाम देखें या लैब को फ़ोन करें।",
+  "radiology.templateNeedsEmpty": "टेम्पलेट लगाने के लिए पहले लिखा हुआ मिटाएँ।",
 } as const satisfies Record<MessageKey, string>;
