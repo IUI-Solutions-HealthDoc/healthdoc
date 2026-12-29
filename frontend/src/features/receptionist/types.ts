@@ -102,6 +102,7 @@ export interface PatientSearchResult {
   /** Every criterion this patient matched, matched_on first. */
   matched_fields?: string[];
   merged_from_uhid?: string | null;
+  photo_file_id?: string | null;
 }
 
 export interface PatientSearchResponse {

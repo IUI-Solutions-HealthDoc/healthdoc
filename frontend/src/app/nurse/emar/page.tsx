@@ -12,6 +12,7 @@ import MedicationAdministrationModal, {
   PrescriptionOption,
 } from "@/features/nurse/components/MedicationAdministrationModal";
 import { PageHeading } from "@/components/common/PageHeading";
+import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
 import { useLocale } from "@/lib/i18n";
 
 interface Admission {
@@ -246,6 +247,10 @@ function EmarPageContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {selectedAdmission && (
+        <PatientAllergyBanner key={selectedAdmission.patient_id} patientId={selectedAdmission.patient_id} />
       )}
 
       {selected && records === null && !error && (

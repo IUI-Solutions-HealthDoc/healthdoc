@@ -258,7 +258,7 @@ export async function stepUpWithKeycloak(redirectUri?: string): Promise<void> {
   const kc = getKeycloak();
   const authenticated = await initKeycloak();
   if (!authenticated) {
-    throw new Error("Sign in with Keycloak before requesting emergency access.");
+    throw new Error("Sign in before requesting emergency access.");
   }
   await kc.login({
     redirectUri: safeReturnUrl(redirectUri ?? window.location.href, window.location.origin),

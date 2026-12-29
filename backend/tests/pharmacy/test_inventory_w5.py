@@ -26,6 +26,7 @@ from app.pharmacy.service import (
     create_indent,
     get_reorder_alerts,
     issue_indent,
+    list_grns,
     verify_grn,
 )
 
@@ -337,3 +338,49 @@ async def test_adjustment_rejection_does_not_touch_stock(db_session, inventory_s
         )
     ).mappings().first()
     assert after["quantity"] == before["quantity"]
+
+
+@pytest.mark.asyncio
+async def test_an_admin_approves_what_the_hod_asked_for_but_does_not_also_issue_it(db_session, inventory_seed):
+    """An HOD can't approve their own request, and a department has one HOD."""
+    seed = inventory_seed
+    admin, facility = seed["second_pharmacist_id"], seed["facility_id"]
+    indent = await create_indent(
+        db_session,
+        IndentCreate(
+            department_id=seed["department_id"],
+            items=[IndentItemCreate(item_id=seed["medicine_id"], quantity_requested=Decimal("4"))],
+        ),
+        current_user_id=seed["hod_id"],
+        facility_id=facility,
+    )
+    with pytest.raises(HTTPException) as own:
+        await approve_indent(db_session, indent.id, IndentApprovalRequest(approve=True),
+                             current_user_id=seed["hod_id"], facility_id=facility)
+    assert own.value.status_code in (403, 409)
+
+    approved = await approve_indent(db_session, indent.id, IndentApprovalRequest(approve=True),
+                                    current_user_id=admin, facility_id=facility,
+                                    decides_for_any_department=True)
+    assert approved.status == "approved"
+    with pytest.raises(HTTPException) as both:
+        await issue_indent(db_session, indent.id, current_user_id=admin, facility_id=facility)
+    assert (both.value.status_code, both.value.detail["code"]) == (409, "approver_cannot_issue")
+    issued = await issue_indent(db_session, indent.id, current_user_id=seed["pharmacist_id"], facility_id=facility)
+    assert issued.status == "issued"
+
+
+@pytest.mark.asyncio
+async def test_whoever_checks_a_delivery_sees_item_batch_expiry_and_quantity(db_session, inventory_seed):
+    seed, expiry = inventory_seed, date.today() + timedelta(days=200)
+    line = {"item_id": seed["medicine_id"], "quantity": Decimal("50"), "unit_price": Decimal("2.50")}
+    await create_grn(
+        db_session,
+        GrnCreate(supplier_id=seed["supplier_id"], received_date=date.today(), items=[
+            GrnItemCreate(batch_number="SEEN-1", expiry_date=expiry, **line)]),
+        current_user_id=seed["pharmacist_id"], facility_id=seed["facility_id"],
+    )
+    [receipt] = (await list_grns(db_session, facility_id=seed["facility_id"])).items
+    [shown] = receipt.items
+    assert (shown.item_name, shown.batch_number, shown.expiry_date, shown.quantity) == (
+        "Test Paracetamol", "SEEN-1", expiry, Decimal("50"))

@@ -108,6 +108,9 @@ class MedicationAdministration(Base, UUIDPk, Timestamps, Blame):
         CheckConstraint(
             "status = 'given' OR (reason IS NOT NULL AND length(trim(reason)) > 0)",
             name="reason_required"),
+        CheckConstraint(
+            "status <> 'entered_in_error' OR correction_of_id IS NOT NULL",
+            name="error_is_correction"),
         Index("ix_medication_administration_admission_at", "admission_id", "administered_at"),
         Index("ix_medication_administration_item", "prescription_item_id"),
         Index("ix_medication_administration_correction", "correction_of_id"),

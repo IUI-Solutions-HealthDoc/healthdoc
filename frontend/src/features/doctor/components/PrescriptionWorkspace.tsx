@@ -12,8 +12,9 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { meridian } from "@/styles/theme";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
+import { usePrescriberRegistration } from "../hooks/usePrescriberRegistration";
 import { usePrescription } from "../hooks/usePrescription";
-import { formatAgeSex, formatDateTime, frequencyLabel, routeLabel } from "../lib/formatters";
+import { formatAgeSex } from "../lib/formatters";
 import { doctorPanelSx, doctorButtonSx } from "../panelSx";
 import type { ActiveEncounter, DraftPrescriptionItem, EncounterContext, Medicine } from "../types";
 import { AlternativeMedicinePanel } from "./AlternativeMedicinePanel";
@@ -22,6 +23,7 @@ import { PharmacyStockPanel } from "./PharmacyStockPanel";
 import { PrescriptionItemRow } from "./PrescriptionItemRow";
 import { PrescriptionPrintView } from "./PrescriptionPrintView";
 import { SafetyBanner } from "./SafetyBanner";
+import { SavedPrescriptions } from "./SavedPrescriptions";
 import { ALLERGY_OVERRIDE_REASON_MIN } from "../constants";
 import { useLocale } from "@/lib/i18n";
 
@@ -36,6 +38,7 @@ export interface PrescriptionWorkspaceProps {
 /** Week 4 — e-Prescription: search, dosage/frequency/route, SOS, safety banners, print. */
 export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorkspaceProps) {
   const { user: currentUser } = useCurrentUser();
+  const registration = usePrescriberRegistration(context.provider_name);
   const {
     items,
     notes,
@@ -59,6 +62,7 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
 
   const [pickOpen, setPickOpen] = React.useState(false);
   const [stockOpen, setStockOpen] = React.useState(false);
+  const [printingSaved, setPrintingSaved] = React.useState(false);
   const [replacingItem, setReplacingItem] = React.useState<DraftPrescriptionItem | null>(null);
   const [stockAltSource, setStockAltSource] = React.useState<Medicine | null>(null);
   const { t, localizeField } = useLocale();
@@ -234,55 +238,9 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
       {savedPrescriptions.length > 0 && (
         <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 1.5 }}>
           <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>
-            Saved Prescriptions ({savedPrescriptions.length})
+            {t("doctor.savedPrescriptions.title", { count: savedPrescriptions.length })}
           </Typography>
-          <Stack spacing={1.5}>
-            {savedPrescriptions.map((rx) => (
-              <Box
-                key={rx.id}
-                sx={{
-                  borderRadius: "12px",
-                  border: `1px solid ${meridian.border}`,
-                  backgroundColor: meridian.surface,
-                  p: 1.5,
-                }}
-              >
-                <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mb: 0.75 }}>
-                  Saved {formatDateTime(rx.created_at)}
-                </Typography>
-                <Stack spacing={0.5}>
-                  {rx.items.map((item) => (
-                    <Typography key={item.id} sx={{ fontSize: "0.8125rem" }}>
-                      <strong>{item.medicine_name}</strong>
-                      {[
-                        item.dosage,
-                        item.frequency ? frequencyLabel(item.frequency) : null,
-                        item.duration_days ? `${item.duration_days}d` : null,
-                        item.route ? routeLabel(item.route) : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")
-                        ? ` — ${[
-                            item.dosage,
-                            item.frequency ? frequencyLabel(item.frequency) : null,
-                            item.duration_days ? `${item.duration_days}d` : null,
-                            item.route ? routeLabel(item.route) : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}`
-                        : ""}
-                      {item.instructions ? ` (${item.instructions})` : ""}
-                    </Typography>
-                  ))}
-                </Stack>
-                {rx.notes && (
-                  <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 0.75 }}>
-                    Notes: {rx.notes}
-                  </Typography>
-                )}
-              </Box>
-            ))}
-          </Stack>
+          <SavedPrescriptions prescriptions={savedPrescriptions} context={context} onPrinting={setPrintingSaved} />
         </Box>
       )}
 
@@ -358,16 +316,19 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
           />
         ) : null}
       </Modal>
-      <PrescriptionPrintView
-        facilityName={facilityName}
-        context={context}
-        items={items}
-        notes={notes}
-        allergyNames={alerts
-          .filter((a) => a.kind !== "uncheckable")
-          .map((a) => a.allergy?.substance_text)
-          .filter((s): s is string => Boolean(s))}
-      />
+      {printingSaved ? null : (
+        <PrescriptionPrintView
+          facilityName={facilityName}
+          registration={registration}
+          context={context}
+          items={items}
+          notes={notes}
+          allergyNames={alerts
+            .filter((a) => a.kind !== "uncheckable")
+            .map((a) => a.allergy?.substance_text)
+            .filter((s): s is string => Boolean(s))}
+        />
+      )}
     </Box>
   );
 }

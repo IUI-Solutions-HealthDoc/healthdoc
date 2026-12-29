@@ -105,6 +105,7 @@ from app.billing.schemas import (
     SchemeBreakdownResponse,
 )
 from app.common.enums import ChargeCategory, DispenseStatus, PaymentStatus, ResultStatus
+from app.pathology.test_codes import derive_test_code
 
 TWO_PLACES = Decimal("0.01")
 
@@ -439,7 +440,9 @@ async def _aggregate_lab_charges(
             continue
         lines.append(
             await _department_charge(
-                db, context, category=ChargeCategory.LAB, code=row.test_code,
+                db, context, category=ChargeCategory.LAB,
+                # Orders from before a typed name got a code of its own.
+                code=row.test_code or derive_test_code(row.test_name) or "LAB_OTHER",
                 reference_type="lab_order_items",
                 reference_id=row.id,
                 description=row.test_name,
@@ -1250,7 +1253,11 @@ async def issue_invoice(
     # invoice issued for the registration fee alone (QA 12 Oct 2026); they
     # could never be billed afterwards.
     pending = await aggregate_unbilled_charges(db, invoice.visit_id, invoice.id)
-    unpriced = [line.description for line in pending if not line.priced]
+    # The code is what the tariff has to carry, so it is named with the charge.
+    unpriced = [
+        f"{line.description} (code {line.charge_code})" if line.charge_code else line.description
+        for line in pending if not line.priced
+    ]
     unbuilt = [line.description for line in pending if line.priced]
     if unpriced:
         raise HTTPException(

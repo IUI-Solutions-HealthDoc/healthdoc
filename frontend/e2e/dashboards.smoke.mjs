@@ -312,6 +312,7 @@ const ROLE_DASHBOARDS = [
       { path: "/ot", expectCalls: true },
       { path: "/programs", expectCalls: true },
       { path: "/blood-bank", expectCalls: true },
+      { path: "/inventory", expectCalls: true },
       { path: "/forms", expectCalls: true },
       { path: "/admin/integration", expectCalls: true },
     ],
@@ -410,7 +411,7 @@ async function signIn(page, role) {
   const clicked = await page.evaluate(() => {
     const button = [...document.querySelectorAll("button")].find(
       (candidate) =>
-        !candidate.disabled && candidate.textContent?.includes("Sign in with Keycloak"),
+        !candidate.disabled && candidate.textContent?.includes("Sign in to HealthDoc"),
     );
     button?.click();
     return Boolean(button);

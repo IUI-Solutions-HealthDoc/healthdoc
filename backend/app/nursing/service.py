@@ -111,6 +111,10 @@ async def list_vitals(
     return list(rows.scalars().all())
 
 
+#: A second "given" for one prescription line inside this window is asked about.
+REPEAT_DOSE_WINDOW = timedelta(hours=1)
+
+
 async def record_administration(
     db: AsyncSession, payload: MedicationAdministrationCreate, *, recorded_by: uuid.UUID
 ) -> MedicationAdministration:
@@ -141,6 +145,14 @@ async def record_administration(
     if item.status == "stopped":
         raise HTTPException(409, "Cannot administer dose: prescription item has been stopped")
 
+    # Doses that a later entry corrected no longer count on their own.
+    corrected = select(MedicationAdministration.correction_of_id).where(
+        MedicationAdministration.prescription_item_id == payload.prescription_item_id,
+        MedicationAdministration.correction_of_id.is_not(None),
+    )
+    withdrawn = corrected.where(
+        MedicationAdministration.status == MedicationAdministrationStatus.ENTERED_IN_ERROR.value)
+
     # 2. Concurrency safeguard: prevent duplicate dose for same schedule (#HD-17)
     if payload.scheduled_at is not None and not (payload.is_correction or payload.correction_of_id):
         existing = (
@@ -149,6 +161,7 @@ async def record_administration(
                     MedicationAdministration.prescription_item_id == payload.prescription_item_id,
                     MedicationAdministration.scheduled_at == payload.scheduled_at,
                     MedicationAdministration.is_correction.is_(False),
+                    MedicationAdministration.id.not_in(withdrawn),
                 ).limit(1)
             )
         ).scalars().first()
@@ -157,6 +170,33 @@ async def record_administration(
                 409,
                 f"A dose for this scheduled time was already recorded at {existing.administered_at.isoformat()}",
             )
+
+    # The check above needs a scheduled time, which the ward screen doesn't send:
+    # the same dose was saved twice within a minute without a word (FT walkthrough,
+    # Dec 2026). A second dose inside the hour is sometimes right, so it is asked
+    # about rather than refused for good.
+    if (payload.status == MedicationAdministrationStatus.GIVEN.value and not payload.confirm_repeat
+            and not (payload.is_correction or payload.correction_of_id)):
+        given_at = payload.administered_at or datetime.now(timezone.utc)
+        recent = (
+            await db.execute(
+                select(MedicationAdministration.administered_at).where(
+                    MedicationAdministration.prescription_item_id == payload.prescription_item_id,
+                    MedicationAdministration.admission_id == payload.admission_id,
+                    MedicationAdministration.status == MedicationAdministrationStatus.GIVEN.value,
+                    MedicationAdministration.id.not_in(corrected),
+                    MedicationAdministration.administered_at > given_at - REPEAT_DOSE_WINDOW,
+                    MedicationAdministration.administered_at < given_at + REPEAT_DOSE_WINDOW,
+                ).order_by(MedicationAdministration.administered_at.desc()).limit(1)
+            )
+        ).scalar_one_or_none()
+        if recent is not None:
+            raise HTTPException(409, {
+                "code": "dose_recently_given",
+                "message": "This medicine is already recorded as given within the last hour. "
+                           "Check the chart, and confirm if it is really given again.",
+                "given_at": recent.isoformat(),
+            })
 
     # 3. Dose correction verification: points to existing row, same admission/item (#HD-17)
     if payload.is_correction or payload.correction_of_id is not None:

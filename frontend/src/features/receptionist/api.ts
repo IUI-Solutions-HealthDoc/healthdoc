@@ -521,13 +521,10 @@ export async function uploadPatientPhoto(
   });
 }
 
-/** Retrieve presigned download URL for patient photo. */
-export function getPatientPhoto(
-  patientId: string,
-): Promise<{ photo_file_id: string; download_url?: string; status: string }> {
-  return api<{ photo_file_id: string; download_url?: string; status: string }>(
-    `/patients/${patientId}/photo`,
-  );
+/** The patient photo itself. Read through the application because the page's
+ * content policy does not load images from the file store's own address. */
+export function getPatientPhoto(patientId: string): Promise<Blob> {
+  return downloadBlob(`/patients/${patientId}/photo/content`);
 }
 
 /** Remove patient photograph. */

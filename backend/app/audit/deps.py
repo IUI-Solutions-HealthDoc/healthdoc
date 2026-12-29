@@ -47,7 +47,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.context import AuditActor, set_current_actor
@@ -168,3 +168,30 @@ async def get_current_actor_dependency(
     )
     set_current_actor(actor)
     return actor
+
+
+async def record_platform_actor(
+    request: Request,
+    user: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    """Name the platform administrator in the audit rows of a hospital.
+
+    Creating a hospital's first admin wrote "Create users" with nobody behind
+    it. A platform login may have no row in `users` (it belongs to no
+    hospital), so unlike get_current_actor_dependency this doesn't refuse the
+    request then: the row carries the role and the address instead.
+    """
+    # Imported here: app.audit sits under every module and must not load their
+    # models at import time.
+    from app.users.models import User
+
+    user_id = (await session.execute(select(User.id).where(User.keycloak_sub == user.sub))).scalar_one_or_none()
+    set_current_actor(
+        AuditActor(
+            user_id=user_id,
+            role=select_acting_role(user.roles),
+            ip_address=client_address(request),
+            device_id=request.headers.get("x-device-id"),
+        )
+    )

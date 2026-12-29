@@ -160,6 +160,7 @@ export interface GrnListRow {
   created_by?: string | null;
   created_by_name?: string | null;
   line_count: number;
+  items: Array<{ item_name: string; batch_number: string | null; expiry_date: string | null; quantity: string }>;
   created_at: string;
   updated_at: string;
 }

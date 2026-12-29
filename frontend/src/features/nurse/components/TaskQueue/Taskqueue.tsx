@@ -140,7 +140,7 @@ export default function TaskQueue({
               <th className="px-4 py-3 text-left">{t("nurse.taskColStatus")}</th>
               <th className="px-4 py-3 text-left">{t("nurse.taskColOrdered")}</th>
               <th className="px-4 py-3 text-left">{t("nurse.taskColAccepted")}</th>
-              <th className="px-4 py-3 text-left">{t("nurse.taskColAction")}</th>
+              <th className="sticky right-0 bg-muted px-4 py-3 text-left">{t("nurse.taskColAction")}</th>
             </tr>
           </thead>
 
@@ -161,7 +161,7 @@ export default function TaskQueue({
                     {order.patient_name ? (
                       <>
                         <span className="font-medium">{order.patient_name}</span>
-                        <span className="block text-xs text-muted-foreground">
+                        <span className="block min-w-[13rem] text-xs text-muted-foreground">
                           {[
                             order.patient_uhid,
                             formatAge(order.patient_age_years),
@@ -199,7 +199,7 @@ export default function TaskQueue({
                   >
                     {acceptedLabel ?? "—"}
                   </td>
-                  <td className="px-4 py-3 text-sm">
+                  <td className="sticky right-0 bg-card px-4 py-3 text-sm">
                     <div className="flex flex-wrap items-center gap-2">
                       {canAccept ? (
                         <button
@@ -223,7 +223,7 @@ export default function TaskQueue({
                           className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
                           title={t("nurse.taskDoneInDepartment")}
                         >
-                          Dept. fulfillment
+                          {t("nurse.taskByDepartment")}
                         </span>
                       ) : null}
                     </div>

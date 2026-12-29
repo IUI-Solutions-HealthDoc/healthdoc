@@ -6,14 +6,14 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.appointments import requests as appointment_requests
 from app.appointments.models import Appointment, AppointmentRequest
 from app.auth.deps import CurrentDbUser, require_roles
-from app.common.enums import AccessChannel
+from app.common.enums import AccessChannel, GrievanceType, ResultStatus
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
@@ -23,7 +23,10 @@ from app.common.idempotency import (
 from app.common.patient_scope import facility_today
 from app.consent.models import ConsentPurpose, ConsentRecord, DataAccessLog
 from app.departments.models import Department
+from app.dpdp import service as dpdp
+from app.dpdp.models import PatientGrievance
 from app.opd.models import Encounter, Visit
+from app.pathology.result_rows import result_rows
 from app.patients.models import Patient, PatientPortalBinding
 from app.patients.portal_router import ActivePatientBinding, DbSession
 from app.users.models import Facility, User
@@ -203,6 +206,35 @@ class MyDocumentItem(BaseModel):
     details: Any | None = None
 
 
+#: Only a verified result is the patient's to read. An entered result still
+#: waits for a second lab professional.
+_RELEASED_RESULTS = (ResultStatus.FINAL.value, ResultStatus.CORRECTED.value)
+
+
+def _prescription_items(items) -> list[dict[str, Any]]:
+    """What the doctor wrote. A field left empty stays empty: the portal used to
+    show every medicine as "Oral, 5 days, after food"."""
+    return [
+        {
+            "medicine_name": it.medicine_name,
+            "dosage": it.dosage,
+            "route": it.route,
+            "frequency": it.frequency,
+            "duration_days": it.duration_days,
+            "instructions": it.instructions,
+            "status": it.status,
+        }
+        for it in items
+    ]
+
+
+def _place(facility: Facility | None) -> str | None:
+    """Block and district, the only address parts a facility record has."""
+    if facility is None:
+        return None
+    return ", ".join(part for part in (facility.block, facility.district) if part) or None
+
+
 class MyDocumentsOut(BaseModel):
     total: int
     limit: int
@@ -281,16 +313,7 @@ async def get_my_documents(
                     facility_name=fac_name,
                     status="released",
                     summary=summary,
-                    details=[
-                        {
-                            "medicine_name": it.medicine_name,
-                            "dosage": it.dosage,
-                            "frequency": it.frequency,
-                            "duration": getattr(it, "duration", None),
-                            "instructions": getattr(it, "instructions", None),
-                        }
-                        for it in items
-                    ],
+                    details=_prescription_items(items),
                 )
             )
 
@@ -308,7 +331,8 @@ async def get_my_documents(
                 .where(
                     Order.patient_id == pid,
                     LabResult.is_current.is_(True),
-                    LabOrderItem.status.in_(["completed", "released", "approved"]),
+                    Order.facility_id == binding.facility_id,
+                    LabResult.status.in_(_RELEASED_RESULTS),
                 )
                 .order_by(LabResult.created_at.desc())
             )
@@ -324,7 +348,7 @@ async def get_my_documents(
                     facility_name=fac_name,
                     status="released",
                     summary=f"Sample: {item.sample_type} | Accession: {item.accession_number}",
-                    details=result.result_data if hasattr(result, "result_data") else {},
+                    details={"rows": result_rows(result.result_data)},
                 )
             )
 
@@ -342,7 +366,8 @@ async def get_my_documents(
                 .where(
                     Order.patient_id == pid,
                     RadiologyReport.is_current.is_(True),
-                    RadiologyReport.status.in_(["signed", "finalized", "released"]),
+                    Order.facility_id == binding.facility_id,
+                    RadiologyReport.status.in_(_RELEASED_RESULTS),
                 )
                 .order_by(RadiologyReport.created_at.desc())
             )
@@ -462,7 +487,12 @@ async def get_my_document_detail(
     if patient is None:
         raise HTTPException(status_code=404, detail={"code": "patient_not_found", "message": "Patient not found"})
 
-    age_gender = f"{patient.age_years or 'Unknown'}y / {patient.sex.capitalize() if patient.sex else 'Unknown'}"
+    facility = await db.get(Facility, binding.facility_id)
+    place = _place(facility)
+    age_gender = " / ".join(part for part in (
+        f"{patient.age_years} years" if patient.age_years is not None else None,
+        patient.sex.capitalize() if patient.sex else None,
+    ) if part) or None
 
     if doc_type == "prescription":
         from app.orders.models import Prescription, PrescriptionItem
@@ -490,11 +520,11 @@ async def get_my_document_detail(
         return MyDocumentDetailOut(
             id=rx.id,
             document_type="prescription",
-            title="Official Clinical Prescription",
+            title="Prescription",
             date=rx.created_at,
             doctor_name=doc_name,
             facility_name=fac_name,
-            facility_address="Hospital Outpatient Department",
+            facility_address=place,
             patient_uhid=patient.uhid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
@@ -502,16 +532,7 @@ async def get_my_document_detail(
             summary=f"{len(items)} medication(s) prescribed",
             content={
                 "notes": rx.notes,
-                "items": [
-                    {
-                        "medicine_name": it.medicine_name,
-                        "dosage": it.dosage,
-                        "frequency": it.frequency,
-                        "duration": getattr(it, "duration", None),
-                        "instructions": getattr(it, "instructions", None),
-                    }
-                    for it in items
-                ],
+                "items": _prescription_items(items),
             },
             verified_at=rx.created_at,
         )
@@ -526,7 +547,11 @@ async def get_my_document_detail(
                 .join(LabResult, LabResult.lab_order_item_id == LabOrderItem.id)
                 .outerjoin(Facility, Facility.id == Order.facility_id)
                 .outerjoin(User, User.id == Order.created_by)
-                .where(LabOrderItem.id == doc_id, Order.patient_id == pid, LabResult.is_current.is_(True))
+                .where(
+                    LabOrderItem.id == doc_id, Order.patient_id == pid,
+                    Order.facility_id == binding.facility_id,
+                    LabResult.is_current.is_(True), LabResult.status.in_(_RELEASED_RESULTS),
+                )
             )
         ).first()
         if row is None:
@@ -539,7 +564,7 @@ async def get_my_document_detail(
             date=result.created_at,
             doctor_name=doc_name,
             facility_name=fac_name,
-            facility_address="Central Laboratory & Pathology Services",
+            facility_address=place,
             patient_uhid=patient.uhid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
@@ -551,7 +576,8 @@ async def get_my_document_detail(
                 "sample_type": item.sample_type,
                 "accession_number": item.accession_number,
                 "collected_at": str(item.collected_at) if item.collected_at else None,
-                "result_data": result.result_data if hasattr(result, "result_data") else {},
+                "rows": result_rows(result.result_data),
+                "remarks": result.remarks,
             },
             verified_at=result.created_at,
         )
@@ -566,7 +592,11 @@ async def get_my_document_detail(
                 .join(RadiologyReport, RadiologyReport.radiology_order_item_id == RadiologyOrderItem.id)
                 .outerjoin(Facility, Facility.id == Order.facility_id)
                 .outerjoin(User, User.id == RadiologyReport.created_by)
-                .where(RadiologyOrderItem.id == doc_id, Order.patient_id == pid, RadiologyReport.is_current.is_(True))
+                .where(
+                    RadiologyOrderItem.id == doc_id, Order.patient_id == pid,
+                    Order.facility_id == binding.facility_id,
+                    RadiologyReport.is_current.is_(True), RadiologyReport.status.in_(_RELEASED_RESULTS),
+                )
             )
         ).first()
         if row is None:
@@ -579,7 +609,7 @@ async def get_my_document_detail(
             date=report.created_at,
             doctor_name=doc_name,
             facility_name=fac_name,
-            facility_address="Department of Radiodiagnosis & Imaging",
+            facility_address=place,
             patient_uhid=patient.uhid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
@@ -617,15 +647,16 @@ async def get_my_document_detail(
             date=dc.discharged_at,
             doctor_name=doc_name,
             facility_name=fac_name,
-            facility_address="Inpatient Services",
+            facility_address=place,
             patient_uhid=patient.uhid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
             status="released",
             summary=f"Disposition: {dc.discharge_type}",
             content={
-                "admitted_at": str(adm.admitted_at),
-                "discharged_at": str(dc.discharged_at),
+                "admitted_at": adm.admitted_at.isoformat() if adm.admitted_at else None,
+                "discharged_at": dc.discharged_at.isoformat(),
+                "reason": adm.reason,
                 "discharge_type": dc.discharge_type,
                 "discharge_summary": dc.discharge_summary,
                 "follow_up_date": str(dc.follow_up_date) if dc.follow_up_date else None,
@@ -649,11 +680,11 @@ async def get_my_document_detail(
         return MyDocumentDetailOut(
             id=rec.id,
             document_type="vaccine",
-            title=f"Digital Immunization Certificate - {cat.name}",
+            title=f"Immunization record - {cat.name}",
             date=rec.administered_at,
             doctor_name=vac_name,
-            facility_name="National Immunization Center",
-            facility_address="Vaccination & Preventive Healthcare Wing",
+            facility_name=facility.name if facility is not None else None,
+            facility_address=place,
             patient_uhid=patient.uhid,
             patient_name=patient.full_name,
             patient_age_gender=age_gender,
@@ -668,13 +699,102 @@ async def get_my_document_detail(
                 "manufacturer": rec.manufacturer,
                 "route": rec.route or cat.route,
                 "site": rec.site or cat.site,
-                "expiry_date": str(rec.expiry_date),
+                "expiry_date": str(rec.expiry_date) if rec.expiry_date else None,
             },
             verified_at=rec.administered_at,
         )
 
     else:
         raise HTTPException(status_code=400, detail={"code": "invalid_doc_type", "message": f"Invalid document type '{doc_type}'"})
+
+
+# ---------------- Data protection: who to write to, and concerns ----------------
+
+
+class MyConcernIn(BaseModel):
+    concern_type: GrievanceType
+    description: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("description")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value.strip()
+
+
+class MyConcernOut(BaseModel):
+    id: uuid.UUID
+    number: str
+    concern_type: str
+    description: str
+    status: str
+    created_at: datetime
+    answer_by: datetime
+    resolution: str | None
+
+
+class MyDataProtectionOut(BaseModel):
+    #: Both empty when the hospital has published no officer.
+    officer_name: str | None
+    officer_contact: str | None
+    #: Days the hospital has to answer a concern.
+    response_days: int
+    concerns: list[MyConcernOut]
+
+
+def _concern(row: PatientGrievance) -> MyConcernOut:
+    return MyConcernOut(
+        id=row.id, number=row.grievance_number, concern_type=row.grievance_type,
+        description=row.description, status=row.status, created_at=row.created_at,
+        answer_by=row.due_at, resolution=row.resolution,
+    )
+
+
+@router.get("/data-protection", response_model=MyDataProtectionOut)
+async def my_data_protection(binding: ActivePatientBinding, db: DbSession) -> MyDataProtectionOut:
+    name = contact = None
+    try:
+        officer = await dpdp.get_active_dpo(db, facility_id=binding.facility_id)
+    except dpdp.DpoNotFound:
+        officer = None
+    if officer is not None and officer.contact_published:
+        name = (await dpdp.staff_names(db, [officer.user_id])).get(officer.user_id)
+        contact = officer.published_contact
+    return MyDataProtectionOut(
+        officer_name=name, officer_contact=contact,
+        response_days=dpdp.GRIEVANCE_RESPONSE_DAYS,
+        concerns=[_concern(row) for row in await dpdp.patient_concerns(db, patient_id=binding.patient_id)],
+    )
+
+
+@router.post("/concerns", status_code=201, response_model=MyConcernOut)
+async def raise_my_concern(
+    payload: MyConcernIn,
+    binding: ActivePatientBinding,
+    caller: CurrentDbUser,
+    db: DbSession,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> MyConcernOut:
+    if not idempotency_key:
+        raise missing_idempotency_key()
+    endpoint = "POST /patient-portal/me/concerns"
+    cached = await check_idempotency(db, idempotency_key, endpoint, hash_request_body(payload), caller.id)
+    if cached is not None:
+        return MyConcernOut.model_validate(cached.response_body)
+    try:
+        row = await dpdp.raise_patient_concern(
+            db, patient_id=binding.patient_id, facility_id=binding.facility_id, actor_id=caller.id,
+            grievance_type=payload.concern_type, description=payload.description,
+        )
+    except dpdp.GrievanceConflict as exc:
+        raise HTTPException(409, {
+            "code": exc.code,
+            "message": f"You already have {dpdp.MAX_OPEN_PATIENT_CONCERNS} concerns waiting for an answer.",
+        }) from None
+    out = _concern(row)
+    await record_idempotent_response(db, idempotency_key, endpoint, 201, out.model_dump(mode="json"), caller.id)
+    return out
 
 
 # ---------------- Appointment requests (0102) ----------------

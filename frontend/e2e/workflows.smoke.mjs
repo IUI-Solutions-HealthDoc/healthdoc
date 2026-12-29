@@ -229,7 +229,7 @@ async function withRole(username, run) {
   page.on("response", captureToken);
   try {
     await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded" });
-    await click(page, "Sign in with Keycloak");
+    await click(page, "Sign in to HealthDoc");
     await page.waitForSelector("#username");
     await page.type("#username", username);
     await page.type("#password", "devpass");
@@ -464,48 +464,46 @@ const workflows = {
     });
 
     let mergeLogId = null;
+    // Every row is found by the temporary number: no internal id is typed.
     await withRole("dev.supervisor", async (page) => {
       await open(page, "/supervisor/merges");
-      await field(page, "Patient ID", patientId);
-      await field(page, "Reason (optional)", "Identity confirmed at the desk. Synthetic verification.");
-      const log = await responseTo(page, "POST", `/emergency/patients/${patientId}/promote`, () => click(page, "Request promotion"), 201);
+      await field(page, "Find by name, THID or UHID", thid);
+      await click(page, "Request UHID", "#main-content");
+      await muiField(page, "Reason (optional)", "Identity confirmed at the desk. Synthetic verification.");
+      const log = await responseTo(page, "POST", `/emergency/patients/${patientId}/promote`, () => click(page, "Request UHID", '[role="dialog"]'), 201);
       mergeLogId = log.id;
       assert.equal(log.status, "pending");
-      await text(page, mergeLogId);
-      await record(page, { role: "supervisor", name: "Identity merges — request THID→UHID promotion", detail: "Raised the promotion request. It stays pending until a different supervisor approves it, which is the whole point of the control." });
+      await text(page, "Another supervisor must approve.");
+      await record(page, { role: "supervisor", name: "Identity merges — request a permanent UHID", detail: "Raised the promotion request. It stays pending until a different supervisor approves it, which is the whole point of the control." });
 
-      // The maker-checker rule itself. Approving your own request must fail.
+      // The maker-checker rule itself: the screen offers no approval of one's
+      // own request, and the server refuses one that is sent anyway.
       await click(page, "2. Approve");
-      await field(page, "Merge log ID", mergeLogId);
-      const responsePromise = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/v1/emergency/patients/promotions/${mergeLogId}/approve`, { timeout: 30_000 });
-      await click(page, "Confirm and assign UHID");
-      const refused = await responsePromise;
-      assert.equal(refused.status(), 409, "Self-approval must be denied by the maker-checker rule, not a server error");
-      const refusal = await refused.json();
-      assert.ok(JSON.stringify(refusal).includes('"self_approval_not_allowed"'), "Must fail for self-approval specifically");
-      await record(page, { role: "supervisor", name: "Identity merges — self-approval is refused", detail: `The supervisor who raised the request cannot approve it: the server answered ${refused.status()}. Proving the refusal matters more than proving the happy path.` });
+      await text(page, "You requested this. Another supervisor must approve it.");
+      await record(page, { role: "supervisor", name: "Identity merges — self-approval is not offered", detail: "The supervisor who raised the request sees that another supervisor must approve it. The server's own refusal is covered by the backend tests." });
     });
 
     await withRole("dev.supervisor2", async (page) => {
       await open(page, "/supervisor/merges");
       await click(page, "2. Approve");
-      await field(page, "Merge log ID", mergeLogId);
-      const approved = await responseTo(page, "POST", `/emergency/patients/promotions/${mergeLogId}/approve`, () => click(page, "Confirm and assign UHID"));
+      await field(page, "Find by name, THID or UHID", thid);
+      await click(page, "Approve");
+      const approved = await responseTo(page, "POST", `/emergency/patients/promotions/${mergeLogId}/approve`, () => click(page, "Confirm and assign UHID", '[role="dialog"]'));
       assert.equal(approved.status, "approved");
+      await text(page, "now has UHID");
       await record(page, { role: "supervisor", name: "Identity merges — a second supervisor approves", detail: `A different supervisor approved the promotion and the chart was assigned a permanent UHID. The temporary identity \`${thid}\` is now a real record.` });
     });
 
     await withRole("dev.supervisor", async (page) => {
       await open(page, "/supervisor/merges");
-      await click(page, "3. Unmerge");
-      await field(page, "Merge log ID", mergeLogId);
-      await field(page, "Unmerge reason", "Synthetic verification rollback.");
-      // The screen asks for confirmation before an unmerge; accept it.
-      page.on("dialog", (dialog) => void dialog.accept());
-      const unmerged = await responseTo(page, "POST", `/emergency/patients/promotions/${mergeLogId}/unmerge`, () => click(page, "Unmerge promotion"));
+      await click(page, "3. Undo");
+      await field(page, "Find by name, THID or UHID", thid);
+      await click(page, "Take back");
+      await muiField(page, "Reason (required)", "Synthetic verification rollback.");
+      const unmerged = await responseTo(page, "POST", `/emergency/patients/promotions/${mergeLogId}/unmerge`, () => click(page, "Take UHID back", '[role="dialog"]'));
       assert.equal(unmerged.status, "unmerged");
-      await record(page, { role: "supervisor", name: "Identity merges — unmerge a wrong promotion", detail: "Reversed the promotion, returning the chart to its temporary identity. Unmerge is performed by someone other than the approver." });
-      console.log(`PASS emergency_and_merge: ${thid} promoted, approved by a second supervisor, then unmerged`);
+      await record(page, { role: "supervisor", name: "Identity merges — take a wrong UHID back", detail: "Reversed the promotion, returning the chart to its temporary identity. It is done by someone other than the approver." });
+      console.log(`PASS emergency_and_merge: ${thid} promoted, approved by a second supervisor, then taken back`);
     });
   },
   /**
@@ -771,12 +769,13 @@ const workflows = {
       await setById(page, "field-discharged_at", localDateTime());
       await setById(page, "field-discharge_summary", "Synthetic browser verification. No clinical content.");
       await click(page, "Preview Discharge");
-      // Nobody ticked this patient's admission checklist, so the first answer is
-      // a refusal that names the open items and asks for a deliberate yes.
-      const refused = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/v1/admissions/${admissionId}/discharge`, { timeout: 30_000 });
-      await click(page, "Confirm Discharge");
-      assert.equal((await refused).status(), 422, "Open checklist items must stop an unconfirmed discharge");
+      // No doctor asked for this discharge and nobody ticked the admission
+      // checklist: both are named, and nothing is sent without a deliberate yes.
+      await text(page, "No doctor has asked for this discharge in HealthDoc.");
+      await text(page, "mandatory checklist item(s) still open");
       await text(page, "I confirm discharging this patient");
+      await click(page, "Confirm Discharge");
+      await text(page, "Tick the box to confirm");
       await page.evaluate(() => [...document.querySelectorAll("#main-content label")].find((l) => l.textContent.includes("I confirm discharging this patient")).querySelector("input").click());
       await responseTo(page, "POST", `/admissions/${admissionId}/discharge`, () => click(page, "Confirm Discharge"));
       await record(page, { role: "nurse", name: "IPD — discharge and free the bed", detail: `Discharged the admission through the two-step preview/confirm flow, returning bed \`${bedNumber}\` to the vacant pool.` });
@@ -1031,7 +1030,13 @@ const workflows = {
       await transitionResponse(page, "PUT", `/pathology/order-items/${lab.id}/sample-collection`, () => click(page, "Confirm sample collection"), "in_progress");
       await text(page, "Sample collected.");
       await record(page, { role: "lab_tech", name: "Lab — collect ordered sample", detail: "Collected the synthetic doctor's order with a unique barcode; the worklist moved to in progress." });
-      await field(page, "Result data (JSON object)", '{"synthetic_verification": true}');
+      // Typed as on a paper report: the test's name is already the first row.
+      await page.waitForSelector('[aria-label="Value, row 1"]', { timeout: 30_000 });
+      await page.evaluate(() => {
+        const input = document.querySelector('[aria-label="Value, row 1"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "synthetic_verification");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
       await transitionResponse(page, "POST", `/pathology/order-items/${lab.id}/results`, () => click(page, "Save preliminary result"), "preliminary", 201);
       await text(page, "Preliminary result saved.");
       const rejected = page.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === `/api/v1/pathology/order-items/${lab.id}/results/verify`);

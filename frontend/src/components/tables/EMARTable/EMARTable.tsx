@@ -22,6 +22,8 @@ export default function EMARTable({
     );
   }
 
+  const correctedIds = new Set(medications.map((medication) => medication.correction_of_id).filter(Boolean));
+
   return (
     <div className="surface-card overflow-hidden">
       <div className="border-b border-border px-6 py-4">
@@ -59,6 +61,7 @@ export default function EMARTable({
               <MedicationRow
                 key={medication.id}
                 medication={medication}
+                corrected={correctedIds.has(medication.id)}
                 onCorrect={onCorrect}
                 onAcknowledge={onAcknowledge}
               />

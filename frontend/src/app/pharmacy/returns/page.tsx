@@ -10,7 +10,6 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
-  User,
   X,
 } from "lucide-react";
 
@@ -29,7 +28,7 @@ import type {
   PharmacyReturnCreateInput,
   ReturnWard,
 } from "@/features/pharmacy/types";
-import { searchPatients } from "@/features/receptionist/api";
+import { AppointmentPatientPicker } from "@/features/appointments/components/AppointmentPatientPicker";
 import type { PatientSearchResult } from "@/features/receptionist/types";
 import { ApiError, formatDateTime } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
@@ -131,8 +130,6 @@ function PharmacyReturnsContent() {
   const [formError, setFormError] = useState<string | null>(null);
 
   // Form Fields
-  const [patientSearch, setPatientSearch] = useState("");
-  const [patientMatches, setPatientMatches] = useState<PatientSearchResult[]>([]);
   const [selectedPatient, setSelectedPatient] = useState<PatientSearchResult | null>(null);
 
   const [source, setSource] = useState<"patient" | "ward">("patient");
@@ -173,24 +170,6 @@ function PharmacyReturnsContent() {
   useEffect(() => {
     void loadReturns();
   }, [loadReturns]);
-
-  // Patient live search
-  useEffect(() => {
-    const term = patientSearch.trim();
-    if (!term || selectedPatient) {
-      setPatientMatches([]);
-      return;
-    }
-    const timer = setTimeout(async () => {
-      try {
-        const res = await searchPatients({ full_name: term });
-        setPatientMatches(res.items);
-      } catch {
-        setPatientMatches([]);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [patientSearch, selectedPatient]);
 
   const loadWards = useCallback(async () => {
     setWardsFailed(false);
@@ -233,17 +212,8 @@ function PharmacyReturnsContent() {
     };
   }, [source, fromId]);
 
-  function handleSelectPatient(pat: PatientSearchResult) {
-    setSelectedPatient(pat);
-    setPatientSearch(`${pat.full_name} (${pat.uhid ?? t("pharmacy.returns.noUhid")})`);
-    setFormError(null);
-    setPatientMatches([]);
-  }
-
   function resetForm() {
     setSelectedPatient(null);
-    setPatientSearch("");
-    setPatientMatches([]);
     setSource("patient");
     setWardId("");
     setQuantity("1");
@@ -255,13 +225,10 @@ function PharmacyReturnsContent() {
   async function handleCreateReturn(e: React.FormEvent) {
     e.preventDefault();
     if (!fromId) {
-      // A typed name looks like a chosen patient, so say what is missing.
       setFormError(
         source === "ward"
           ? t("pharmacy.returns.errSelectWard")
-          : patientSearch.trim()
-            ? t("pharmacy.returns.errPickPatientFromList")
-            : translate("pharmacy.msg.pleaseSelectAPatient"),
+          : translate("pharmacy.msg.pleaseSelectAPatient"),
       );
       return;
     }
@@ -584,53 +551,17 @@ function PharmacyReturnsContent() {
                 </div>
               ) : (
               <div>
-                <label htmlFor="return-patient" className="block text-xs font-medium text-foreground">
-                  {t("common.patient")} <span className="text-danger">*</span>
-                </label>
-                <div className="relative mt-1">
-                  <User className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    id="return-patient"
-                    type="text"
-                    autoComplete="off"
-                    placeholder={t("pharmacy.returns.modal.patientSearch")}
-                    value={patientSearch}
-                    onChange={(e) => {
-                      setPatientSearch(e.target.value);
-                      if (selectedPatient) setSelectedPatient(null);
-                    }}
-                    className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                    required
-                  />
-                  {patientMatches.length > 0 && !selectedPatient && (
-                    <div className="absolute z-10 mt-1 max-h-40 w-full overflow-auto rounded-md border border-border bg-popover p-1 shadow-lg text-xs">
-                      {patientMatches.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => handleSelectPatient(p)}
-                          className="w-full text-left px-2 py-1.5 hover:bg-muted rounded text-foreground flex justify-between"
-                        >
-                          <span className="font-medium">{p.full_name}</span>
-                          <span className="text-muted-foreground font-mono">
-                            {p.uhid ?? t("pharmacy.returns.noUhid")}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {selectedPatient && (
-                  <p className="mt-1 text-[11px] text-success">
-                    {t("pharmacy.returns.modal.selectedPatient", {
-                      name: selectedPatient.full_name,
-                      uhid: selectedPatient.uhid ?? t("pharmacy.returns.noUhid"),
-                    })}
-                  </p>
-                )}
-                {!selectedPatient && patientSearch.trim() && (
-                  <p className="mt-1 text-[11px] text-muted-foreground">{t("pharmacy.returns.pickFromList")}</p>
-                )}
+                {/* UHID or mobile, as the search accepts: a name alone is refused,
+                    and this field sent one and showed an empty list. */}
+                <AppointmentPatientPicker
+                  id="return-patient"
+                  patient={selectedPatient}
+                  onChange={(patient) => {
+                    setSelectedPatient(patient);
+                    setFormError(null);
+                  }}
+                  missing={false}
+                />
               </div>
               )}
 

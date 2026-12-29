@@ -16,41 +16,26 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
-import { listUsers } from "@/features/admin/api/users";
-import type { User } from "@/features/admin/types";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 
+import { GrievanceForm } from "./GrievanceForm";
+import { GrievanceReasonDialog, type ReasonTarget } from "./GrievanceReasonDialog";
+import { GRIEVANCE_TYPE_KEYS, GRIEVANCE_STATUS_KEYS } from "./labels";
 import {
   appointDpo,
   deactivateDpo,
   getActiveDpo,
   listConsentManagers,
+  listDpoCandidates,
   listDpoHistory,
   listGrievances,
   transitionGrievance,
 } from "./api";
-import type { ConsentManager, Dpo, Grievance, GrievanceStatus, GrievanceType } from "./types";
+import type { ConsentManager, Dpo, DpoCandidate, Grievance, GrievanceStatus } from "./types";
 
 type TransitionOption = { value: GrievanceStatus; labelKey: MessageKey };
-
-const GRIEVANCE_TYPE_KEYS: Record<GrievanceType, MessageKey> = {
-  access: "dpdp.grievance.type.access",
-  correction: "dpdp.grievance.type.correction",
-  erasure: "dpdp.grievance.type.erasure",
-  consent: "dpdp.grievance.type.consent",
-  breach: "dpdp.grievance.type.breach",
-  other: "dpdp.grievance.type.other",
-};
-
-const GRIEVANCE_STATUS_KEYS: Record<GrievanceStatus, MessageKey> = {
-  pending: "dpdp.grievance.status.pending",
-  under_review: "dpdp.grievance.status.under_review",
-  resolved: "dpdp.grievance.status.resolved",
-  escalated_dpb: "dpdp.grievance.status.escalated_dpb",
-  closed: "dpdp.grievance.status.closed",
-};
 
 function statusTone(status: string): string {
   if (status === "resolved" || status === "closed") return "bg-green-100 text-green-800";
@@ -101,9 +86,12 @@ export function DpdpGovernance() {
   const [history, setHistory] = useState<Dpo[]>([]);
   const [grievances, setGrievances] = useState<Grievance[]>([]);
   const [managers, setManagers] = useState<ConsentManager[]>([]);
-  const [staff, setStaff] = useState<User[]>([]);
+  const [staff, setStaff] = useState<DpoCandidate[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [reasonFor, setReasonFor] = useState<{ grievance: Grievance; target: ReasonTarget } | null>(null);
 
   const [appointee, setAppointee] = useState("");
   const [publishContact, setPublishContact] = useState(false);
@@ -112,15 +100,13 @@ export function DpdpGovernance() {
   const load = useCallback(async () => {
     if (sessionLoading) return;
     try {
-      const [dpoResult, historyResult, grievanceResult, managerResult, staffPage] = await Promise.all([
+      const [dpoResult, historyResult, grievanceResult, managerResult, candidates] = await Promise.all([
         getActiveDpo(),
         listDpoHistory(),
         listGrievances(),
         listConsentManagers(),
-        // GET /users is admin-only. Auditors can read this governance screen,
-        // but granting them the facility staff directory just to turn a UUID
-        // into a label would widen their access for a cosmetic convenience.
-        isAdmin ? listUsers({ page_size: 100 }) : Promise.resolve(null),
+        // Only an admin appoints; names on the register come with each record.
+        isAdmin ? listDpoCandidates() : Promise.resolve([]),
       ]);
 
       setDpo(dpoResult);
@@ -128,7 +114,7 @@ export function DpdpGovernance() {
       setHistory(historyResult);
       setGrievances(grievanceResult);
       setManagers(managerResult);
-      setStaff(staffPage?.items ?? []);
+      setStaff(candidates);
       setError(null);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("dpdp.loadFailed"));
@@ -139,11 +125,13 @@ export function DpdpGovernance() {
     void load();
   }, [load]);
 
-  const act = async (fn: () => Promise<unknown>, failure: string) => {
+  const act = async (fn: () => Promise<unknown>, failure: string, done?: string) => {
     setBusy(true);
+    setNotice(null);
     try {
       await fn();
       await load();
+      if (done) setNotice(done);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : failure);
     } finally {
@@ -170,48 +158,26 @@ export function DpdpGovernance() {
           setPublishContact(false);
         }),
       t("dpdp.dpoAppointFailed"),
+      t("dpdp.dpoAppointedNotice"),
     );
 
-  const nameOf = (userId: string) =>
-    staff.find((candidate) => candidate.id === userId)?.full_name ?? userId;
-
-  const submitTransition = (
-    grievance: Grievance,
-    target: GrievanceStatus,
-  ): void => {
-    let resolution: string | null = null;
-    let escalationReason: string | null = null;
-
-    if (target === "resolved") {
-      const entered = window.prompt(t("dpdp.grievance.promptResolution"));
-      if (entered === null) return;
-      resolution = entered.trim();
-      if (!resolution) {
-        setError(t("dpdp.grievance.resolutionRequired"));
-        return;
-      }
-    }
-
-    if (target === "escalated_dpb") {
-      const entered = window.prompt(t("dpdp.grievance.promptEscalation"));
-      if (entered === null) return;
-      escalationReason = entered.trim();
-      if (!escalationReason) {
-        setError(t("dpdp.grievance.escalationRequired"));
-        return;
-      }
-    }
-
-    void act(
+  const applyTransition = (grievance: Grievance, target: GrievanceStatus, text: string | null) =>
+    act(
       () =>
         transitionGrievance(grievance.id, {
           status: target,
-          resolution,
-          escalation_reason: escalationReason,
+          resolution: target === "resolved" ? text : null,
+          escalation_reason: target === "escalated_dpb" ? text : null,
           assigned_to: null,
-        }),
+        }).then(() => setReasonFor(null)),
       t("dpdp.grievanceUpdateFailed"),
+      t("dpdp.grievanceUpdated", { number: grievance.grievance_number }),
     );
+
+  const submitTransition = (grievance: Grievance, target: GrievanceStatus) => {
+    // Resolving and escalating need a written reason.
+    if (target === "resolved" || target === "escalated_dpb") setReasonFor({ grievance, target });
+    else void applyTransition(grievance, target, null);
   };
 
   return (
@@ -222,6 +188,19 @@ export function DpdpGovernance() {
         <p role="alert" className="rounded-md bg-danger-muted p-3 text-sm text-danger">
           {error}
         </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">{notice}</p>
+      ) : null}
+      {reasonFor ? (
+        <GrievanceReasonDialog
+          key={`${reasonFor.grievance.id}-${reasonFor.target}`}
+          number={reasonFor.grievance.grievance_number}
+          target={reasonFor.target}
+          busy={busy}
+          onClose={() => setReasonFor(null)}
+          onSubmit={(text) => void applyTransition(reasonFor.grievance, reasonFor.target, text)}
+        />
       ) : null}
 
       {/* ------------------------------------------------------------ DPO */}
@@ -234,7 +213,7 @@ export function DpdpGovernance() {
 
         {dpo ? (
           <div className="rounded border border-border p-4 text-sm">
-            <p className="font-medium">{nameOf(dpo.user_id)}</p>
+            <p className="font-medium">{dpo.user_name ?? "—"}</p>
             <p className="mt-1 text-muted-foreground">
               {t("dpdp.dpoAppointed", { date: new Date(dpo.appointed_at).toLocaleDateString(dateLocale) })}
             </p>
@@ -274,7 +253,7 @@ export function DpdpGovernance() {
                   <option value="">{t("dpdp.dpoSelectStaff")}</option>
                   {staff.map((candidate) => (
                     <option key={candidate.id} value={candidate.id}>
-                      {candidate.full_name}
+                      {candidate.designation ? `${candidate.full_name} · ${candidate.designation}` : candidate.full_name}
                     </option>
                   ))}
                 </select>
@@ -287,8 +266,12 @@ export function DpdpGovernance() {
                   className="mt-1 w-full rounded border border-gray-300 p-2"
                   placeholder={t("dpdp.dpoContactPlaceholder")}
                   value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                  disabled={!publishContact}
+                  onChange={(e) => {
+                    setContact(e.target.value);
+                    // Typing a contact means it should be published; the box
+                    // was greyed out until the tick below it was found.
+                    setPublishContact(e.target.value.trim() !== "");
+                  }}
                   aria-invalid={contactUnreachable}
                 />
                 {contactUnreachable ? (
@@ -331,7 +314,7 @@ export function DpdpGovernance() {
               {history.map((entry) => (
                 <li key={entry.id} className="text-muted-foreground">
                   {t("dpdp.dpoHistoryEntry", {
-                    name: nameOf(entry.user_id),
+                    name: entry.user_name ?? "—",
                     date: new Date(entry.appointed_at).toLocaleDateString(dateLocale),
                     current: entry.is_active ? t("dpdp.dpoCurrentSuffix") : "",
                   })}
@@ -344,7 +327,28 @@ export function DpdpGovernance() {
 
       {/* ----------------------------------------------------- grievances */}
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold">{t("dpdp.grievancesSection", { count: grievances.length })}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-semibold">{t("dpdp.grievancesSection", { count: grievances.length })}</h2>
+          {isAdmin && !recording ? (
+            <button
+              type="button"
+              onClick={() => { setNotice(null); setRecording(true); }}
+              className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+            >
+              {t("dpdp.grievanceRecord")}
+            </button>
+          ) : null}
+        </div>
+        {recording ? (
+          <GrievanceForm
+            onCancel={() => setRecording(false)}
+            onSaved={(saved) => {
+              setRecording(false);
+              setNotice(t("dpdp.grievanceRecorded", { number: saved.grievance_number }));
+              void load();
+            }}
+          />
+        ) : null}
         {grievances.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("dpdp.grievancesEmpty")}</p>
         ) : (
@@ -369,7 +373,12 @@ export function DpdpGovernance() {
                   </span>
                 </div>
 
-                <p className="mt-1">{grievance.description}</p>
+                {grievance.patient_name ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {[grievance.patient_name, grievance.patient_uhid].filter(Boolean).join(" · ")}
+                  </p>
+                ) : null}
+                <p className="mt-1 whitespace-pre-wrap">{grievance.description}</p>
 
                 <p className={`mt-1 text-xs ${isOverdue(grievance) ? "text-danger" : "text-muted-foreground"}`}>
                   {t("dpdp.grievanceDue", { date: new Date(grievance.due_at).toLocaleString(dateLocale) })}

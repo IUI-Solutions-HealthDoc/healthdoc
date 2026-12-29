@@ -6,6 +6,8 @@ import Typography from "@mui/material/Typography";
 
 import { meridian } from "@/styles/theme";
 import type { LabResult } from "../types";
+import { ResultRowsTable } from "@/features/lab/components/ResultRowsTable";
+import { plainResultRows } from "@/features/lab/result-rows";
 import { useLocale } from "@/lib/i18n";
 
 const headCellSx = {
@@ -81,7 +83,7 @@ export function LabResultViewer({ result }: LabResultViewerProps) {
       ? (raw._analytes as Record<string, EvaluatedAnalyte>)
       : null;
   const structuredEntries = structuredMap ? Object.entries(structuredMap) : [];
-  const plainEntries = Object.entries(raw).filter(([k]) => !k.startsWith("_"));
+  const plainRows = plainResultRows(raw as Record<string, unknown>);
 
   return (
     <Stack spacing={2}>
@@ -154,34 +156,10 @@ export function LabResultViewer({ result }: LabResultViewerProps) {
             </Box>
           </Box>
         </Box>
-      ) : plainEntries.length === 0 ? (
+      ) : plainRows.length === 0 ? (
         <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary }}>{t("doctor.ui.theLabReturnedNoResultValues")}</Typography>
       ) : (
-        <Box sx={{ overflowX: "auto" }}>
-          <Box component="table" sx={{ width: "100%", borderCollapse: "collapse", minWidth: 420 }}>
-            <Box component="thead">
-              <Box component="tr">
-                <Box component="th" sx={headCellSx}>{t("doctor.ui.analyte")}</Box>
-                <Box component="th" sx={{ ...headCellSx, textAlign: "right" }}>{t("common.ui.result")}</Box>
-              </Box>
-            </Box>
-            <Box component="tbody">
-              {plainEntries.map(([key, value]) => (
-                <Box component="tr" key={key}>
-                  <Box component="td" sx={{ ...cellSx, fontWeight: 500 }}>
-                    {key}
-                  </Box>
-                  <Box
-                    component="td"
-                    sx={{ ...cellSx, textAlign: "right", fontVariantNumeric: "tabular-nums" }}
-                  >
-                    {renderValue(value)}
-                  </Box>
-                </Box>
-              ))}
-            </Box>
-          </Box>
-        </Box>
+        <ResultRowsTable rows={plainRows} />
       )}
 
       {result.remarks && (

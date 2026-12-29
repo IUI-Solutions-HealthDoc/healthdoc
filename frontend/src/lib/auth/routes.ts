@@ -55,11 +55,14 @@ const ROUTE_PREFIXES: Record<Role, readonly string[]> = {
   [ROLES.BILLING]: ["/billing", "/reports"],
   // The backend accepts admin on some HOD reads for operational support, but
   // that does not make a department-operating dashboard part of the admin UI.
-  [ROLES.ADMIN]: ["/admin", "/pharmacy/stock-qr", "/billing", "/reports", "/audit-viewer", "/ot", "/programs", "/immunization", "/blood-bank", "/forms", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
+  // /inventory is there because a purchase order, a receipt, an adjustment and a
+  // store request each need a second person: with one pharmacist, or one head
+  // of department, only the admin is left to be it.
+  [ROLES.ADMIN]: ["/admin", "/pharmacy/stock-qr", "/inventory", "/billing", "/reports", "/audit-viewer", "/ot", "/programs", "/immunization", "/blood-bank", "/forms", "/equipment", "/kitchen", "/laundry", "/housekeeping"],
   // /inventory is NOT decoration here. Indent approval is gated
-  // `require_roles("hod")` — HOD ONLY — and the approve/reject buttons live on
-  // Inventory -> Indents. Without this prefix the one action only a department
-  // head can perform was unreachable by every department head.
+  // `require_roles("hod", "admin")` and the approve/reject buttons live on
+  // Inventory -> Indents. Without this prefix a department head could not
+  // reach the decision that is theirs.
   [ROLES.HOD]: ["/hod", "/queue-display", "/inventory", "/equipment", "/admin/maintenance", "/kitchen", "/laundry", "/housekeeping"],
   [ROLES.AUDITOR]: ["/audit-viewer", "/reports", "/admin/data-protection", "/admin/integration"],
   [ROLES.PATIENT]: ["/patient-portal"],

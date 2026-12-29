@@ -374,7 +374,7 @@ export default function SuperadminFacilitiesPage() {
                             {facility.is_active ? t("superadmin.active") : t("superadmin.inactive")}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right align-middle">
+                        <td className="sticky right-0 bg-card px-4 py-3 text-right align-middle">
                           <button
                             type="button"
                             onClick={() => {

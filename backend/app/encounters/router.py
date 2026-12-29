@@ -88,6 +88,12 @@ async def create_encounter(payload: EncounterCreate, current_db_user: CurrentDbU
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="provider_not_in_facility",
         )
+    except service.PatientNotAdmitted:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail={"code": "patient_not_admitted",
+                    "message": "A ward round needs a patient who is admitted now."},
+        )
     response = EncounterOut.model_validate(encounter)
     pending_event = getattr(encounter, "_pending_queue_event", None)
     if pending_event is not None and background_tasks is not None:

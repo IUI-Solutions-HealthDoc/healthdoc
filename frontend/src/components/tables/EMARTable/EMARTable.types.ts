@@ -17,12 +17,13 @@ import { translate } from "@/lib/i18n";
  *    something.
  *  - Casing. The API sends lowercase.
  */
-export type MedicationStatus = "given" | "held" | "refused";
+export type MedicationStatus = "given" | "held" | "refused" | "entered_in_error";
 
 export const MEDICATION_STATUS_LABELS: Record<MedicationStatus, string> = {
   get given() { return translate("nurse.ui.given"); },
   get held() { return translate("nurse.ui.held"); },
   get refused() { return translate("nurse.ui.refused"); },
+  get entered_in_error() { return translate("nurse.dose.enteredInError"); },
 };
 
 export interface MedicationRecord {

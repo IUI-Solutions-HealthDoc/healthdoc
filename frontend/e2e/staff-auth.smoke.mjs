@@ -192,7 +192,7 @@ async function exerciseRole(browser, role) {
     const clicked = await page.evaluate(() => {
       const button = [...document.querySelectorAll("button")].find(
         (candidate) =>
-          !candidate.disabled && candidate.textContent?.includes("Sign in with Keycloak"),
+          !candidate.disabled && candidate.textContent?.includes("Sign in to HealthDoc"),
       );
       button?.click();
       return Boolean(button);

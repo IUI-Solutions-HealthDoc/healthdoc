@@ -19,7 +19,7 @@ import { listDiagnoses } from "../api/consultation";
 import { listOrders } from "../api/orders";
 import { listPrescriptions, type SavedPrescription } from "../api/prescriptions";
 import { useConsultation } from "../hooks/useConsultation";
-import { formatDateTime, frequencyLabel, routeLabel } from "../lib/formatters";
+import { formatDateTime } from "../lib/formatters";
 import { doctorButtonSx, doctorPanelSx } from "../panelSx";
 import type { ActiveEncounter, CreateDiagnosisInput, EncounterContext, PlacedOrder } from "../types";
 import { ChiefComplaintPanel } from "./ChiefComplaintPanel";
@@ -28,6 +28,7 @@ import { EncounterHeaderPanel } from "./EncounterHeaderPanel";
 import { OrdersPanel } from "./OrdersPanel";
 import { PatientAllergyBanner } from "./PatientAllergyBanner";
 import { PrescriptionWorkspace } from "./PrescriptionWorkspace";
+import { SavedPrescriptions } from "./SavedPrescriptions";
 import { SoapNotePanel } from "./SoapNotePanel";
 import { SpecialtyEncounterPanel } from "./SpecialtyEncounterPanel";
 import { StaleWritePanel } from "./StaleWritePanel";
@@ -39,7 +40,7 @@ export interface ConsultationWorkspaceProps {
   context: EncounterContext;
 }
 
-function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }) {
+function CompletedEncounterSummary({ context, encounter }: { context: EncounterContext; encounter: ActiveEncounter }) {
   const [diagnoses, setDiagnoses] = useState<Array<CreateDiagnosisInput & { id: string }>>([]);
   const [orders, setOrders] = useState<PlacedOrder[]>([]);
   const [prescriptions, setPrescriptions] = useState<SavedPrescription[]>([]);
@@ -147,47 +148,7 @@ function CompletedEncounterSummary({ encounter }: { encounter: ActiveEncounter }
                 No prescriptions recorded.
               </Typography>
             ) : (
-              <Stack spacing={1}>
-                {prescriptions.map((rx) => (
-                  <Box
-                    key={rx.id}
-                    sx={{
-                      borderRadius: "10px",
-                      border: `1px solid ${meridian.border}`,
-                      p: 1.25,
-                      backgroundColor: meridian.surface,
-                    }}
-                  >
-                    {rx.items.map((item) => (
-                      <Typography key={item.id} sx={{ fontSize: "0.8125rem" }}>
-                        <strong>{item.medicine_name}</strong>
-                        {[
-                          item.dosage,
-                          item.frequency ? frequencyLabel(item.frequency) : null,
-                          item.duration_days ? `${item.duration_days}d` : null,
-                          item.route ? routeLabel(item.route) : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")
-                          ? ` — ${[
-                              item.dosage,
-                              item.frequency ? frequencyLabel(item.frequency) : null,
-                              item.duration_days ? `${item.duration_days}d` : null,
-                              item.route ? routeLabel(item.route) : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}`
-                          : ""}
-                      </Typography>
-                    ))}
-                    {rx.notes && (
-                      <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 0.5 }}>
-                        Notes: {rx.notes}
-                      </Typography>
-                    )}
-                  </Box>
-                ))}
-              </Stack>
+              <SavedPrescriptions prescriptions={prescriptions} context={context} />
             )}
           </Box>
 
@@ -245,6 +206,7 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
     dirty,
     autoSaveStatus,
     complete,
+    startNextRound,
   } = useConsultation(context);
   const { t } = useLocale();
 
@@ -311,13 +273,13 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
         <>
           <VitalsPanel encounter={encounter} />
           <DiagnosesPanel encounter={encounter} />
-          <SpecialtyEncounterPanel encounter={encounter} />
+          <SpecialtyEncounterPanel encounter={encounter} ageYears={context.age_years} />
           <OrdersPanel encounter={encounter} patientLabel={`${context.patient_name} · ${context.uhid || context.patient_id}`} />
           <PrescriptionWorkspace context={context} encounter={encounter} />
           <ClinicalDispositionPanel context={context} encounter={encounter} />
         </>
       ) : ended && encounter ? (
-        <CompletedEncounterSummary encounter={encounter} />
+        <CompletedEncounterSummary context={context} encounter={encounter} />
       ) : !ended ? (
         <Alert severity="info">{t("doctor.saveBeforeChildren")}</Alert>
       ) : null}
@@ -364,8 +326,15 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
               {saving ? t("doctor.statusSaving") : t("doctor.saveEncounter")}
             </Button>
             <Button variant="outlined" sx={doctorButtonSx} disabled={!canComplete || completing || saving || ended} onClick={askComplete}>
-              {completing ? t("doctor.completing") : t("doctor.completeConsultation")}
+              {completing
+                ? t("doctor.completing")
+                : t(encounterType === "ward_round" ? "doctor.completeWardRound" : "doctor.completeConsultation")}
             </Button>
+            {ended && context.ward_round ? (
+              <Button variant="contained" sx={doctorButtonSx} onClick={startNextRound}>
+                {t("doctor.nextWardRound")}
+              </Button>
+            ) : null}
           </Stack>
         </Stack>
       </Box>

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.deps import record_platform_actor
 from app.auth.deps import AuthUser, require_roles
 from app.common.config import get_settings
 from app.common.db import get_db
@@ -37,7 +38,7 @@ log = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/platform",
     tags=["platform"],
-    dependencies=[Depends(require_roles("superadmin"))],
+    dependencies=[Depends(require_roles("superadmin")), Depends(record_platform_actor)],
 )
 
 

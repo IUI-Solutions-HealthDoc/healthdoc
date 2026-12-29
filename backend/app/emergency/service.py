@@ -285,6 +285,91 @@ async def unmerge_promotion(
     return merge_log
 
 
+#: Rows per list on the supervisor's identity page.
+IDENTITY_CASES_LIMIT = 100
+
+
+async def list_identity_cases(
+    db: AsyncSession, *, facility_id: uuid.UUID, user_id: uuid.UUID
+) -> dict[str, list[dict]]:
+    """Charts a supervisor can act on: to request, to approve, to undo.
+
+    The page used to ask for the patient's internal id and then the merge log's,
+    which no screen shows, so nobody could give an emergency patient a permanent
+    number (FT walkthrough, Dec 2026).
+    """
+    from sqlalchemy.orm import aliased
+
+    from app.users.models import User
+
+    requester, approver = aliased(User), aliased(User)
+
+    def case(patient: Patient, promotion: dict | None = None) -> dict:
+        return {
+            "patient_id": patient.id,
+            "thid": patient.thid,
+            "uhid": patient.uhid,
+            "full_name": patient.full_name,
+            "sex": patient.sex,
+            "age_years": patient.age_years,
+            "registered_at": patient.created_at,
+            "promotion": promotion,
+        }
+
+    in_facility = (Patient.facility_id == facility_id, Patient.deleted_at.is_(None))
+    pending_ids = select(PatientMergeLog.source_patient_id).where(
+        PatientMergeLog.source_type == "thid", PatientMergeLog.status == "pending"
+    )
+    waiting = (
+        await db.execute(
+            select(Patient)
+            .where(
+                *in_facility,
+                Patient.identity_path == "thid",
+                Patient.status == "active",
+                Patient.id.not_in(pending_ids),
+            )
+            .order_by(Patient.created_at.desc(), Patient.id)
+            .limit(IDENTITY_CASES_LIMIT)
+        )
+    ).scalars().all()
+
+    async def promotions(status: str, newest) -> list[dict]:
+        rows = await db.execute(
+            select(PatientMergeLog, Patient, requester.full_name, approver.full_name)
+            .join(Patient, Patient.id == PatientMergeLog.source_patient_id)
+            .outerjoin(requester, requester.id == PatientMergeLog.requested_by)
+            .outerjoin(approver, approver.id == PatientMergeLog.approved_by)
+            .where(
+                *in_facility,
+                PatientMergeLog.source_type == "thid",
+                PatientMergeLog.status == status,
+            )
+            .order_by(newest.desc(), PatientMergeLog.id)
+            .limit(IDENTITY_CASES_LIMIT)
+        )
+        return [
+            case(patient, {
+                "id": log.id,
+                "status": log.status,
+                "reason": log.reason,
+                "requested_by_name": requested_by_name,
+                "requested_at": log.requested_at,
+                "approved_by_name": approved_by_name,
+                "approved_at": log.approved_at,
+                "can_approve": status == "pending" and log.requested_by != user_id,
+                "can_unmerge": status == "approved" and log.approved_by != user_id,
+            })
+            for log, patient, requested_by_name, approved_by_name in rows.all()
+        ]
+
+    return {
+        "to_request": [case(patient) for patient in waiting],
+        "pending": await promotions("pending", PatientMergeLog.requested_at),
+        "approved": await promotions("approved", PatientMergeLog.approved_at),
+    }
+
+
 EMERGENCY_STALE_HOURS = 24
 
 
@@ -323,6 +408,19 @@ async def get_emergency_worklist(
             )
         ).scalars().all()
     )
+    triage_of = {
+        triage.visit_id: triage
+        for triage in (
+            await db.execute(
+                select(EmergencyTriage)
+                .where(
+                    EmergencyTriage.facility_id == facility_id,
+                    EmergencyTriage.status.in_(ACTIVE_TRIAGE_STATUSES),
+                )
+                .order_by(EmergencyTriage.created_at)
+            )
+        ).scalars()
+    }
     items = []
     # Visits from early September still sat in "awaiting care" in mid October
     # (QA 10 Oct 2026); the board flags them instead of mixing them in.
@@ -331,6 +429,7 @@ async def get_emergency_worklist(
         if visit.id in closed:
             continue
         created = visit.created_at if visit.created_at.tzinfo else visit.created_at.replace(tzinfo=UTC)
+        triage = triage_of.get(visit.id)
         items.append({
             "visit_id": visit.id,
             "visit_number": visit.visit_number,
@@ -344,6 +443,8 @@ async def get_emergency_worklist(
             "status": visit.status,
             "visit_type": visit.visit_type,
             "stale": created < stale_before,
+            "acuity_level": triage.acuity_level if triage else None,
+            "chief_complaint": triage.chief_complaint if triage else None,
         })
     return items
 
