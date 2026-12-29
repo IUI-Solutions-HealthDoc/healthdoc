@@ -6,6 +6,7 @@ import { HealthDocBrand } from "@/components/common/HealthDocBrand";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useQueueStream } from "./useQueueStream";
 import type { NowServing, StreamStatus, WaitingQueueSummary } from "./types";
+import { usePageTitle } from "@/lib/use-page-title";
 
 const STATUS_KEYS: Record<StreamStatus, MessageKey> = {
   connecting: "queueDisplay.status.connecting",
@@ -110,6 +111,7 @@ function CounterCard({
   waiting?: WaitingQueueSummary;
 }) {
   const { t } = useLocale();
+  usePageTitle(t("queueDisplay.nowServing"));
   const roomNumber = entry.room_number?.trim() || "";
   return (
     <div
@@ -210,7 +212,7 @@ function WaitingCounterCard({ waiting }: { waiting: WaitingQueueSummary }) {
           color: "rgba(248,250,252,0.85)",
         }}
       >
-        {t("queueDisplay.waitingToCall")}
+        {waiting.paused ? t("queueDisplay.paused") : t("queueDisplay.waitingToCall")}
       </p>
 
       <p

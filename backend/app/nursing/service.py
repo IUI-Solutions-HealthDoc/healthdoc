@@ -50,6 +50,27 @@ def _whr(waist_cm: Decimal | None, hip_cm: Decimal | None) -> Decimal | None:
     return (Decimal(waist_cm) / Decimal(hip_cm)).quantize(Decimal("0.01"), ROUND_HALF_UP)
 
 
+def require_after_admission(admission: Admission | None, moment: datetime | None) -> None:
+    """Refuse a ward entry timed before the patient was admitted.
+
+    Fluid given and incidents could be dated days before the admission they
+    belong to (bug sheet, 29 Dec 2026). Compared by the minute: the screens
+    send no seconds, so an entry made in the minute of admission is fine.
+    """
+    if admission is None or moment is None:
+        return
+    admitted_at = admission.admitted_at.replace(second=0, microsecond=0)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    if admitted_at.tzinfo is None:
+        admitted_at = admitted_at.replace(tzinfo=timezone.utc)
+    if moment < admitted_at:
+        raise HTTPException(422, detail={
+            "code": "before_admission",
+            "message": "This time is before the patient was admitted. Check the date and time.",
+        })
+
+
 async def record_vitals(
     db: AsyncSession, payload: VitalsCreate, *, recorded_by: uuid.UUID
 ) -> Vitals:
@@ -336,6 +357,7 @@ async def list_administrations(
 async def record_intake_output(
     db: AsyncSession, payload: IntakeOutputCreate, *, recorded_by: uuid.UUID
 ) -> IntakeOutputRecord:
+    require_after_admission(await db.get(Admission, payload.admission_id), payload.recorded_at)
     record = IntakeOutputRecord(
         id=uuid.uuid4(),
         admission_id=payload.admission_id,
@@ -352,7 +374,7 @@ async def record_intake_output(
 
 
 async def fluid_balance(db: AsyncSession, admission_id: uuid.UUID) -> dict:
-    """Running intake/output totals for one admission.
+    """Running intake/output totals for one admission, and the entries behind them.
 
     Direction comes from the entry_type prefix, not from the sign of volume_ml,
     which 0023's CHECK keeps positive. That is why a new IntakeOutputType value
@@ -360,20 +382,26 @@ async def fluid_balance(db: AsyncSession, admission_id: uuid.UUID) -> dict:
     lands in neither total.
     """
     rows = await db.execute(
-        select(IntakeOutputRecord.entry_type, IntakeOutputRecord.volume_ml)
+        select(IntakeOutputRecord, User.full_name)
+        .outerjoin(User, User.id == IntakeOutputRecord.created_by)
         .where(IntakeOutputRecord.admission_id == admission_id)
+        .order_by(IntakeOutputRecord.recorded_at.desc(), IntakeOutputRecord.created_at.desc())
     )
     intake = output = 0
-    for entry_type, volume_ml in rows.all():
-        if entry_type.startswith("intake_"):
-            intake += volume_ml
-        elif entry_type.startswith("output_"):
-            output += volume_ml
+    entries: list[IntakeOutputRecord] = []
+    for record, recorded_by_name in rows.all():
+        if record.entry_type.startswith("intake_"):
+            intake += record.volume_ml
+        elif record.entry_type.startswith("output_"):
+            output += record.volume_ml
+        record.created_by_name = recorded_by_name
+        entries.append(record)
     return {
         "admission_id": admission_id,
         "total_intake_ml": intake,
         "total_output_ml": output,
         "net_ml": intake - output,
+        "entries": entries,
     }
 
 

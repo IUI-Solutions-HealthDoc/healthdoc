@@ -166,7 +166,7 @@ test("the bare 422 list api() passes is summarised, not replaced by generic copy
   const message = userFacingApiError(422, [
     { type: "greater_than_equal", loc: ["body", "weight_kg"], msg: "Input should be greater than or equal to 20", input: 15 },
   ]);
-  assert.equal(message, "Weight kg: Input should be greater than or equal to 20.");
+  assert.equal(message, "Weight (kg) must be 20 or more.");
 });
 
 test("a code-only refusal is explained with its quantities, never its ids", () => {
@@ -252,5 +252,20 @@ test("bad_range and range_too_long show human-readable date range copy", () => {
   assert.equal(
     userFacingApiError(422, { code: "range_too_long" }),
     "Select a date range of 31 days or fewer.",
+  );
+});
+
+test("every refused box is named as the form names it", () => {
+  const at = (field, msg) => ({ type: "range", loc: ["body", field], msg });
+  assert.equal(
+    userFacingApiError(422, [
+      at("gestation_weeks", "Input should be less than or equal to 45"),
+      at("weight_kg", "Input should be greater than or equal to 20"),
+      at("bp_systolic", "Input should be less than or equal to 260"),
+      at("bp_diastolic", "Input should be greater than or equal to 20"),
+      at("hemoglobin_g_dl", "Input should be less than or equal to 22"),
+    ]),
+    "Gestation weeks must be 45 or less; weight (kg) must be 20 or more; BP systolic must be 260 or less; " +
+      "BP diastolic must be 20 or more; hemoglobin (g/dL) must be 22 or less.",
   );
 });

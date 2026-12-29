@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   Activity,
   AlertOctagon,
@@ -55,6 +56,12 @@ function eventLabel(code: string, t: (key: MessageKey) => string): string {
   const bundle = /^(.+)_bundle_built$/.exec(code);
   const key = bundle ? BUNDLE_LABELS[bundle[1]!] : undefined;
   return key ? t(key) : code.replaceAll("_", " ");
+}
+
+function recordLabel(code: string, t: (key: MessageKey) => string): string {
+  if (code === "fhir_bundle") return t("integration.record.document");
+  if (code === "patient") return t("integration.record.patient");
+  return code.replaceAll("_", " ");
 }
 
 function formatLag(seconds: number, locale: "en" | "hi"): string {
@@ -132,6 +139,8 @@ export function IntegrationConsole() {
     }
   };
 
+  const hasFailed = (metrics?.dead_letter_count ?? 0) > 0;
+
   return (
     <PageShell>
       <PageHeader
@@ -171,12 +180,12 @@ export function IntegrationConsole() {
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.deliveredHint")}</p>
         </div>
 
-        <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 shadow-sm">
+        <div className={`rounded-2xl border p-4 shadow-sm ${hasFailed ? "border-destructive/30 bg-destructive/5" : "border-border bg-card"}`}>
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-destructive uppercase">{t("integration.metric.dlq")}</span>
-            <AlertOctagon className="h-4 w-4 text-destructive" />
+            <span className={`text-[11px] font-semibold uppercase ${hasFailed ? "text-destructive" : "text-muted-foreground"}`}>{t("integration.metric.dlq")}</span>
+            <AlertOctagon className={`h-4 w-4 ${hasFailed ? "text-destructive" : "text-muted-foreground"}`} />
           </div>
-          <div className="mt-2 text-2xl font-black text-destructive">{metrics?.dead_letter_count ?? "—"}</div>
+          <div className={`mt-2 text-2xl font-black ${hasFailed ? "text-destructive" : "text-foreground"}`}>{metrics?.dead_letter_count ?? "—"}</div>
           <p className="text-[10px] text-muted-foreground mt-0.5">{t("integration.metric.dlqHint")}</p>
         </div>
 
@@ -272,7 +281,7 @@ export function IntegrationConsole() {
                           {eventLabel(dl.event_type, t)}
                         </td>
                         <td className="p-3 text-muted-foreground">
-                          <span className="font-semibold text-foreground uppercase">{dl.aggregate_type}</span>:{" "}
+                          <span className="font-semibold text-foreground">{recordLabel(dl.aggregate_type, t)}</span>{" "}
                           <span className="font-mono text-[11px]">{dl.aggregate_id.slice(0, 8)}...</span>
                         </td>
                         <td className="p-3 text-destructive max-w-xs truncate" title={dl.error_message}>
@@ -328,7 +337,8 @@ export function IntegrationConsole() {
                       <td className="p-3 font-mono font-bold text-muted-foreground">{e.sequence}</td>
                       <td className="p-3 font-semibold text-foreground" title={e.event_type}>{eventLabel(e.event_type, t)}</td>
                       <td className="p-3 text-muted-foreground">
-                        {e.aggregate_type} ({e.aggregate_id.slice(0, 8)})
+                        {recordLabel(e.aggregate_type, t)}{" "}
+                        <span className="font-mono text-[11px]">{e.aggregate_id.slice(0, 8)}</span>
                       </td>
                       <td className="p-3">
                         <span
@@ -363,13 +373,13 @@ export function IntegrationConsole() {
 
       {/* Payload Inspection Modal */}
       {inspectItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => setInspectItem(null)} labelledBy="window-title-integrationconsole-1">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <Lock className="h-5 w-5 text-emerald-500" />
                 <div>
-                  <h3 className="text-lg font-bold text-card-foreground">{t("integration.modal.title")}</h3>
+                  <h3 id="window-title-integrationconsole-1" className="text-lg font-bold text-card-foreground">{t("integration.modal.title")}</h3>
                   <p className="text-xs text-muted-foreground">{t("integration.modal.subtitle")}</p>
                 </div>
               </div>
@@ -387,7 +397,7 @@ export function IntegrationConsole() {
                   <strong>{t("integration.modal.event")}</strong> {eventLabel(inspectItem.event_type, t)}
                 </div>
                 <div>
-                  <strong>{t("integration.modal.aggregate")}</strong> {inspectItem.aggregate_type} ({inspectItem.aggregate_id})
+                  <strong>{t("integration.modal.aggregate")}</strong> {recordLabel(inspectItem.aggregate_type, t)} ({inspectItem.aggregate_id})
                 </div>
                 <div className="text-destructive">
                   <strong>{t("integration.modal.failure")}</strong> {inspectItem.error_message}
@@ -416,7 +426,7 @@ export function IntegrationConsole() {
               </div>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
     </PageShell>
   );

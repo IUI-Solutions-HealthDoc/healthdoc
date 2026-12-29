@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { newIdempotencyKey } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
+import { translate, useLocale } from "@/lib/i18n";
 import { draftFingerprint } from "@/lib/resilience.mjs";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import {
@@ -71,7 +71,8 @@ export function useConsultation(context: EncounterContext) {
           const type: EncounterType = context.ward_round ? "ward_round" : context.emergency ? "emergency" : "consultation";
           setEncounterType(type);
           // The complaint from triage, for the doctor to check and save.
-          if (!context.ward_round) setChiefComplaint(context.triage_complaint ?? "");
+          // Whatever was typed before this answer arrived stays.
+          if (!context.ward_round) setChiefComplaint((typed) => typed || (context.triage_complaint ?? ""));
           setLastSavedFingerprint(
             draftFingerprint({ encounterType: type, chiefComplaint: "", soap: EMPTY_SOAP }),
           );
@@ -79,7 +80,7 @@ export function useConsultation(context: EncounterContext) {
         }
         setEncounter(existing);
         setEncounterType(existing.encounter_type ?? "consultation");
-        setChiefComplaint(existing.chief_complaint ?? "");
+        setChiefComplaint((typed) => existing.chief_complaint || typed);
         setSoap({
           subjective: existing.subjective ?? "",
           objective: existing.objective ?? "",
@@ -104,7 +105,7 @@ export function useConsultation(context: EncounterContext) {
       .catch((error: unknown) => {
         if (!cancelled) {
           toast.error(
-            error instanceof Error ? error.message : t("doctor.toast.restoreConsultationFailed"),
+            error instanceof Error ? error.message : translate("doctor.toast.restoreConsultationFailed"),
           );
         }
       })
@@ -117,7 +118,9 @@ export function useConsultation(context: EncounterContext) {
     return () => {
       cancelled = true;
     };
-  }, [context.patient_id, context.provider_user_id, context.visit_id, context.ward_round, context.emergency, context.triage_complaint, t]);
+    // Not on `t`: it changes with the language, and loading the note again
+    // threw away what the doctor had typed since the last save.
+  }, [context.patient_id, context.provider_user_id, context.visit_id, context.ward_round, context.emergency, context.triage_complaint]);
 
   /** After a finished round: an empty note for the next one. */
   const startNextRound = useCallback(() => {

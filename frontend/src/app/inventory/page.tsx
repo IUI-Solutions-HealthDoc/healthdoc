@@ -1,5 +1,6 @@
 "use client";
 
+import { usePageTitle } from "@/lib/use-page-title";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
@@ -42,18 +43,25 @@ const STOCK_TABS: Array<{ id: StockTab; labelKey: MessageKey }> = [
 function Inventory() {
   const { t } = useLocale();
   const { user, isLoading: authLoading } = useAuth();
-  const isHod = user?.role === "hod";
+  // The store's own work is the pharmacist's and the admin's. Everyone else
+  // who comes here asks the store for something, or decides such a request.
+  const runsStore = Boolean(user?.roles?.some((role) => role === "pharmacist" || role === "admin"));
+  const isHod = Boolean(user?.roles?.includes("hod"));
+  usePageTitle(t(runsStore ? "inventory.title" : "inventory.indentsTitle"));
   const [tab, setTab] = useState<StockTab>("purchase-orders");
   const [indentPrefill, setIndentPrefill] = useState<DraftLine[] | undefined>(undefined);
   const stockMovement = useRef<HTMLElement>(null);
   const [alerts, setAlerts] = useState<ReorderAlertItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Raised whenever a tab below adds, moves or removes stock, so the figures
+  // above it never show yesterday's shelf.
+  const [stockVersion, setStockVersion] = useState(0);
+  const stockChanged = useCallback(() => setStockVersion((version) => version + 1), []);
 
   const load = useCallback(async () => {
-    // HODs come here for their one exclusive action: deciding department
-    // indents. Reorder, expiry, purchasing and receiving reads are deliberately
-    // pharmacist/admin-only and must never be mounted for an HOD.
-    if (authLoading || isHod) return;
+    // Reorder, expiry, purchasing and receiving reads are pharmacist/admin-only
+    // and must never be mounted for a department.
+    if (authLoading || !runsStore) return;
     try {
       const response = await listReorderAlerts();
       setAlerts(response.items);
@@ -61,23 +69,23 @@ function Inventory() {
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : translate("inventory.msg.couldNotLoadInventoryAlerts"));
     }
-  }, [authLoading, isHod]);
+  }, [authLoading, runsStore]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, stockVersion]);
 
   if (authLoading) {
     return <p className="p-6 text-sm text-muted-foreground">{t("common.loading")}</p>;
   }
 
-  if (isHod) {
+  if (!runsStore) {
     return (
       <div className="space-y-6 p-6">
         <div>
           <h1 className="text-3xl font-semibold">{t("inventory.indentsTitle")}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            {t("inventory.hodSubtitle")}
+            {t(isHod ? "inventory.hodSubtitle" : "inventory.staffIndentsSubtitle")}
           </p>
         </div>
         <IndentWorkspace />
@@ -92,7 +100,7 @@ function Inventory() {
           <h1 className="text-3xl font-semibold">{t("inventory.title")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{t("inventory.subtitle")}</p>
         </div>
-        <button type="button" className="text-sm underline" onClick={() => void load()}>
+        <button type="button" className="text-sm underline" onClick={stockChanged}>
           {t("common.refresh")}
         </button>
       </div>
@@ -116,8 +124,10 @@ function Inventory() {
         ) : null}
         {alerts && alerts.length > 0 ? (
           <div className="surface-card overflow-hidden">
+            {/* Its own scroll box: forty low items pushed the store's tabs off the page. */}
+            <div className="max-h-80 overflow-auto">
             <table className="min-w-full border-collapse text-sm">
-              <thead className="bg-muted">
+              <thead className="sticky top-0 bg-muted">
                 <tr>
                   <th className="px-4 py-3 text-left">{t("inventory.col.item")}</th>
                   <th className="px-4 py-3 text-right">{t("inventory.col.currentStock")}</th>
@@ -138,6 +148,7 @@ function Inventory() {
                 ))}
               </tbody>
             </table>
+            </div>
             <div className="border-t border-border p-3">
               <button
                 type="button"
@@ -146,7 +157,8 @@ function Inventory() {
                   setIndentPrefill(alerts.map((item) => ({
                     item_id: item.item_id,
                     item_name: item.item_name,
-                    quantity_requested: shortfall(item.reorder_level, item.current_stock),
+                    // Whole units only: the store can't hand over part of one.
+                    quantity_requested: String(Math.ceil(Number(shortfall(item.reorder_level, item.current_stock)))),
                   })));
                   setTab("indents");
                   stockMovement.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -161,7 +173,7 @@ function Inventory() {
 
       <section className="space-y-4">
         <h2 className="text-xl font-semibold">{t("inventory.batchExpiryTitle")}</h2>
-        <ExpiryTracker />
+        <ExpiryTracker refreshKey={stockVersion} />
       </section>
 
       {/*
@@ -187,7 +199,7 @@ function Inventory() {
               onClick={() => setTab(entry.id)}
               className={`px-4 py-2 text-sm ${
                 tab === entry.id
-                  ? "border-b-2 border-blue-700 font-medium text-blue-700"
+                  ? "border-b-2 border-primary font-medium text-primary"
                   : "text-muted-foreground"
               }`}
             >
@@ -197,10 +209,10 @@ function Inventory() {
         </div>
 
         {tab === "purchase-orders" ? <PurchaseOrderWorkspace /> : null}
-        {tab === "grn" ? <GrnWorkspace /> : null}
-        {tab === "transfers" ? <StockTransferWorkspace /> : null}
-        {tab === "indents" ? <IndentWorkspace prefill={indentPrefill} /> : null}
-        {tab === "adjustments" ? <AdjustmentWorkspace /> : null}
+        {tab === "grn" ? <GrnWorkspace onStockChange={stockChanged} /> : null}
+        {tab === "transfers" ? <StockTransferWorkspace onStockChange={stockChanged} /> : null}
+        {tab === "indents" ? <IndentWorkspace prefill={indentPrefill} onStockChange={stockChanged} /> : null}
+        {tab === "adjustments" ? <AdjustmentWorkspace onStockChange={stockChanged} /> : null}
       </section>
     </div>
   );

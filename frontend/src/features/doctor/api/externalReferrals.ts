@@ -7,6 +7,8 @@ export interface ExternalReferral extends Omit<PlacedOrder, "item_label" | "deta
   fulfilment_mode: "external_referral";
   patient_id: string;
   encounter_id: string;
+  /** Null on orders from before the name was kept. */
+  requested_item: string | null;
   patient_name: string;
   patient_identifier: string | null;
   visit_number: string;

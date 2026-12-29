@@ -27,7 +27,7 @@ import {
   type PendingDischargeItem,
 } from "@/features/ipd/api/ipd";
 import { toast } from "@/components/ui/toast";
-import { getUserFacingError } from "@/lib/api";
+import { formatDateTime, getUserFacingError } from "@/lib/api";
 
 import type { Ward } from "@/features/nurse/components/WardSelector/WardSelector.types";
 import { flattenBedGrids, type Bed } from "@/components/BedGrid/BedGrid.types";
@@ -39,7 +39,7 @@ import { useUserRole } from "@/providers/auth-provider";
 type Tab = "dashboard" | "to_admit" | "to_discharge" | "admit" | "transfer" | "discharge";
 
 export default function IpdPage() {
-  const { t, localizeField } = useLocale();
+  const { t, locale, localizeField } = useLocale();
   const role = useUserRole();
   const [tab, setTab] = useState<Tab>("dashboard");
   const [admitDispositionId, setAdmitDispositionId] = useState<string | null>(null);
@@ -397,7 +397,7 @@ export default function IpdPage() {
 
                     <div className="mt-4 pt-3 border-t flex items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-400">
-                        {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {t("ipd.orderedAt", { time: formatDateTime(item.created_at, undefined, locale) })}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
@@ -414,7 +414,7 @@ export default function IpdPage() {
                             setAdmitDispositionId(item.disposition_id);
                             setTab("admit");
                           }}
-                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition"
+                          className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition"
                         >
                           {t("ipd.admitToBed")}
                         </button>
@@ -471,7 +471,10 @@ export default function IpdPage() {
                       </div>
                     )}
                   </div>
-                  <div className="mt-4 pt-3 border-t flex items-center justify-end">
+                  <div className="mt-4 pt-3 border-t flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400">
+                      {t("ipd.orderedAt", { time: formatDateTime(item.created_at, undefined, locale) })}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -519,12 +522,10 @@ export default function IpdPage() {
 
           {selectedAdmission && tab === "transfer" && (
             <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                {t("ipd.transferHint")}
-              </p>
             <AddPatientMovementForm
               key={selectedAdmission.id}
               admissionId={selectedAdmission.id}
+              patient={{ ageYears: selectedAdmission.patient_age, sex: selectedAdmission.patient_sex }}
               wards={wards}
               beds={beds}
               isSubmitting={isTransferring}

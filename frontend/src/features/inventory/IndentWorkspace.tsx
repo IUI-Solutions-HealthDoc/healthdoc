@@ -5,7 +5,9 @@
  *
  * Three roles, three steps, and the endpoints gate them differently:
  *   create  — pharmacist, admin, hod, nurse, doctor (a ward raises the request)
- *   approve — the department's HOD, or an admin when the HOD raised it
+ *   approve — the department's HOD, or an admin when the HOD raised it;
+ *             a refusal needs a reason, which the card then shows
+ *   cancel  — whoever raised it, until it is decided
  *   issue   — pharmacist, admin (the store hands the goods over)
  *
  * The buttons follow those gates rather than showing everything and letting the
@@ -14,6 +16,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { TablePager } from "@/components/tables/TablePager";
+import { Modal } from "@/components/ui/Modal";
 import { toast } from "@/components/ui/toast";
 import { listDepartments } from "@/features/admin/api/departments";
 import type { Department } from "@/features/admin/api/departments";
@@ -23,8 +27,9 @@ import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError, formatDateTime } from "@/lib/api";
 import { formatQuantity } from "@/lib/format-quantity";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { usePagedRows } from "@/lib/use-paged-rows";
 
-import { createIndent, decideIndent, issueIndent, listIndents } from "./api";
+import { cancelIndent, createIndent, decideIndent, issueIndent, listIndents } from "./api";
 import type { IndentListRow } from "./types";
 
 export interface DraftLine {
@@ -40,14 +45,31 @@ const INDENT_STATUS: Record<string, MessageKey> = {
   approved: "inventory.indent.status.approved",
   rejected: "inventory.indent.status.rejected",
   issued: "inventory.indent.status.issued",
+  cancelled: "inventory.indent.status.cancelled",
 };
+
+const STATUS_CLASS: Record<string, string> = {
+  requested: "bg-amber-100 text-amber-900",
+  approved: "bg-blue-100 text-blue-800",
+  rejected: "bg-red-100 text-red-800",
+  issued: "bg-green-100 text-green-800",
+  cancelled: "bg-gray-100 text-gray-700",
+};
+
+/** The server's limit too: a slip like 99999999 is a request nobody can fill. */
+const MAX_QUANTITY = 100_000;
+/** The store hands over whole tablets, vials and packs. */
+const WHOLE = /^[1-9]\d{0,9}$/;
 
 /**
  * `prefill`: lines handed over from the reorder alerts ("Raise indent for low
  * stock"). The tester looked for a way to raise an indent from the low-stock
  * list and found none (QA 10 Oct 2026); the form below was a separate tab.
  */
-export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
+export function IndentWorkspace({
+  prefill,
+  onStockChange,
+}: { prefill?: DraftLine[]; onStockChange?: () => void } = {}) {
   const { t, locale, localizeField } = useLocale();
   const { user } = useCurrentUser();
   const roles = user?.roles ?? [];
@@ -63,12 +85,12 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [departmentId, setDepartmentId] = useState(isHodDeptLocked ? hodDepartmentId : "");
-  useEffect(() => {
-    if (isHodDeptLocked && hodDepartmentId) {
-      setDepartmentId(hodDepartmentId);
-    }
-  }, [isHodDeptLocked, hodDepartmentId]);
+  // Everyone starts on their own department; only a department head is held to it.
+  const [chosenDepartment, setDepartmentId] = useState<string | null>(null);
+  const departmentId = isHodDeptLocked ? hodDepartmentId : (chosenDepartment ?? hodDepartmentId);
+  const [refusing, setRefusing] = useState<IndentListRow | null>(null);
+  const [refusal, setRefusal] = useState("");
+  const [cancelling, setCancelling] = useState<IndentListRow | null>(null);
   const [lines, setLines] = useState<DraftLine[]>(() => prefill ?? []);
   useEffect(() => {
     if (prefill && prefill.length) setLines(prefill);
@@ -122,7 +144,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   }, [term, browsing, t]);
 
   const hasInvalidQuantity = lines.some(
-    (l) => !l.quantity_requested.trim() || Number(l.quantity_requested) <= 0,
+    (l) => !WHOLE.test(l.quantity_requested.trim()) || Number(l.quantity_requested) > MAX_QUANTITY,
   );
 
   const submit = async () => {
@@ -136,10 +158,10 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
         department_id: departmentId,
         items: lines.map((l) => ({
           item_id: l.item_id,
-          quantity_requested: l.quantity_requested,
+          quantity_requested: l.quantity_requested.trim(),
         })),
       });
-      if (!isHodDeptLocked) setDepartmentId("");
+      setDepartmentId(null);
       setLines([]);
       setError(null);
       toast.success(t("inventory.indent.raisedToast"));
@@ -155,10 +177,15 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
     setBusy(true);
     try {
       await fn();
+      setRefusing(null);
+      setCancelling(null);
       if (success) toast.success(success);
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : failure);
+      const text = reason instanceof ApiError ? reason.message : failure;
+      setError(text);
+      // The line above the form is out of sight from a card further down.
+      toast.error(text);
     } finally {
       setBusy(false);
     }
@@ -185,6 +212,8 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   const pendingCount =
     rows?.filter((row) => row.status === "requested" && (!meId || row.created_by !== meId)).length ??
     0;
+
+  const paged = usePagedRows(visibleRows ?? []);
 
   const selectableDepartments = useMemo(
     () => (isHodDeptLocked ? departments.filter((d) => d.id === hodDepartmentId) : departments),
@@ -287,8 +316,10 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                 <span className="w-full sm:w-72">{line.item_name}</span>
                 <input
                   type="number"
-                  min="0"
-                  step="0.01"
+                  min="1"
+                  step="1"
+                  inputMode="numeric"
+                  aria-label={t("inventory.indent.qtyFor", { item: line.item_name })}
                   placeholder={t("inventory.po.qtyPlaceholder")}
                   className="w-28 rounded border border-gray-300 p-1"
                   value={line.quantity_requested}
@@ -303,7 +334,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                 {line.unit ? <span className="w-20 text-xs text-gray-600">{line.unit}</span> : null}
                 <button
                   type="button"
-                  className="text-xs text-blue-700 underline"
+                  className="text-xs text-primary underline"
                   onClick={() =>
                     setLines((current) => current.filter((_, i) => i !== index))
                   }
@@ -336,7 +367,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
           type="button"
           disabled={busy || !departmentId || lines.length === 0 || hasInvalidQuantity}
           onClick={() => void submit()}
-          className="mt-3 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-3 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("inventory.indent.raiseButton")}
         </button>
@@ -358,7 +389,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
           </p>
         ) : (
           <ul className="mt-3 space-y-2">
-            {visibleRows.map((row) => (
+            {paged.visible.map((row) => (
               <li key={row.id} className="rounded border border-gray-200 p-3 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -380,24 +411,24 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     {row.approved_by_name ? (
                       <span className="text-gray-600">
                         {" "}
-                        · {t("inventory.indent.approvedBy", { name: row.approved_by_name })}
+                        · {t(row.status === "rejected" ? "inventory.indent.rejectedBy" : "inventory.indent.approvedBy", { name: row.approved_by_name })}
                       </span>
                     ) : null}
                   </div>
                   <span
-                    className={`rounded px-2 py-0.5 text-xs ${
-                      row.status === "issued"
-                        ? "bg-green-100 text-green-800"
-                        : row.status === "rejected"
-                          ? "bg-red-100 text-red-800"
-                          : row.status === "approved"
-                            ? "bg-blue-100 text-blue-800"
-                            : "bg-amber-100 text-amber-900"
-                    }`}
+                    className={`rounded px-2 py-0.5 text-xs ${STATUS_CLASS[row.status] ?? STATUS_CLASS.requested}`}
                   >
                     {t(INDENT_STATUS[row.status] ?? "inventory.indent.status.requested")}
                   </span>
                 </div>
+
+                {row.status === "rejected" ? (
+                  <p className="mt-1.5 break-words text-sm text-red-800">
+                    {row.decision_reason
+                      ? t("inventory.indent.refusalReason", { reason: row.decision_reason })
+                      : t("inventory.indent.noRefusalReason")}
+                  </p>
+                ) : null}
 
                 {row.items && row.items.length > 0 ? (
                   <ul className="mt-1.5 space-y-0.5 text-xs text-gray-700">
@@ -421,7 +452,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                   canDecide && row.created_by && meId && row.created_by === meId ? (
                     // Maker-checker: the server refuses a requester's own decision.
                     <p className="mt-2 text-xs text-gray-600">
-                      {t("inventory.indent.ownIndent")}
+                      {t(roles.includes("admin") ? "inventory.indent.ownIndentAdmin" : "inventory.indent.ownIndent")}
                     </p>
                   ) : canDecide ? (
                     <div className="mt-2 flex gap-2">
@@ -435,20 +466,17 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                             t("inventory.indent.approvedToast"),
                           )
                         }
-                        className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                        className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                       >
                         {t("common.approve")}
                       </button>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() =>
-                          void act(
-                            () => decideIndent(row.id, { approve: false, reason: null }),
-                            t("inventory.err.rejectIndent"),
-                            t("inventory.indent.rejectedToast"),
-                          )
-                        }
+                        onClick={() => {
+                          setRefusal("");
+                          setRefusing(row);
+                        }}
                         className="rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
                       >
                         {t("common.reject")}
@@ -457,6 +485,16 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                   ) : (
                     <p className="mt-2 text-xs text-gray-600">{t("inventory.indent.waitingHod")}</p>
                   )
+                ) : null}
+                {row.status === "requested" && meId && row.created_by === meId ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setCancelling(row)}
+                    className="mt-2 rounded border border-gray-300 px-3 py-1 text-xs disabled:opacity-50"
+                  >
+                    {t("inventory.indent.cancel")}
+                  </button>
                 ) : null}
 
                 {row.status === "approved" && canIssue && meId && row.approved_by === meId ? (
@@ -467,12 +505,12 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     disabled={busy}
                     onClick={() =>
                       void act(
-                        () => issueIndent(row.id),
+                        () => issueIndent(row.id).then(() => onStockChange?.()),
                         t("inventory.err.issueIndent"),
                         t("inventory.indent.issuedToast"),
                       )
                     }
-                    className="mt-2 rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                    className="mt-2 rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                   >
                     {t("inventory.indent.issueStock")}
                   </button>
@@ -481,7 +519,87 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
             ))}
           </ul>
         )}
+        {visibleRows && visibleRows.length > 10 ? <div className="mt-3"><TablePager {...paged.pager} /></div> : null}
       </section>
+
+      <Modal
+        open={refusing !== null}
+        onClose={() => setRefusing(null)}
+        title={t("inventory.indent.refuseTitle")}
+        size="sm"
+        loading={busy}
+        disableClose={busy}
+        keepOnOutsideClick
+        actions={
+          <>
+            <button type="button" className="rounded border border-gray-300 px-3 py-1.5 text-sm" onClick={() => setRefusing(null)}>
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={!refusal.trim()}
+              className="rounded bg-red-700 px-3 py-1.5 text-sm text-white disabled:bg-gray-300"
+              onClick={() => {
+                if (!refusing) return;
+                void act(
+                  () => decideIndent(refusing.id, { approve: false, reason: refusal.trim() }),
+                  t("inventory.err.rejectIndent"),
+                  t("inventory.indent.rejectedToast"),
+                );
+              }}
+            >
+              {t("inventory.indent.refuseButton")}
+            </button>
+          </>
+        }
+      >
+        <label className="block text-sm" htmlFor="indent-refusal">
+          <span className="block text-gray-700">{t("inventory.indent.refuseWhy")}</span>
+          <textarea
+            id="indent-refusal"
+            name="indent_refusal"
+            required
+            rows={3}
+            maxLength={500}
+            value={refusal}
+            onChange={(event) => setRefusal(event.target.value)}
+            className="mt-1 w-full rounded border border-gray-300 p-2"
+          />
+        </label>
+        <p className="mt-1 text-xs text-gray-600">{t("inventory.indent.refuseHint")}</p>
+      </Modal>
+
+      <Modal
+        open={cancelling !== null}
+        onClose={() => setCancelling(null)}
+        title={t("inventory.indent.cancelTitle")}
+        size="sm"
+        loading={busy}
+        disableClose={busy}
+        actions={
+          <>
+            <button type="button" className="rounded border border-gray-300 px-3 py-1.5 text-sm" onClick={() => setCancelling(null)}>
+              {t("inventory.indent.keep")}
+            </button>
+            <button
+              type="button"
+              className="rounded bg-red-700 px-3 py-1.5 text-sm text-white"
+              onClick={() => {
+                if (!cancelling) return;
+                void act(
+                  () => cancelIndent(cancelling.id),
+                  t("inventory.indent.cancelFailed"),
+                  t("inventory.indent.cancelledToast"),
+                );
+              }}
+            >
+              {t("inventory.indent.cancel")}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm">{t("inventory.indent.cancelHint")}</p>
+      </Modal>
     </div>
   );
 }

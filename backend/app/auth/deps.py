@@ -28,7 +28,7 @@ from typing import Annotated
 
 import httpx
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError, PyJWKSet
 from pydantic import BaseModel
@@ -187,8 +187,15 @@ class DbUser(BaseModel):
 async def get_current_db_user(
     jwt_user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,  # type: ignore[assignment]  # injected; absent when called by hand
 ) -> DbUser:
     """Resolve the JWT subject to the app's own users row.
+
+    Also names that person in the audit rows of this request. That used to be a
+    second dependency each route had to add; the ones that forgot wrote rows
+    with nobody behind them, or, on an update, with the person who had CREATED
+    the record: a nurse reporting a broken machine was recorded as the admin
+    who had registered it (QA 30 Dec 2026).
 
     Deliberately NOT cached. A token stays valid until it expires, so if this
     were memoised a user deactivated mid-shift would keep writing until their
@@ -230,6 +237,20 @@ async def get_current_db_user(
             status.HTTP_403_FORBIDDEN,
             {"code": "user_deactivated", "detail": "This account has been deactivated"},
         )
+
+    # Imported here: app.audit.deps imports this module.
+    from app.audit.context import AuditActor, set_current_actor
+    from app.audit.deps import select_acting_role
+    from app.common.client_address import client_address
+
+    set_current_actor(
+        AuditActor(
+            user_id=row.id,
+            role=select_acting_role(jwt_user.roles),
+            ip_address=client_address(request) if request is not None else None,
+            device_id=request.headers.get("x-device-id") if request is not None else None,
+        )
+    )
 
     return DbUser(
         id=row.id,

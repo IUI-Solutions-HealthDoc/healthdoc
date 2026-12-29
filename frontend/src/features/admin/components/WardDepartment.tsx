@@ -82,7 +82,7 @@ export function WardDepartment({ wardName, departmentId, departments, beds, occu
         actions={
           <>
             <Button variant="outlined" onClick={() => setAsking(false)} disabled={busy}>{t("common.cancel")}</Button>
-            <Button onClick={async () => { await onSave(picked || null, reason.trim()); setAsking(false); }} disabled={busy}>
+            <Button variant="contained" onClick={async () => { await onSave(picked || null, reason.trim()); setAsking(false); }} disabled={busy}>
               {t("admin.wards.moveConfirm")}
             </Button>
           </>

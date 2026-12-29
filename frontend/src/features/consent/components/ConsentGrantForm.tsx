@@ -6,8 +6,9 @@ import { ApiError, api } from "@/lib/api";
 import { FACILITY_TIME_ZONE, localToday } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { useAuth } from "@/providers/auth-provider";
 import { createConsentRecord, listConsentPurposes } from "../api";
-import { consentChannelFormLabel, consentPurposeLabel } from "../i18nLabels";
+import { consentChannelFormLabel, consentPurposeLabel, isTreatmentConsent } from "../i18nLabels";
 import type {
   ConsentChannel,
   ConsentPurpose,
@@ -41,12 +42,15 @@ function endOfDay(day: string): string {
 
 export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }: Props) {
   const { t } = useLocale();
+  // A doctor explains an operation and records the consent; the server refuses the others.
+  const mayRecordTreatment = useAuth().user?.roles?.includes("doctor") ?? false;
   const [purposes, setPurposes] = useState<ConsentPurpose[] | null>(null);
   const [purposeId, setPurposeId] = useState("");
   const [channel, setChannel] = useState<ConsentChannel>("written");
   const [grantedBy, setGrantedBy] = useState<GrantedByType>("patient");
   const [representativeName, setRepresentativeName] = useState("");
   const [relationship, setRelationship] = useState("");
+  const [treatment, setTreatment] = useState("");
   const [expiresOn, setExpiresOn] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +68,8 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
     for (const rec of existingRecords) {
       if (rec.status !== "granted") continue;
       if (rec.expires_at && Date.parse(rec.expires_at) <= mountedAt) continue;
+      // A patient can agree to a second operation; the server refuses the same one twice.
+      if (isTreatmentConsent(rec.purpose_code)) continue;
       ids.add(rec.purpose_id);
     }
     return ids;
@@ -99,7 +105,9 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
     listConsentPurposes()
       .then((rows) => {
         if (cancelled) return;
-        const active = rows.filter((row) => row.is_active);
+        const active = rows.filter(
+          (row) => row.is_active && (mayRecordTreatment || !isTreatmentConsent(row.purpose_code)),
+        );
         setPurposes(active);
         const alreadyActive = activeGrantedRef.current;
         const preferred =
@@ -121,16 +129,18 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [mayRecordTreatment]);
 
+  const needsTreatment = isTreatmentConsent(purposes?.find((row) => row.id === purposeId)?.purpose_code);
   const needsRepresentative = grantedBy !== "patient";
   const canSubmit = useMemo(
     () =>
       Boolean(purposeId) &&
       !selectedAlreadyActive &&
       (!needsRepresentative || Boolean(representativeName.trim() && relationship.trim())) &&
+      (!needsTreatment || Boolean(treatment.trim())) &&
       !busy,
-    [busy, needsRepresentative, purposeId, relationship, representativeName, selectedAlreadyActive],
+    [busy, needsRepresentative, needsTreatment, purposeId, relationship, representativeName, selectedAlreadyActive, treatment],
   );
 
   function changePurpose(nextId: string) {
@@ -156,10 +166,12 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
         guardian_relationship: needsRepresentative ? relationship.trim() : null,
         expires_at: expiresOn ? endOfDay(expiresOn) : null,
         channel,
+        ...(needsTreatment ? { scope: [treatment.trim()] } : {}),
         status: "granted" as const,
       };
       const record = await createConsentRecord(patientId, decision, retryKey.keyFor(decision));
       retryKey.saved();
+      setTreatment("");
       setCreated(record);
       onCreated(record);
     } catch (reason) {
@@ -224,6 +236,22 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
               </p>
             ) : null}
           </label>
+
+          {needsTreatment ? (
+            <label className="space-y-1 text-sm md:col-span-2">
+              <span className="text-muted-foreground">{t("consent.ui.treatment")} *</span>
+              <input
+                required
+                maxLength={200}
+                name="treatment"
+                autoComplete="off"
+                placeholder={t("consent.ui.treatmentExample")}
+                value={treatment}
+                onChange={(event) => setTreatment(event.target.value)}
+                className="w-full rounded-md border border-border px-3 py-2"
+              />
+            </label>
+          ) : null}
 
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t("field.channel")} *</span>

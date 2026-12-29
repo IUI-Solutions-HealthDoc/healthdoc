@@ -15,6 +15,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.common.business_date import latest_date_anywhere
 from app.common.enums import AllergenType, AllergySeverity, AllergyStatus
 
 
@@ -40,6 +41,13 @@ class AllergyCreate(BaseModel):
     reaction: str | None = None
     severity: str = Field(..., description=_one_of(AllergySeverity))
     onset_date: date | None = None
+
+    @field_validator("onset_date")
+    @classmethod
+    def _not_ahead(cls, v: date | None) -> date | None:
+        if v is not None and v > latest_date_anywhere():
+            raise ValueError("The onset date cannot be in the future.")
+        return v
 
     @field_validator("allergen_type")
     @classmethod

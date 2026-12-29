@@ -20,6 +20,10 @@ interface OrderResponse {
   completed_at: string | null;
   order_type: DraftOrder["order_type"];
   priority: DraftOrder["priority"];
+  item_name?: string | null;
+  /** What the doctor asked for; the only name an order for an outside centre has. */
+  requested_item?: string | null;
+  accession_number?: string | null;
 }
 
 interface OrderListResponse {
@@ -60,10 +64,13 @@ export async function listOrders(encounterId: string): Promise<PlacedOrder[]> {
       fulfilment_mode: order.fulfilment_mode ?? null,
       completed_at: order.completed_at ?? null,
       ordered_at: order.ordered_at,
+      accession_number: order.accession_number ?? undefined,
       item_label:
         procedure?.procedure_name ??
+        order.item_name ??
+        order.requested_item ??
         `${order.order_type === "lab" ? "Lab" : order.order_type === "radiology" ? translate("sidebar.radiology") : translate("area.clinical")} order`,
-      detail_status: procedure ? "complete" : "header_only",
+      detail_status: procedure || order.item_name ? "complete" : "header_only",
     };
   });
 }
@@ -132,21 +139,23 @@ export async function placeOrder(
     throw new Error(translate("doctor.msg.orderingOrderTypeIsNotSupported", undefined, { order_type: draft.order_type }));
   }
 
-  let header = await createOrder(
-    {
-      encounter_id: context.encounter_id,
-      patient_id: context.patient_id,
-      order_type: draft.order_type,
-      priority: draft.priority,
-    },
-    idempotencyKey,
-  );
   const label =
     draft.order_type === "lab"
       ? draft.test_name?.trim() || translate("doctor.msg.labTest")
       : draft.order_type === "radiology"
         ? draft.scan_type?.trim() || translate("doctor.msg.radiologyStudy")
         : draft.procedure_name?.trim() || translate("doctor.orderType.procedure");
+  const requested = [label, draft.clinical_indication].filter(Boolean).join(": ").slice(0, 500);
+  let header = await createOrder(
+    {
+      encounter_id: context.encounter_id,
+      patient_id: context.patient_id,
+      order_type: draft.order_type,
+      priority: draft.priority,
+      requested_item: requested,
+    },
+    idempotencyKey,
+  );
 
   // Legacy replay snapshots predate fulfilment_mode. Read the actual order
   // before calling a department; absence must never mean "internal".
@@ -184,6 +193,7 @@ export async function placeOrder(
               order_id: header.id,
               modality: draft.modality ?? "xray",
               scan_type: label,
+              ...(draft.clinical_indication ? { clinical_indication: draft.clinical_indication } : {}),
               ...(draft.test_code ? { test_code: draft.test_code } : {}),
             },
             `${idempotencyKey}:detail`,

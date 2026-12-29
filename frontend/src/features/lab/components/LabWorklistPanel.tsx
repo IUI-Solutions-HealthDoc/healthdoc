@@ -1,9 +1,11 @@
 "use client";
 
 import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
+import { PriorityBadge } from "@/components/common/PriorityBadge";
 import { RefreshButton } from "@/components/common/RefreshButton";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertCircle,
   Clock,
@@ -24,6 +26,7 @@ import {
   receiveLabSpecimen,
   recollectLabSpecimen,
   rejectLabSpecimen,
+  returnLabResult,
   verifyLabResult,
 } from "@/features/lab/api";
 import type {
@@ -57,10 +60,7 @@ const WORKLIST_COLUMNS: MessageKey[] = [
   "field.patient",
   "lab.col.test",
   "lab.col.sample",
-  "lab.col.barcode",
-  "lab.col.specimen",
   "lab.col.status",
-  "lab.col.ordered",
   "lab.col.actions",
 ];
 
@@ -96,7 +96,7 @@ function StatusChip({ status }: { status: string }) {
           ? "bg-info-muted text-info"
           : "bg-muted text-muted-foreground";
   return (
-    <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
+    <span className={`inline-block rounded-md px-2 py-1 text-xs font-medium ${tone}`}>
       {LAB_STATUS_LABELS[status] ?? status.replaceAll("_", " ")}
     </span>
   );
@@ -120,7 +120,7 @@ function SpecimenStatusChip({ status, itemStatus }: { status?: string | null; it
             ? "bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-300"
             : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300";
   return (
-    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>
+    <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${tone}`}>
       {SPECIMEN_STATUS_LABELS[s] ?? s.replaceAll("_", " ")}
     </span>
   );
@@ -208,6 +208,15 @@ function ResultTable({ data }: { data: Record<string, unknown> }) {
   );
 }
 
+function resultStatusLabel(result: LabResult, t: (key: MessageKey) => string): string {
+  // Taken back before release: it was never a report.
+  if (result.status === "preliminary" && !result.is_current) return t("lab.resultStatus.returned");
+  if (result.status === "preliminary") return t("lab.resultStatus.preliminary");
+  if (result.status === "final") return t("lab.resultStatus.final");
+  if (result.status === "corrected") return t("lab.resultStatus.corrected");
+  return result.status;
+}
+
 function ResultHistory({ items }: { items: LabResult[] }) {
   const { t } = useLocale();
   if (items.length === 0) return null;
@@ -217,11 +226,13 @@ function ResultHistory({ items }: { items: LabResult[] }) {
       {items.map((result) => (
         <article key={result.id} className="rounded-md border border-border p-4 text-sm">
           <div className="flex flex-wrap justify-between gap-3">
-            <strong>{t("lab.ui.versionVersionStatusValue", { version: result.version, status: result.status, value: result.is_current ? t("lab.ui.currentSuffix") : "" })}</strong>
+            <strong>{t("lab.ui.versionVersionStatusValue", { version: result.version, status: resultStatusLabel(result, t), value: result.is_current ? t("lab.ui.currentSuffix") : "" })}</strong>
             <span className="text-muted-foreground">{formatDateTime(result.created_at)}</span>
           </div>
           {result.amendment_reason ? (
-            <p className="mt-2 text-warning">{t("lab.ui.amendmentAmendmentReason", { amendment_reason: result.amendment_reason })}</p>
+            <p className="mt-2 text-warning">
+              {t(result.status === "preliminary" ? "lab.returnedReason" : "lab.ui.amendmentAmendmentReason", { amendment_reason: result.amendment_reason })}
+            </p>
           ) : null}
           <ResultTable data={result.result_data ?? {}} />
           {result.remarks ? <p className="mt-2">{t("lab.ui.remarksRemarks", { remarks: result.remarks })}</p> : null}
@@ -249,6 +260,8 @@ export function LabWorklistPanel() {
   // what was typed into the plain one would be lost when the template arrives.
   const [analytes, setAnalytes] = useState<LabAnalyte[] | null>(null);
   const [amendReason, setAmendReason] = useState("");
+  // null while the reason box for sending a result back is closed.
+  const [returnReason, setReturnReason] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
@@ -338,7 +351,7 @@ export function LabWorklistPanel() {
   }, [rejectModalOpen, timelineModalOpen, selectedId]);
 
   async function loadHistory(item: LabOrderItem) {
-    if (item.status === "placed" || item.status === "in_progress") {
+    if (item.status === "placed") {
       setHistory([]);
       return;
     }
@@ -359,6 +372,7 @@ export function LabWorklistPanel() {
     selectedIdRef.current = item.id;
     setBarcode(item.barcode ?? "");
     setAmendReason("");
+    setReturnReason(null);
     setMessage(null);
     setError(null);
     setHistory([]);
@@ -455,10 +469,14 @@ export function LabWorklistPanel() {
     setBusy(true);
     setError(null);
     try {
-      const newLinkedItem = await recollectLabSpecimen(selected.id);
-      setMessage(translate("lab.msg.recollectionOrderedNewLinkedAccessionAccession", undefined, { accession_number: newLinkedItem.accession_number }));
-      void load();
-      selectRow(newLinkedItem);
+      const created = await recollectLabSpecimen(selected.id);
+      // The reply has no patient or order details, and the new sample may
+      // belong on another page: without this row the panel just closed.
+      const known = Object.fromEntries(Object.entries(created).filter(([, value]) => value != null));
+      const newSample = { ...selected, barcode: null, collected_at: null, rejection_reason: null, ...known };
+      setRows((current) => [newSample, ...(current ?? [])]);
+      selectRow(newSample);
+      setMessage(translate("lab.msg.recollectionOrderedNewLinkedAccessionAccession", undefined, { accession_number: created.accession_number }));
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : translate("lab.msg.failedToOrderSpecimenRecollection"));
     } finally {
@@ -487,7 +505,7 @@ export function LabWorklistPanel() {
     try {
       const result = await enterLabResult(selected.id, data, remarks);
       updateRow({ ...selected, status: "completed" });
-      setHistory([result]);
+      setHistory((current) => [...current, result]);
       setMessage(translate("lab.msg.preliminaryResultSavedADifferentLab"));
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("lab.errResultEntry"));
@@ -513,6 +531,26 @@ export function LabWorklistPanel() {
       } else {
         setError(reason instanceof ApiError ? reason.message : t("lab.errVerification"));
       }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function returnResult() {
+    if (!selected || !returnReason?.trim()) {
+      setError(t("lab.returnReasonNeeded"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await returnLabResult(selected.id, returnReason);
+      updateRow(updated);
+      setReturnReason(null);
+      setMessage(t("lab.returned"));
+      await loadHistory(updated);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : t("lab.errReturn"));
     } finally {
       setBusy(false);
     }
@@ -639,21 +677,24 @@ export function LabWorklistPanel() {
                         selectedId === row.id ? "bg-primary/10" : "hover:bg-muted/40"
                       }`}
                     >
-                      <td className="px-4 py-3 font-mono">{row.accession_number}</td>
+                      <td className="px-4 py-3">
+                        <span className="font-mono">{row.accession_number}</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">{formatDateTime(row.created_at)}</span>
+                      </td>
                       <td className="px-4 py-3"><PatientIdentityCell row={row} /></td>
                       <td className="px-4 py-3 font-medium">
-                        {row.test_name}
+                        {row.test_name} <PriorityBadge priority={row.priority} />
                         <OutsourcedBadge processing={row.processing} partner={row.partner_lab} />
                       </td>
-                      <td className="px-4 py-3">{row.sample_type}</td>
-                      <td className="px-4 py-3">{row.barcode ?? t("lab.notCollected")}</td>
                       <td className="px-4 py-3">
                         <SpecimenStatusChip status={row.specimen_status} itemStatus={row.status} />
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {[row.sample_type, row.barcode].filter(Boolean).join(" · ")}
+                        </span>
                       </td>
                       <td className="px-4 py-3">
                         <StatusChip status={row.status} />
                       </td>
-                      <td className="px-4 py-3">{formatDateTime(row.created_at)}</td>
                       <td className="sticky right-0 bg-card px-4 py-3 text-right">
                         <button
                           type="button"
@@ -852,7 +893,7 @@ export function LabWorklistPanel() {
               </div>
             )}
 
-            {canManageResults && selected.specimen_status === "received" && (
+            {canManageResults && selected.specimen_status === "received" && selected.status === "in_progress" && (
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">{t("lab.ui.sampleVerifiedReadyForBenchTesting")}</span>
                 <button
@@ -887,7 +928,7 @@ export function LabWorklistPanel() {
             </div>
           ) : null}
 
-          {canManageResults && selected.status === "in_progress" ? (
+          {canManageResults && selected.status === "in_progress" && selected.specimen_status !== "rejected" ? (
             analytes === null ? (
               <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
             ) : analytes.length > 0 ? (
@@ -912,14 +953,56 @@ export function LabWorklistPanel() {
           {canManageResults && selected.status === "completed" ? (
             <div className="space-y-3 rounded-md border border-warning bg-warning-muted p-4 text-sm">
               <p>{t("lab.ui.thisPreliminaryResultNeedsIndependentVerification")}</p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void verifyResult()}
-                className="rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50"
-              >
-                {busy ? t("lab.statusVerifying") : t("lab.verifyAndRelease")}
-              </button>
+              {returnReason === null ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void verifyResult()}
+                    className="rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    {busy ? t("lab.statusVerifying") : t("lab.verifyAndRelease")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setReturnReason("")}
+                    className="rounded-md border border-border bg-card px-4 py-2 font-medium text-foreground disabled:opacity-50"
+                  >
+                    {t("lab.sendBack")}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="block space-y-1">
+                    <span>{t("lab.returnReasonLabel")}</span>
+                    <input
+                      className="w-full rounded-md border border-border bg-card px-3 py-2 text-foreground"
+                      value={returnReason}
+                      maxLength={500}
+                      onChange={(event) => setReturnReason(event.target.value)}
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || !returnReason.trim()}
+                      onClick={() => void returnResult()}
+                      className="rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50"
+                    >
+                      {t("lab.sendBack")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setReturnReason(null)}
+                      className="rounded-md border border-border bg-card px-4 py-2 text-foreground"
+                    >
+                      {t("common.cancel")}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -977,14 +1060,10 @@ export function LabWorklistPanel() {
 
       {/* Specimen Rejection Modal */}
       {rejectModalOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Overlay onClose={() => setRejectModalOpen(false)} labelledBy="window-title-labworklistpanel-1" className="z-[60]">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="font-semibold text-base text-foreground flex items-center gap-2 text-red-600 dark:text-red-400">
+              <h3 id="window-title-labworklistpanel-1" className="font-semibold text-base text-foreground flex items-center gap-2 text-red-600 dark:text-red-400">
                 <AlertCircle size={18} /> {t("lab.rejectSpecimenTitle")}
               </h3>
               <button
@@ -1044,19 +1123,15 @@ export function LabWorklistPanel() {
               </button>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Specimen Timeline Modal */}
       {timelineModalOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Overlay onClose={() => setTimelineModalOpen(false)} labelledBy="window-title-labworklistpanel-2" className="z-[60]">
           <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="font-semibold text-base text-foreground flex items-center gap-2">
+              <h3 id="window-title-labworklistpanel-2" className="font-semibold text-base text-foreground flex items-center gap-2">
                 <History size={18} />{" "}{t("lab.ui.specimenAuditTimeline")}</h3>
               <button
                 type="button"
@@ -1103,7 +1178,7 @@ export function LabWorklistPanel() {
               >{t("common.close")}</button>
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );

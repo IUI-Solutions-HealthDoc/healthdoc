@@ -35,7 +35,7 @@ export function WitnessPicker({
     if (query.length < 2) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      listAdjustmentCandidates(query)
+      listAdjustmentCandidates(query, { witness: true })
         .then((people) => {
           if (!cancelled) setFound({ term: query, people, error: null });
         })

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
-import { useVitals, type VitalsForm } from "../hooks/useVitals";
+import { BELOW_SYSTOLIC, useVitals, type VitalsForm } from "../hooks/useVitals";
 import { doctorPanelSx, doctorButtonSx } from "../panelSx";
 import type { ActiveEncounter } from "../types";
 import type { MessageKey } from "@/lib/i18n";
@@ -48,7 +48,11 @@ export function VitalsPanel({ encounter }: VitalsPanelProps) {
       size="small"
       type="number"
       error={Boolean(errors[key])}
-      helperText={errors[key] ? t("doctor.vitalAllowed", { range: errors[key] as string }) : undefined}
+      helperText={
+        errors[key] === BELOW_SYSTOLIC
+          ? t("doctor.vitalBelowSystolic")
+          : errors[key] ? t("doctor.vitalAllowed", { range: errors[key] as string }) : undefined
+      }
       slotProps={{ inputLabel: { shrink: true } }}
     />
   );

@@ -25,6 +25,7 @@ import { useIntegritySummary } from "../hooks/useIntegritySummary";
 import { usePagedLog } from "../hooks/usePagedLog";
 import { toCsv } from "../lib/toCsv.mjs";
 import type { AuditLogFilters, DataAccessFilters, FileAccessFilters } from "../types";
+import { localToday } from "@/lib/dates";
 import { AuditLogTable } from "./AuditLogTable";
 import { DataAccessLogPanel } from "./DataAccessLogPanel";
 import { FileAccessLogPanel } from "./FileAccessLogPanel";
@@ -102,7 +103,7 @@ export function AuditTrailDashboard() {
     const blobUrl = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = blobUrl;
-    link.download = `${name}_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `${name}_${localToday()}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();

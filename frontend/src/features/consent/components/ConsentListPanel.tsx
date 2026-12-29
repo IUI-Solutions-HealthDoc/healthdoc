@@ -13,7 +13,7 @@ import { meridian } from "@/styles/theme";
 import {
   CONSENT_STATUSES,
   consentChannelLabel,
-  consentPurposeLabel,
+  consentRecordTitle,
   consentStatusLabel,
 } from "../i18nLabels";
 import { formatDate } from "../lib/formatters";
@@ -126,7 +126,7 @@ export function ConsentListPanel({
                   <StatusChip status={row.status} label={consentStatusLabel(t, row.status)} />
                 </Stack>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
-                  {consentPurposeLabel(t, row.purpose_code, row.purpose_label)} · {consentChannelLabel(t, row.channel)}
+                  {consentRecordTitle(t, row)} · {consentChannelLabel(t, row.channel)}
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
                   {row.patient?.uhid ?? patientUhid ? `${row.patient?.uhid ?? patientUhid} · ` : ""}{t("consent.granted")} {formatDate(row.granted_at)}

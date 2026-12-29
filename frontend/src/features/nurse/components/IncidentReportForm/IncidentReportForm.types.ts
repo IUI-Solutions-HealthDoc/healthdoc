@@ -15,6 +15,8 @@ export type IncidentSeverity = "no_harm" | "minor" | "moderate" | "severe" | "de
 
 export type IncidentReportFormProps = {
   patientId?: string;
+  /** With an admission: nothing can be dated before it. */
+  admittedAt?: string;
   admissionId?: string;
   departmentId?: string;
   wardId?: string;

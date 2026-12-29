@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { ApiError, formatDateTime } from "@/lib/api";
@@ -19,7 +19,14 @@ import { useLocale } from "@/lib/i18n";
  */
 function StatusChip({ status }: { status: string | null }) {
   const { t } = useLocale();
-  const label = status ?? t("pharmacy.awaitingDispense");
+  const label =
+    status === null
+      ? t("pharmacy.awaitingDispense")
+      : status === "dispensed"
+        ? t("pharmacy.statusDispensed")
+        : status === "partially_dispensed"
+          ? t("pharmacy.statusPartiallyDispensed")
+          : status.replaceAll("_", " ");
   const tone =
     status === null
       ? "bg-info-muted text-info"
@@ -28,7 +35,7 @@ function StatusChip({ status }: { status: string | null }) {
         : "bg-warning-muted text-warning";
   return (
     <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${tone}`}>
-      {label.replaceAll("_", " ")}
+      {label}
     </span>
   );
 }
@@ -41,26 +48,38 @@ function Queue() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
+  // What is being searched for: the box, once the typing stops.
+  const [searched, setSearched] = useState("");
+  const latest = useRef(0);
   const [statusFilter, setStatusFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const timer = setTimeout(() => setSearched(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
   const load = useCallback(async () => {
+    const request = ++latest.current;
     try {
       const response = await listPrescriptionQueue({
         page,
         page_size: PAGE_SIZE,
         status: statusFilter || undefined,
-        q: query.trim() || undefined,
+        q: searched || undefined,
       });
+      // A slow answer to an earlier search must not replace the newer one.
+      if (request !== latest.current) return;
       setItems(response.items);
       setTotal(response.total);
       setError(null);
     } catch (reason) {
+      if (request !== latest.current) return;
       setError(
         reason instanceof ApiError ? reason.message : t("pharmacy.errLoadQueue"),
       );
     }
-  }, [page, query, statusFilter, t]);
+  }, [page, searched, statusFilter, t]);
 
   useEffect(() => {
     void load();
@@ -115,7 +134,7 @@ function Queue() {
 
       {items && items.length === 0 && (
         <div className="surface-card p-6">
-          <p className="text-sm text-muted-foreground">{t("pharmacy.queueEmptyShort")}</p>
+          <p className="text-sm text-muted-foreground">{t(searched || statusFilter ? "pharmacy.queueNoMatch" : "pharmacy.queueEmptyShort")}</p>
         </div>
       )}
 

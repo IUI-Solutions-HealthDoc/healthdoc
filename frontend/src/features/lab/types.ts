@@ -60,6 +60,9 @@ export interface CriticalAlert {
   patient_name?: string | null;
   patient_uhid?: string | null;
   ward_name?: string | null;
+  accession_number?: string | null;
+  /** The lab took this value back before release and enters it again. */
+  taken_back?: boolean;
 }
 
 export interface CriticalAlertList {

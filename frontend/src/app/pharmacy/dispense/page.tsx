@@ -28,7 +28,11 @@ import { ApiError, apiErrorCode, formatDateTime, newIdempotencyKey } from "@/lib
 import { formatDate } from "@/lib/dates";
 import { formatQuantity } from "@/lib/format-quantity";
 import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
+import { frequencyLabel, routeLabel } from "@/features/doctor/lib/formatters";
+import { dispenseStatusKey } from "@/features/pharmacy/dispense-status";
 import { useLocale, translate } from "@/lib/i18n";
+import { medicineWithStrength } from "@/lib/medicine-name";
+import { sexLabel } from "@/lib/sex-label";
 
 interface LineDraft {
   quantity: string;
@@ -65,8 +69,7 @@ function MedicineLabel({
 }) {
   return (
     <>
-      {medicine.name}
-      {medicine.strength ? ` ${medicine.strength}` : ""}
+      {medicineWithStrength(medicine.name, medicine.strength)}
       {medicine.form ? ` · ${medicine.form}` : ""}
       {` (${formatQuantity(medicine.total_available_quantity)} ${availableLabel})`}
     </>
@@ -78,6 +81,7 @@ function DispenseLine({
   draft,
   alreadyDispensed,
   course,
+  keepsRest,
   disabled,
   stockVersion,
   onControlledFlag,
@@ -87,6 +91,8 @@ function DispenseLine({
   draft: LineDraft;
   alreadyDispensed?: string;
   course?: string;
+  /** "Hand out part now" is ticked: what is not handed out stays on the prescription. */
+  keepsRest: boolean;
   disabled?: boolean;
   /** Changes with every supply, so the stock shown is the stock left. */
   stockVersion: number;
@@ -97,6 +103,10 @@ function DispenseLine({
   const [prescribedStock, setPrescribedStock] = useState<MedicineSearchResult | null>(null);
   const [stockLoading, setStockLoading] = useState(false);
   const [substitutes, setSubstitutes] = useState<MedicineSearchResult[]>([]);
+  const handedOut = Number(draft.quantity);
+  // After a first supply the server already holds the prescription open for the rest.
+  const leftOver =
+    course && handedOut > 0 && isZero(alreadyDispensed) ? Math.max(0, Number(course) - handedOut) : 0;
 
   useEffect(() => {
     if (!item.medicine_item_id) return;
@@ -166,9 +176,9 @@ function DispenseLine({
       </legend>
       <p className="text-sm text-muted-foreground">
         {[
-          item.frequency,
+          item.frequency ? frequencyLabel(item.frequency) : null,
           item.duration_days ? t("pharmacy.dispense.daysUnit", { count: item.duration_days }) : null,
-          item.route,
+          item.route ? routeLabel(item.route) : null,
         ]
           .filter(Boolean)
           .join(" · ") || t("pharmacy.dispense.noDosingDetails")}
@@ -197,6 +207,13 @@ function DispenseLine({
         {course ? `${t("pharmacy.dispense.courseHint", { quantity: formatQuantity(course) })} ` : ""}
         {t("pharmacy.dispense.quantityHint")}
       </p>
+      {leftOver > 0 ? (
+        <p className="rounded-md bg-warning-muted p-2 text-xs text-warning">
+          {t(keepsRest ? "pharmacy.dispense.restStaysOpen" : "pharmacy.dispense.restIsClosed", {
+            quantity: formatQuantity(leftOver),
+          })}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap gap-5 text-sm">
         <label className="flex items-center gap-2">
@@ -287,7 +304,7 @@ function DispenseLine({
                 <option value="">{t("pharmacy.dispense.selectMedicine")}</option>
                 {substitutes.map((medicine) => (
                   <option key={medicine.item_id} value={medicine.item_id}>
-                    {medicine.name} {medicine.strength ?? ""} · {formatQuantity(medicine.total_available_quantity)}{" "}
+                    {medicineWithStrength(medicine.name, medicine.strength)} · {formatQuantity(medicine.total_available_quantity)}{" "}
                     {t("pharmacy.dispense.availableSuffix")}
                   </option>
                 ))}
@@ -362,7 +379,7 @@ function ResultCard({ result }: { result: DispenseResult }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-medium">{t("pharmacy.dispense.recordedTitle")}</h2>
         <span className={`rounded-full px-3 py-1 text-sm ${tone.chip}`}>
-          {nothing ? t("pharmacy.ui.nothingDispensed") : result.status.replaceAll("_", " ")}
+          {nothing ? t("pharmacy.ui.nothingDispensed") : t(dispenseStatusKey(result.status))}
         </span>
       </div>
       <p className="text-sm text-muted-foreground">
@@ -548,6 +565,7 @@ function Dispense() {
         idempotencyKey,
       );
       setResult(response);
+      setDrafts(Object.fromEntries(prescription.items.map((item) => [item.id, emptyLine()])));
       setIdempotencyKey(newIdempotencyKey());
       // Each supply is witnessed on its own.
       setControlledVerified(false);
@@ -613,8 +631,8 @@ function Dispense() {
                   {" · "}
                   {[
                     prescription.patient_uhid,
-                    prescription.patient_age_years != null ? `${prescription.patient_age_years} y` : t("patient.ageUnknown"),
-                    prescription.patient_sex,
+                    prescription.patient_age_years != null ? t("pharmacy.dispense.years", { count: prescription.patient_age_years }) : t("patient.ageUnknown"),
+                    prescription.patient_sex ? sexLabel(t, prescription.patient_sex) : null,
                   ].filter(Boolean).join(" · ")}
                 </span>
               </p>
@@ -640,7 +658,8 @@ function Dispense() {
               <ul className="space-y-1 text-xs text-muted-foreground">
                 {history.dispenses.map((d) => (
                   <li key={d.dispense_id}>
-                    v{d.version} · {d.status.replaceAll("_", " ")} · {formatDateTime(d.created_at)}
+                    {t("pharmacy.dispense.supplyNumber", { number: d.version })} · {t(dispenseStatusKey(d.status))} ·{" "}
+                    {formatDateTime(d.created_at)}
                   </li>
                 ))}
               </ul>
@@ -666,6 +685,7 @@ function Dispense() {
                   draft={drafts[item.id] ?? emptyLine()}
                   alreadyDispensed={priorQty}
                   course={history?.course_by_item?.[item.id]}
+                  keepsRest={allowPartial}
                   disabled={itemClosed}
                   stockVersion={result?.version ?? 0}
                   onControlledFlag={handleControlledFlag}

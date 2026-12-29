@@ -35,6 +35,8 @@ export interface Pregnancy {
   end_reason: string | null;
   /** Who recorded the delivery or closed the pregnancy, and when. */
   closed_by_name: string | null;
+  high_risk_at: string | null;
+  high_risk_by_name: string | null;
   closed_at: string | null;
   created_at: string;
   anc_visits: AncVisit[];

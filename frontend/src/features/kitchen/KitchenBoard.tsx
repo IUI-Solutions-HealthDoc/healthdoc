@@ -664,7 +664,7 @@ function MealCorrectionForm({
           onChange={(e) => setStatus(e.target.value as MealStatus)}
           className="rounded-md border border-border px-2 py-1"
         >
-          {MEAL_STATUSES.filter((s) => !(isNpo && s === "served")).map((s) => (
+          {MEAL_STATUSES.filter((s) => !isNpo || s === "not_served" || (s === "refused" && record.status === "refused")).map((s) => (
             <option key={s} value={s}>
               {t(`kitchen.status.${s}` as "kitchen.status.served")}
             </option>
@@ -777,7 +777,8 @@ function MealForm({
             onChange={(e) => setStatus(e.target.value as MealStatus)}
             className="rounded-md border border-border px-2 py-1 text-xs"
           >
-            {MEAL_STATUSES.filter((s) => !(isNpo && s === "served")).map((s) => (
+            {/* Nil by mouth: "refused" would say a meal was brought to the bedside. */}
+            {MEAL_STATUSES.filter((s) => !isNpo || s === "not_served").map((s) => (
               <option key={s} value={s}>
                 {t(`kitchen.status.${s}` as "kitchen.status.served")}
               </option>

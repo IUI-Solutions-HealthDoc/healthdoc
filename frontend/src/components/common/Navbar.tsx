@@ -108,7 +108,7 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
 
   return (
     <header
-      className="fixed top-0 left-0 right-0 z-50 flex h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/95 pl-0 pr-2 sm:pr-6 backdrop-blur-md transition-all"
+      className="print:hidden fixed top-0 left-0 right-0 z-50 flex h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/95 pl-0 pr-2 sm:pr-6 backdrop-blur-md transition-all"
       style={{
         boxShadow: "0 1px 3px rgba(0, 31, 84, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03)",
       }}

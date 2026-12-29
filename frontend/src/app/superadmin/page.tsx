@@ -19,11 +19,13 @@ import {
   ManageFacilityDrawer,
 } from "@/features/platform/FacilityOnboarding";
 import { StateSelect } from "@/features/platform/LocationSelects";
+import { usePageTitle } from "@/lib/use-page-title";
 
 const PAGE_SIZE = 10;
 
 export default function SuperadminFacilitiesPage() {
   const { localizeField, t } = useLocale();
+  usePageTitle(t("superadmin.facilitiesHeading"));
   const [facilities, setFacilities] = useState<PlatformFacility[]>([]);
   const [allFacilities, setAllFacilities] = useState<PlatformFacility[]>([]);
   const [locations, setLocations] = useState<PlatformLocations | null>(null);

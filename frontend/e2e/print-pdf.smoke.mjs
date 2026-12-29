@@ -59,6 +59,38 @@ try {
     console.log(`PASS ${document.name}: Chromium produced ${pdf.byteLength} PDF bytes`);
     await page.close();
   }
+
+  // A stylesheet stays loaded after its screen is left, so a page has to print
+  // with every document's rules present, not only with its own (QA 24-28 Dec 2026:
+  // the certificate and the kitchen tally printed as an empty sheet).
+  const sheets = [
+    ...new Set([
+      ...documents.map((entry) => entry.css),
+      "src/features/receptionist/patient-card-print.css",
+      "src/styles/print-document.css",
+      "src/styles/globals.css",
+    ]),
+  ];
+  const everyRule = (await Promise.all(sheets.map((file) => readFile(file, "utf8")))).join("\n");
+  const dialog =
+    '<main>Page behind the dialog</main><div class="MuiDialog-root"><div data-print-document><h1>Certificate verification</h1></div></div>';
+  for (const [name, html] of [
+    ["ordinary page", "<main><h1>Kitchen tally verification</h1></main>"],
+    ["document in a dialog", dialog],
+    ...documents.map((entry) => [entry.name, entry.html]),
+  ]) {
+    const page = await browser.newPage();
+    await page.setContent(`<!doctype html><html><head></head><body>${html}</body></html>`, { waitUntil: "domcontentloaded" });
+    await page.addStyleTag({ content: everyRule });
+    await page.emulateMediaType("print");
+    const printed = await page.$eval("h1", (heading) => {
+      const box = heading.getBoundingClientRect();
+      return box.height > 0 && getComputedStyle(heading).visibility === "visible";
+    });
+    if (!printed) throw new Error(`${name} prints empty once every print stylesheet is loaded`);
+    console.log(`PASS ${name}: prints with every stylesheet loaded`);
+    await page.close();
+  }
 } finally {
   await browser.close();
 }

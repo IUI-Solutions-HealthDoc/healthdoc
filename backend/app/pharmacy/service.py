@@ -21,7 +21,7 @@ from app.common.redis import publish_event, stock_alert_channel
 from app.departments.models import Department
 from app.inventory.formulary import extract_brand_stem, infer_medicine_metadata
 from app.inventory.models import InventoryBatch, InventoryItem, StockLedger, StockLocation
-from app.common.patient_scope import require_patient_scope
+from app.common.patient_scope import facility_today, require_patient_scope
 from app.orders.models import Prescription
 from app.pharmacy.models import PharmacyDispense
 from app.patients.models import Patient
@@ -87,6 +87,7 @@ from app.pharmacy.schemas import (
     WardIssuedItemOut,
 )
 from app.pharmacy.schemas import PharmacyMisReport as _PharmacyMisReport
+from app.users import directory
 
 # ---------------------------------------------------------------------------
 # Prescription queue
@@ -705,22 +706,24 @@ async def _require_witness(
         )
     name = None
     if payload.controlled_drug_witness_id not in (None, dispenser_id):
-        name = (
+        witness = (
             await db.execute(
                 text(
-                    "SELECT full_name FROM users "
+                    "SELECT full_name, keycloak_sub FROM users "
                     "WHERE id = :id AND facility_id = :facility_id AND is_active"
                 ),
                 {"id": str(payload.controlled_drug_witness_id), "facility_id": str(facility_id)},
             )
-        ).scalar_one_or_none()
+        ).first()
+        if witness is not None and witness.keycloak_sub in await directory.controlled_drug_witness_subs():
+            name = witness.full_name
     if name is None:
         raise HTTPException(
             status_code=422,
             detail={
                 "code": "controlled_witness_required",
-                "message": "Choose a colleague at this facility, other than yourself, who witnessed "
-                "this controlled drug being dispensed.",
+                "message": "Choose a doctor, nurse, pharmacist or manager of this hospital, other than "
+                "yourself, who witnessed this controlled drug being dispensed.",
             },
         )
     return name
@@ -891,6 +894,8 @@ async def create_dispense(
     _checked_ingredient_codes: list[str] = []
     prescribed_item_ids: dict[UUID, UUID] = {}
     controlled_items_dispensed: list[str] = []
+    #: What each medicine still needs before this supply, where that is known.
+    still_due: dict[UUID, Decimal] = {}
     for item in payload.items:
         prescribed_row = (
             await db.execute(
@@ -955,8 +960,11 @@ async def create_dispense(
         )
         # After the first supply the remaining-balance check above is the limit.
         prior = prior_by_item.get(item.prescription_item_id)
-        if course is not None and not (prior and prior["dispensed"]):
+        if prior and prior["dispensed"]:
+            still_due[item.prescription_item_id] = prior["prescribed"] - prior["dispensed"]  # type: ignore[operator]
+        elif course is not None:
             _check_course_limit(item, course, controlled=controlled)
+            still_due[item.prescription_item_id] = course
 
         try:
             await check_prescription_item(
@@ -1112,7 +1120,13 @@ async def create_dispense(
         plan.append({
             "kind": "normal",
             "prescription_item_id": item.prescription_item_id,
-            "requested_qty": item.quantity_dispensed,
+            # "Hand out part now" keeps the rest of the course open. Recording
+            # only the smaller figure closed the prescription at once: 100 of
+            # 400 capsules read as fully dispensed (29 Dec 2026).
+            "requested_qty": (
+                max(item.quantity_dispensed, still_due.get(item.prescription_item_id, Decimal("0")))
+                if payload.allow_partial else item.quantity_dispensed
+            ),
             "fulfilled_qty": fulfilled_qty,
             "allocations": allocations,
             "substitute_item_id": None,
@@ -2136,8 +2150,19 @@ async def _validate_grn_purchase_order(
         if requested_quantity > remaining:
             raise HTTPException(
                 status_code=409,
-                detail=f"GRN quantity ({requested_quantity}) exceeds remaining purchase order quantity ({remaining}) for {label}",
+                detail=(
+                    f"{requested_quantity.normalize():f} of {label} is more than the {remaining.normalize():f} still due on this purchase order"
+                ),
             )
+
+
+async def _refuse_future_receipt(db: AsyncSession, received_date: _date, *, facility_id: UUID) -> None:
+    if received_date > await facility_today(db, facility_id):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "received_in_future", "message": "The received date cannot be in the future."},
+        )
+
 
 async def create_grn(
     db: AsyncSession,
@@ -2146,6 +2171,7 @@ async def create_grn(
     current_user_id: UUID,
     facility_id: UUID,
 ) -> GrnOut:
+    await _refuse_future_receipt(db, payload.received_date, facility_id=facility_id)
     await _validate_grn_purchase_order(db, payload, facility_id=facility_id)
     grn_id = uuid4()
     await db.execute(
@@ -2280,6 +2306,7 @@ async def update_grn(
     next_supplier = payload.supplier_id or grn_row["supplier_id"]
     next_invoice = payload.invoice_number if payload.invoice_number is not None else grn_row["invoice_number"]
     next_received_date = payload.received_date or grn_row["received_date"]
+    await _refuse_future_receipt(db, next_received_date, facility_id=facility_id)
 
     if payload.items is not None:
         validation_payload = GrnCreate(
@@ -2695,11 +2722,14 @@ async def approve_indent(
     new_status = "approved" if payload.approve else "rejected"
     await db.execute(
         text("""
-            UPDATE indents SET status = :status, approved_by = :user_id,
+            UPDATE indents SET status = :status, approved_by = :user_id, decision_reason = :reason,
                 updated_by = :user_id, updated_at = now()
             WHERE id = :id
         """),
-        {"status": new_status, "user_id": str(current_user_id), "id": str(indent_id)},
+        {
+            "status": new_status, "user_id": str(current_user_id), "id": str(indent_id),
+            "reason": payload.reason,
+        },
     )
 
     await write_audit_log(
@@ -2709,20 +2739,64 @@ async def approve_indent(
         new_value={"reason": payload.reason},
     )
 
-    items = (
+    return IndentOut(
+        id=indent_id, department_id=indent_row["department_id"], status=new_status,
+        approved_by=current_user_id, decision_reason=payload.reason,
+        items=await _indent_items(db, indent_id),
+    )
+
+
+async def _indent_items(db: AsyncSession, indent_id: UUID) -> list[IndentItemOut]:
+    rows = (
         await db.execute(
             text("SELECT id, item_id, quantity_requested FROM indent_items WHERE indent_id = :id"),
             {"id": str(indent_id)},
         )
     ).mappings().all()
-    items_out = [
-        IndentItemOut(id=i["id"], item_id=i["item_id"], quantity_requested=i["quantity_requested"])
-        for i in items
+    return [
+        IndentItemOut(id=row["id"], item_id=row["item_id"], quantity_requested=row["quantity_requested"])
+        for row in rows
     ]
 
+
+async def cancel_indent(
+    db: AsyncSession, indent_id: UUID, *, current_user_id: UUID, facility_id: UUID
+) -> IndentOut:
+    """Whoever raised an indent takes it back while nobody has decided it."""
+    row = (
+        await db.execute(
+            text("""
+                SELECT department_id, status, created_by FROM indents
+                WHERE id = :id AND facility_id = :facility_id FOR UPDATE
+            """),
+            {"id": str(indent_id), "facility_id": str(facility_id)},
+        )
+    ).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Indent not found")
+    if row["created_by"] != current_user_id:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "not_the_requester", "message": "Only the person who raised this indent can cancel it."},
+        )
+    if row["status"] != "requested":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "indent_already_decided",
+                    "message": "This indent has already been decided, so it can't be cancelled."},
+        )
+    await db.execute(
+        text("UPDATE indents SET status = 'cancelled', updated_by = :user_id, updated_at = now() WHERE id = :id"),
+        {"user_id": str(current_user_id), "id": str(indent_id)},
+    )
+    await write_audit_log(
+        db, facility_id=facility_id, user_id=current_user_id, action="cancel",
+        resource_type="indents", resource_id=indent_id,
+        old_value={"status": "requested"}, new_value={"status": "cancelled"},
+    )
     return IndentOut(
-        id=indent_id, department_id=indent_row["department_id"], status=new_status,
-        approved_by=current_user_id, items=items_out,
+        id=indent_id, department_id=row["department_id"], status="cancelled",
+        approved_by=None, items=await _indent_items(db, indent_id),
     )
 
 
@@ -2996,11 +3070,19 @@ async def create_adjustment(
     # The picker is a convenience, not authorization. Direct callers must not
     # nominate inactive/foreign staff, or turn a missing ID into a database 500.
     nominee = await db.scalar(text("""
-        SELECT id FROM users
+        SELECT keycloak_sub FROM users
         WHERE id = :id AND facility_id = :facility_id AND is_active = true
     """), {"id": str(payload.first_approver_id), "facility_id": str(facility_id)})
     if nominee is None:
         raise HTTPException(404, "First approver not found")
+    if nominee not in await directory.stock_approver_subs():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "not_a_stock_approver",
+                "message": "Choose a pharmacist, admin, supervisor or head of department as the first approver.",
+            },
+        )
 
     adjustment_id = uuid4()
     await db.execute(
@@ -3180,7 +3262,8 @@ async def get_expiry_tracker(
 
 
 async def list_adjustment_candidates(
-    db: AsyncSession, *, facility_id: UUID, exclude_user_id: UUID, search: str | None = None
+    db: AsyncSession, *, facility_id: UUID, exclude_user_id: UUID, search: str | None = None,
+    witness: bool = False,
 ) -> ApproverCandidateListOut:
     """Colleagues this pharmacist may nominate as first approver.
 
@@ -3188,11 +3271,12 @@ async def list_adjustment_candidates(
     write path already enforces and a picker that offers a name the server will
     then refuse is worse than an empty one.
 
-    NOT filtered to users who actually hold `pharmacist` or `admin`. Roles live
-    in Keycloak, not in `users`, so answering that here would mean an Admin API
-    round trip on every keystroke of a search box. `POST /adjustments/{id}/approve`
-    is role-gated and remains the enforcement point; this list is a convenience
-    over the same facility, not an authorisation decision.
+    Only those who run the store or answer for a department. The list used to
+    hold every login of the hospital, so a patient or an auditor could be named
+    as the approver of a write-off. Keycloak holds the roles; the answer is
+    cached for a minute, so typing in the search box does not ask it again.
+    ``witness`` lists who may witness a controlled drug instead: a nurse or a
+    doctor beside the counter does that, but approves no stock.
     """
     sql = """
         SELECT id, full_name, designation
@@ -3200,16 +3284,20 @@ async def list_adjustment_candidates(
         WHERE facility_id = :facility_id
           AND id <> :exclude_user_id
           AND is_active = true
+          AND keycloak_sub = ANY(:approvers)
     """
     params: dict[str, object] = {
         "facility_id": str(facility_id),
         "exclude_user_id": str(exclude_user_id),
+        "approvers": sorted(
+            await (directory.controlled_drug_witness_subs() if witness else directory.stock_approver_subs())
+        ),
     }
     if search and search.strip():
         # Matches the columns GET /users searches, minus employee_id: a
         # pharmacist picking an approver knows a name, not a payroll number.
-        sql += " AND (full_name ILIKE :term OR username ILIKE :term)"
-        params["term"] = f"%{search.strip()}%"
+        sql += " AND (full_name ILIKE :term ESCAPE '\\' OR username ILIKE :term ESCAPE '\\')"
+        params["term"] = f"%{_escape_like(search.strip())}%"
     sql += " ORDER BY full_name LIMIT 10"
 
     rows = (await db.execute(text(sql), params)).mappings().all()
@@ -3322,8 +3410,8 @@ async def list_indents(
             text("""
                 SELECT i.id, i.department_id, d.name AS department_name,
                        d.name_hi AS department_name_hi,
-                       i.status, i.approved_by, u.full_name AS approved_by_name,
-                       i.created_by, COALESCE(c.full_name, c.username) AS created_by_name,
+                       i.status, i.approved_by, COALESCE(u.full_name, u.username) AS approved_by_name,
+                       i.decision_reason, i.created_by, COALESCE(c.full_name, c.username) AS created_by_name,
                        COUNT(ii.id) AS line_count, i.created_at
                 FROM indents i
                 JOIN departments d ON d.id = i.department_id
@@ -3333,7 +3421,7 @@ async def list_indents(
                 WHERE i.facility_id = :facility_id
                   AND (CAST(:status AS text) IS NULL OR i.status = CAST(:status AS text))
                   AND (CAST(:department_id AS uuid) IS NULL OR i.department_id = CAST(:department_id AS uuid))
-                GROUP BY i.id, d.name, d.name_hi, u.full_name, c.full_name, c.username
+                GROUP BY i.id, d.name, d.name_hi, u.full_name, u.username, c.full_name, c.username
                 ORDER BY i.created_at DESC
                 LIMIT 200
             """),

@@ -426,7 +426,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
           type="button"
           disabled={busy || machines === null}
           onClick={() => void submit()}
-          className="mt-4 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-4 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("maintenance.recordService")}
         </button>
@@ -450,7 +450,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             }}
           />
           <span className="text-xs text-muted-foreground">
-            {t("maintenance.totalCount", { total })}
+            {total === 1 ? t("maintenance.totalOne") : t("maintenance.totalCount", { total })}
           </span>
         </div>
 

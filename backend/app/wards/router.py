@@ -16,6 +16,7 @@ from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.given_reason import GivenReason, OptionalReason
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
@@ -274,7 +275,7 @@ class BedCreate(BaseModel):
 
 class BedStatusChange(BaseModel):
     status: Literal["vacant", "maintenance"]
-    reason: str = Field(min_length=3, max_length=300)
+    reason: GivenReason = Field(min_length=3, max_length=300)
 
 
 class BedOut(BaseModel):
@@ -331,7 +332,7 @@ async def add_bed(
     """Add a bed. A repeat of the same request returns the bed it made; a new
     request for a number the ward already has is refused, because "added" over
     a bed that is out of service left it out of service (QA, 26 Dec 2026)."""
-    await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
+    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
     endpoint = "POST /wards/{ward_id}/beds"
     existing = await check_idempotency(
         db, idempotency_key, endpoint, hash_request_body(payload, ward_id), current_db_user.id)
@@ -349,7 +350,7 @@ async def add_bed(
                             "message": f"Bed {number} already exists in this ward"}) from None
     await write_audit_log(
         db, facility_id=current_db_user.facility_id, action=AuditAction.CREATE, resource_type="beds",
-        user_id=current_db_user.id, resource_id=bed.id, new_value={"ward_id": str(ward_id), "bed_number": number},
+        user_id=current_db_user.id, resource_id=bed.id, new_value={"ward": ward.name, "ward_id": str(ward_id), "bed_number": number},
     )
     out = BedOut.model_validate(bed)
     await record_idempotent_response(
@@ -374,7 +375,7 @@ async def change_bed_status(
     bed = (await db.execute(select(Bed).where(Bed.id == bed_id).with_for_update())).scalar_one_or_none()
     if bed is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Bed not found")
-    await _scoped_ward(db, bed.ward_id, current_db_user.facility_id)
+    ward = await _scoped_ward(db, bed.ward_id, current_db_user.facility_id)
     occupied = (await db.execute(
         select(Admission.id).where(Admission.bed_id == bed.id, Admission.status == "admitted").limit(1)
     )).scalar_one_or_none()
@@ -401,8 +402,8 @@ async def change_bed_status(
     await db.flush()
     await write_audit_log(
         db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="beds",
-        user_id=current_db_user.id, resource_id=bed.id, old_value={"status": before},
-        new_value={"status": bed.status}, reason=payload.reason.strip(),
+        user_id=current_db_user.id, resource_id=bed.id, old_value={"ward": ward.name, "bed_number": bed.bed_number, "status": before},
+        new_value={"ward": ward.name, "bed_number": bed.bed_number, "status": bed.status}, reason=payload.reason.strip(),
     )
     return BedOut.model_validate(bed)
 
@@ -413,7 +414,7 @@ class BedRenameRequest(BaseModel):
     bed_number: str = Field(
         min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$"
     )
-    reason: str | None = Field(default=None, max_length=300)
+    reason: OptionalReason = Field(default=None, max_length=300)
 
 
 @router.patch(
@@ -429,7 +430,7 @@ async def rename_bed(
     db: AsyncSession = Depends(get_db),
 ) -> BedOut:
     """Rename a bed number within its ward (e.g. fixing legacy malformed bed codes)."""
-    await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
+    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id, lock=True)
     bed = (
         await db.execute(select(Bed).where(Bed.id == bed_id, Bed.ward_id == ward_id).with_for_update())
     ).scalar_one_or_none()
@@ -456,9 +457,10 @@ async def rename_bed(
         resource_type="beds",
         user_id=current_db_user.id,
         resource_id=bed.id,
-        old_value={"bed_number": before},
-        new_value={"bed_number": new_number},
-        reason=(payload.reason or "Bed number standardized").strip(),
+        old_value={"ward": ward.name, "bed_number": before},
+        new_value={"ward": ward.name, "bed_number": new_number},
+        # Never a made-up reason: the trail shows none when none was given.
+        reason=payload.reason,
     )
     return BedOut.model_validate(bed)
 
@@ -468,7 +470,7 @@ class WardDepartmentChange(BaseModel):
 
     department_id: uuid.UUID | None = None
     #: One pick moves every bed of the ward to another HOD, so it says why.
-    reason: str = Field(min_length=3, max_length=300)
+    reason: GivenReason = Field(min_length=3, max_length=300)
 
 
 async def _department_name(db: AsyncSession, department_id: uuid.UUID | None) -> str | None:
@@ -518,9 +520,9 @@ async def set_ward_department(
             user_id=current_db_user.id, resource_id=ward.id,
             # The names too: an auditor cannot read two UUIDs as "Emergency to
             # General Medicine", and a department can be renamed later.
-            old_value={"department_id": str(before) if before else None,
+            old_value={"ward": ward.name, "department_id": str(before) if before else None,
                        "department": await _department_name(db, before)},
-            new_value={"department_id": str(ward.department_id) if ward.department_id else None,
+            new_value={"ward": ward.name, "department_id": str(ward.department_id) if ward.department_id else None,
                        "department": await _department_name(db, ward.department_id)},
             reason=payload.reason,
         )
@@ -550,6 +552,7 @@ async def set_ward_rules(
         await db.flush()
         await write_audit_log(
             db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="wards",
-            user_id=current_db_user.id, resource_id=ward.id, old_value=before, new_value=rules,
+            user_id=current_db_user.id, resource_id=ward.id,
+            old_value={"ward": ward.name, **before}, new_value={"ward": ward.name, **rules},
         )
     return WardOut.model_validate(ward)

@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import { listEmergencyWorklist } from "@/features/emergency/api";
 import { getMe } from "@/features/session/api";
 import { useAuth } from "@/providers/auth-provider";
+import { usePageTitle } from "@/lib/use-page-title";
 
 interface VisitRecord {
   id: string;
@@ -36,6 +37,7 @@ interface VisitRecord {
  */
 export default function Page() {
   const { t } = useLocale();
+  usePageTitle(t("doctor.consultationTitle"));
   // Only a re-run trigger once sign-in settles; never the provider id (see below).
   const { user } = useAuth();
   const [context, setContext] = useState<EncounterContext | null>(null);

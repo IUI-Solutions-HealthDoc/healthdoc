@@ -138,3 +138,18 @@ export function handOverQueue(
     body: JSON.stringify({ target_queue_id: targetQueueId }),
   });
 }
+
+/** Pause a queue (nobody is called, nobody new joins) or resume it. */
+export function setQueueOpen(queueId: string, isOpen: boolean): Promise<{ id: string; is_open: boolean }> {
+  return isOpen
+    ? api(`/queue/queues/${queueId}/resume`, { method: "POST" })
+    : api(`/queue/queues/${queueId}/pause`, { method: "POST" });
+}
+
+/** Move one waiting patient to a colleague's queue; the token number stays. */
+export function moveWaitingPatient(tokenId: string, targetQueueId: string): Promise<{ id: string }> {
+  return api(`/queue/tokens/${tokenId}/reassign`, {
+    method: "POST",
+    body: JSON.stringify({ target_queue_id: targetQueueId }),
+  });
+}

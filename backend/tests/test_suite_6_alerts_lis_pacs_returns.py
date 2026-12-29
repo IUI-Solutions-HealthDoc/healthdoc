@@ -189,6 +189,29 @@ async def test_critical_alert_generation_and_acknowledgement(db):
     assert "calcium gluconate" in ack_res.acknowledgement_note
 
 
+async def test_an_alert_says_when_the_lab_took_its_value_back(db):
+    facility, tech_user, _, patient_id, order, _, doc_curr = await _setup_suite_6_environment(db)
+    item = LabOrderItem(id=uuid.uuid4(), order_id=order.id, accession_number=f"LAB-{uuid.uuid4().hex[:8]}",
+                        test_code="ELECTROLYTES", test_name="Electrolytes", sample_type="blood",
+                        status="in_progress", created_by=tech_user.id)
+    db.add(item)
+    await db.flush()
+
+    def entry(version, value, current):
+        return LabResult(id=uuid.uuid4(), lab_order_item_id=item.id, version=version, is_current=current,
+                         result_data={"_analytes": {"K": {"value": value}}}, status="preliminary",
+                         created_by=tech_user.id)
+
+    for value in ("68", "6.8"):
+        db.add(CriticalAlert(id=uuid.uuid4(), facility_id=facility.id, patient_id=patient_id, order_id=order.id,
+                             test_code="ELECTROLYTES", analyte_code="K", analyte_name="Potassium",
+                             value=Decimal(value), severity="critical", status="unacknowledged"))
+    db.add_all([entry(1, 68.0, False), entry(2, 6.8, True)])
+    await db.flush()
+    alerts = await list_critical_alerts(current_db_user=doc_curr, status="unacknowledged", db=db)
+    assert {a.value: a.taken_back for a in alerts.items} == {68.0: True, 6.8: False}
+
+
 # ---------------- 2. HD-22: LIS SPECIMEN REJECTION & RECOLLECTION TESTS ----------------
 
 
@@ -252,6 +275,8 @@ async def test_specimen_lifecycle_and_recollection(db):
     # Verify original item transitioned to recollected
     await db.refresh(item)
     assert item.specimen_status == "recollected"
+    # Closed, so it leaves the worklist and the order can complete on the new sample.
+    assert item.status == "cancelled"
 
     # 5. Check specimen audit event stream
     events = await list_specimen_events(current_db_user=tech_curr, item_id=item.id, db=db)
@@ -508,3 +533,18 @@ async def test_analyte_validation_rejects_non_finite_and_booleans(db):
     # Rejects missing required analyte unconditionally
     with pytest.raises(ValueError, match="Missing required analyte"):
         await evaluate_result_analytes(db, "TEST_GLUCOSE", {"UNRELATED_KEY": "XYZ"})
+
+    # A concentration cannot be below zero; it used to be saved and to raise a critical alert.
+    with pytest.raises(ValueError, match="cannot be below zero"):
+        await evaluate_result_analytes(db, "TEST_GLUCOSE", {"GLU": -6})
+
+
+@pytest.mark.asyncio
+async def test_a_value_whose_own_limits_go_below_zero_may_be_negative(db):
+    db.add(LabAnalyte(id=uuid.uuid4(), test_code="TEST_ABG", analyte_code="BE", analyte_name="Base excess",
+                      value_type="numeric", unit="mmol/L", reference_low=-2, reference_high=2,
+                      critical_low=-10, critical_high=10, is_required=True, version=1))
+    await db.flush()
+    evaluated, flagged = await evaluate_result_analytes(db, "TEST_ABG", {"BE": -6})
+    assert evaluated["_analytes"]["BE"]["flag"] == "abnormal_low"
+    assert flagged == []

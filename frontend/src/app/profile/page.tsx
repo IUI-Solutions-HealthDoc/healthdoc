@@ -7,15 +7,22 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { getMyProfile, type MyProfile } from "@/features/session/api";
 import { ApiError } from "@/lib/api";
+import { apiErrorCode } from "@/lib/api-error-policy.mjs";
 import { changePasswordWithKeycloak, isKeycloakConfigured } from "@/lib/auth/keycloak";
 import { roleLabel } from "@/lib/auth/role-labels";
 import { translate, useLocale } from "@/lib/i18n";
+import { useAuth } from "@/providers/auth-provider";
 
 export default function ProfilePage() {
   const { t, localizeField } = useLocale();
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // A control-room officer works for a district or state and has no hospital
+  // staff record. The page called that a sign-in fault and sent the officer
+  // to a hospital administrator who doesn't exist for them.
+  const [noStaffRecord, setNoStaffRecord] = useState(false);
+  const { user } = useAuth();
 
   useEffect(() => {
     let active = true;
@@ -29,7 +36,9 @@ export default function ProfilePage() {
           }
         })
         .catch((err) => {
-          if (active) {
+          if (active && err instanceof ApiError && apiErrorCode(err.payload) === "actor_not_provisioned") {
+            setNoStaffRecord(true);
+          } else if (active) {
             setError(err instanceof ApiError ? err.message : translate("profile.errLoad"));
           }
         })
@@ -69,6 +78,23 @@ export default function ProfilePage() {
         <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
           {error}
         </p>
+      ) : null}
+
+      {noStaffRecord && user ? (
+        <section className="surface-card max-w-xl space-y-4 p-6">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <UserRound size={22} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="break-words text-lg font-bold text-foreground">{user.name}</h2>
+              <p className="text-sm font-medium text-foreground/80">{user.role ? roleLabel(t, user.role) : t("common.unassigned")}</p>
+            </div>
+          </div>
+          <p className="border-t border-border pt-3 text-sm text-muted-foreground">
+            {user.role === "monitor" ? t("profile.officerHint") : t("profile.notLinkedHint")}
+          </p>
+        </section>
       ) : null}
 
       {loading && !profile ? (

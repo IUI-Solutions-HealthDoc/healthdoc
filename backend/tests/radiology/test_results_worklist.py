@@ -31,10 +31,20 @@ from tests._lab_seed import ENCOUNTER_ID, PATIENT_ID
 from tests.radiology.conftest import DOCTOR, RADIOLOGIST, RADIOLOGY_TECH
 
 
-def _worklist(client):
-    response = client.get("/api/v1/orders/results-worklist")
+def _page(client, **params):
+    response = client.get("/api/v1/orders/results-worklist", params={"limit": 100, **params})
     assert response.status_code == 200, response.text
-    return response.json()["data"]["items"]
+    return response.json()["data"]
+
+
+def _worklist(client):
+    """Every row, over all pages: other tests leave orders behind."""
+    rows: list[dict] = []
+    while True:
+        page = _page(client, offset=len(rows))
+        rows += page["items"]
+        if not page["items"] or len(rows) >= page["counts"]["total"]:
+            return rows
 
 
 def _new_order(client) -> str:
@@ -169,6 +179,28 @@ def test_the_endpoint_is_not_captured_by_the_order_id_route(client_as, seeded_or
     assert response.status_code == 200, (
         f"expected the worklist route, got {response.status_code}: {response.text}"
     )
+
+
+def test_the_list_is_paged_searched_and_counted_per_tab(client_as, seeded_order_id):
+    """It stopped at 200 rows with no way to the older ones, and couldn't be
+    searched (bug sheets, 29 Dec 2026)."""
+    doc = client_as(DOCTOR)
+    order = _new_order(doc)
+    marker = f"QA%_{order[:8]}"
+    items = [_new_scan(doc, order, scan_type=f"{marker} {n}") for n in range(3)]
+
+    first = _page(doc, q=marker, limit=2)
+    second = _page(doc, q=marker, limit=2, offset=2)
+    assert first["counts"] == {"total": 3, "unread": 0, "critical": 0}
+    assert len(first["items"]) == 2 and len(second["items"]) == 1
+    assert {r["id"] for r in first["items"] + second["items"]} == {i["id"] for i in items}
+
+    assert [r["id"] for r in _page(doc, q=items[1]["accession_number"].lower())["items"]] == [items[1]["id"]]
+    assert _page(doc, q=marker, view="unread")["items"] == [], "nothing has been reported yet"
+    # % and _ are letters here, not "anything".
+    assert _page(doc, q=f"QA_%{order[:8]}")["counts"]["total"] == 0
+    assert doc.get("/api/v1/orders/results-worklist?limit=101").status_code == 422
+    assert doc.get("/api/v1/orders/results-worklist?view=mine").status_code == 422
 
 
 # ---------------------------------------------------------------- scheduling

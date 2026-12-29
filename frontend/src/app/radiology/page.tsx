@@ -2,6 +2,7 @@
 
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
 import { PatientIdentityCell } from "@/components/common/PatientIdentityCell";
+import { PriorityBadge } from "@/components/common/PriorityBadge";
 import { useCallback, useEffect, useState } from "react";
 
 import { ModuleCapabilityGate } from "@/components/common/ModuleCapabilityGate";
@@ -68,7 +69,6 @@ const RADIOLOGY_COLUMNS: MessageKey[] = [
   "radiology.col.accession",
   "field.patient",
   "radiology.col.scan",
-  "radiology.col.slot",
   "radiology.col.status",
 ];
 
@@ -162,6 +162,10 @@ function RadiologyPageContent() {
   }, []);
   const [findings, setFindings] = useState("");
   const [impression, setImpression] = useState("");
+  // A template would replace a written report with one press.
+  const hasOwnText =
+    (findings.trim() !== "" || impression.trim() !== "") &&
+    !REPORT_TEMPLATES.some((tpl) => tpl.findings === findings && tpl.impression === impression);
   const [pacsStudyUid, setPacsStudyUid] = useState("");
   const [contrastUsed, setContrastUsed] = useState(false);
   const [radiationDose, setRadiationDose] = useState("");
@@ -432,20 +436,22 @@ function RadiologyPageContent() {
                           selected?.id === item.id ? "bg-muted" : ""
                         }`}
                       >
-                        <td className="px-4 py-3 font-mono text-xs">{item.accession_number}</td>
+                        <td className="px-4 py-3 text-xs">
+                          <span className="font-mono">{item.accession_number}</span>
+                          <span className="mt-0.5 block text-muted-foreground">
+                            {item.scheduled_at ? formatDateTime(item.scheduled_at) : t("radiology.ui.noSlotYet")}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 text-sm"><PatientIdentityCell row={item} /></td>
                         <td className="px-4 py-3">
                           <div className="text-sm font-medium">
-                            {item.scan_type}
+                            {item.scan_type} <PriorityBadge priority={item.priority} />
                             <OutsourcedBadge processing={item.processing} partner={item.partner_lab} />
                           </div>
                           <div className="text-xs uppercase text-muted-foreground">
                             {item.modality}
                             {item.machine_id ? ` · ${item.machine_id}` : ""}
                           </div>
-                        </td>
-                        <td className="px-4 py-3 text-xs">
-                          {item.scheduled_at ? formatDateTime(item.scheduled_at) : "—"}
                         </td>
                         <td className="px-4 py-3">
                           <StatusChip status={item.status} />
@@ -494,9 +500,15 @@ function RadiologyPageContent() {
               <div>
                 <h2 className="text-lg font-semibold">{selected.scan_type}</h2>
                 <p className="text-xs text-muted-foreground">
-                  {selected.accession_number} · <StatusChip status={selected.status} />
+                  {selected.accession_number} · <StatusChip status={selected.status} />{" "}
+                  <PriorityBadge priority={selected.priority} />
                 </p>
                 <p className="mt-1 text-sm"><PatientIdentityCell row={selected} /></p>
+                {selected.clinical_indication ? (
+                  <p className="mt-2 rounded-md bg-muted/40 p-2 text-sm">
+                    <span className="font-medium">{t("doctor.orderScanReason")}:</span> {selected.clinical_indication}
+                  </p>
+                ) : null}
               </div>
 
               {!canOperate && (selected.status === "placed" || selected.status === "scheduled") && (
@@ -786,15 +798,19 @@ function RadiologyPageContent() {
                             <button
                               key={tpl.id}
                               type="button"
+                              disabled={hasOwnText}
                               onClick={() => {
                                 setFindings(tpl.findings);
                                 setImpression(tpl.impression);
                               }}
-                              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+                              className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
                             >
                               {tpl.label}
                             </button>
                           ))}
+                          {hasOwnText ? (
+                            <span className="text-xs text-muted-foreground">{t("radiology.templateNeedsEmpty")}</span>
+                          ) : null}
                         </div>
                       )}
                       <label className="block space-y-1 text-sm">
@@ -1018,7 +1034,7 @@ function RadiologyPageContent() {
                 </div>
 
                 {attachmentError && (
-                  <p className="mb-2 text-xs text-danger">{attachmentError}</p>
+                  <p role="alert" className="mb-2 text-xs text-danger">{attachmentError}</p>
                 )}
 
                 {attachmentsLoading ? (

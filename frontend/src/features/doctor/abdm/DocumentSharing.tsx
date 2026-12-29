@@ -237,7 +237,7 @@ export function DocumentSharing({ patientId, verified }: { patientId: string; ve
                   }
                 />
                 <span>
-                  {readableDates(context.display, (date) => formatDate(date, locale))} · {formatHiType(context.hi_type)}
+                  {formatHiType(context.hi_type)} · {readableDates(context.display.replace(`${context.hi_type} — `, ""), (date) => formatDate(date, locale))}
                   <span className="block text-sm text-muted-foreground">
                     {states.length
                       ? [...new Set(states)].map((state) => statusText(t, LINK_LABELS, state)).join(", ")

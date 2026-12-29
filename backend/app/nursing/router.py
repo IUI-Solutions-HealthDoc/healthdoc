@@ -41,6 +41,7 @@ from app.nursing.schemas import (
 from app.opd.models import Encounter, Visit
 from app.orders.models import Order, Prescription, PrescriptionItem
 from app.patients.models import Patient
+from app.users.models import User
 
 router = APIRouter(prefix="/nursing", tags=["nursing"])
 
@@ -509,6 +510,8 @@ async def report_incident(
     if payload.admission_id is not None:
         await _require_admission_scope(
             db, payload.admission_id, current_db_user.facility_id, patient_id=payload.patient_id)
+        service.require_after_admission(
+            await db.get(Admission, payload.admission_id), payload.occurred_at)
     if payload.ward_id is not None:
         ward = await db.get(Ward, payload.ward_id)
         if ward is None or ward.facility_id != current_db_user.facility_id:
@@ -547,7 +550,13 @@ async def list_incidents(
 ) -> list[IncidentOut]:
     rows = await incidents.list_incidents(
         db, current_db_user.facility_id, status=status, patient_id=patient_id)
-    return [IncidentOut.model_validate(r) for r in rows]
+    names = dict((await db.execute(
+        select(User.id, User.full_name).where(User.id.in_({r.reported_by for r in rows}))
+    )).all()) if rows else {}
+    return [
+        IncidentOut.model_validate(r).model_copy(update={"reported_by_name": names.get(r.reported_by)})
+        for r in rows
+    ]
 
 
 @router.patch(

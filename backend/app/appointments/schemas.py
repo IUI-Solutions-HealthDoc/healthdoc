@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.common.given_reason import OptionalReason
+
 #: 00:00-23:59. `\d{2}:\d{2}` let "25:00" through to a 500 in calc_end_time.
 TIME_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
 
@@ -79,7 +81,7 @@ class AppointmentUpdate(BaseModel):
     duration_minutes: int | None = Field(None, ge=5, le=240)
     doctor_user_id: uuid.UUID | None = None
     status: AppointmentStatus | None = None
-    cancellation_reason: str | None = Field(None, max_length=500)
+    cancellation_reason: OptionalReason = Field(None, max_length=500)
     notes: str | None = None
 
 

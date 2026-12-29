@@ -994,6 +994,8 @@ async def test_hd28_record_program_encounters_trajectory_and_exit(db):
         body=ProgramEnrolmentCreate(
             patient_id=patient.id,
             program_code="DIABETES_T2",
+            # Before the first visit: a visit cannot be older than the enrolment.
+            enrolment_date=datetime.now(ZoneInfo("Asia/Kolkata")).date() - timedelta(days=90),
             target_outcomes={"target_hba1c": 7.0},
         ),
         actor_user_id=supervisor_user.id,

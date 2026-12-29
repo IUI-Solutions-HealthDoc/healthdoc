@@ -15,9 +15,11 @@ import { getDefaultRouteForRole } from "@/lib/auth/routes";
 import { safeReturnUrl } from "@/lib/auth/return-url";
 import { useAuth } from "@/providers/auth-provider";
 import { useLocale } from "@/lib/i18n";
+import { usePageTitle } from "@/lib/use-page-title";
 
 export function LoginScreen() {
   const { t } = useLocale();
+  usePageTitle(t("auth.ui.clinicalPortalSignIn"));
   const searchParams = useSearchParams();
   const { user, isAuthenticated, isLoading } = useAuth();
   const [busy, setBusy] = useState(false);

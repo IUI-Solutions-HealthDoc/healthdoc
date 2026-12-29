@@ -9,11 +9,14 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from app.common.enums import OrderStatus
 from app.departments.models import Department
 from app.opd.models import Encounter, Visit
+from app.orders import service as orders_service
 from app.orders.models import Order
+from app.orders.schemas import PrescriptionItemCreate
 from app.pathology.models import LabOrderItem
 from app.patients.models import Patient
 from app.queue import service
@@ -150,3 +153,22 @@ async def test_pending_lab_orders_rejects_wrong_facility(db):
     with pytest.raises(Exception) as exc_info:
         await service.get_pending_lab_orders(db, department_id, other_facility_id)
     assert "404" in str(exc_info.value) or "not found" in str(exc_info.value).lower()
+
+
+async def test_an_order_list_names_what_was_ordered(db):
+    """A doctor who came back to a consultation read "Lab order" and no test name (29 Dec 2026)."""
+    facility_id, department_id = await _make_facility_and_department(db)
+    doctor = await _doctor(db, facility_id, department_id)
+    order = await _lab_order(db, facility_id, doctor, visit_department_id=department_id)
+    first = _item(order, "Serum iron", created_by=doctor.id)
+    db.add(first)
+    await db.flush()
+    named = await orders_service.ordered_items(db, [order.id, uuid.uuid4()])
+    assert named == {order.id: {"item_name": "Serum iron", "accession_number": first.accession_number}}
+    assert await orders_service.ordered_items(db, []) == {}
+
+
+@pytest.mark.parametrize("days", [0, -5, 366])
+async def test_a_course_lasts_one_day_to_one_year(days):
+    with pytest.raises(ValidationError):
+        PrescriptionItemCreate(medicine_name="Amoxicillin 250mg", dosage="1 capsule", duration_days=days)

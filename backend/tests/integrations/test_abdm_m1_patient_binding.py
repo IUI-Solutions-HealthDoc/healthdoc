@@ -52,8 +52,9 @@ async def test_invalid_session_never_reaches_gateway(
     with pytest.raises(HTTPException) as caught:
         await handler(
             router.OtpVerifyRequest(session_id=session.session_id, otp="123456"),
-            SimpleNamespace(id=doctor.id, facility_id=dept.facility_id),
+            SimpleNamespace(id=doctor.id, facility_id=dept.facility_id, roles=["receptionist"]),
             db,
+            str(uuid.uuid4()),
         )
     assert caught.value.status_code == 404
     verify.assert_not_awaited()
@@ -67,11 +68,21 @@ async def test_identity_is_committed_before_consuming_otp(
     visit = await opd_visit()
     session = await otp_session.start(
         abdm_txn_id="synthetic-transaction",
-        purpose=OtpPurpose.ENROL_BY_AADHAAR,
+        purpose=OtpPurpose.LOGIN_BY_ABHA,
         facility_id=str(dept.facility_id),
         started_by=str(doctor.id),
         patient_id=str(visit.patient_id),
     )
+    issued = service.AbhaIssued(
+        "12345678901234",
+        "test@sbx",
+        "synthetic-account-token",
+        "Synthetic Patient",
+        "other",
+        "1990-01-01",
+    )
+    monkeypatch.setattr(service, "verify_login_otp", AsyncMock(return_value=issued))
+    patient_id = visit.patient_id
     events = []
     original_commit = db.commit
 
@@ -87,24 +98,16 @@ async def test_identity_is_committed_before_consuming_otp(
 
     monkeypatch.setattr(db, "commit", commit)
     monkeypatch.setattr(otp_session, "finish", finish)
-    kwargs = dict(
-        db=db,
-        current_db_user=SimpleNamespace(id=doctor.id, facility_id=dept.facility_id),
-        session_id=session.session_id,
-        purpose=OtpPurpose.ENROL_BY_AADHAAR,
-        issued=service.AbhaIssued(
-            "12345678901234",
-            "test@sbx",
-            "synthetic-account-token",
-            "Synthetic Patient",
-            "other",
-            "1990-01-01",
-        ),
+    call = (
+        router.OtpVerifyRequest(session_id=session.session_id, otp="123456"),
+        SimpleNamespace(id=doctor.id, facility_id=dept.facility_id, roles=["receptionist"]),
+        db,
+        str(uuid.uuid4()),
     )
     if commit_fails:
         with pytest.raises(RuntimeError, match="Synthetic commit failure"):
-            await router._persist_verified_identity(**kwargs)
+            await router.login_verify_otp(*call)
         assert events == ["commit"]
     else:
-        assert await router._persist_verified_identity(**kwargs) == visit.patient_id
+        assert (await router.login_verify_otp(*call)).linked_patient_id == patient_id
         assert events == ["commit", "consume"]

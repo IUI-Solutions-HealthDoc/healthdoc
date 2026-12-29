@@ -43,10 +43,11 @@ export interface LabResultViewerProps {
 /**
  * Renders whatever the lab actually sent.
  *
- * `result_data` is `jsonb` with no agreed inner shape, so this deliberately does
- * NOT parse values, compare them to reference ranges, or decide what is
- * critical. Deriving a critical flag from an unspecified payload would be a
- * guess presented as a clinical judgement.
+ * `result_data` is `jsonb` with no agreed inner shape. A value is marked high or
+ * low only from the lab's own flag or the range the lab typed beside it. With
+ * no range the screen says so: a table without marks read as "all normal".
+ * Critical is never derived here; that would be a guess presented as a
+ * clinical judgement.
  */
 type EvaluatedAnalyte = {
   value: unknown;
@@ -59,14 +60,15 @@ type EvaluatedAnalyte = {
   delta_warning?: boolean;
 };
 
-function flagBadgeStyle(flag?: string): { bg: string; fg: string; label: string } | null {
+function flagBadgeStyle(flag: string | undefined, t: ReturnType<typeof useLocale>["t"]): { bg: string; fg: string; label: string } | null {
   if (!flag || flag === "normal") return null;
-  if (flag.startsWith("critical")) {
-    return { bg: "#fee2e2", fg: "#b91c1c", label: flag === "critical_low" ? "CRITICAL L" : "CRITICAL H" };
-  }
-  if (flag === "abnormal_low") return { bg: "#fef3c7", fg: "#92400e", label: "L" };
-  if (flag === "abnormal_high") return { bg: "#fef3c7", fg: "#92400e", label: "H" };
-  return { bg: "#e2e8f0", fg: "#334155", label: flag.toUpperCase() };
+  const critical = { bg: "#fee2e2", fg: "#b91c1c" };
+  const abnormal = { bg: "#fef3c7", fg: "#92400e" };
+  if (flag === "critical_low") return { ...critical, label: t("lab.flag.criticalLow") };
+  if (flag === "critical_high") return { ...critical, label: t("lab.flag.criticalHigh") };
+  if (flag === "abnormal_low") return { ...abnormal, label: t("lab.flag.low") };
+  if (flag === "abnormal_high") return { ...abnormal, label: t("lab.flag.high") };
+  return { bg: "#e2e8f0", fg: "#334155", label: flag.replaceAll("_", " ").toUpperCase() };
 }
 
 function formatRange(low?: number | null, high?: number | null): string {
@@ -101,7 +103,7 @@ export function LabResultViewer({ result }: LabResultViewerProps) {
             </Box>
             <Box component="tbody">
               {structuredEntries.map(([code, info]) => {
-                const badge = flagBadgeStyle(info.flag);
+                const badge = flagBadgeStyle(info.flag, t);
                 return (
                   <Box component="tr" key={code}>
                     <Box component="td" sx={{ ...cellSx, fontWeight: 500 }}>
@@ -159,7 +161,12 @@ export function LabResultViewer({ result }: LabResultViewerProps) {
       ) : plainRows.length === 0 ? (
         <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary }}>{t("doctor.ui.theLabReturnedNoResultValues")}</Typography>
       ) : (
-        <ResultRowsTable rows={plainRows} />
+        <Box>
+          <ResultRowsTable rows={plainRows} />
+          {plainRows.every((row) => !row.reference_range) ? (
+            <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, mt: 1 }}>{t("doctor.results.noRangeGiven")}</Typography>
+          ) : null}
+        </Box>
       )}
 
       {result.remarks && (

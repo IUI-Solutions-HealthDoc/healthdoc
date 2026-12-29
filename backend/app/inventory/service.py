@@ -88,6 +88,11 @@ async def create_purchase_order(
     ).first()
     if supplier is None:
         raise HTTPException(status_code=404, detail="Active supplier not found")
+    if payload.expected_date is not None and payload.expected_date < await facility_today(db, facility_id):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "delivery_date_past", "message": "The expected delivery date cannot be in the past."},
+        )
 
     for item in payload.items:
         valid_item = (

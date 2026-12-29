@@ -3,6 +3,7 @@
 import { formatAgeSexShort } from "@/lib/format-age";
 import Link from "next/link";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 
 import {
   createEmergencyVisit,
@@ -75,7 +76,7 @@ function DialogError({ message }: { message: string | null }) {
 }
 
 export default function Page() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const role = useUserRole();
   const canConsult = canRoleAccessPath(role, "/doctor/consultation");
   const acuityStyles = useMemo(
@@ -707,7 +708,7 @@ export default function Page() {
                         </td>
                         <td className="px-4 py-2 whitespace-nowrap">
                           {tr.disposition_at
-                            ? new Date(tr.disposition_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+                            ? formatDateTime(tr.disposition_at, undefined, locale)
                             : "—"}
                         </td>
                         <td className="px-4 py-2 text-xs text-muted-foreground">{tr.disposition_notes || "—"}</td>
@@ -901,7 +902,7 @@ export default function Page() {
                           · {formatAgeSexShort(item.age_years, item.sex)}
                         </span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">{t("emergency.ui.visitVisitNumberArrivedValue", { visit_number: item.visit_number, value: new Date(item.arrival_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{t("emergency.ui.visitVisitNumberArrivedValue", { visit_number: item.visit_number, value: formatDateTime(item.arrival_time, undefined, locale) })}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {activeTriageByVisit.get(item.visit_id) ? (
@@ -951,11 +952,11 @@ export default function Page() {
 
       {/* Triage Assessment Modal (HD-18) */}
       {triageModalOpen && triageTargetArrival && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+        <Overlay onClose={() => setTriageModalOpen(false)} labelledBy="window-title-emergency-1">
           <div className="surface-card w-full max-w-lg rounded-lg border border-border bg-card p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
-                <h3 className="text-lg font-semibold">{t("emergency.triageModalTitle")}</h3>
+                <h3 id="window-title-emergency-1" className="text-lg font-semibold">{t("emergency.triageModalTitle")}</h3>
                 <p className="text-xs text-muted-foreground">
                   {nameWithIdentifier(triageTargetArrival.full_name, triageTargetArrival.thid ?? triageTargetArrival.uhid)}
                 </p>
@@ -1045,16 +1046,16 @@ export default function Page() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Re-Triage Modal (HD-18) */}
       {retriageModalOpen && retriageTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+        <Overlay onClose={() => setRetriageModalOpen(false)} labelledBy="window-title-emergency-2">
           <div className="surface-card w-full max-w-lg rounded-lg border border-border bg-card p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
-                <h3 className="text-lg font-semibold">{t("emergency.retriageTitle")}</h3>
+                <h3 id="window-title-emergency-2" className="text-lg font-semibold">{t("emergency.retriageTitle")}</h3>
                 <p className="text-xs text-muted-foreground">
                   {t("emergency.currentAcuity")}{" "}
                   <span className="font-semibold">{(acuityStyles[retriageTarget.acuity_level] ?? acuityStyles.urgent).label}</span>
@@ -1122,16 +1123,16 @@ export default function Page() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Disposition Modal (HD-18) */}
       {dispositionModalOpen && dispositionTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+        <Overlay onClose={() => setDispositionModalOpen(false)} labelledBy="window-title-emergency-3">
           <div className="surface-card w-full max-w-lg rounded-lg border border-border bg-card p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
-                <h3 className="text-lg font-semibold">{t("emergency.dispositionModalTitle")}</h3>
+                <h3 id="window-title-emergency-3" className="text-lg font-semibold">{t("emergency.dispositionModalTitle")}</h3>
                 <p className="text-xs text-muted-foreground">{t("emergency.dispositionModalSubtitle")}</p>
               </div>
               <button type="button" onClick={() => setDispositionModalOpen(false)} aria-label={t("common.close")} title={t("common.close")} className="text-muted-foreground hover:text-foreground"><span aria-hidden="true">✕</span></button>
@@ -1210,7 +1211,7 @@ export default function Page() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );

@@ -388,7 +388,7 @@ async def _link_through_otp(monkeypatch, db, caller_patient, staff):
     )
     return await identity_module._persist_verified_identity(
         db=db, current_db_user=caller, session_id="s", purpose=otp_session.OtpPurpose.LOGIN_BY_ABHA,
-        issued=issued, consume_session=False,
+        issued=issued,
     )
 
 
@@ -410,6 +410,7 @@ async def test_an_abha_held_at_another_facility_links_here_too(desk, db, monkeyp
     await db.commit()
 
     await _link_through_otp(monkeypatch, db, desk["patient"], desk["staff"])
+    await db.commit()
     await db.refresh(desk["patient"])
     await db.refresh(elsewhere)
     assert desk["patient"].abha_number == LINKED_ABHA
@@ -448,6 +449,47 @@ async def _address_login(desk):
     assert requested.status_code == 200, requested.text
     return await desk["client"].post("/abdm/abha/login/verify-otp", json={
         "session_id": requested.json()["session_id"], "otp": "123456"})
+
+
+async def test_a_lost_answer_is_given_again_without_a_second_otp(desk, db):
+    """Schema doc 4A.1: the OTP behind a verification is spent, so pressing
+    Verify again after a lost answer has to return the first result."""
+    from app.common.idempotency_models import IdempotencyKey
+
+    patient = desk["patient"]
+    patient.abha_number, patient.abha_address = None, None
+    await db.commit()
+    desk["gateway"].responses = [{"txnId": "phr-txn"}, _PHR_VERIFIED]
+    requested = await desk["client"].post("/abdm/abha/login/request-otp", json={
+        "patient_id": str(desk["patient"].id), "abha_address": "singh128@sbx"})
+    typed = {"session_id": requested.json()["session_id"], "otp": "482913"}
+    first = await desk["client"].post("/abdm/abha/login/verify-otp", json=typed)
+    assert first.status_code == 200, first.text
+    spent = len(desk["gateway"].calls)
+
+    again = await desk["client"].post("/abdm/abha/login/verify-otp", json=typed)
+    assert again.status_code == 200 and again.json() == first.json()
+    assert len(desk["gateway"].calls) == spent, "ABDM was not asked a second time"
+
+    other = await desk["client"].post("/abdm/abha/login/verify-otp", json={**typed, "otp": "111111"})
+    assert other.status_code == 409 and other.json()["detail"]["code"] == "idempotency_key_reuse"
+
+    receipt = (await db.execute(select(IdempotencyKey))).scalars().one()
+    kept = json.dumps([receipt.response_body, receipt.request_hash])
+    for private in ("singh128", "482913", "Deepak", "phr-x-token"):
+        assert private not in kept
+
+
+@pytest.mark.parametrize("path", [
+    "/enrol/aadhaar/verify-otp", "/enrol/demographic", "/enrol/driving-licence", "/enrol/mobile/verify-otp",
+    "/enrol/abha-address", "/enrol/abha-address/keep", "/login/verify-otp", "/login/select-account",
+])
+async def test_every_abha_write_asks_for_a_retry_key(desk, path):
+    from app.integrations.abdm.identity.router import router as identity_router
+
+    route = next(r for r in identity_router.routes if r.path == f"/abdm/abha{path}")
+    names = {field.alias for dependant in route.dependant.dependencies for field in dependant.header_params}
+    assert "Idempotency-Key" in names
 
 
 async def test_abha_address_login_binds_the_address_and_never_a_placeholder_number(desk, db):

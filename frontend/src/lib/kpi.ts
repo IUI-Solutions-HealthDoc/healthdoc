@@ -19,6 +19,20 @@ const KPI_DISPLAY: Record<string, { label: string; unit?: string }> = {
   sharp_injury_count: { get label() { return translate("common.msg.sharpInjuries"); } },
 };
 
+/** Which way a KPI should move. Shorter waits and fewer walk-outs are the good ones. */
+const KPI_GOOD_DIRECTION: Record<string, "up" | "down"> = {
+  OPD_REGISTRATIONS: "up",
+  OPD_VISITS: "up",
+  REVENUE_COLLECTED: "up",
+  OPD_AVG_WAIT_MINS: "down",
+  ED_LWBS_RATE: "down",
+  LAB_TURNAROUND_HOURS: "down",
+};
+
+export function kpiGoodDirection(kpi_code: string): "up" | "down" | "none" {
+  return KPI_GOOD_DIRECTION[kpi_code] ?? "none";
+}
+
 export function kpiLabel(kpi_code: string): string {
   return KPI_DISPLAY[kpi_code]?.label ?? kpi_code;
 }

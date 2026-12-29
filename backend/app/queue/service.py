@@ -19,7 +19,7 @@ from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.common.business_date import get_business_date
 from app.common.config import get_settings
-from app.common.enums import OrderStatus, QueuePriority, QueueTokenStatus, VisitType
+from app.common.enums import OrderStatus, QueuePriority, QueueTokenStatus, Sex, VisitType
 from app.common.redis import department_channel, queue_channel
 from app.departments.models import Department, Room
 from app.inventory.models import InventoryItem
@@ -120,6 +120,7 @@ async def get_doctor_worklist(
             doctor.c.full_name.label("provider_name"),
             Department.name.label("department_name"),
             Department.name_hi.label("department_name_hi"),
+            Queue.is_open,
         )
         .join(Queue, Queue.id == QueueToken.queue_id)
         .join(Visit, Visit.id == QueueToken.visit_id)
@@ -171,6 +172,7 @@ async def get_doctor_worklist(
             "provider_name": provider_name,
             "department": department_name,
             "department_hi": department_name_hi,
+            "queue_is_open": queue_is_open,
         }
         for (
             token,
@@ -185,6 +187,7 @@ async def get_doctor_worklist(
             provider_name,
             department_name,
             department_name_hi,
+            queue_is_open,
         ) in rows
     ]
 
@@ -194,8 +197,8 @@ async def get_doctor_worklist(
 # now does ΓÇö one extra users lookup per request to get facility_id from a
 # keycloak_sub. The routers take CurrentDbUser directly instead.
 #
-# resolve_caller_full_context stays only because DbUser doesn't carry
-# department_id. Add it there and this can go too.
+# resolve_caller_full_context serves elevate_priority alone, which is given a
+# Keycloak subject. The routes read all three values from CurrentDbUser.
 
 async def resolve_caller_full_context(
     db: AsyncSession, keycloak_sub: str
@@ -567,6 +570,49 @@ async def list_visits_without_tokens(
     return [dict(row) for row in rows]
 
 
+SENIOR_CITIZEN_AGE = 60
+
+
+async def _refuse_unfitting_priority(
+    db: AsyncSession, *, visit_id: uuid.UUID, priority: str, today: date
+) -> None:
+    """Pregnancy priority is not for a male patient, nor senior-citizen priority under 60.
+
+    The desk could pick either for anyone, and the patient then went ahead of
+    those who were really entitled to it (30 Dec 2026).
+    """
+    if priority not in (QueuePriority.PREGNANT.value, QueuePriority.SENIOR_CITIZEN.value):
+        return
+    patient = (
+        await db.execute(select(Patient).join(Visit, Visit.patient_id == Patient.id).where(Visit.id == visit_id))
+    ).scalar_one_or_none()
+    if patient is None:
+        return
+    if priority == QueuePriority.PREGNANT.value and patient.sex == Sex.MALE.value:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "priority_not_for_patient",
+                "message": "This patient is registered as male, so pregnancy priority does not apply.",
+            },
+        )
+    if priority == QueuePriority.SENIOR_CITIZEN.value:
+        dob = patient.dob
+        age = (
+            today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+            if dob is not None
+            else patient.age_years
+        )
+        if age is not None and age < SENIOR_CITIZEN_AGE:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "priority_not_for_patient",
+                    "message": f"This patient is {age}. Senior-citizen priority is for patients aged {SENIOR_CITIZEN_AGE} or over.",
+                },
+            )
+
+
 # ---------------- CREATE TOKEN ----------------
 async def create_token(
     db: AsyncSession,
@@ -607,7 +653,7 @@ async def create_token(
 
     queue = await _get_scoped_queue(db, queue_id, caller_facility_id, for_update=True)
     if not queue.is_open:
-        raise HTTPException(409, "Queue is closed")
+        raise HTTPException(409, "This queue is paused. The head of department can resume it from the department dashboard.")
     if priority not in PRIORITY_RANK:
         raise HTTPException(422, f"Invalid priority '{priority}'")
 
@@ -628,6 +674,7 @@ async def create_token(
                 "message": "The visit is registered to a different department than this queue",
             },
         )
+    await _refuse_unfitting_priority(db, visit_id=visit.id, priority=priority, today=business_date)
 
     live_token_exists = HTTPException(
         409,
@@ -874,7 +921,9 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
         "department_name_hi": department.name_hi,
     }
     business_date = await get_business_date(db, department.facility_id)
-    open_queues = (
+    # Paused queues too: their patients are still in the room and saw their
+    # doctor vanish from the screen without a word.
+    todays_queues = (
         await db.execute(
             select(Queue, User.full_name, Room.room_number)
             .outerjoin(User, User.id == Queue.doctor_user_id)
@@ -882,14 +931,13 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
             .where(
                 Queue.department_id == department_id,
                 Queue.service_date == business_date,
-                Queue.is_open.is_(True),
             )
         )
     ).all()
-    if not open_queues:
+    if not todays_queues:
         return {**heading, "waiting_by_queue": []}
 
-    queue_ids = [q.id for q, _d, _r in open_queues]
+    queue_ids = [q.id for q, _d, _r in todays_queues]
     waiting_tokens = (
         await db.execute(
             select(QueueToken).where(
@@ -903,8 +951,10 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
         by_queue.setdefault(tok.queue_id, []).append(tok)
 
     waiting_by_queue = []
-    for q, doctor_name, room_number in open_queues:
+    for q, doctor_name, room_number in todays_queues:
         q_tokens = by_queue.get(q.id, [])
+        if not q.is_open and not q_tokens:
+            continue
         q_tokens.sort(key=lambda t: (t.priority_rank, t.created_at, t.sequence))
         waiting_by_queue.append({
             "queue_id": str(q.id),
@@ -912,6 +962,7 @@ async def display_board_context(db: AsyncSession, department_id: uuid.UUID) -> d
             "room_number": room_number,
             "waiting_count": len(q_tokens),
             "next_tokens": [t.token_display for t in q_tokens[:5]],
+            "paused": not q.is_open,
         })
 
     return {**heading, "waiting_by_queue": waiting_by_queue}
@@ -925,7 +976,7 @@ async def call_next_token(
 ) -> tuple[QueueToken, dict | None]:
     queue = await _get_scoped_queue(db, queue_id, caller_facility_id, for_update=True)
     if not queue.is_open:
-        raise HTTPException(409, "Queue is closed")
+        raise HTTPException(409, "This queue is paused. The head of department can resume it from the department dashboard.")
 
     stuck = await _find_unresolved_called_token(db, queue_id)
     if stuck is not None:
@@ -1127,6 +1178,13 @@ async def elevate_priority(
     if token.status != QueueTokenStatus.WAITING.value:
         raise HTTPException(409, f"Cannot change priority on a token with status '{token.status}'")
  
+    # The age rule is only for issuing: here the desk writes a reason, which may
+    # be that a card shows another age than the record.
+    if new_priority == QueuePriority.PREGNANT.value:
+        await _refuse_unfitting_priority(
+            db, visit_id=token.visit_id, priority=new_priority, today=await get_business_date(db, queue.facility_id)
+        )
+
     old_priority = token.priority
     old_rank = PRIORITY_RANK[old_priority]
     new_rank = PRIORITY_RANK[new_priority]
@@ -1483,7 +1541,7 @@ async def _refuse_shared_consulting_room(
                 409,
                 detail={
                     "code": "room_already_assigned",
-                    "message": f"{other_name} already consults in this room on this shift. Choose another room.",
+                    "message": f"{other_name} already consults in this room on this shift. Choose another room, or mark them unavailable first.",
                 },
             )
 
@@ -1661,6 +1719,17 @@ async def update_roster_availability(
     if "hod" in caller_roles and caller_department_id != entry.department_id:
         raise HTTPException(403, "hod may only act within their own department")
  
+    if is_available and not entry.is_available and entry.room_id is not None:
+        # The room may have been given to another doctor in the meantime. The
+        # check ran only when a room was assigned, so marking the first doctor
+        # available again put both in it (HOD sheet, 25 and 28 Dec 2026).
+        staff = await db.get(User, entry.staff_user_id)
+        if staff is not None:
+            await _refuse_shared_consulting_room(
+                db, room_id=entry.room_id, roster_date=entry.roster_date, shift=entry.shift,
+                staff=staff, exclude_roster_id=entry.id,
+            )
+
     before = await _roster_facts(db, entry, department)
     entry.is_available = is_available
     await db.flush()
@@ -1717,7 +1786,10 @@ async def _set_queue_open_state(
  
     if "hod" in caller_roles and caller_department_id != queue.department_id:
         raise HTTPException(403, "hod may only act within their own department")
- 
+
+    if queue.is_open == is_open:
+        # A second press, or two heads at once: nothing changed, so nobody is told.
+        return queue, None
     queue.is_open = is_open
     await db.flush()
     await db.refresh(queue)
@@ -1813,6 +1885,17 @@ async def get_hod_dashboard_overview(
             "now_serving": result["now_serving"],
             "completed_count": completed_count,
             "in_service_count": in_service_count,
+            "waiting": [
+                {
+                    "token_id": item["id"],
+                    "token_display": item["token_display"],
+                    "priority": item["priority"],
+                    "patient_name": item["patient_name"],
+                    "patient_identifier": item["patient_identifier"],
+                }
+                for item in result["items"]
+                if item["status"] == QueueTokenStatus.WAITING.value
+            ],
         })
  
     roster_entries = await list_roster(db, department_id, overview_date, caller_facility_id)
@@ -1921,7 +2004,13 @@ async def reassign_token(
     token, source_queue = await _get_scoped_token(db, token_id, caller_facility_id, for_update=True)
  
     if token.status != QueueTokenStatus.WAITING.value:
-        raise HTTPException(409, f"Cannot reassign a token with status '{token.status}'")
+        raise HTTPException(
+            409,
+            detail={
+                "code": "token_not_waiting",
+                "message": f"Cannot reassign {token.token_display}: the patient is no longer waiting. Refresh the page.",
+            },
+        )
  
     target_queue = await _get_scoped_queue(db, target_queue_id, caller_facility_id, for_update=True)
  
@@ -1933,6 +2022,16 @@ async def reassign_token(
  
     if target_queue.id == source_queue.id:
         raise HTTPException(422, "Token is already in this queue")
+
+    if not target_queue.is_open:
+        # Nobody is called from a paused queue, so the patient would be lost there.
+        raise HTTPException(
+            409,
+            detail={
+                "code": "queue_closed",
+                "message": "That doctor's queue is paused. Resume it first, or choose another doctor.",
+            },
+        )
  
     token.status = QueueTokenStatus.TRANSFERRED.value
  

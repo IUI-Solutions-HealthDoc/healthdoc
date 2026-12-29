@@ -14,7 +14,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { Button } from "@/components/ui/Button";
-import { useLocale } from "@/lib/i18n";
+import { formatDateTime } from "@/lib/api";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import {
   getAdmissionChecklist,
@@ -31,7 +32,7 @@ export function AdmissionChecklistPanel({
   admissionId,
   onUpdate,
 }: AdmissionChecklistPanelProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [tasks, setTasks] = React.useState<AdmissionChecklistTask[]>([]);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -157,6 +158,7 @@ export function AdmissionChecklistPanel({
 
       <Box sx={{ mb: 2.5 }}>
         <LinearProgress
+          aria-label={t("ipd.ui.admissionChecklistSafetyScore")}
           variant="determinate"
           value={progressPercent}
           sx={{
@@ -227,7 +229,7 @@ export function AdmissionChecklistPanel({
                       )}
                       <Chip
                         size="small"
-                        label={task.category}
+                        label={t(`ipd.checklistCategory.${task.category}` as MessageKey)}
                         sx={{
                           height: 20,
                           fontSize: "0.6875rem",
@@ -241,7 +243,7 @@ export function AdmissionChecklistPanel({
                       <Typography sx={{ fontSize: "0.75rem", color: "#475569" }}>
                         {t("ipd.checklist.skippedBy", {
                           name: task.completed_by_name,
-                          time: task.completed_at ? new Date(task.completed_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "",
+                          time: task.completed_at ? formatDateTime(task.completed_at, undefined, locale) : "",
                         })}
                       </Typography>
                     )}
@@ -250,13 +252,7 @@ export function AdmissionChecklistPanel({
                       <Typography sx={{ fontSize: "0.75rem", color: "#166534" }}>
                         {t("ipd.checklist.completedBy", {
                           name: task.completed_by_name,
-                          time:
-                            task.completed_at
-                              ? new Date(task.completed_at).toLocaleTimeString([], {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })
-                              : "",
+                          time: task.completed_at ? formatDateTime(task.completed_at, undefined, locale) : "",
                         })}
                       </Typography>
                     )}

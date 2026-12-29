@@ -15,6 +15,7 @@ from app.common.enums import (
     ClinicalIncidentSeverity, ClinicalIncidentStatus, ClinicalIncidentType,
     IntakeOutputType, MedicationAdministrationStatus, NursingShift,
 )
+from app.common.given_reason import ClinicalText, OptionalReason
 
 
 def _one_of(enum_cls: type) -> str:
@@ -82,7 +83,18 @@ class VitalsCreate(BaseModel):
     def _bp_pair(self) -> "VitalsCreate":
         if self.bp_systolic is not None and self.bp_diastolic is not None:
             if self.bp_diastolic >= self.bp_systolic:
-                raise ValueError("bp_diastolic must be lower than bp_systolic")
+                raise ValueError("Diastolic BP must be lower than systolic BP")
+        return self
+
+    @model_validator(mode="after")
+    def _something_was_measured(self) -> "VitalsCreate":
+        # A record with only a time showed a row of dashes on the chart, and
+        # still ticked "Record baseline vital signs" on the admission checklist.
+        if not any(getattr(self, name) is not None for name in (
+            "height_cm", "weight_kg", "waist_cm", "hip_cm", "temp_c", "pulse_bpm", "resp_rate",
+            "bp_systolic", "bp_diastolic", "spo2_pct", "pain_score",
+        )):
+            raise ValueError("Enter at least one reading")
         return self
 
 
@@ -124,7 +136,7 @@ class MedicationAdministrationCreate(BaseModel):
     administered_at: datetime | None = Field(
         default=None, description="Defaults to now.")
     dose_given: str | None = None
-    reason: str | None = Field(
+    reason: OptionalReason = Field(
         default=None,
         description="Required for held and refused. An unexplained missed dose "
                     "cannot be reconstructed in an adverse-event review.",
@@ -133,7 +145,7 @@ class MedicationAdministrationCreate(BaseModel):
     route: str | None = None
     correction_of_id: UUID | None = None
     is_correction: bool = False
-    correction_reason: str | None = Field(
+    correction_reason: OptionalReason = Field(
         default=None,
         description="Required when is_correction is True (minimum 10 characters).",
     )
@@ -228,17 +240,20 @@ class IntakeOutputOut(BaseModel):
     volume_ml: int
     notes: str | None
     created_by: UUID
+    created_by_name: str | None = None
     created_at: datetime
 
 
 class FluidBalanceOut(BaseModel):
-    """Running totals for one admission. Direction is decided by entry_type,
-    which is why volume_ml is stored unsigned."""
+    """Running totals for one admission, with the entries behind them, newest
+    first. Direction is decided by entry_type, which is why volume_ml is stored
+    unsigned."""
 
     admission_id: UUID
     total_intake_ml: int
     total_output_ml: int
     net_ml: int
+    entries: list[IntakeOutputOut]
 
 
 # ============================================================ order check-off (#210)
@@ -364,6 +379,8 @@ class IncidentOut(BaseModel):
     description: str
     immediate_action: str
     reported_by: UUID
+    #: Resolved for display: the register showed the first letters of an id.
+    reported_by_name: str | None = None
     reviewed_by: UUID | None
     reviewed_at: datetime | None
     root_cause: str | None
@@ -382,10 +399,10 @@ class HandoverNoteCreate(BaseModel):
 
     admission_id: UUID
     shift: NursingShift
-    situation: str = Field(min_length=5, max_length=4000)
-    background: str = Field(min_length=5, max_length=4000)
-    assessment: str = Field(min_length=5, max_length=4000)
-    recommendation: str = Field(min_length=5, max_length=4000)
+    situation: ClinicalText = Field(min_length=5, max_length=4000)
+    background: ClinicalText = Field(min_length=5, max_length=4000)
+    assessment: ClinicalText = Field(min_length=5, max_length=4000)
+    recommendation: ClinicalText = Field(min_length=5, max_length=4000)
     handed_over_to: UUID = Field(
         description="The receiving nurse. A handover to nobody is a note, not a handover.",
     )

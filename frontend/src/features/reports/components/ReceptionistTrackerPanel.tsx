@@ -68,7 +68,7 @@ export function ReceptionistTrackerPanel() {
           </Typography>
           <Chip label={t("reports.reception.liveToday")} size="small" color="success" sx={{ height: 20, fontSize: "0.7rem", fontWeight: 700 }} />
         </Box>
-        <IconButton size="small" onClick={loadData} disabled={loading}>
+        <IconButton size="small" aria-label={t("common.refresh")} onClick={loadData} disabled={loading}>
           <RefreshIcon fontSize="small" />
         </IconButton>
       </Box>

@@ -39,6 +39,8 @@ export {
   getReviewsForItem,
   createDoctorReview,
   updateDoctorReview,
+  type ResultsPage,
+  type ResultsView,
 } from "./results";
 export {
   checkRecordAccess,

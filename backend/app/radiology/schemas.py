@@ -6,14 +6,15 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from app.common.given_reason import given_reason
 
 MachineId = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
 ]
 RecordedReason = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500)
+    str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500), AfterValidator(given_reason)
 ]
 ClinicalNarrative = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)
@@ -49,7 +50,8 @@ class RadiologyOrderItemOut(BaseModel):
     contrast_used: bool = False
     radiation_dose: str | None = None
     is_critical_finding: bool = False
-    # Joined for the worklist (app.common.patient_brief); absent on writes.
+    # Joined for the worklist (app.common.patient_brief + orders); absent on writes.
+    priority: str | None = None
     patient_id: uuid.UUID | None = None
     patient_name: str | None = None
     patient_uhid: str | None = None

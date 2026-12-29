@@ -2,6 +2,8 @@ import { localizeField, translate, type MessageKey, type SupportedLocale } from 
 
 const UHID_PATTERN = /^IN-[A-Z]{2}-[A-Z0-9_]{1,20}-\d{4}-\d{6,}-\d$/;
 const THID_PATTERN = /^TH-[A-Z0-9_]{1,20}-\d{6}-\d{4,}$/;
+/** Numbers a hospital gave out before HealthDoc (SHL-0001431, SHR-0003248/2). */
+const OLDER_NUMBER_PATTERN = /^[A-Z]{2,8}-\d{4,12}(?:\/\d{1,3})?$/;
 const FORBIDDEN_NAME_CHARACTERS = /[\d<>{}\[\]|\\^~`@#$%*_=+;]/u;
 
 export function digitsOnly(value: string): string {
@@ -37,7 +39,7 @@ export function normaliseUhidInput(value: string): string {
 
 export function isValidUhidInput(value: string): boolean {
   const norm = normaliseUhidInput(value);
-  return UHID_PATTERN.test(norm) || THID_PATTERN.test(norm);
+  return UHID_PATTERN.test(norm) || THID_PATTERN.test(norm) || OLDER_NUMBER_PATTERN.test(norm);
 }
 
 /** India Post PIN codes are six digits and never start with 0. */

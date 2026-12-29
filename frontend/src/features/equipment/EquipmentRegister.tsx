@@ -397,7 +397,8 @@ function EquipmentRow({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               maxLength={500}
-              placeholder={t("equipment.reasonPlaceholder")}
+              aria-label={t(next === "working" ? "equipment.repairNote" : "equipment.reasonPlaceholder")}
+              placeholder={t(next === "working" ? "equipment.repairNote" : "equipment.reasonPlaceholder")}
               className="min-w-64 flex-1 rounded-md border border-border px-2 py-1 text-xs"
             />
           ) : null}
@@ -437,7 +438,14 @@ function EquipmentRow({
         <ul className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
           {history.map((event, index) => (
             <li key={`${event.changed_at}-${index}`}>
-              {formatDateTime(event.changed_at)} · {event.from_status ?? "—"} → {event.to_status} · {event.changed_by}
+              {formatDateTime(event.changed_at)} ·{" "}
+              {event.from_status
+                ? t("equipment.historyChange", {
+                    from: t(`equipment.status.${event.from_status}` as "equipment.status.working"),
+                    to: t(`equipment.status.${event.to_status}` as "equipment.status.working"),
+                  })
+                : t(`equipment.status.${event.to_status}` as "equipment.status.working")}{" "}
+              · {event.changed_by}
               {event.reason ? ` · ${event.reason}` : ""}
             </li>
           ))}

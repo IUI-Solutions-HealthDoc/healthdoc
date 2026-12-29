@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.common.given_reason import GivenReason
+
 OtCaseStatus = Literal["scheduled", "in_progress", "completed", "cancelled"]
 
 
@@ -66,7 +68,7 @@ class OtScheduleOut(BaseModel):
 
 
 class OtScheduleCancelRequest(BaseModel):
-    cancel_reason: str = Field(..., min_length=1)
+    cancel_reason: GivenReason = Field(..., min_length=1)
 
 
 class OtRecordCreate(BaseModel):

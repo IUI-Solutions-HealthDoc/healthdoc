@@ -299,7 +299,9 @@ export function PatientSearch({ onSelect, selectLabel, emptyHint }: Props) {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Pressing a button keeps the typed box focused: leaving it shows its
+              error, which would move the button away before the click lands. */}
+          <div className="flex flex-wrap items-center gap-3" onMouseDown={(event) => event.preventDefault()}>
             <button
               type="submit"
               disabled={!hasCriterion || busy}

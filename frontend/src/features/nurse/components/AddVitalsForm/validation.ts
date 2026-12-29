@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { translate } from "@/lib/i18n";
 
+const READINGS = [
+  "height_cm", "weight_kg", "waist_cm", "hip_cm", "temp_c", "pulse_bpm", "resp_rate",
+  "bp_systolic", "bp_diastolic", "spo2_pct", "pain_score",
+] as const;
+
 export const addVitalsSchema = z
   .object({
     patient_id: z.string().trim().min(1, { error: () => translate("nurse.msg.patientIsRequired") }),
@@ -73,6 +78,15 @@ export const addVitalsSchema = z
   .refine((data) => !!data.encounter_id || !!data.admission_id, {
     error: () => translate("nurse.msg.vitalsMustBeLinkedToEither"),
     path: ["admission_id"],
+  })
+  // Saved without one, the chart got a row of dashes (found 30 Dec 2026).
+  .refine((data) => READINGS.some((name) => data[name] !== undefined), {
+    error: () => translate("nurse.msg.enterAtLeastOneReading"),
+    path: ["temp_c"],
+  })
+  .refine((data) => data.bp_systolic === undefined || data.bp_diastolic === undefined || data.bp_diastolic < data.bp_systolic, {
+    error: () => translate("nurse.msg.diastolicBelowSystolic"),
+    path: ["bp_diastolic"],
   });
 
 export type AddVitalsSchema = z.infer<typeof addVitalsSchema>;

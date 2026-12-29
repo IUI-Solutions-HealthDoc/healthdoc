@@ -61,7 +61,7 @@ export function ExternalReferralInbox() {
 
   return <Stack spacing={2}>
     <Box>
-      <Typography component="h1" sx={{ fontSize: "1.5rem", fontWeight: 700 }}>{t("doctor.resultsTabExternal")}</Typography>
+      <Typography component="h2" sx={{ fontSize: "1.125rem", fontWeight: 700 }}>{t("doctor.resultsTabExternal")}</Typography>
       <p className="mt-1 text-sm text-muted-foreground">{t("doctor.ui.yourReferredOrdersAcrossVisitsIncluding")}</p>
     </Box>
     {/* The filter has its own width: its text was cut off at the edge (QA 12
@@ -99,7 +99,8 @@ export function ExternalReferralInbox() {
           <tbody>{page.items.map((row) => <tr key={row.id} className="border-t border-border">
             <td className={cell}><p className="font-semibold">{row.patient_name}</p>
               <p className="text-xs text-muted-foreground">{row.patient_identifier || t("doctor.ui.identifierNotRecorded")}</p></td>
-            <td className={cell}><p>{row.order_number} · {t(`doctor.orderType.${row.order_type}`)}</p>
+            <td className={cell}>{row.requested_item ? <p className="font-semibold">{row.requested_item}</p> : null}
+              <p>{row.order_number} · {t(`doctor.orderType.${row.order_type}`)}</p>
               <p className="text-xs text-muted-foreground">{t("doctor.ui.visit")} {row.visit_number} · {formatDateTime(row.ordered_at, undefined, locale)}</p></td>
             <td className={cell}><span className="flex flex-wrap items-center gap-1.5">
               <StatusChip status={row.status} />
@@ -124,7 +125,7 @@ export function ExternalReferralInbox() {
     {/* Over the list, not under up to 25 rows. A click beside it doesn't close
         it: that would lose a half-typed result. */}
     {current ? <Modal open size="form" keepOnOutsideClick onClose={() => setSelected(null)} title={t("doctor.outsideResults")}>
-      <ExternalResultPanel order={{ ...current, detail_status: "header_only", item_label: current.order_type }}
+      <ExternalResultPanel order={{ ...current, detail_status: "header_only", item_label: current.requested_item ?? t(`doctor.orderType.${current.order_type}`) }}
         patientId={current.patient_id}
         patientLabel={`${current.patient_name} · ${current.patient_identifier || t("doctor.ui.identifierNotRecorded")} · ${t("doctor.ui.visit")} ${current.visit_number}`}
         onSaved={refresh} />

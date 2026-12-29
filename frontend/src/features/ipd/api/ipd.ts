@@ -25,6 +25,8 @@ export interface Admission {
   status: AdmissionStatus;
   patient_name?: string | null;
   patient_identifier?: string | null;
+  patient_age?: number | null;
+  patient_sex?: string | null;
   visit_number?: string | null;
   ward_name?: string | null;
   ward_name_hi?: string | null;

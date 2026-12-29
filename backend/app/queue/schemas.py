@@ -5,6 +5,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.enums import QueuePriority, Shift
+from app.common.given_reason import GivenReason, OptionalReason
 
 
 class QueueCreate(BaseModel):
@@ -75,7 +76,7 @@ class QueueTokenGenerateRequest(BaseModel):
 
 class TokenPriorityElevate(BaseModel):
     priority: str
-    reason: str
+    reason: GivenReason
 
 
 class QueueSummaryOut(BaseModel):
@@ -155,6 +156,7 @@ class DoctorWorklistItemOut(QueueTokenOut):
     provider_name: str
     department: str
     department_hi: str | None = None
+    queue_is_open: bool = True
 
 
 class DoctorWorklistOut(BaseModel):
@@ -206,7 +208,17 @@ class RosterRoomUpdate(BaseModel):
 
 class RosterAvailabilityUpdate(BaseModel):
     is_available: bool
-    reason: str | None = None
+    reason: OptionalReason = None
+
+
+class HodDashboardWaitingPatient(BaseModel):
+    """One patient still to be seen, so the head can move them or check a hand-over."""
+
+    token_id: uuid.UUID
+    token_display: str
+    priority: str
+    patient_name: str | None = None
+    patient_identifier: str | None = None
 
 
 class HodDashboardQueueSummary(BaseModel):
@@ -219,8 +231,9 @@ class HodDashboardQueueSummary(BaseModel):
     now_serving: str | None
     completed_count: int = 0
     in_service_count: int = 0
- 
- 
+    waiting: list[HodDashboardWaitingPatient] = Field(default_factory=list)
+
+
 class HodDashboardRosterSummary(BaseModel):
     roster_id: uuid.UUID
     staff_user_id: uuid.UUID

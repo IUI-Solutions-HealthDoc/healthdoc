@@ -366,6 +366,7 @@ class IndentStatus(CheckedEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     ISSUED = "issued"
+    CANCELLED = "cancelled"  # taken back by whoever raised it (0127)
 
 
 class ApprovalStatus(CheckedEnum):

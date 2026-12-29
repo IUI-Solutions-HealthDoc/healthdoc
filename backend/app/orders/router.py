@@ -34,6 +34,7 @@ from app.orders.schemas import (
     PrescriptionItemOut,
     PrescriptionListOut,
     PrescriptionOut,
+    ResultWorklistCountsOut,
     ResultWorklistItemOut,
     ResultWorklistOut,
 )
@@ -120,7 +121,10 @@ async def list_orders(
     rows = await service.list_orders_for_encounter(
         db, encounter_id, current_db_user.facility_id,
     )
-    return OrderListOut(items=[OrderOut.model_validate(row) for row in rows])
+    named = await service.ordered_items(db, [row.id for row in rows])
+    return OrderListOut(items=[
+        OrderOut.model_validate(row).model_copy(update=named.get(row.id, {})) for row in rows
+    ])
 
 
 @router.get("/results-worklist", response_model=ResultWorklistOut,
@@ -129,6 +133,10 @@ async def list_orders(
 async def get_results_worklist(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
+    view: Annotated[results_worklist.ResultView, Query()] = "all",
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ResultWorklistOut:
     """The doctor's outstanding results, lab and radiology ranked together.
 
@@ -141,14 +149,19 @@ async def get_results_worklist(
     roles, never from a query parameter: a doctor able to pass `all=true` would
     be reading colleagues' worklists, which is the thing the scope prevents.
     """
-    rows = await results_worklist.get_results_worklist(
+    rows, counts = await results_worklist.get_results_worklist(
         db,
         caller_id=current_db_user.id,
         facility_id=current_db_user.facility_id,
         caller_roles=current_db_user.roles,
+        view=view,
+        search=q,
+        limit=limit,
+        offset=offset,
     )
     return ResultWorklistOut(
-        items=[ResultWorklistItemOut(**row) for row in rows]
+        items=[ResultWorklistItemOut(**row) for row in rows],
+        counts=ResultWorklistCountsOut(**counts),
     )
 
 

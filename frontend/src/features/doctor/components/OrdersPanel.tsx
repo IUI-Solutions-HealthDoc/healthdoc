@@ -106,7 +106,7 @@ function EncounterOrders({ encounter, patientLabel }: OrdersPanelProps) {
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                 <Badge variant="outline">{typeLabel(order.order_type)}</Badge>
                 <Badge variant={PRIORITY_BADGE[order.priority]}>{t(`doctor.orderPriority.${order.priority}`)}</Badge>
-                <Badge variant="outline">{order.status}</Badge>
+                <Badge variant="outline">{t(`doctor.orderStatus.${order.status}`)}</Badge>
                 {order.fulfilment_mode === "external_referral" ? (
                   <Button size="small" onClick={() => setSelected(order)}>{t("doctor.outsideResults")}</Button>
                 ) : !order.fulfilment_mode ? (
@@ -123,7 +123,7 @@ function EncounterOrders({ encounter, patientLabel }: OrdersPanelProps) {
         patientId={encounter.patient_id} patientLabel={patientLabel} onSaved={refresh}
       />}
 
-      <OrderFormModal open={open} busy={adding} onClose={() => setOpen(false)} onAdd={addOrder} />
+      <OrderFormModal open={open} busy={adding} placed={placed} onClose={() => setOpen(false)} onAdd={addOrder} />
     </Box>
   );
 }

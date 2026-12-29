@@ -19,7 +19,7 @@ export type GrnStatus = "draft" | "received" | "verified" | "cancelled";
  * "not yet decided" is exactly the kind of thing worth reading rather than
  * assuming.
  */
-export type IndentStatus = "requested" | "approved" | "rejected" | "issued";
+export type IndentStatus = "requested" | "approved" | "rejected" | "issued" | "cancelled";
 export type AdjustmentStatus = "pending" | "approved" | "rejected";
 
 export interface Supplier {
@@ -178,8 +178,11 @@ export interface IndentListRow {
   department_name: string;
   department_name_hi?: string | null;
   status: IndentStatus;
+  /** Whoever decided it, also when the decision was no. */
   approved_by: string | null;
   approved_by_name: string | null;
+  /** Why it was refused. */
+  decision_reason?: string | null;
   created_by?: string | null;
   created_by_name?: string | null;
   line_count: number;

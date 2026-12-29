@@ -9,6 +9,34 @@ function text(value: unknown): string | null {
   return String(value);
 }
 
+const NUMBER = "(\\d+(?:\\.\\d+)?)";
+const PLAIN = new RegExp(`^${NUMBER}$`);
+const BETWEEN = new RegExp(`^${NUMBER}\\s*(?:-|–|to)\\s*${NUMBER}$`, "i");
+const ONE_SIDED = new RegExp(`^(<=|>=|<|>|≤|≥)\\s*${NUMBER}$`);
+
+/**
+ * High or low for a plain number beside the plain range the laboratory typed,
+ * such as "12 - 16" or "< 200". Anything else ("negative", "1:80", two ranges)
+ * is left unmarked. Mirrors backend pathology/result_rows.py.
+ */
+export function typedFlag(value: string | null, range: string | null): string | null {
+  if (!value || !range || !PLAIN.test(value)) return null;
+  const number = Number(value);
+  const between = BETWEEN.exec(range.trim());
+  if (between) {
+    const [low, high] = [Number(between[1]), Number(between[2])];
+    if (low > high) return null;
+    return number < low ? "abnormal_low" : number > high ? "abnormal_high" : null;
+  }
+  const one = ONE_SIDED.exec(range.trim());
+  if (!one) return null;
+  const limit = Number(one[2]);
+  if (one[1] === "<") return number >= limit ? "abnormal_high" : null;
+  if (one[1] === "<=" || one[1] === "≤") return number > limit ? "abnormal_high" : null;
+  if (one[1] === ">") return number <= limit ? "abnormal_low" : null;
+  return number < limit ? "abnormal_low" : null;
+}
+
 /**
  * The rows of a result that was typed parameter by parameter, not evaluated
  * against the analyte catalogue. Mirrors backend pathology/result_rows.py.
@@ -20,12 +48,14 @@ export function plainResultRows(data: Record<string, unknown>): ResultRow[] {
       const entry = raw && typeof raw === "object" && "value" in raw
         ? (raw as { value: unknown; unit?: unknown; reference_range?: unknown })
         : { value: raw };
+      const value = text(entry.value);
+      const range = text("reference_range" in entry ? entry.reference_range : null);
       return {
         name,
-        value: text(entry.value),
+        value,
         unit: text("unit" in entry ? entry.unit : null),
-        reference_range: text("reference_range" in entry ? entry.reference_range : null),
-        flag: null,
+        reference_range: range,
+        flag: typedFlag(value, range),
       };
     });
 }

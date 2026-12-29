@@ -87,6 +87,19 @@ async def get_analytes_for_test(
     return selected
 
 
+def _never_negative(analyte: LabAnalyte) -> bool:
+    """A count or a concentration, going by its own limits.
+
+    Base excess and the like have limits below zero and stay allowed.
+    """
+    limits = [
+        limit
+        for limit in (analyte.reference_low, analyte.reference_high, analyte.critical_low, analyte.critical_high)
+        if limit is not None
+    ]
+    return bool(limits) and min(limits) >= 0
+
+
 async def evaluate_result_analytes(
     db: AsyncSession,
     test_code: str | None,
@@ -150,6 +163,9 @@ async def evaluate_result_analytes(
                         raise ValueError(
                             f"Analyte '{analyte.analyte_name}' must contain a finite numeric value, got: {val!r}"
                         )
+
+                    if num_val < 0 and _never_negative(analyte):
+                        raise ValueError(f"Analyte '{analyte.analyte_name}' cannot be below zero")
 
                     flag = "normal"
                     if analyte.critical_low is not None and num_val < float(analyte.critical_low):

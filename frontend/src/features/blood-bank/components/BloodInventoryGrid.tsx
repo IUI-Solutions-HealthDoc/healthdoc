@@ -1,7 +1,8 @@
 "use client";
 
-import { localToday } from "@/lib/dates";
+import { formatDate, localToday } from "@/lib/dates";
 import { useState } from "react";
+import { Overlay } from "@/components/ui/Overlay";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -64,7 +65,7 @@ export function BloodInventoryGrid({
   onOpenCrossmatch,
   onGoToDonors,
 }: BloodInventoryGridProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { user } = useAuth();
   const roles = workspaceRoles(user);
   const canManageInventory = roles.some((r) => r === "lab_tech" || r === "admin");
@@ -443,22 +444,22 @@ export function BloodInventoryGrid({
                       </td>
                       <td className="p-3 font-mono">{t("bloodBank.ui.volumeMlMl", { volume_ml: u.volume_ml })}</td>
                       <td className="p-3 font-mono text-muted-foreground">
-                        {u.collected_at ? u.collected_at.slice(0, 10) : u.collection_date || "—"}
+                        {formatDate(u.collected_at ?? u.collection_date, locale)}
                       </td>
                       <td className="p-3 font-mono">
                         <div className="flex flex-col gap-0.5">
                           <span className={isExpired ? "text-destructive font-semibold" : isNearExpiry ? "text-amber-700 dark:text-amber-300 font-semibold" : "text-muted-foreground"}>
-                            {u.expiry_date}
+                            {formatDate(u.expiry_date, locale)}
                           </span>
                           {isNearExpiry && (
                             <span className="inline-flex items-center gap-1 w-fit rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                               <AlertTriangle className="h-2.5 w-2.5" />
-                              {daysLeft === 0 ? "Expires today" : `Expires in ${daysLeft}d`}
+                              {daysLeft === 0 ? t("bloodBank.unit.expiresToday") : t("bloodBank.unit.expiresInDays", { count: daysLeft ?? 0 })}
                             </span>
                           )}
                           {isExpired && u.status !== "issued" && u.status !== "discarded" && (
                             <span className="inline-flex items-center gap-1 w-fit rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-bold text-destructive">
-                              Expired
+                              {t("bloodBank.unit.expired")}
                             </span>
                           )}
                         </div>
@@ -559,12 +560,12 @@ export function BloodInventoryGrid({
 
       {/* Collect Unit Modal */}
       {isCollectModalOpen && canManageInventory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!isSubmitting && !write.retryPending) setIsCollectModalOpen(false); }} labelledBy="window-title-bloodinventorygrid-1">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <Droplet className="h-5 w-5 text-rose-500" />
-                <h3 className="text-lg font-bold text-card-foreground">{t("bloodBank.collect.modalTitle")}</h3>
+                <h3 id="window-title-bloodinventorygrid-1" className="text-lg font-bold text-card-foreground">{t("bloodBank.collect.modalTitle")}</h3>
               </div>
               <button
                 type="button"
@@ -658,7 +659,7 @@ export function BloodInventoryGrid({
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                      {t("bloodBank.collect.aboGroup")} *
+                      {t("bloodBank.collect.aboGroup")}
                     </label>
                     <select
                       value={bloodGroup}
@@ -675,7 +676,7 @@ export function BloodInventoryGrid({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                      {t("bloodBank.collect.rhFactor")} *
+                      {t("bloodBank.collect.rhFactor")}
                     </label>
                     <select
                       value={rhFactor}
@@ -784,15 +785,15 @@ export function BloodInventoryGrid({
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* TTI Screening / Discard Modal */}
       {screeningUnit && canManageInventory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!unitActionBusy) setScreeningUnit(null); }} labelledBy="window-title-bloodinventorygrid-2">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-foreground">
+              <h3 id="window-title-bloodinventorygrid-2" className="text-base font-bold text-foreground">
                 {discardOnlyMode ? "Discard Blood Unit" : "Update TTI Screening"}
               </h3>
               <button
@@ -888,17 +889,17 @@ export function BloodInventoryGrid({
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* Split Components Modal */}
       {splitUnit && canManageInventory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <Overlay onClose={() => { if (!splitBusy) setSplitUnit(null); }} labelledBy="window-title-bloodinventorygrid-3">
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">
                 <GitBranch className="h-4 w-4 text-primary" />
-                <h3 className="text-base font-bold text-foreground">Separate Whole Blood Components</h3>
+                <h3 id="window-title-bloodinventorygrid-3" className="text-base font-bold text-foreground">Separate Whole Blood Components</h3>
               </div>
               <button
                 type="button"
@@ -1009,7 +1010,7 @@ export function BloodInventoryGrid({
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );

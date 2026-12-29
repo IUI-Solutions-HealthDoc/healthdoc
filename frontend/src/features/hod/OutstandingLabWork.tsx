@@ -49,9 +49,9 @@ export function OutstandingLabWork({
         <p className="text-sm text-muted-foreground">{t("hod.nothingOutstanding")}</p>
       ) : (
         <div className="surface-card overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="max-h-[28rem] overflow-auto">
             <table className="min-w-full border-collapse text-sm">
-              <thead className="bg-muted">
+              <thead className="sticky top-0 z-[1] bg-muted">
                 <tr>
                   <th className="px-4 py-3 text-left">{t("common.patient")}</th>
                   <th className="px-4 py-3 text-left">{t("lab.col.test")}</th>

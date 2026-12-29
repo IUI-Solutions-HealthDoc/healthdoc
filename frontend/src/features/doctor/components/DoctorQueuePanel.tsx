@@ -1,6 +1,7 @@
 "use client";
 
 import { formatAgeSexShort } from "@/lib/format-age";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Link from "next/link";
@@ -87,10 +88,12 @@ export function DoctorQueuePanel({
       key: "id",
       label: t("doctor.queueColAction"),
       align: "right",
+      pinned: true,
       // Every waiting row needs a way in; the row click only selected it for
       // the summary, and nothing said so (QA 10 Oct 2026).
       render: (row) =>
-        row.status === "completed" || row.status === "cancelled" ? null : (
+        // A transferred patient is now in a colleague's queue.
+        ["completed", "cancelled", "transferred"].includes(row.status) ? null : (
           <Link
             href={`/doctor/consultation?token=${row.id}`}
             onClick={(event) => event.stopPropagation()}
@@ -104,6 +107,10 @@ export function DoctorQueuePanel({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {patients.some((row) => row.queue_is_open === false) ? (
+        <Alert severity="info" sx={{ borderRadius: "12px" }}>{t("doctor.queuePausedNotice")}</Alert>
+      ) : null}
+
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 2 }}>
         <MetricCard label={t("doctor.queueWaiting")} value={waiting} size="sm" loading={loading} />
         <MetricCard label={t("doctor.queueInService")} value={inService} size="sm" loading={loading} />

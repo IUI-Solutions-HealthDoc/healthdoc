@@ -33,7 +33,7 @@ async def ping() -> dict:
 @router.get(
     "/candidate-patients",
     dependencies=[Depends(require_roles(*_PROGRAM_ROLES))],
-    summary="Find a patient to enrol, by UHID, THID or name",
+    summary="Find a patient to enrol, by UHID, THID, mobile or name",
 )
 async def find_candidate_patients(
     current_db_user: CurrentDbUser,
@@ -46,10 +46,12 @@ async def find_candidate_patients(
 
     from app.common.search import escape_like
     from app.patients.models import Patient
+    from app.patients.schemas import mobile_in_search
 
     if not q.strip():
         return []
     like = f"%{escape_like(q)}%"
+    mobile = mobile_in_search(q)
     rows = (
         await db.execute(
             select(Patient)
@@ -60,6 +62,7 @@ async def find_candidate_patients(
                     Patient.uhid.ilike(like, escape="\\"),
                     Patient.thid.ilike(like, escape="\\"),
                     Patient.full_name.ilike(like, escape="\\"),
+                    *([Patient.mobile == mobile] if mobile else []),
                 ),
             )
             .order_by(Patient.full_name)

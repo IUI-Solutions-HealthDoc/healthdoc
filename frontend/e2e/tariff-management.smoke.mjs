@@ -82,7 +82,7 @@ try {
   await desk.api("POST", creation.path, { ...creation.body, unit_price: "99.00" }, 409, { "Idempotency-Key": creation.key });
   await capture("Exact browser request replay returns its original tariff; changed-body key reuse is refused");
 
-  await rowAction("2030-01-10", "Revise");
+  await rowAction("10 Jan 2030", "Revise");
   await field(page, "Unit price (₹)", "81.45"); await field(page, "Effective from", "2030-01-12");
   await saveVersion(); rows = await tariffs();
   assert.equal(rows.length, 2); assert.equal(rows.find((r) => r.id === originalId).effective_to, "2030-01-11");
@@ -108,7 +108,7 @@ try {
   assert.equal(await page.$eval('[role="dialog"] input', (n) => n.value), code, "The typed values survive a refusal");
   await click(page, "Cancel", '[role="dialog"]'); await page.waitForSelector('table[aria-label="Tariff versions"]');
 
-  await rowAction("2030-01-12", "Retire");
+  await rowAction("12 Jan 2030", "Retire");
   const retired = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/${replacement.id}/deactivate`));
   await click(page, "Confirm retirement"); assert.equal((await retired).status(), 204);
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
@@ -119,7 +119,11 @@ try {
   await desk.api("POST", retirement.path, undefined, 204, { "Idempotency-Key": retirement.key });
   const historyRead = page.waitForResponse((r) => r.request().method() === "GET" && r.url().includes("charge-master?active_only=false"));
   await page.evaluate(() => [...document.querySelectorAll("label")].find((l) => l.textContent.includes("Include retired tariffs")).click());
-  await historyRead; await page.waitForFunction(() => document.querySelector("tbody")?.textContent.includes("Retired"));
+  await historyRead;
+  // Ended and retired versions stay folded under their code until asked for.
+  await page.waitForSelector('tbody button[aria-expanded="false"]');
+  await page.click('tbody button[aria-expanded="false"]');
+  await page.waitForFunction(() => document.querySelector("tbody")?.textContent.includes("Retired"));
   await capture("Retirement and exact retry both return bodyless 204; history remains retained");
 
   let failRead = true;
@@ -139,7 +143,7 @@ try {
   const admin = await login(browser, "dev.admin"); page = admin.page;
   await open(page, "/billing/tariffs"); await page.waitForSelector('table[aria-label="Tariff versions"]');
   await field(page, "Search code, description or scheme", code);
-  await rowAction("2030-01-10", "Retire");
+  await rowAction("10 Jan 2030", "Retire");
   const adminRetired = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/${originalId}/deactivate`));
   await click(page, "Confirm retirement"); assert.equal((await adminRetired).status(), 204);
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));

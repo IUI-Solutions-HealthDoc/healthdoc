@@ -7,6 +7,7 @@ import { getLabMisSummary } from "@/features/lab/api";
 import type { LabMisSummary } from "@/features/lab/types";
 import { ApiError, formatDateTime } from "@/lib/api";
 import { localToday } from "@/lib/dates";
+import { formatDurationMinutes } from "@/lib/format-duration";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState";
 import { toast } from "@/components/ui/toast";
 import { useLocale, type MessageKey } from "@/lib/i18n";
@@ -28,6 +29,15 @@ const TAT_COLUMNS: MessageKey[] = [
   "lab.mis.col.medianTat",
 ];
 
+/** What each stored status means at the bench, in the worklist's words. */
+const STATUS_LABELS: Record<string, MessageKey> = {
+  placed: "nurse.taskColOrdered",
+  in_progress: "lab.filter.inProgress",
+  completed: "lab.msg.enteredAwaitingVerification",
+  released: "lab.msg.verifiedReleased",
+  cancelled: "appointment.status.cancelled",
+};
+
 const PANIC_COLUMNS: MessageKey[] = [
   "lab.col.test",
   "lab.mis.col.critical",
@@ -36,7 +46,7 @@ const PANIC_COLUMNS: MessageKey[] = [
 ];
 
 export function LabMisPanel() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const initial = defaultRange();
   const [dateFrom, setDateFrom] = useState(initial.from);
   const [dateTo, setDateTo] = useState(initial.to);
@@ -112,8 +122,12 @@ export function LabMisPanel() {
             <MetricCard label={t("lab.mis.ordersInRange")} value={String(summary.total_orders)} />
             <MetricCard label={t("lab.mis.finalResults")} value={String(summary.total_results)} />
             <MetricCard
-              label={t("lab.mis.statusesTracked")}
-              value={String(summary.order_counts_by_status.length)}
+              label={t("lab.mis.notReleased")}
+              value={String(
+                summary.order_counts_by_status
+                  .filter((row) => row.status !== "released" && row.status !== "cancelled")
+                  .reduce((sum, row) => sum + row.count, 0),
+              )}
             />
             <MetricCard
               label={t("lab.mis.panicTests")}
@@ -145,10 +159,10 @@ export function LabMisPanel() {
                       <td className="px-4 py-2 font-medium">{row.test_name}</td>
                       <td className="px-4 py-2 tabular-nums">{row.sample_count}</td>
                       <td className="px-4 py-2 tabular-nums">
-                        {row.avg_tat_minutes != null ? row.avg_tat_minutes.toFixed(1) : "—"}
+                        {row.avg_tat_minutes != null ? formatDurationMinutes(row.avg_tat_minutes, locale) : "—"}
                       </td>
                       <td className="px-4 py-2 tabular-nums">
-                        {row.median_tat_minutes != null ? row.median_tat_minutes.toFixed(1) : "—"}
+                        {row.median_tat_minutes != null ? formatDurationMinutes(row.median_tat_minutes, locale) : "—"}
                       </td>
                     </tr>
                   ))}
@@ -169,7 +183,7 @@ export function LabMisPanel() {
                       key={row.status}
                       className="flex items-center justify-between px-4 py-2 text-sm"
                     >
-                      <span>{row.status.replaceAll("_", " ")}</span>
+                      <span>{STATUS_LABELS[row.status] ? t(STATUS_LABELS[row.status]!) : row.status.replaceAll("_", " ")}</span>
                       <span className="font-medium tabular-nums">{row.count}</span>
                     </li>
                   ))}

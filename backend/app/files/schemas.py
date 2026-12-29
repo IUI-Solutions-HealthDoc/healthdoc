@@ -15,6 +15,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.common.given_reason import GivenReason
+
 
 class FileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -45,7 +47,7 @@ class FileOut(BaseModel):
 class FileEraseRequest(BaseModel):
     #: Free text, required. The CHECK constraint refuses an erased row without
     #: one, because "why" is the only part of an erasure a regulator asks about.
-    reason: str = Field(min_length=1, max_length=2000)
+    reason: GivenReason = Field(min_length=1, max_length=2000)
 
     @field_validator("reason")
     @classmethod

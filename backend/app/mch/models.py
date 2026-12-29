@@ -59,6 +59,7 @@ class Pregnancy(Base, UUIDPk, Timestamps):
         Index("ix_mch_pregnancies_patient_id", "patient_id"),
         Index("ix_mch_pregnancies_created_by", "created_by"),
         Index("ix_mch_pregnancies_closed_by", "closed_by"),
+        Index("ix_mch_pregnancies_high_risk_by", "high_risk_by"),
         # One open pregnancy per patient per facility; the clinician closes it first.
         Index(
             "uq_mch_pregnancies_one_active", "facility_id", "patient_id", unique=True,
@@ -78,6 +79,9 @@ class Pregnancy(Base, UUIDPk, Timestamps):
     status: Mapped[str] = mapped_column(String(50), nullable=False, server_default="active")
     high_risk: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     high_risk_reason: Mapped[str | None] = mapped_column(Text)
+    # Null on those marked before 0130, and once the mark is cleared.
+    high_risk_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    high_risk_by: Mapped[uuid.UUID | None] = _fk("users", nullable=True)
     end_reason: Mapped[str | None] = mapped_column(Text)
     # Set by both ways a pregnancy closes. Null on those closed before 0117.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

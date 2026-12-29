@@ -13,6 +13,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.common.given_reason import GivenReason, OptionalReason
+
 
 #: The values of app.common.enums.VisitType; a test keeps the two in step.
 VisitTypeCode = Literal[
@@ -47,7 +49,7 @@ class VisitTypeUpdate(BaseModel):
     """
 
     visit_type: VisitTypeCode
-    reason: str = Field(..., min_length=3, max_length=500)
+    reason: GivenReason = Field(..., min_length=3, max_length=500)
 
 
 class VisitOut(BaseModel):
@@ -75,7 +77,7 @@ class VisitStatusUpdate(BaseModel):
             "lwbs | cancelled"
         ),
     )
-    reason: str | None = Field(
+    reason: OptionalReason = Field(
         default=None,
         description="Required when moving to lwbs or cancelled.",
     )

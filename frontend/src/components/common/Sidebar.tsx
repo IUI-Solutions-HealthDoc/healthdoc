@@ -265,10 +265,14 @@ const NAV_ITEMS: readonly NavItem[] = [
     roles: [ROLES.PHARMACIST, ROLES.ADMIN],
   },
   { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical",
-    areaByRole: { [ROLES.ADMIN]: "hospital_services" },
-    roles: [ROLES.PHARMACIST, ROLES.HOD, ROLES.ADMIN],
-    // A head of department gets only the indents there, and the page is titled so.
-    labelKeyByRole: { [ROLES.HOD]: "sidebar.departmentIndents" } },
+    areaByRole: { [ROLES.ADMIN]: "hospital_services", [ROLES.DOCTOR]: "hospital_services", [ROLES.NURSE]: "hospital_services" },
+    roles: [ROLES.PHARMACIST, ROLES.HOD, ROLES.ADMIN, ROLES.DOCTOR, ROLES.NURSE],
+    // Everyone outside the store gets only the indents there, and the page is titled so.
+    labelKeyByRole: {
+      [ROLES.HOD]: "sidebar.departmentIndents",
+      [ROLES.DOCTOR]: "sidebar.departmentIndents",
+      [ROLES.NURSE]: "sidebar.departmentIndents",
+    } },
   // Patient portal
   { href: "/patient-portal", labelKey: "sidebar.myHealthRecord", icon: UserRound, area: "patient", roles: [ROLES.PATIENT] },
 ];
@@ -321,8 +325,11 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const { counter, setDeskCounter, availableCounters } = useDeskCounter();
 
   useEffect(() => {
+    // Escape closes the menu only where it lies over the page. Beside the page
+    // it belongs there, and closing it meant that Escape in a form or a window
+    // hid the menu instead.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape" && !window.matchMedia("(min-width: 1024px)").matches) setOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
