@@ -39,6 +39,7 @@ test("rendered sign-in keeps the real identity flow without unsupported complian
       },
       "@/lib/auth/routes": { getDefaultRouteForRole: () => "/doctor/dashboard" },
       "@/lib/auth/return-url": compile(new URL("../src/lib/auth/return-url.ts", import.meta.url), {}),
+      "@/lib/use-page-title": { usePageTitle() {} },
       "@/providers/auth-provider": { useAuth: () => ({ isAuthenticated: false, isLoading: false, user: null }) },
     },
   ).LoginScreen);
