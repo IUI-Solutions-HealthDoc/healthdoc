@@ -60,6 +60,9 @@ export const VITAL_RANGES: Record<keyof VitalsForm, [number, number]> = {
   hip_cm: [0, 300],
 };
 
+/** Marks a diastolic value that is not below the systolic one; the panel says it in words. */
+export const BELOW_SYSTOLIC = "below-systolic";
+
 export function vitalErrors(form: VitalsForm): Partial<Record<keyof VitalsForm, string>> {
   const errors: Partial<Record<keyof VitalsForm, string>> = {};
   for (const key of Object.keys(VITAL_RANGES) as (keyof VitalsForm)[]) {
@@ -71,7 +74,7 @@ export function vitalErrors(form: VitalsForm): Partial<Record<keyof VitalsForm, 
   }
   const sys = Number(form.bp_systolic), dia = Number(form.bp_diastolic);
   if (form.bp_systolic.trim() && form.bp_diastolic.trim() && !errors.bp_systolic && !errors.bp_diastolic && dia >= sys) {
-    errors.bp_diastolic = "< systolic";
+    errors.bp_diastolic = BELOW_SYSTOLIC;
   }
   return errors;
 }

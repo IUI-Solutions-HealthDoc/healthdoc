@@ -159,9 +159,9 @@ function ownRefusalMessage(code, payload, domainCode) {
 const CODE_SENTENCES = {
   insufficient_stock: (p) =>
     p.short_by
-      ? `Not enough stock: short by ${p.short_by}. Reduce the quantity or tick partial fulfilment.`
+      ? `Not enough stock: short by ${p.short_by}. Reduce the quantity or tick "Keep the rest open".`
       : p.available !== undefined && p.requested !== undefined
-        ? `Not enough stock: ${p.available} available, ${p.requested} requested. Reduce the quantity or tick partial fulfilment.`
+        ? `Not enough stock: ${p.available} available, ${p.requested} requested. Reduce the quantity or tick "Keep the rest open".`
         : "Not enough stock for this quantity.",
   batch_expired: () => "This batch has expired and cannot be dispensed. Choose another batch.",
   allergy_conflict: () => "The patient has a recorded allergy to this medicine. Review the allergy before dispensing.",

@@ -20,6 +20,8 @@ interface OrderResponse {
   completed_at: string | null;
   order_type: DraftOrder["order_type"];
   priority: DraftOrder["priority"];
+  item_name?: string | null;
+  accession_number?: string | null;
 }
 
 interface OrderListResponse {
@@ -60,10 +62,12 @@ export async function listOrders(encounterId: string): Promise<PlacedOrder[]> {
       fulfilment_mode: order.fulfilment_mode ?? null,
       completed_at: order.completed_at ?? null,
       ordered_at: order.ordered_at,
+      accession_number: order.accession_number ?? undefined,
       item_label:
         procedure?.procedure_name ??
+        order.item_name ??
         `${order.order_type === "lab" ? "Lab" : order.order_type === "radiology" ? translate("sidebar.radiology") : translate("area.clinical")} order`,
-      detail_status: procedure ? "complete" : "header_only",
+      detail_status: procedure || order.item_name ? "complete" : "header_only",
     };
   });
 }

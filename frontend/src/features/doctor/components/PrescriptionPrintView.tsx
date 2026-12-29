@@ -1,5 +1,6 @@
 "use client";
 
+import { medicineWithStrength } from "@/lib/medicine-name";
 import { frequencyLabel, formatAgeSex, formatDateTime, routeLabel } from "../lib/formatters";
 import type { DraftPrescriptionItem, EncounterContext } from "../types";
 import { useLocale } from "@/lib/i18n";
@@ -73,8 +74,7 @@ export function PrescriptionPrintView({ context, items, notes, allergyNames = []
             <tr key={it.tempId}>
               <td>{i + 1}</td>
               <td>
-                {it.medicine_name}
-                {it.strength ? ` (${it.strength})` : ""}
+                {medicineWithStrength(it.medicine_name, it.strength)}
               </td>
               <td>{it.dosage || "—"}</td>
               <td>{frequencyLabel(it.frequency)}</td>

@@ -29,6 +29,8 @@ from app.orders.schemas import (
     PrescriptionCreate,
     validate_route_for_medicine,
 )
+from app.pathology.models import LabOrderItem
+from app.radiology.models import RadiologyOrderItem
 from app.users.models import Facility
 
 
@@ -191,6 +193,35 @@ async def list_orders_for_encounter(
         .order_by(Order.ordered_at.desc(), Order.created_at.desc())
     )
     return list(result.scalars().all())
+
+
+async def ordered_items(db: AsyncSession, order_ids: list[UUID]) -> dict[UUID, dict[str, str | None]]:
+    """What each lab or imaging order asks for, by order id.
+
+    The list used to send the order's header only, so a doctor who came back to
+    a consultation read "Lab order" four times and not one test name.
+    """
+    if not order_ids:
+        return {}
+    names: dict[UUID, list[str]] = {}
+    numbers: dict[UUID, str] = {}
+    for model, column in ((LabOrderItem, LabOrderItem.test_name), (RadiologyOrderItem, RadiologyOrderItem.scan_type)):
+        rows = await db.execute(
+            select(model.order_id, column, model.accession_number)
+            .where(model.order_id.in_(order_ids))
+            .order_by(model.created_at, model.id)
+        )
+        for order_id, name, accession in rows:
+            # A second sample for the same test is a second row with the same
+            # name; the newest number is the one on the sample in use.
+            if name and name not in names.setdefault(order_id, []):
+                names[order_id].append(name)
+            if accession:
+                numbers[order_id] = accession
+    return {
+        order_id: {"item_name": ", ".join(found) or None, "accession_number": numbers.get(order_id)}
+        for order_id, found in names.items()
+    }
 
 
 async def _external_result_order(

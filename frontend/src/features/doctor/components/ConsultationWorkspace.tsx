@@ -84,36 +84,36 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
     <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", justifyContent: "space-between" }}>
         <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>
-          Completed Consultation Summary (Read-Only)
+          {t("doctor.completed.title")}
         </Typography>
         {encounter.ended_at && (
           <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
-            Completed {formatDateTime(encounter.ended_at)}
+            {t("doctor.completed.at", { when: formatDateTime(encounter.ended_at) })}
           </Typography>
         )}
       </Stack>
 
       {loading ? (
         <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-          Loading recorded clinical summary…
+          {t("doctor.completed.loading")}
         </Typography>
       ) : (
         <Stack spacing={2}>
           <Box>
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
-              Diagnoses ({diagnoses.length})
+              {t("doctor.completed.diagnoses", { count: diagnoses.length })}
             </Typography>
             {diagnoses.length === 0 ? (
               <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                No diagnoses recorded.
+                {t("doctor.completed.noDiagnoses")}
               </Typography>
             ) : (
               <Stack spacing={0.5}>
                 {diagnoses.map((d) => (
                   <Typography key={d.id} sx={{ fontSize: "0.8125rem" }}>
                     <strong>{d.icd_code}</strong> ({d.icd_version.toUpperCase()}) — {d.diagnosis_text} ·{" "}
-                    {d.diagnosis_type}
-                    {d.is_primary ? " · Primary" : ""}
+                    {t(`doctor.diagnosisType.${d.diagnosis_type}`)}
+                    {d.is_primary ? ` · ${t("doctor.completed.primary")}` : ""}
                   </Typography>
                 ))}
               </Stack>
@@ -122,18 +122,18 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
 
           <Box>
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
-              Orders ({orders.length})
+              {t("doctor.completed.orders", { count: orders.length })}
             </Typography>
             {orders.length === 0 ? (
               <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                No orders placed.
+                {t("doctor.completed.noOrders")}
               </Typography>
             ) : (
               <Stack spacing={0.5}>
                 {orders.map((o) => (
                   <Typography key={o.id} sx={{ fontSize: "0.8125rem" }}>
-                    <strong>{o.order_number}</strong> · {o.item_label} ({o.priority.toUpperCase()}) —{" "}
-                    {o.status.replace("_", " ")}
+                    <strong>{o.item_label}</strong> · {o.accession_number ?? o.order_number} ·{" "}
+                    {t(`doctor.orderPriority.${o.priority}`)} · {t(`doctor.orderStatus.${o.status}`)}
                   </Typography>
                 ))}
               </Stack>
@@ -142,11 +142,11 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
 
           <Box>
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
-              Prescriptions ({prescriptions.length})
+              {t("doctor.completed.prescriptions", { count: prescriptions.length })}
             </Typography>
             {prescriptions.length === 0 ? (
               <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                No prescriptions recorded.
+                {t("doctor.completed.noPrescriptions")}
               </Typography>
             ) : (
               <SavedPrescriptions prescriptions={prescriptions} context={context} />
@@ -155,7 +155,7 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
 
           <Box>
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
-              Clinical Disposition
+              {t("doctor.completed.disposition")}
             </Typography>
             {dispositions === null ? (
               <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>

@@ -85,6 +85,10 @@ class OrderOut(BaseModel):
     ordered_at: datetime
     created_at: datetime
     updated_at: datetime
+    #: The test, scan or procedure that was ordered, and the number on its
+    #: sample or film. Only the encounter's order list fills them in.
+    item_name: str | None = None
+    accession_number: str | None = None
     model_config = {"from_attributes": True}
 
 
@@ -154,7 +158,8 @@ class PrescriptionItemCreate(BaseModel):
     medicine_name: str
     dosage: str | None = None
     frequency: str | None = None
-    duration_days: int | None = None
+    #: A year at most: 400 days of an antibiotic went through (29 Dec 2026).
+    duration_days: int | None = Field(default=None, ge=1, le=365)
     route: str | None = None
     instructions: str | None = None
     priority: str = "routine"

@@ -313,8 +313,11 @@ export function cancelStockTransfer(transferId: string): Promise<StockTransfer> 
  */
 export async function listAdjustmentCandidates(
   search: string,
+  /** Who may witness a controlled drug: a nurse or a doctor can, but approves no stock. */
+  { witness = false }: { witness?: boolean } = {},
 ): Promise<ApproverCandidate[]> {
   const params = new URLSearchParams();
+  if (witness) params.set("witness", "true");
   if (search.trim()) params.set("search", search.trim());
   const page = await api<{ items: ApproverCandidate[] }>(
     `/pharmacy/adjustment-candidates?${params.toString()}`,

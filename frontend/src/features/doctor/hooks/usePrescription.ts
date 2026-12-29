@@ -16,6 +16,9 @@ import type {
   AllergyAlert,
 } from "../types";
 
+/** The longest course the server takes (orders/schemas.py). */
+const MAX_DURATION_DAYS = 365;
+
 const SC_INSULIN_RE =
   /\b(lantus|glargine|detemir|degludec|aspart|lispro|mixtard|humalog|novorapid|tresiba|toujeo|levemir|novomix|apidra|insulatard|insulin)\b/i;
 
@@ -254,6 +257,15 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     const incomplete = items.find((i) => i.dosage.trim() === "");
     if (incomplete) {
       toast.error(t("doctor.toast.enterDosageFor", { name: incomplete.medicine_name }));
+      return;
+    }
+    const oddDuration = items.find(
+      (i) =>
+        i.duration_days !== undefined &&
+        !(Number.isInteger(i.duration_days) && i.duration_days >= 1 && i.duration_days <= MAX_DURATION_DAYS),
+    );
+    if (oddDuration) {
+      toast.error(t("doctor.toast.durationRange", { name: oddDuration.medicine_name, max: MAX_DURATION_DAYS }));
       return;
     }
     // A bare number ("45") reads as mg or mL, a tenfold difference on an

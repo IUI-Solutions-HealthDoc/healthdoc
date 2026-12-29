@@ -706,22 +706,24 @@ async def _require_witness(
         )
     name = None
     if payload.controlled_drug_witness_id not in (None, dispenser_id):
-        name = (
+        witness = (
             await db.execute(
                 text(
-                    "SELECT full_name FROM users "
+                    "SELECT full_name, keycloak_sub FROM users "
                     "WHERE id = :id AND facility_id = :facility_id AND is_active"
                 ),
                 {"id": str(payload.controlled_drug_witness_id), "facility_id": str(facility_id)},
             )
-        ).scalar_one_or_none()
+        ).first()
+        if witness is not None and witness.keycloak_sub in await directory.controlled_drug_witness_subs():
+            name = witness.full_name
     if name is None:
         raise HTTPException(
             status_code=422,
             detail={
                 "code": "controlled_witness_required",
-                "message": "Choose a colleague at this facility, other than yourself, who witnessed "
-                "this controlled drug being dispensed.",
+                "message": "Choose a doctor, nurse, pharmacist or manager of this hospital, other than "
+                "yourself, who witnessed this controlled drug being dispensed.",
             },
         )
     return name
@@ -892,6 +894,8 @@ async def create_dispense(
     _checked_ingredient_codes: list[str] = []
     prescribed_item_ids: dict[UUID, UUID] = {}
     controlled_items_dispensed: list[str] = []
+    #: What each medicine still needs before this supply, where that is known.
+    still_due: dict[UUID, Decimal] = {}
     for item in payload.items:
         prescribed_row = (
             await db.execute(
@@ -956,8 +960,11 @@ async def create_dispense(
         )
         # After the first supply the remaining-balance check above is the limit.
         prior = prior_by_item.get(item.prescription_item_id)
-        if course is not None and not (prior and prior["dispensed"]):
+        if prior and prior["dispensed"]:
+            still_due[item.prescription_item_id] = prior["prescribed"] - prior["dispensed"]  # type: ignore[operator]
+        elif course is not None:
             _check_course_limit(item, course, controlled=controlled)
+            still_due[item.prescription_item_id] = course
 
         try:
             await check_prescription_item(
@@ -1113,7 +1120,13 @@ async def create_dispense(
         plan.append({
             "kind": "normal",
             "prescription_item_id": item.prescription_item_id,
-            "requested_qty": item.quantity_dispensed,
+            # "Hand out part now" keeps the rest of the course open. Recording
+            # only the smaller figure closed the prescription at once: 100 of
+            # 400 capsules read as fully dispensed (29 Dec 2026).
+            "requested_qty": (
+                max(item.quantity_dispensed, still_due.get(item.prescription_item_id, Decimal("0")))
+                if payload.allow_partial else item.quantity_dispensed
+            ),
             "fulfilled_qty": fulfilled_qty,
             "allocations": allocations,
             "substitute_item_id": None,
@@ -3249,7 +3262,8 @@ async def get_expiry_tracker(
 
 
 async def list_adjustment_candidates(
-    db: AsyncSession, *, facility_id: UUID, exclude_user_id: UUID, search: str | None = None
+    db: AsyncSession, *, facility_id: UUID, exclude_user_id: UUID, search: str | None = None,
+    witness: bool = False,
 ) -> ApproverCandidateListOut:
     """Colleagues this pharmacist may nominate as first approver.
 
@@ -3261,6 +3275,8 @@ async def list_adjustment_candidates(
     hold every login of the hospital, so a patient or an auditor could be named
     as the approver of a write-off. Keycloak holds the roles; the answer is
     cached for a minute, so typing in the search box does not ask it again.
+    ``witness`` lists who may witness a controlled drug instead: a nurse or a
+    doctor beside the counter does that, but approves no stock.
     """
     sql = """
         SELECT id, full_name, designation
@@ -3273,7 +3289,9 @@ async def list_adjustment_candidates(
     params: dict[str, object] = {
         "facility_id": str(facility_id),
         "exclude_user_id": str(exclude_user_id),
-        "approvers": sorted(await directory.stock_approver_subs()),
+        "approvers": sorted(
+            await (directory.controlled_drug_witness_subs() if witness else directory.stock_approver_subs())
+        ),
     }
     if search and search.strip():
         # Matches the columns GET /users searches, minus employee_id: a

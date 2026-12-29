@@ -121,7 +121,10 @@ async def list_orders(
     rows = await service.list_orders_for_encounter(
         db, encounter_id, current_db_user.facility_id,
     )
-    return OrderListOut(items=[OrderOut.model_validate(row) for row in rows])
+    named = await service.ordered_items(db, [row.id for row in rows])
+    return OrderListOut(items=[
+        OrderOut.model_validate(row).model_copy(update=named.get(row.id, {})) for row in rows
+    ])
 
 
 @router.get("/results-worklist", response_model=ResultWorklistOut,

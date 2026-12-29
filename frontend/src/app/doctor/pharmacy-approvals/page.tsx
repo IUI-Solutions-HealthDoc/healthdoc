@@ -13,6 +13,8 @@ import {
 } from "@/features/pharmacy/api";
 import type { PendingSubstitution } from "@/features/pharmacy/types";
 import { ApiError, formatDateTime } from "@/lib/api";
+import { formatQuantity } from "@/lib/format-quantity";
+import { medicineWithStrength } from "@/lib/medicine-name";
 
 function Approvals() {
   const { t } = useLocale();
@@ -53,7 +55,7 @@ function Approvals() {
       setDecisions((count) => count + 1);
       setMessage(
         approved
-          ? translate("doctor.msg.approvedSubstituteMedicineNameQuantityDispensed", undefined, { substitute_medicine_name: item.substitute_medicine_name, quantity_dispensed: result.quantity_dispensed })
+          ? translate("doctor.msg.approvedSubstituteMedicineNameQuantityDispensed", undefined, { substitute_medicine_name: item.substitute_medicine_name, quantity_dispensed: formatQuantity(result.quantity_dispensed) })
           : translate("doctor.msg.rejectedSubstitutionForPatientFullName", undefined, { patient_full_name: item.patient_full_name }),
       );
     } catch (reason) {
@@ -98,7 +100,7 @@ function Approvals() {
                 <h2 className="font-medium">{item.patient_full_name}</h2>
                 <p className="text-sm text-muted-foreground">{t("doctor.ui.patientIdRequestedRequestedAt", { patient_id: item.uhid ?? item.patient_id, requested_at: formatDateTime(item.requested_at) })}</p>
               </div>
-              <span className="rounded-full bg-warning-muted px-3 py-1 text-xs font-medium text-warning">{t("doctor.ui.pendingQuantityQuantityRequested", { quantity_requested: item.quantity_requested })}</span>
+              <span className="rounded-full bg-warning-muted px-3 py-1 text-xs font-medium text-warning">{t("doctor.ui.pendingQuantityQuantityRequested", { quantity_requested: formatQuantity(item.quantity_requested) })}</span>
             </div>
 
             <dl className="grid gap-3 text-sm md:grid-cols-2">
@@ -109,8 +111,7 @@ function Approvals() {
               <div>
                 <dt className="text-muted-foreground">{t("doctor.ui.requestedSubstitute")}</dt>
                 <dd className="font-medium">
-                  {item.substitute_medicine_name}
-                  {item.substitute_strength ? ` ${item.substitute_strength}` : ""}
+                  {medicineWithStrength(item.substitute_medicine_name, item.substitute_strength)}
                   {item.substitute_form ? ` · ${item.substitute_form}` : ""}
                 </dd>
               </div>

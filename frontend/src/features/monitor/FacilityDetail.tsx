@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { formatDateTime } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
+import { medicineWithStrength } from "@/lib/medicine-name";
 import { useLocale } from "@/lib/i18n";
 import { districtName } from "@/lib/places";
 
@@ -28,7 +29,7 @@ type ShortItem = MonitorFacilityDetail["stock_short"][number];
 
 const NO_ITEMS: ShortItem[] = [];
 const readShort = (item: ShortItem) => ({
-  name: [item.item, item.strength].filter(Boolean).join(" "),
+  name: medicineWithStrength(item.item, item.strength),
   out: Number(item.available) <= 0,
 });
 
@@ -202,8 +203,7 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                   {short.shown.map((item) => (
                     <li key={`${item.item}-${item.strength ?? ""}`} className="flex justify-between gap-2 border-t border-border py-1">
                       <span>
-                        {item.item}
-                        {item.strength ? ` ${item.strength}` : ""}
+                        {medicineWithStrength(item.item, item.strength)}
                       </span>
                       <span className="tabular-nums text-red-700">
                         {formatStockQuantity(item.available)} / {formatStockQuantity(item.reorder_level)}

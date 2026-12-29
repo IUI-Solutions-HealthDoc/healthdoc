@@ -773,6 +773,7 @@ async def list_adjustment_candidates_endpoint(
     search: str | None = Query(
         None, description="Matches full name or username. Case-insensitive, partial."
     ),
+    witness: bool = Query(False, description="List who may witness a controlled drug instead."),
 ) -> ApproverCandidateListOut:
     """First-approver candidates for a stock adjustment.
 
@@ -788,6 +789,7 @@ async def list_adjustment_candidates_endpoint(
         facility_id=current_user.facility_id,
         exclude_user_id=current_user.id,
         search=search,
+        witness=witness,
     )
 
 
