@@ -97,6 +97,7 @@ export interface PortalDocumentDetail {
   facility_name: string | null;
   facility_address: string | null;
   patient_uhid: string | null;
+  patient_thid: string | null;
   patient_name: string;
   patient_age_gender: string | null;
   status: string;

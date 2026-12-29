@@ -744,17 +744,6 @@ export function LabWorklistPanel() {
               </div>
             </div>
 
-          {error ? (
-            <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
-              {error}
-            </p>
-          ) : null}
-          {message ? (
-            <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">
-              {message}
-            </p>
-          ) : null}
-
           {!canManageResults && (
             <p className="text-sm text-muted-foreground">{t("lab.ui.readOnlyResultViewSampleCollection")}</p>
           )}

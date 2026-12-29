@@ -253,7 +253,6 @@ export function OrderFormModal({ open, busy, onClose, onAdd }: OrderFormModalPro
             else setProcedureSetting(event.target.value as ProcedureSetting);
           }}
           size="small"
-          helperText={t("doctor.orderRowRequiredHint")}
         >
           {(orderType === "lab"
             ? SAMPLE_TYPE_OPTIONS
