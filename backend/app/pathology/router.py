@@ -873,8 +873,18 @@ async def verify_result(
 
 
 async def _next_version(db: AsyncSession, item_id: uuid.UUID) -> int:
-    """1, unless an earlier entry was sent back for correction."""
-    last = await db.scalar(select(func.max(LabResult.version)).where(LabResult.lab_order_item_id == item_id))
+    """1, unless an earlier entry was sent back for correction.
+
+    Takes the test's row lock itself, so two people saving at once can't both
+    be given the same version whichever route calls this.
+    """
+    await db.execute(select(LabOrderItem.id).where(LabOrderItem.id == item_id).with_for_update())
+    last = await db.scalar(
+        select(LabResult.version)
+        .where(LabResult.lab_order_item_id == item_id)
+        .order_by(LabResult.version.desc())
+        .limit(1)
+    )
     return (last or 0) + 1
 
 

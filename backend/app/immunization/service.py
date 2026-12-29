@@ -300,7 +300,7 @@ async def record_administration(
 
 
 async def generate_certificate(
-    db: AsyncSession, patient_id: uuid.UUID, facility_id: uuid.UUID | None
+    db: AsyncSession, patient_id: uuid.UUID, facility_id: uuid.UUID
 ) -> ImmunizationCertificateOut:
     await require_patient_scope(db, patient_id, facility_id)
     pat_res = await db.execute(select(Patient).where(Patient.id == patient_id))
@@ -310,15 +310,10 @@ async def generate_certificate(
 
     records = await _patient_records(db, patient_id)
 
-    facility_name = "HealthDoc General Hospital"
-    if facility_id:
-        f_res = await db.execute(select(Facility).where(Facility.id == facility_id))
-        fac = f_res.scalar_one_or_none()
-        if fac:
-            facility_name = fac.name
+    facility_name = await db.scalar(select(Facility.name).where(Facility.id == facility_id))
 
     # The hospital's date: before 5:30 am the UTC one is yesterday's, beside today's "Issued".
-    issued_on = await facility_today(db, facility_id) if facility_id else datetime.now(timezone.utc).date()
+    issued_on = await facility_today(db, facility_id)
     cert_id = f"IMM-CERT-{str(patient.id)[:8].upper()}-{issued_on:%Y%m%d}"
 
     return ImmunizationCertificateOut(
