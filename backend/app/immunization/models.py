@@ -27,6 +27,9 @@ class VaccineCatalogue(Base, UUIDPk, Timestamps):
 
 class ImmunizationRecord(Base, UUIDPk, Timestamps):
     __tablename__ = "immunization_records"
+    __audit_resource_type__ = "immunization_records"
+    __audit_facility_from_patient__ = True
+    __audit_patient_id_field__ = "patient_id"
 
     patient_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("patients.id", ondelete="RESTRICT"), nullable=False, index=True

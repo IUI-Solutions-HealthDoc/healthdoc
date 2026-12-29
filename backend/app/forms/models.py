@@ -27,6 +27,12 @@ class FormDefinition(Base, UUIDPk, Timestamps):
 
 class FormSubmission(Base, UUIDPk, Timestamps):
     __tablename__ = "form_submissions"
+    __audit_resource_type__ = "form_submissions"
+    __audit_facility_from_patient__ = True
+    __audit_patient_id_field__ = "patient_id"
+    __audit_visit_id_field__ = "visit_id"
+    #: The trail says who, when and for whom. What was written stays in the record.
+    __audit_exclude_fields__ = ("form_data",)
 
     patient_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("patients.id", ondelete="RESTRICT"), nullable=False, index=True

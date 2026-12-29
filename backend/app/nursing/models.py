@@ -38,6 +38,9 @@ class Vitals(Base, UUIDPk, Timestamps, Blame):
     """
 
     __tablename__ = "vitals"
+    __audit_resource_type__ = "vitals"
+    __audit_facility_from_patient__ = True
+    __audit_patient_id_field__ = "patient_id"
     __table_args__ = (
         CheckConstraint(
             "(encounter_id IS NOT NULL AND admission_id IS NULL) OR "
@@ -75,6 +78,9 @@ class IntakeOutputRecord(Base, UUIDPk, Timestamps, Blame):
     """Fluid balance, one entry per intake or output event. §3 0023."""
 
     __tablename__ = "intake_output_records"
+    __audit_resource_type__ = "intake_output_records"
+    __audit_facility_from_patient__ = True
+    __audit_patient_lookup__ = ("SELECT patient_id FROM admissions WHERE id = :key", "admission_id")
     __table_args__ = (
         CheckConstraint(IntakeOutputType.sql_check("entry_type"), name="entry_type"),
         CheckConstraint("volume_ml > 0", name="volume_positive"),
@@ -101,6 +107,9 @@ class MedicationAdministration(Base, UUIDPk, Timestamps, Blame):
     """
 
     __tablename__ = "medication_administration"
+    __audit_resource_type__ = "medication_administration"
+    __audit_facility_from_patient__ = True
+    __audit_patient_id_field__ = "patient_id"
     __table_args__ = (
         CheckConstraint(MedicationAdministrationStatus.sql_check("status"), name="status"),
         # held and refused must say why. An unexplained missed dose is what an
@@ -163,6 +172,11 @@ class NursingHandoverNote(Base, UUIDPk, Timestamps, Blame):
     """
 
     __tablename__ = "nursing_handover_notes"
+    __audit_resource_type__ = "nursing_handover_notes"
+    __audit_facility_from_patient__ = True
+    __audit_patient_lookup__ = ("SELECT patient_id FROM admissions WHERE id = :key", "admission_id")
+    #: The trail says who, when and for whom. What was written stays in the record.
+    __audit_exclude_fields__ = ("situation", "background", "assessment", "recommendation")
     __table_args__ = (
         CheckConstraint(NursingShift.sql_check("shift"), name="shift"),
     )
