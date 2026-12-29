@@ -162,59 +162,91 @@ function clearStoredRefreshToken() {
   } catch {}
 }
 
+/** The library allows its own cookie check 10 s; the silent sign-in gets as long again. */
+const INIT_TIMEOUT_MS = 20_000;
+
+/**
+ * One silent sign-in attempt. keycloak-js waits without a limit for the message
+ * from its hidden frame, so a lost request there left the whole app loading
+ * until the user reloaded (seen in CI, 29 Dec 2026). Resolves "timeout" then.
+ */
+async function silentSignIn(kc: Keycloak): Promise<boolean | "timeout"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      kc.init({
+        onLoad: "check-sso",
+        pkceMethod: "S256",
+        checkLoginIframe: false,
+        silentCheckSsoRedirectUri: `${window.location.origin}/silent-check-sso.html`,
+      }),
+      new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), INIT_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Without its frame a late answer to the abandoned attempt can't arrive. */
+function removeSignInFrames() {
+  document.querySelectorAll('iframe[title^="keycloak-"]').forEach((frame) => frame.remove());
+}
+
+async function startSession(): Promise<boolean> {
+  let authenticated = await silentSignIn(getKeycloak());
+  if (authenticated === "timeout") {
+    console.warn("[keycloak] silent sign-in got no answer; trying once more");
+    removeSignInFrames();
+    keycloak = null; // An instance can be initialised only once.
+    authenticated = await silentSignIn(getKeycloak());
+  }
+  if (authenticated === "timeout") {
+    // The sign-in page is a way on; an endless loading screen is not. Its button
+    // still works on this instance, which knows where Keycloak is.
+    removeSignInFrames();
+    throw new Error("Silent sign-in got no answer");
+  }
+  if (!authenticated) return false;
+
+  const kc = getKeycloak();
+  syncAccessToken(kc);
+  setTokenRefresher(async () => {
+    if (await kc.updateToken(30)) syncAccessToken(kc);
+  });
+  kc.onTokenExpired = () => {
+    void kc
+      .updateToken(30)
+      .then((refreshed) => {
+        if (refreshed) syncAccessToken(kc);
+      })
+      .catch(() => {
+        setAccessToken(null);
+        setTokenRefresher(null);
+        notifySessionExpired();
+      });
+  };
+  return true;
+}
+
 /**
  * Initialize Keycloak once (silent SSO). Returns whether the user is authenticated.
  */
 export async function initKeycloak(): Promise<boolean> {
   if (typeof window === "undefined") return false;
   clearStoredRefreshToken(); // Remove legacy password-grant credentials; tokens stay in memory.
-  if (!initPromise) {
-    const kc = getKeycloak();
-    initPromise = kc
-      .init({
-        onLoad: "check-sso",
-        pkceMethod: "S256",
-        checkLoginIframe: false,
-        silentCheckSsoRedirectUri:
-          typeof window !== "undefined"
-            ? `${window.location.origin}/silent-check-sso.html`
-            : undefined,
-      })
-      .then(async (authenticated) => {
-        if (authenticated) {
-          syncAccessToken(kc);
-          setTokenRefresher(async () => {
-            if (await kc.updateToken(30)) syncAccessToken(kc);
-          });
-          kc.onTokenExpired = () => {
-            void kc
-              .updateToken(30)
-              .then((refreshed) => {
-                if (refreshed) syncAccessToken(kc);
-              })
-              .catch(() => {
-                setAccessToken(null);
-                setTokenRefresher(null);
-                notifySessionExpired();
-              });
-          };
-          return true;
-        }
-
-        return false;
-      })
-      .catch((err) => {
-        console.error("[keycloak] init failed", err);
-        initPromise = null;
-        return false;
-      });
-  }
+  initPromise ??= startSession().catch((err) => {
+    console.error("[keycloak] init failed", err);
+    initPromise = null;
+    return false;
+  });
   return initPromise;
 }
 
 export async function loginWithKeycloak(redirectUri?: string): Promise<void> {
-  const kc = getKeycloak();
   await initKeycloak();
+  const kc = getKeycloak(); // After the start: a retry replaces the instance.
   await kc.login({
     // Preserve the current route, including query/fragment. Unsafe targets
     // fall back to the root, which selects the authenticated role's workspace.
@@ -229,8 +261,8 @@ export async function loginWithKeycloak(redirectUri?: string): Promise<void> {
  * owner chose a self-service link over a forced change (15 Dec 2026).
  */
 export async function changePasswordWithKeycloak(redirectUri?: string): Promise<void> {
-  const kc = getKeycloak();
   const authenticated = await initKeycloak();
+  const kc = getKeycloak();
   if (!authenticated) {
     throw new Error("Sign in before changing your password.");
   }
@@ -255,8 +287,8 @@ export function hasKeycloakMfaSession(): boolean {
  * `amr` claim proves that OTP/MFA actually ran.
  */
 export async function stepUpWithKeycloak(redirectUri?: string): Promise<void> {
-  const kc = getKeycloak();
   const authenticated = await initKeycloak();
+  const kc = getKeycloak();
   if (!authenticated) {
     throw new Error("Sign in before requesting emergency access.");
   }
