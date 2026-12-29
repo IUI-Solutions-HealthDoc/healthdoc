@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 import uuid
 import pytest
 
+from tests._lab_seed import ENCOUNTER_ID, PATIENT_ID
 from tests.radiology.conftest import RADIOLOGIST, RADIOLOGY_TECH, DOCTOR
 
 
@@ -123,8 +124,13 @@ def test_radiology_tech_can_update_pacs_metadata_before_release_but_not_after(cl
 
 def test_cancelling_the_last_scan_closes_the_order(client_as, seeded_order_id):
     """The ward went on seeing a cancelled scan as an open order."""
+    # An order of its own: the seeded one collects the other tests' scans.
+    order = client_as(DOCTOR).post("/api/v1/orders", headers={"Idempotency-Key": str(uuid.uuid4())}, json={
+        "encounter_id": str(ENCOUNTER_ID), "patient_id": str(PATIENT_ID), "order_type": "radiology"})
+    assert order.status_code == 201, order.text
+    order_id = order.json()["data"]["id"]
     items = [client_as(DOCTOR).post(
-        f"/api/v1/radiology/order-items?order_id={seeded_order_id}",
+        f"/api/v1/radiology/order-items?order_id={order_id}",
         json={"modality": "xray", "scan_type": name},
     ).json()["data"]["id"] for name in ("Chest PA", "Chest lateral")]
     statuses = []
@@ -132,5 +138,5 @@ def test_cancelling_the_last_scan_closes_the_order(client_as, seeded_order_id):
         cancelled = client_as(RAD_TECH).put(
             f"/api/v1/radiology/order-items/{item_id}/cancel", json={"reason": "Ordered by mistake"})
         assert cancelled.status_code == 200, cancelled.text
-        statuses.append(client_as(DOCTOR).get(f"/api/v1/orders/{seeded_order_id}").json()["data"]["status"])
+        statuses.append(client_as(DOCTOR).get(f"/api/v1/orders/{order_id}").json()["data"]["status"])
     assert statuses == ["placed", "cancelled"]
