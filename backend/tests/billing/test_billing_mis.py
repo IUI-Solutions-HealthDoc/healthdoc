@@ -144,11 +144,24 @@ class TestSchemeBreakdown:
             db, facility_id=facility, patient_id=patient, visit_id=visit,
             created_by=user, gross_amount="300.00", net_amount="300.00",
         )
+        await db.execute(sa.text("UPDATE invoices SET status = 'issued' WHERE id = :id"), {"id": invoice_id})
         response = await service.get_scheme_breakdown(db, facility_id=facility, date_from=None, date_to=None)
 
         assert len(response.lines) == 1
         assert response.lines[0].scheme_code == "self_pay"
         assert response.lines[0].net_billed == Decimal("300.00")
+
+    @pytest.mark.parametrize("status", ["draft", "cancelled"])
+    async def test_a_draft_or_cancelled_invoice_is_not_billed(self, db, facility, patient, visit, user, status):
+        invoice_id = await seed_draft_invoice(
+            db, facility_id=facility, patient_id=patient, visit_id=visit,
+            created_by=user, gross_amount="300.00", net_amount="300.00",
+        )
+        await db.execute(sa.text("UPDATE invoices SET status = :s WHERE id = :id"), {"s": status, "id": invoice_id})
+        response = await service.get_scheme_breakdown(db, facility_id=facility, date_from=None, date_to=None)
+
+        assert response.lines == []
+        assert response.grand_total_net_billed == Decimal("0")
 
     async def test_pmjay_scheme_code_gets_its_own_bucket(self, db, facility, patient, visit, user):
         await db.execute(sa.text("SELECT 1"))  # keep fixture ordering explicit
@@ -158,7 +171,7 @@ class TestSchemeBreakdown:
                 "INSERT INTO invoices "
                 "(id, invoice_number, visit_id, patient_id, facility_id, status, "
                 " gross_amount, net_amount, scheme_code, created_by) "
-                "VALUES (:id, :num, :visit_id, :patient_id, :facility_id, 'draft', "
+                "VALUES (:id, :num, :visit_id, :patient_id, :facility_id, 'issued', "
                 " 300.00, 300.00, 'PM-JAY', :created_by)"
             ),
             {

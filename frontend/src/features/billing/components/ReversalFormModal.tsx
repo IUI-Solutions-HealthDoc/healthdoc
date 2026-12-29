@@ -10,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { meridian } from "@/styles/theme";
 import { formatINR } from "../lib/formatters";
 import { extractValidationErrors } from "../lib/errors";
-import { fromMoney, round2, toMoney } from "../lib/money";
+import { fromMoney, isMoneyTyping, round2, toMoney } from "../lib/money";
 import type { CreateRefundInput, PaymentWithRefunds } from "../types";
 import { useLocale, translate } from "@/lib/i18n";
 
@@ -30,14 +30,15 @@ export function ReversalFormModal({ open, payment, busy, onClose, onSubmit }: Pr
     return round2(Math.max(0, fromMoney(payment.amount) - already));
   }, [payment]);
 
-  const [amount, setAmount] = useState(maxRefund);
+  const [typed, setTyped] = useState(maxRefund.toFixed(2));
+  const amount = Number(typed) || 0;
   const [reason, setReason] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setAmount(maxRefund);
+      setTyped(maxRefund.toFixed(2));
       setReason("");
       setFieldErrors({});
       setErrorMessage(null);
@@ -119,19 +120,20 @@ export function ReversalFormModal({ open, payment, busy, onClose, onSubmit }: Pr
         ) : null}
         <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary }}>{t("billing.ui.originalReceipt")}{" "}<strong>{payment.receipt_number}</strong>{" "}{t("billing.ui.staysImmutableASeparateRefundRow")}</Typography>
         <TextField
-          type="number"
+          type="text"
           label={t("billing.ui.refundAmount")}
           size="small"
-          value={amount}
+          value={typed}
           error={Boolean(fieldErrors.amount)}
           helperText={fieldErrors.amount || translate("billing.msg.maxReversibleMaxrefund", undefined, { maxRefund: formatINR(maxRefund) })}
           onChange={(e) => {
-            setAmount(Number(e.target.value) || 0);
+            if (!isMoneyTyping(e.target.value)) return;
+            setTyped(e.target.value);
             if (fieldErrors.amount) {
               setFieldErrors((prev) => ({ ...prev, amount: "" }));
             }
           }}
-          slotProps={{ htmlInput: { min: 0, step: 1, max: maxRefund } }}
+          slotProps={{ htmlInput: { inputMode: "decimal" } }}
           fullWidth
         />
         <TextField

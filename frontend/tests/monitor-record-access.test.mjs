@@ -33,6 +33,7 @@ function setup(answers) {
       "@/lib/useRetryKey": { useRetryKey: () => ({ keyFor: () => "key-1", saved() {} }) },
       "@/features/diagnostics/OutsourcedBadge": { OutsourcedBadge: "badge" },
       "@/features/lab/result-rows": { resultLine: () => "" },
+      "@/lib/visit-type": { visitTypeShort: (type) => type },
       "../charts": { Loading: ({ error, loading }) => error ?? loading, Stat: "stat", StatGrid: "grid", whole: new Intl.NumberFormat("en-IN") },
       "../ControlRoomContext": { useControlRoom: () => ({ board, district: null, facilityId: null, setFacilityId() {}, refreshKey: 0, facilityName }) },
       "../formatters": { apiErrorCodeOf: (e) => e.code, formatDispenseStatus: (v) => v, formatMonitorError: (_e, fallback) => fallback },

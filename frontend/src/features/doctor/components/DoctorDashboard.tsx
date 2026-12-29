@@ -24,6 +24,9 @@ import { usePageTitle } from "@/lib/use-page-title";
  * Week 2 — doctor dashboard. Queue worklist + patient summary side-by-side
  * (fixed desktop two-column layout — no responsive breakpoints by design).
  */
+/** Old visits are listed apart, and a patient waiting for a bed is the ward's next step. */
+const awaitsCare = (arrival: EmergencyWorklistItem) => !arrival.stale && !arrival.admission_ordered;
+
 export function DoctorDashboard() {
   const { t } = useLocale();
   usePageTitle(t("sidebar.doctorQueue"));
@@ -177,7 +180,7 @@ export function DoctorDashboard() {
         ) : null;
       })()}
 
-      {emergencyArrivals.some((a) => !a.stale) && (
+      {emergencyArrivals.some(awaitsCare) && (
         <Box
           sx={{
             p: 2,
@@ -187,9 +190,9 @@ export function DoctorDashboard() {
             borderColor: "error.light",
           }}
         >
-          <Typography sx={{ fontWeight: 700, fontSize: "0.9375rem", color: "error.main", mb: 1 }}>{t("doctor.ui.emergencyArrivalsAwaitingCareCount", { count: emergencyArrivals.filter((a) => !a.stale).length })}</Typography>
+          <Typography sx={{ fontWeight: 700, fontSize: "0.9375rem", color: "error.main", mb: 1 }}>{t("doctor.ui.emergencyArrivalsAwaitingCareCount", { count: emergencyArrivals.filter(awaitsCare).length })}</Typography>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
-            {emergencyArrivals.filter((arr) => !arr.stale).sort(byUrgency).map((arr) => (
+            {emergencyArrivals.filter(awaitsCare).sort(byUrgency).map((arr) => (
               <Box
                 key={arr.visit_id}
                 sx={{
@@ -210,6 +213,7 @@ export function DoctorDashboard() {
                   <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary" }}>{t("doctor.ui.sexVisitVisitNumberArrivedArrival", { sex: formatAgeSexShort(arr.age_years, arr.sex), visit_number: arr.visit_number, arrival_time: formatDateTime(arr.arrival_time) })}</Typography>
                   <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, overflowWrap: "anywhere" }}>
                     {arr.acuity_level ? t(ACUITY_BADGE_KEYS[arr.acuity_level]) : t("doctor.notTriagedYet")}
+                    {arr.seen_at ? ` · ${t("emergency.withDoctor")}` : ""}
                     {arr.chief_complaint ? ` · ${arr.chief_complaint}` : ""}
                   </Typography>
                 </Box>

@@ -12,7 +12,7 @@ import { meridian } from "@/styles/theme";
 import { useLocale, translate } from "@/lib/i18n";
 import { PAYMENT_MODES, paymentModeLabel } from "../lib/labels";
 import { extractValidationErrors } from "../lib/errors";
-import { toMoney } from "../lib/money";
+import { isMoneyTyping, toMoney } from "../lib/money";
 import type { CollectPaymentInput, PaymentMode } from "../types";
 
 type Props = {
@@ -31,14 +31,15 @@ export function CollectPaymentModal({
   onSubmit,
 }: Props) {
   const { t } = useLocale();
-  const [amount, setAmount] = useState(balanceDue);
+  const [typed, setTyped] = useState(balanceDue.toFixed(2));
+  const amount = Number(typed) || 0;
   const [mode, setMode] = useState<PaymentMode>("cash");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setAmount(balanceDue);
+      setTyped(balanceDue.toFixed(2));
       setMode("cash");
       setFieldErrors({});
       setErrorMessage(null);
@@ -115,15 +116,16 @@ export function CollectPaymentModal({
           </Typography>
         ) : null}
         <TextField
-          type="number"
+          type="text"
           label={t("billing.collect.amountLabel")}
           size="small"
-          value={amount}
+          value={typed}
           error={Boolean(fieldErrors.amount)}
           helperText={fieldErrors.amount || translate("billing.msg.balanceDueValue", undefined, { value: balanceDue.toFixed(2) })}
           onChange={(e) => {
+            if (!isMoneyTyping(e.target.value)) return;
             const next = Number(e.target.value) || 0;
-            setAmount(next);
+            setTyped(e.target.value);
             if (fieldErrors.amount) {
               setFieldErrors((prev) => ({ ...prev, amount: "" }));
             }
@@ -133,7 +135,7 @@ export function CollectPaymentModal({
           }}
           id="collect-payment-amount"
           name="amount"
-          slotProps={{ htmlInput: { min: 0, step: 0.01, max: balanceDue } }}
+          slotProps={{ htmlInput: { inputMode: "decimal" } }}
           fullWidth
         />
         <TextField

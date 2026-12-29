@@ -68,7 +68,7 @@ def _upload(client, patient_id: str, data: bytes, headers: dict[str, str], name=
 class TestEmergencyRegistrationRetry:
     def test_same_key_and_body_returns_the_original_thid(self, client_as, seeded_patient_id):
         client = client_as(NURSE)
-        name = f"ER Retry {uuid.uuid4().hex[:10]}"
+        name = "ER Retry " + uuid.uuid4().hex[:10].translate(str.maketrans("0123456789", "ghijklmnop"))
         payload = {"full_name": name, "sex": "unknown", "age_years": 30}
         headers = _key()
 

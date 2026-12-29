@@ -8,6 +8,7 @@ import { meridian } from "@/styles/theme";
 import { InvoiceStatusChip } from "./InvoiceStatusChip";
 import type { InvoiceWithItems } from "../types";
 import { useLocale } from "@/lib/i18n";
+import { visitTypeShort } from "@/lib/visit-type";
 
 export function InvoiceHeader({ invoice }: { invoice: InvoiceWithItems }) {
   const { t } = useLocale();
@@ -40,9 +41,7 @@ export function InvoiceHeader({ invoice }: { invoice: InvoiceWithItems }) {
           <Typography sx={{ mt: 0.5, fontSize: "0.875rem", color: meridian.textSecondary }}>
             {/* An emergency patient's identifier is a THID, not a UHID (QA 16 Oct 2026). */}
             {/^TH-/i.test(invoice.patient?.uhid ?? "") ? "THID" : "UHID"} {invoice.patient?.uhid ?? "—"}{" "}{t("billing.ui.visit")}{" "}{invoice.visit?.visit_number ?? "—"} (
-            {invoice.visit?.visit_type
-              ? invoice.visit.visit_type.toUpperCase()
-              : "—"}
+            {visitTypeShort(invoice.visit?.visit_type, t)}
             )
           </Typography>
           <Typography

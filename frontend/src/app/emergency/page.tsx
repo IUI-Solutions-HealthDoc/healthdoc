@@ -27,6 +27,7 @@ import {
 import { PageHeading } from "@/components/common/PageHeading";
 import { toast } from "@/components/ui/toast";
 import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { isValidPatientName } from "@/features/receptionist/patientValidation";
 import { canRoleAccessPath } from "@/lib/auth/routes";
 import { useLocale } from "@/lib/i18n";
 import { useUserRole } from "@/providers/auth-provider";
@@ -47,8 +48,9 @@ const initial: RegistrationDraft = { full_name: "", sex: "unknown", age: "", mob
 
 const MOBILE_RE = /^[6-9]\d{9}$/;
 
-function draftErrors(draft: RegistrationDraft): { age?: true; mobile?: true } {
-  const errors: { age?: true; mobile?: true } = {};
+function draftErrors(draft: RegistrationDraft): { name?: true; age?: true; mobile?: true } {
+  const errors: { name?: true; age?: true; mobile?: true } = {};
+  if (draft.full_name.trim() && !isValidPatientName(draft.full_name)) errors.name = true;
   const age = draft.age.trim();
   if (!/^\d{1,3}$/.test(age) || Number(age) > 150) errors.age = true;
   const mobile = draft.mobile.replace(/[\s-]/g, "");
@@ -397,6 +399,10 @@ export default function Page() {
       setDispositionError(t("emergency.errConfirmHighAcuity"));
       return;
     }
+    if (dispositionType === "transfer" && !dispositionNotes.trim()) {
+      setDispositionError(t("emergency.errTransferNotes"));
+      return;
+    }
 
     setDispositionSubmitting(true);
     setDispositionError(null);
@@ -480,6 +486,11 @@ export default function Page() {
             <div className="text-xs text-muted-foreground mt-0.5">
               {t("emergency.metricWaitingInTx", { waiting: metrics.waiting_count, inTx: metrics.in_treatment_count })}
             </div>
+            {(metrics.boarding_count ?? 0) > 0 && (
+              <div className="text-xs font-medium text-foreground mt-0.5">
+                {t("emergency.metricBoarding", { count: metrics.boarding_count ?? 0 })}
+              </div>
+            )}
             {(metrics.awaiting_triage_count ?? 0) > 0 && (
               <div className="text-xs font-medium text-amber-700 mt-0.5">
                 {t("emergency.awaitingTriage", { count: metrics.awaiting_triage_count ?? 0 })}
@@ -510,11 +521,9 @@ export default function Page() {
           <div className="surface-card p-4 rounded-lg border border-border">
             <span className="text-xs text-muted-foreground uppercase font-semibold">{t("emergency.metricLwbsRate")}</span>
             <div className="mt-1 text-2xl font-bold text-foreground">
-              {metrics.active_census + metrics.lwbs_count > 0
-                ? ((metrics.lwbs_count / (metrics.active_census + metrics.lwbs_count)) * 100).toFixed(1)
-                : "0.0"}%
+              {metrics.arrivals_count > 0 ? `${((metrics.lwbs_count / metrics.arrivals_count) * 100).toFixed(1)}%` : "—"}
             </div>
-            <div className="text-xs text-muted-foreground mt-0.5">{t("emergency.metricLwbsCount", { count: metrics.lwbs_count })}</div>
+            <div className="text-xs text-muted-foreground mt-0.5">{t("emergency.metricLwbsCount", { count: metrics.lwbs_count, arrivals: metrics.arrivals_count })}</div>
           </div>
         </div>
       )}
@@ -793,10 +802,17 @@ export default function Page() {
                   id="ed-full-name"
                   name="full_name"
                   autoComplete="off"
-                  className="w-full rounded-md border border-border px-3 py-2 text-foreground bg-background"
+                  aria-invalid={formErrors.name ? true : undefined}
+                  aria-describedby={formErrors.name ? "ed-full-name-error" : undefined}
+                  className={fieldClass(Boolean(formErrors.name))}
                   value={form.full_name}
                   onChange={(event) => setForm((current) => ({ ...current, full_name: event.target.value }))}
                 />
+                {formErrors.name && (
+                  <span id="ed-full-name-error" className="block text-xs text-danger">
+                    {t("receptionist.ui.enterAValidNameWithoutDigits")}
+                  </span>
+                )}
               </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block space-y-1 text-sm">
@@ -905,6 +921,11 @@ export default function Page() {
                       <p className="text-xs text-muted-foreground mt-0.5">{t("emergency.ui.visitVisitNumberArrivedValue", { visit_number: item.visit_number, value: formatDateTime(item.arrival_time, undefined, locale) })}</p>
                     </div>
                     <div className="flex items-center gap-2">
+                      {item.admission_ordered || item.seen_at ? (
+                        <span className="rounded border border-border px-2 py-1 text-[11px] font-medium">
+                          {t(item.admission_ordered ? "emergency.waitingForBed" : "emergency.withDoctor")}
+                        </span>
+                      ) : null}
                       {activeTriageByVisit.get(item.visit_id) ? (
                         <>
                           <span
@@ -1181,7 +1202,9 @@ export default function Page() {
                 )}
 
               <label className="block space-y-1">
-                <span className="font-medium text-foreground">{t("emergency.dispositionNotes")}</span>
+                <span className="font-medium text-foreground">
+                  {t(dispositionType === "transfer" ? "emergency.transferNotes" : "emergency.dispositionNotes")}
+                </span>
                 <textarea
                   id="ed-disposition-notes"
                   name="disposition_notes"
