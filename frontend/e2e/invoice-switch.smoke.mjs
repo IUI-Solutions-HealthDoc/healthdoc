@@ -137,7 +137,7 @@ try {
   holdRead = null; // Follow-up balance reads must not remain artificially held.
   await release("read"); await waitInvoice("Beta");
   await click(page, "Collect payment");
-  assert.equal(await page.$eval('[role="dialog"] input[type="number"]', (n) => n.value), "71.23");
+  assert.equal(await page.$eval('[role="dialog"] input[name="amount"]', (n) => n.value), "71.23");
   await click(page, "Cancel");
   await record("Invoice switch clears old controls and resets collection amount for the new invoice");
 
