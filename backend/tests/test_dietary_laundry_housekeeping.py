@@ -256,9 +256,10 @@ async def test_other_needs_instructions(db, seed):
 async def test_a_nil_by_mouth_patient_cannot_be_recorded_as_served(db, seed):
     caller, _ward, _bed, admission = await _admitted(db, seed)
     await _order(db, caller, admission, diet_type="npo", instructions="Surgery 9 am")
-    with pytest.raises(HTTPException) as refused:
-        await _meal(db, caller, admission, meal="breakfast", status="served")
-    assert refused.value.detail["code"] == "patient_is_npo"
+    for claimed in ("served", "refused"):
+        with pytest.raises(HTTPException) as refused:
+            await _meal(db, caller, admission, meal="breakfast", status=claimed)
+        assert refused.value.detail["code"] == "patient_is_npo"
     held = await _meal(db, caller, admission, meal="breakfast", status="not_served", notes="NPO for surgery")
     assert held.status == "not_served"
 

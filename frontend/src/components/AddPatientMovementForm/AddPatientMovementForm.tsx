@@ -14,10 +14,12 @@ import {
   addPatientMovementSchema,
   AddPatientMovementSchema,
 } from "./validation";
+import { sortWardsByEligibility } from "@/features/ipd/wardEligibility";
 import { useLocale } from "@/lib/i18n";
 
 export default function AddPatientMovementForm({
   admissionId,
+  patient = {},
   wards,
   beds,
   isSubmitting = false,
@@ -66,16 +68,17 @@ export default function AddPatientMovementForm({
   return (
     <FormSection
       title={t("common.ui.inHospitalWardBedTransfer")}
-      description={t("common.ui.recordsAPatientMovementLogInside")}
+      description={t("ipd.transferHint")}
     >
       <form onSubmit={handleSubmit(submitHandler)} className="space-y-6">
         <div className="grid gap-5 md:grid-cols-2">
           <SelectField
             label={t("common.ui.destinationWard")}
             placeholder={t("ipd.selectWardPlaceholder")}
-            options={wards.map((ward) => ({
-              label: localizeField(ward.name, ward.name_hi),
+            options={sortWardsByEligibility(wards, patient, t).map(({ ward, eligibility }) => ({
+              label: `${localizeField(ward.name, ward.name_hi)}${eligibility.reason ? ` — ${eligibility.reason}` : ""}`,
               value: ward.id,
+              disabled: !eligibility.eligible,
             }))}
             registration={register("to_ward_id", {
               onChange: () => setValue("to_bed_id", ""),

@@ -379,7 +379,7 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                      {t("bloodBank.collect.aboGroup")} *
+                      {t("bloodBank.collect.aboGroup")}
                     </label>
                     <select
                       value={bloodGroup}
@@ -396,7 +396,7 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                      {t("bloodBank.collect.rhFactor")} *
+                      {t("bloodBank.collect.rhFactor")}
                     </label>
                     <select
                       value={rhFactor}

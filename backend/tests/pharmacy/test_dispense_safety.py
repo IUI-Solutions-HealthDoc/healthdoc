@@ -74,10 +74,8 @@ async def test_a_first_dispense_cannot_exceed_the_course_without_a_reason(db_ses
     await _prescribe(db_session, pharmacy_seed)
     detail = await _refused(_dispense(db_session, pharmacy_seed, "11"), "exceeds_course")
     assert (detail["course"], detail["requested"]) == ("10", "11")
-    await _refused(
-        _dispense(db_session, pharmacy_seed, "11", item={"quantity_override_reason": "ok"}),
-        "exceeds_course",
-    )
+    with pytest.raises(ValueError, match="real words"):
+        await _dispense(db_session, pharmacy_seed, "11", item={"quantity_override_reason": "ok"})
 
     history = await list_dispenses_for_prescription(
         db_session,

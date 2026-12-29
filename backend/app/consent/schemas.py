@@ -24,6 +24,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from app.common.enums import ConsentChannel, ConsentStatus, GrantedByType
+from app.common.given_reason import OptionalReason
 
 
 class ConsentRecordOut(BaseModel):
@@ -89,14 +90,14 @@ class ConsentStatusTransitionIn(BaseModel):
     """requested -> granted/denied only; see service.py."""
 
     status: Literal[ConsentStatus.GRANTED, ConsentStatus.DENIED]
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class ConsentWithdrawalCreate(BaseModel):
     # GrantedByType, not the wider DB CHECK -- 'system_expiry' is
     # reserved for the automated expiry sweep, not this manual endpoint.
     withdrawn_by_type: GrantedByType
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class ConsentWithdrawalOut(BaseModel):

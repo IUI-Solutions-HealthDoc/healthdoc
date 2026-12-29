@@ -41,6 +41,7 @@ from app.nursing.schemas import (
 from app.opd.models import Encounter, Visit
 from app.orders.models import Order, Prescription, PrescriptionItem
 from app.patients.models import Patient
+from app.users.models import User
 
 router = APIRouter(prefix="/nursing", tags=["nursing"])
 
@@ -549,7 +550,13 @@ async def list_incidents(
 ) -> list[IncidentOut]:
     rows = await incidents.list_incidents(
         db, current_db_user.facility_id, status=status, patient_id=patient_id)
-    return [IncidentOut.model_validate(r) for r in rows]
+    names = dict((await db.execute(
+        select(User.id, User.full_name).where(User.id.in_({r.reported_by for r in rows}))
+    )).all()) if rows else {}
+    return [
+        IncidentOut.model_validate(r).model_copy(update={"reported_by_name": names.get(r.reported_by)})
+        for r in rows
+    ]
 
 
 @router.patch(

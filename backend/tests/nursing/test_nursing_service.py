@@ -32,7 +32,7 @@ NOW = datetime(2026, 8, 17, 9, 0, tzinfo=timezone.utc)
 
 
 def _vitals(patient_id, **over):
-    base = dict(patient_id=patient_id, encounter_id=uuid.uuid4(), measured_at=NOW)
+    base = dict(patient_id=patient_id, encounter_id=uuid.uuid4(), measured_at=NOW, temp_c="37.0")
     base.update(over)
     return VitalsCreate(**base)
 

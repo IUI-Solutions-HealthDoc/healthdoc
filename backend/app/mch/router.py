@@ -10,15 +10,16 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, DbSession, require_roles
 from app.common.clinical_write import ClinicalWriteKey, clinical_write
+from app.common.given_reason import GivenReason, OptionalReason
 from app.common.patient_scope import facility_today, require_patient_access
 from app.mch.models import AncVisit, Delivery, Newborn, Pregnancy
 from app.users.models import User
@@ -41,11 +42,11 @@ class PregnancyCreate(BaseModel):
 
 class RiskFlag(BaseModel):
     high_risk: bool
-    reason: str | None = Field(default=None, max_length=500)
+    reason: OptionalReason = Field(default=None, max_length=500)
 
 
 class PregnancyEnd(BaseModel):
-    reason: str = Field(min_length=1, max_length=500)
+    reason: GivenReason = Field(min_length=1, max_length=500)
 
 
 class AncVisitCreate(BaseModel):
@@ -61,6 +62,14 @@ class AncVisitCreate(BaseModel):
     urine_sugar: Literal["nil", "trace", "+", "++", "+++"] | None = None
     ifa_tablets: int | None = Field(default=None, ge=0, le=400)
     notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _something_was_recorded(self) -> Self:
+        """A visit with only a date looks like care that was given and says nothing (QA, 24 Dec 2026)."""
+        found = self.model_dump(exclude={"visit_date", "notes"}, exclude_none=True)
+        if not found and not (self.notes or "").strip():
+            raise ValueError("Enter at least one finding or a note for this visit.")
+        return self
 
 
 class NewbornIn(BaseModel):

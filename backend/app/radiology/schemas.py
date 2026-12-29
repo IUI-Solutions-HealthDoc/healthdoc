@@ -6,14 +6,15 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from app.common.given_reason import given_reason
 
 MachineId = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
 ]
 RecordedReason = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500)
+    str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500), AfterValidator(given_reason)
 ]
 ClinicalNarrative = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)

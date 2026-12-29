@@ -205,7 +205,7 @@ export function MisDashboard() {
       return;
     }
     const csv = snapshotsToCsv(items);
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = localToday();
     downloadTextFile(
       `kpi_snapshots_${period}_${stamp}.csv`,
       csv,

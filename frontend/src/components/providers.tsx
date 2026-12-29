@@ -9,11 +9,19 @@ import { muiTheme } from "@/styles/theme";
 import { Toaster } from "@/components/ui/Toaster";
 import { AuthProvider } from "@/providers/auth-provider";
 import { CriticalAlertListener } from "@/features/lab/CriticalAlertListener";
+import { formMessage } from "@/lib/form-messages";
+import { translate } from "@/lib/i18n";
 import { NumberWheelGuard } from "@/components/common/NumberWheelGuard";
 
 // Avoid Zod v4's `new Function()` JIT compilation so strict CSP without
 // 'unsafe-eval' never triggers console errors or blocks schema validation.
-z.config({ jitless: true });
+z.config({
+  jitless: true,
+  customError: (issue) => {
+    const [key, vars] = formMessage(issue as Parameters<typeof formMessage>[0]);
+    return translate(key, undefined, vars);
+  },
+});
 
 const LAYER_ORDER = "@layer theme, base, mui, components, utilities;";
 

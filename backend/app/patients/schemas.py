@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.common.business_date import latest_date_anywhere
 from app.common.enums import Sex
+from app.common.given_reason import OptionalReason
 from app.platform.geo import normalize_state_code
 
 
@@ -430,11 +431,11 @@ class MergeRequestCreate(BaseModel):
     source_patient_id: uuid.UUID
     target_patient_id: uuid.UUID
     source_type: str  # "thid" | "duplicate_uhid" (MergeSourceType enum)
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class MergeActionRequest(BaseModel):
-    reason: str | None = None  # required for reject, optional for approve
+    reason: OptionalReason = None  # required for reject, optional for approve
 
 
 class MergeLogOut(BaseModel):

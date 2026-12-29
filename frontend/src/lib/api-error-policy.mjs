@@ -240,11 +240,19 @@ const VALIDATION_SENTENCES = [
   [/^String should match pattern/, () => "isn't in the expected format"],
 ];
 
+/** Five boxes were outlined and three were named (QA, 24 Dec 2026). */
+const VALIDATION_SHOWN = 6;
+
 const FIELD_UNITS = { cm: "cm", mm: "mm", kg: "kg", g: "g", ml: "mL", bpm: "beats a minute", pct: "%", c: "°C", days: "days", mmhg: "mmHg" };
 
-/** "fundal_height_cm" -> "fundal height (cm)". */
+/** Written in capitals on every form. */
+const FIELD_CAPITALS = { bp: "BP", hb: "Hb", spo2: "SpO₂", lmp: "LMP", edd: "EDD", rch: "RCH", ifa: "IFA", mrp: "MRP", grn: "GRN", abha: "ABHA", uhid: "UHID" };
+
+/** "fundal_height_cm" -> "fundal height (cm)", "bp_systolic" -> "BP systolic". */
 function fieldName(raw) {
-  const words = raw.replace(/_id$/, "").split("_");
+  const perDecilitre = /_g_dl$/.test(raw);
+  const words = raw.replace(/_id$|_g_dl$/, "").split("_").map((word) => FIELD_CAPITALS[word] ?? word);
+  if (perDecilitre) return `${words.join(" ")} (g/dL)`;
   const unit = words.length > 1 ? FIELD_UNITS[words[words.length - 1]] : undefined;
   return unit ? `${words.slice(0, -1).join(" ")} (${unit})` : words.join(" ");
 }
@@ -257,7 +265,7 @@ function validationSummary(payload) {
     : payload && typeof payload === "object" && Array.isArray(payload.detail) ? payload.detail : null;
   if (!items) return undefined;
   const parts = [];
-  for (const item of items.slice(0, 3)) {
+  for (const item of items.slice(0, VALIDATION_SHOWN)) {
     if (!item || typeof item !== "object") continue;
     const rawLoc = Array.isArray(item.loc) ? item.loc : [];
     // Pydantic @model_validator on a list element emits loc=["body", "items", 0]
@@ -294,7 +302,7 @@ function validationSummary(payload) {
     parts.push(field ? `${field}: ${reason}` : reason);
   }
   if (!parts.length) return undefined;
-  if (items.length > 3) parts.push(`${items.length - 3} more to correct`);
+  if (items.length > VALIDATION_SHOWN) parts.push(`${items.length - VALIDATION_SHOWN} more to correct`);
   const text = parts.join("; ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 }

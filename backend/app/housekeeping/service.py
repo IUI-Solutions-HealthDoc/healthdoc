@@ -11,7 +11,6 @@ A bed is free only when no such task is left on it.
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import UTC, datetime
 
@@ -20,42 +19,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Bed, Ward
+from app.common.given_reason import given_reason
 from app.housekeeping.models import OPEN_STATUSES, HousekeepingTask
 from app.laundry import service as laundry
 
 _DEDUPED_TASK_TYPES = ("routine_clean", "terminal_clean", "linen_change")
 BED_HOLDING_TYPES = ("bed_turnover", "terminal_clean")
-_LETTER_RE = re.compile(r"[A-Za-z\u0900-\u097F]")
-_ASCII_WORD_RE = re.compile(r"^[A-Za-z]+$")
-_VOWEL_RE = re.compile(r"[aeiouyAEIOUY]")
-_LONG_CONSONANT_RUN_RE = re.compile(r"[bcdfghjklmnpqrstvwxzBCDFGHJKLMNPQRSTVWXZ]{5,}")
-_ALLOWED_CLINICAL_ABBREVS = frozenset({
-    "ICU", "NICU", "PICU", "CCU", "HDU", "OT", "ER", "ED", "OPD", "IPD",
-    "CSSD", "BMW", "PPE", "MRSA", "TB", "HIV", "NABH", "WHO", "WARD",
-})
 
 
 def _validate_meaningful_note(text: str, *, code: str = "notes_invalid", message: str | None = None) -> str:
-    clean = (text or "").strip()
-    err_msg = message or "Enter a clear, meaningful note (at least 3 characters with real words)."
-    letters = _LETTER_RE.findall(clean)
-    alnum = re.findall(r"[A-Za-z0-9\u0900-\u097F]", clean)
-    if len(clean) < 3 or len(letters) < 2 or len(alnum) < 3:
-        raise HousekeepingError(code, err_msg, 422)
-    compact = re.sub(r"\s+", "", clean.lower())
-    if len(set(compact)) < 2:
-        raise HousekeepingError(code, err_msg, 422)
-    tokens = re.findall(r"[A-Za-z0-9\u0900-\u097F]+", clean)
-    if not tokens:
-        raise HousekeepingError(code, err_msg, 422)
-    # Reject keyboard-mash single ASCII tokens like "ygujhbhb" or "asdfghj"
-    # while allowing Devanagari, numbers with labels ("Bed 3"), and clinical acronyms.
-    if len(tokens) == 1 and _ASCII_WORD_RE.match(tokens[0]):
-        word = tokens[0]
-        if word.upper() not in _ALLOWED_CLINICAL_ABBREVS and len(word) >= 5:
-            if not _VOWEL_RE.search(word) or _LONG_CONSONANT_RUN_RE.search(word):
-                raise HousekeepingError(code, err_msg, 422)
-    return clean
+    try:
+        return given_reason(text or "")
+    except ValueError as exc:
+        raise HousekeepingError(
+            code, message or "Enter a clear, meaningful note (at least 3 characters with real words).", 422
+        ) from exc
 
 
 class HousekeepingError(ValueError):

@@ -60,6 +60,8 @@ class BedOccupantOut(BaseModel):
     patient_id: uuid.UUID
     patient_name: str | None
     uhid: str | None
+    patient_age: int | None = None
+    patient_sex: str | None = None
     admitted_at: datetime
 
 

@@ -92,7 +92,7 @@ export function AdmissionChartDrawer({
   open,
   onClose,
 }: AdmissionChartDrawerProps) {
-  const { t, localizeField } = useLocale();
+  const { t, locale, localizeField } = useLocale();
   const { user } = useAuth();
   const isDoctor = Boolean(user?.roles?.includes("doctor"));
   const [chart, setChart] = React.useState<AdmissionChart | null>(null);
@@ -186,10 +186,7 @@ export function AdmissionChartDrawer({
             <Typography sx={{ fontSize: "0.6875rem", color: "#93c5fd" }}>{t("ipd.chartAdmissionTime")}</Typography>
             <Typography sx={{ fontWeight: 600 }}>
               {chart?.admission.admitted_at
-                ? new Date(chart.admission.admitted_at).toLocaleString([], {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })
+                ? formatDateTime(chart.admission.admitted_at, undefined, locale)
                 : "--"}
             </Typography>
           </Box>

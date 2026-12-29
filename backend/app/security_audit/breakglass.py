@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import AuthUser, get_current_user, require_roles
 from app.common.config import get_settings
 from app.common.db import get_db
+from app.common.given_reason import given_reason
 from app.consent.models import BreakGlassGrant
 from app.consent.service import evaluate_clinical_access, find_active_break_glass_grant
 from app.patients.models import Patient
@@ -57,7 +58,7 @@ class BreakGlassRequest(BaseModel):
     def justification_long_enough(cls, v: str) -> str:
         if len(v.strip()) < 20:
             raise ValueError("justification must be at least 20 characters (non-whitespace)")
-        return v.strip()
+        return given_reason(v)
 
 
 def _grant_payload(grant: BreakGlassGrant, *, reused: bool = False) -> dict:

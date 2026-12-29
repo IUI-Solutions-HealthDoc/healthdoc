@@ -6,6 +6,8 @@ import uuid
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.common.given_reason import GivenReason
+
 
 class LabOrderItemCreate(BaseModel):
     """Body for POST /pathology/order-items"""
@@ -79,7 +81,7 @@ class LabResultAmend(BaseModel):
     """Body for PUT /pathology/order-items/{item_id}/results/amend (#218)."""
     result_data: dict | None = None
     remarks: str | None = None
-    amendment_reason: str = Field(..., min_length=1)
+    amendment_reason: GivenReason = Field(..., min_length=1)
 
 
 class LabResultOut(BaseModel):

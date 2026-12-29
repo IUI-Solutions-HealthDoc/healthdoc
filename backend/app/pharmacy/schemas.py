@@ -5,6 +5,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.common.given_reason import GivenReason, OptionalReason
+
 # ---------------------------------------------------------------------------
 # Prescription queue (GET /pharmacy/queue)
 # ---------------------------------------------------------------------------
@@ -90,26 +92,26 @@ class DispenseItemCreate(BaseModel):
         description="A different inventory_items.id than what was prescribed. "
         "Requires doctor approval (see POST .../approve) before stock is touched.",
     )
-    substitute_reason: str | None = None
+    substitute_reason: OptionalReason = None
     expiry_override: bool = Field(
         default=False,
         description="Required (with expiry_override_reason) to dispense an explicitly "
         "pinned batch that has passed its expiry date. FEFO auto-selection never "
         "picks an expired batch, so this only applies to manual batch_id pins.",
     )
-    expiry_override_reason: str | None = Field(
+    expiry_override_reason: OptionalReason = Field(
         default=None,
         description="Required when expiry_override is true.",
     )
-    allergy_override_reason: str | None = Field(
+    allergy_override_reason: OptionalReason = Field(
         default=None,
         description="Required (min 20 chars) to dispense an item matching an active patient allergy. Anaphylaxis-severity matches can never be overridden.",
     )
-    interaction_override_reason: str | None = Field(
+    interaction_override_reason: OptionalReason = Field(
         default=None,
         description="Required (min 20 chars) to dispense an item with a known interaction against another item in the same request. Contraindicated-severity pairs can never be overridden.",
     )
-    quantity_override_reason: str | None = Field(
+    quantity_override_reason: OptionalReason = Field(
         default=None,
         max_length=500,
         description="Required (min 10 chars) to give more than the prescribed course, such as a "
@@ -220,7 +222,7 @@ class PrescriptionDispenseHistoryOut(BaseModel):
 
 class SubstitutionApprovalRequest(BaseModel):
     approved: bool
-    rejection_reason: str | None = Field(
+    rejection_reason: OptionalReason = Field(
         default=None, description="Required if approved=false"
     )
 
@@ -416,7 +418,7 @@ class IndentOut(BaseModel):
 class IndentApprovalRequest(BaseModel):
     approve: bool
     #: Needed for a refusal: the ward has to know what to change.
-    reason: str | None = Field(default=None, max_length=500)
+    reason: OptionalReason = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _a_refusal_says_why(self) -> Self:
@@ -441,7 +443,7 @@ class AdjustmentCreate(BaseModel):
     item_id: UUID
     batch_id: UUID
     quantity_change: Decimal
-    reason: str
+    reason: GivenReason
     first_approver_id: UUID
 
 
@@ -458,7 +460,7 @@ class AdjustmentOut(BaseModel):
 
 class AdjustmentApprovalRequest(BaseModel):
     approve: bool
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class GrnVerifyRequest(BaseModel):
@@ -655,7 +657,7 @@ class PharmacyReturnCreate(BaseModel):
     item_id: UUID
     batch_id: UUID | None = None
     quantity: Decimal = Field(..., gt=0)
-    return_reason: str = Field(..., min_length=1)
+    return_reason: GivenReason = Field(..., min_length=1)
     disposition: str = Field(..., pattern="^(resalable|quarantine|damaged|expired)$")
 
     @model_validator(mode="after")

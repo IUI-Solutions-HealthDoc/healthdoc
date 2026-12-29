@@ -450,7 +450,7 @@ export function MaintenanceLogPanel({ refreshSignal = 0 }: { refreshSignal?: num
             }}
           />
           <span className="text-xs text-muted-foreground">
-            {t("maintenance.totalCount", { total })}
+            {total === 1 ? t("maintenance.totalOne") : t("maintenance.totalCount", { total })}
           </span>
         </div>
 

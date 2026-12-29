@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.common.business_date import latest_date_anywhere
+from app.common.given_reason import OptionalReason
 
 _SC_ONLY_INSULIN_PATTERN = re.compile(
     r"\b(lantus|glargine|detemir|degludec|aspart|lispro|mixtard|humalog|novorapid|tresiba|toujeo|levemir|novomix|apidra|insulatard)\b",
@@ -161,7 +162,7 @@ class PrescriptionItemCreate(BaseModel):
     #: with an allergy conflict (app.allergies.service.AllergyConflict).
     #: Ignored if there was no conflict. Anaphylaxis can never be
     #: overridden regardless of what's passed here.
-    override_reason: str | None = None
+    override_reason: OptionalReason = None
 
     @field_validator("dosage")
     @classmethod

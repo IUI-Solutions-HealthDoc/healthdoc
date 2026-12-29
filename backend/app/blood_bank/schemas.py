@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.common.enums import BloodComponentType, BloodGroup
+from app.common.given_reason import OptionalReason
 
 _RH = {"+": "pos", "POS": "pos", "POSITIVE": "pos", "-": "neg", "NEG": "neg", "NEGATIVE": "neg"}
 
@@ -155,7 +156,7 @@ class BloodUnitUpdate(BaseModel):
     screening_status: Literal["pending", "passed", "failed"] | None = None
     screening_details: dict[str, Any] | None = None
     status: Literal["available", "quarantined", "reserved", "discarded", "expired"] | None = None
-    discard_reason: str | None = None
+    discard_reason: OptionalReason = None
     expiry_date: date | None = None
 
 

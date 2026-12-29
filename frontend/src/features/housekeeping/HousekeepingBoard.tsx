@@ -68,6 +68,13 @@ export function HousekeepingBoard() {
   const [tasks, setTasks] = useState<HousekeepingTask[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** "Task added", shown under the form that raised it. */
+  const [raised, setRaised] = useState<string | null>(null);
+  /** The next action: what the last one said is no longer about what is on screen. */
+  const quiet = () => {
+    setNotice(null);
+    setRaised(null);
+  };
 
   useEffect(() => {
     getWardLocations().then(setWards).catch(() => setWards([]));
@@ -125,7 +132,7 @@ export function HousekeepingBoard() {
         actions={
           <RefreshButton
             onClick={() => {
-              setNotice(null);
+              quiet();
               void load();
             }}
             loading={tasks === null && !error}
@@ -134,9 +141,11 @@ export function HousekeepingBoard() {
       />
       <RaiseForm
         wards={wards}
-        onStartAction={() => setNotice(null)}
-        onSaved={() => {
+        saved={raised}
+        onStartAction={quiet}
+        onSaved={(message) => {
           setError(null);
+          setRaised(message);
           void load();
         }}
       />
@@ -145,7 +154,7 @@ export function HousekeepingBoard() {
           <button
             type="button"
             onClick={() => {
-              setNotice(null);
+              quiet();
               setState("open");
               setClosedPage(1);
             }}
@@ -156,7 +165,7 @@ export function HousekeepingBoard() {
           <button
             type="button"
             onClick={() => {
-              setNotice(null);
+              quiet();
               setState("closed");
               setClosedPage(1);
             }}
@@ -209,7 +218,7 @@ export function HousekeepingBoard() {
               key={task.id}
               task={task}
               currentUserId={currentUser?.id ?? null}
-              onStartAction={() => setNotice(null)}
+              onStartAction={quiet}
               onChanged={(msg) => {
                 setError(null);
                 setNotice(msg);
@@ -248,12 +257,14 @@ export function HousekeepingBoard() {
 
 function RaiseForm({
   wards,
+  saved,
   onStartAction,
   onSaved,
 }: {
   wards: WardLocation[];
+  saved: string | null;
   onStartAction: () => void;
-  onSaved: () => void;
+  onSaved: (message: string) => void;
 }) {
   const { t } = useLocale();
   const [wardId, setWardId] = useState("");
@@ -265,7 +276,6 @@ function RaiseForm({
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
 
   const beds = wards.find((ward) => ward.ward_id === wardId)?.beds ?? [];
 
@@ -275,7 +285,6 @@ function RaiseForm({
     event.preventDefault();
     if (busy) return;
     onStartAction();
-    setSaved(null);
     // Say what is missing rather than ignoring the click (QA Dec 2026).
     if (!wardId) {
       setError(t("housekeeping.errChooseWard"));
@@ -304,19 +313,17 @@ function RaiseForm({
         },
         key,
       );
-      setSaved(
-        t("housekeeping.taskAddedNotice", {
-          type: t(`housekeeping.type.${created.task_type}` as "housekeeping.type.other"),
-          ward: created.ward_name ?? "",
-          bed: created.bed_number ? ` · ${t("housekeeping.bedLabel", { bed: created.bed_number })}` : "",
-        }),
-      );
+      const message = t("housekeeping.taskAddedNotice", {
+        type: t(`housekeeping.type.${created.task_type}` as "housekeeping.type.other"),
+        ward: created.ward_name ?? "",
+        bed: created.bed_number ? ` · ${t("housekeeping.bedLabel", { bed: created.bed_number })}` : "",
+      });
       setNotes("");
       setBedId("");
       setWardId("");
       setIsolationProtocol(false);
       setKey(newIdempotencyKey());
-      onSaved();
+      onSaved(message);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : t("housekeeping.errSave"));
     } finally {

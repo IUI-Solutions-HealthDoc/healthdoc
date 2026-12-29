@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { RefreshButton } from "@/components/common/RefreshButton";
-import { ApiError, formatDateTime, newIdempotencyKey } from "@/lib/api";
+import { ApiError, apiErrorCode, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { formatDurationHours } from "@/lib/format-duration";
 import { useLocale } from "@/lib/i18n";
 import { getWardLocations } from "@/lib/wardLocations";
@@ -563,6 +563,8 @@ function BatchRow({
   const [key, setKey] = useState(newIdempotencyKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What was refused at one step says nothing about the next.
+  useEffect(() => setError(null), [batch.status]);
   const [history, setHistory] = useState<BatchEvent[] | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -633,6 +635,14 @@ function BatchRow({
             : t("laundry.returnedNotice"),
       );
     } catch (cause) {
+      const code = cause instanceof ApiError ? apiErrorCode(cause.payload) : null;
+      if (code === "wrong_step" || code === "batch_returned") {
+        // Somebody else moved it since this list was loaded. The card said
+        // "Washing" beside "a ready batch goes to returned next" (NYF-38).
+        setKey(newIdempotencyKey());
+        onChanged(t("laundry.alreadyMoved", { batch: where }));
+        return;
+      }
       setError(cause instanceof ApiError ? cause.message : t("laundry.errSave"));
     } finally {
       setBusy(false);

@@ -7,6 +7,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.enums import Sex
+from app.common.given_reason import GivenReason, OptionalReason
 from app.patients.schemas import _normalise_mobile
 
 
@@ -49,12 +50,12 @@ class EmergencyPatientOut(BaseModel):
 
 class PromotionRequest(BaseModel):
     """Body for POST /emergency/patients/{id}/promote."""
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class UnmergeRequest(BaseModel):
     """Body for POST /emergency/patients/promotions/{merge_id}/unmerge."""
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class PromotionOut(BaseModel):
@@ -188,7 +189,7 @@ class EmergencyTriageUpdate(BaseModel):
 
 class EmergencyReTriageRequest(BaseModel):
     new_acuity: str = Field(..., description="resuscitation | emergent | urgent | non_urgent")
-    reason: str = Field(..., min_length=10, description="Mandatory clinical justification for acuity change.")
+    reason: GivenReason = Field(..., min_length=10, description="Mandatory clinical justification for acuity change.")
 
     @field_validator("reason")
     @classmethod

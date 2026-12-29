@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.common.given_reason import GivenReason
+
 
 class CareProgramOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -32,7 +34,7 @@ class ProgramEnrolmentCreate(BaseModel):
 class ProgramEnrolmentExitRequest(BaseModel):
     #: Today at the hospital when left out. The server's own clock may be on UTC.
     exit_date: date | None = None
-    exit_reason: str = Field(..., min_length=1, description="Clinical reason for discharge or program exit.")
+    exit_reason: GivenReason = Field(..., min_length=1, description="Clinical reason for discharge or program exit.")
 
 
 class ProgramEnrolmentOut(BaseModel):

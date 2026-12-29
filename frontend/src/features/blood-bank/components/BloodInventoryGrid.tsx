@@ -1,6 +1,6 @@
 "use client";
 
-import { localToday } from "@/lib/dates";
+import { formatDate, localToday } from "@/lib/dates";
 import { useState } from "react";
 import { Overlay } from "@/components/ui/Overlay";
 import {
@@ -65,7 +65,7 @@ export function BloodInventoryGrid({
   onOpenCrossmatch,
   onGoToDonors,
 }: BloodInventoryGridProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { user } = useAuth();
   const roles = workspaceRoles(user);
   const canManageInventory = roles.some((r) => r === "lab_tech" || r === "admin");
@@ -444,22 +444,22 @@ export function BloodInventoryGrid({
                       </td>
                       <td className="p-3 font-mono">{t("bloodBank.ui.volumeMlMl", { volume_ml: u.volume_ml })}</td>
                       <td className="p-3 font-mono text-muted-foreground">
-                        {u.collected_at ? u.collected_at.slice(0, 10) : u.collection_date || "—"}
+                        {formatDate(u.collected_at ?? u.collection_date, locale)}
                       </td>
                       <td className="p-3 font-mono">
                         <div className="flex flex-col gap-0.5">
                           <span className={isExpired ? "text-destructive font-semibold" : isNearExpiry ? "text-amber-700 dark:text-amber-300 font-semibold" : "text-muted-foreground"}>
-                            {u.expiry_date}
+                            {formatDate(u.expiry_date, locale)}
                           </span>
                           {isNearExpiry && (
                             <span className="inline-flex items-center gap-1 w-fit rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
                               <AlertTriangle className="h-2.5 w-2.5" />
-                              {daysLeft === 0 ? "Expires today" : `Expires in ${daysLeft}d`}
+                              {daysLeft === 0 ? t("bloodBank.unit.expiresToday") : t("bloodBank.unit.expiresInDays", { count: daysLeft ?? 0 })}
                             </span>
                           )}
                           {isExpired && u.status !== "issued" && u.status !== "discarded" && (
                             <span className="inline-flex items-center gap-1 w-fit rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-bold text-destructive">
-                              Expired
+                              {t("bloodBank.unit.expired")}
                             </span>
                           )}
                         </div>
@@ -659,7 +659,7 @@ export function BloodInventoryGrid({
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                      {t("bloodBank.collect.aboGroup")} *
+                      {t("bloodBank.collect.aboGroup")}
                     </label>
                     <select
                       value={bloodGroup}
@@ -676,7 +676,7 @@ export function BloodInventoryGrid({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                      {t("bloodBank.collect.rhFactor")} *
+                      {t("bloodBank.collect.rhFactor")}
                     </label>
                     <select
                       value={rhFactor}

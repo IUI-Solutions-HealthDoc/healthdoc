@@ -338,6 +338,10 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
             bp_diastolic: visit.bp_diastolic, hemoglobin_g_dl: visit.hemoglobin_g_dl, fundal_height_cm: visit.fundal_height_cm,
             fetal_heart_rate: visit.fetal_heart_rate, ifa_tablets: visit.ifa_tablets,
           }, ["weight_kg", "hemoglobin_g_dl"])) return;
+          if (Object.entries(visit).every(([name, value]) => name === "visit_date" || !value.trim())) {
+            setFailure({ at: "visit", fields: new Set(), text: t("mch.nothingRecorded") });
+            return;
+          }
           void act("visit", () => recordAncVisit(pregnancy.id, {
             visit_date: visit.visit_date, gestation_weeks: num(visit.gestation_weeks), weight_kg: dec(visit.weight_kg),
             bp_systolic: num(visit.bp_systolic), bp_diastolic: num(visit.bp_diastolic), hemoglobin_g_dl: dec(visit.hemoglobin_g_dl),

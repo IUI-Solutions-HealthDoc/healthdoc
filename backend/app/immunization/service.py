@@ -243,8 +243,13 @@ async def record_administration(
     if administered.tzinfo is None:
         administered = administered.replace(tzinfo=timezone.utc)
     administration_date = administered.astimezone(await facility_timezone(db, facility_id)).date()
-    if administered > datetime.now(timezone.utc) or payload.expiry_date < administration_date:
-        raise ValueError("Administration cannot be in the future or after batch expiry")
+    if administered > datetime.now(timezone.utc):
+        raise ValueError("The dose cannot be dated in the future.")
+    if payload.expiry_date < administration_date:
+        raise ValueError("This batch had already expired on the day of the dose. Check both dates.")
+    born = await db.scalar(select(Patient.dob).where(Patient.id == payload.patient_id))
+    if born is not None and administration_date < born:
+        raise ValueError(f"The dose cannot be dated before the patient was born ({born:%d %b %Y}).")
     if not payload.batch_number.strip():
         raise ValueError("Batch number is required")
 
@@ -312,7 +317,9 @@ async def generate_certificate(
         if fac:
             facility_name = fac.name
 
-    cert_id = f"IMM-CERT-{str(patient.id)[:8].upper()}-{datetime.now(timezone.utc):%Y%m%d}"
+    # The hospital's date: before 5:30 am the UTC one is yesterday's, beside today's "Issued".
+    issued_on = await facility_today(db, facility_id) if facility_id else datetime.now(timezone.utc).date()
+    cert_id = f"IMM-CERT-{str(patient.id)[:8].upper()}-{issued_on:%Y%m%d}"
 
     return ImmunizationCertificateOut(
         patient_id=patient.id,

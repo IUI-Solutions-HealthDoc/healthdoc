@@ -5,6 +5,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.enums import QueuePriority, Shift
+from app.common.given_reason import GivenReason, OptionalReason
 
 
 class QueueCreate(BaseModel):
@@ -75,7 +76,7 @@ class QueueTokenGenerateRequest(BaseModel):
 
 class TokenPriorityElevate(BaseModel):
     priority: str
-    reason: str
+    reason: GivenReason
 
 
 class QueueSummaryOut(BaseModel):
@@ -206,7 +207,7 @@ class RosterRoomUpdate(BaseModel):
 
 class RosterAvailabilityUpdate(BaseModel):
     is_available: bool
-    reason: str | None = None
+    reason: OptionalReason = None
 
 
 class HodDashboardQueueSummary(BaseModel):

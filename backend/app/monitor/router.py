@@ -14,12 +14,13 @@ from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
 from app.auth.deps import AuthUser, require_roles
 from app.common.db import get_db
+from app.common.given_reason import given_reason
 from app.common.idempotency import RequiredIdempotencyKey
 from app.common.patient_scope import facility_timezone
 from app.monitor import activity, analytics, operations, record_access, records, service
@@ -545,6 +546,7 @@ class RecordAccessIn(BaseModel):
         str,
         StringConstraints(strip_whitespace=True, min_length=record_access.REASON_MIN,
                           max_length=record_access.REASON_MAX),
+        AfterValidator(given_reason),
     ] = Field(description="Why this hospital's patient records are needed. Shown in its audit log.")
 
 

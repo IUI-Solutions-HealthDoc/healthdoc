@@ -28,6 +28,7 @@ import { ApiError, apiErrorCode, formatDateTime, newIdempotencyKey } from "@/lib
 import { formatDate } from "@/lib/dates";
 import { formatQuantity } from "@/lib/format-quantity";
 import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
+import { frequencyLabel, routeLabel } from "@/features/doctor/lib/formatters";
 import { useLocale, translate } from "@/lib/i18n";
 
 interface LineDraft {
@@ -166,9 +167,9 @@ function DispenseLine({
       </legend>
       <p className="text-sm text-muted-foreground">
         {[
-          item.frequency,
+          item.frequency ? frequencyLabel(item.frequency) : null,
           item.duration_days ? t("pharmacy.dispense.daysUnit", { count: item.duration_days }) : null,
-          item.route,
+          item.route ? routeLabel(item.route) : null,
         ]
           .filter(Boolean)
           .join(" · ") || t("pharmacy.dispense.noDosingDetails")}

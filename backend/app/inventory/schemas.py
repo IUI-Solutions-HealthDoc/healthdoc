@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.common.given_reason import OptionalReason
+
 
 class PurchaseOrderItemCreate(BaseModel):
     item_id: UUID
@@ -85,7 +87,7 @@ class StockTransferCreate(BaseModel):
 
 
 class StockTransferAction(BaseModel):
-    reason: str | None = Field(default=None, max_length=500)
+    reason: OptionalReason = Field(default=None, max_length=500)
 
 
 class StockTransferItemOut(BaseModel):

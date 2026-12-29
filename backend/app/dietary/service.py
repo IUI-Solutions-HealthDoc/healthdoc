@@ -163,9 +163,10 @@ async def record_meal(
     if status == "not_served" and notes is None:
         raise DietError("reason_required", "Say why the meal was not served", 422)
     order = await active_order(db, admission.id)
-    if status == "served" and order is not None and order.diet_type == "npo":
-        # The one record that must never read as routine.
-        raise DietError("patient_is_npo", "This patient is nil by mouth. A meal cannot be recorded as served.")
+    if status != "not_served" and order is not None and order.diet_type == "npo":
+        # The one record that must never read as routine. "Refused by patient"
+        # would say that a meal was brought to the bedside (NUR-19).
+        raise DietError("patient_is_npo", "This patient is nil by mouth. Record the meal as not served.")
     existing = (
         await db.execute(
             select(MealService.id).where(
@@ -199,8 +200,9 @@ async def correct_meal(
     if status == "not_served" and cleaned_notes is None:
         raise DietError("reason_required", "Say why the meal was not served", 422)
     order = await active_order(db, admission.id)
-    if status == "served" and order is not None and order.diet_type == "npo":
-        raise DietError("patient_is_npo", "This patient is nil by mouth. A meal cannot be recorded as served.")
+    # A refusal from before the nil-by-mouth order stays correctable as one.
+    if status not in ("not_served", record.status) and order is not None and order.diet_type == "npo":
+        raise DietError("patient_is_npo", "This patient is nil by mouth. Record the meal as not served.")
     old_value = {"status": record.status, "notes": record.notes}
     # Who recorded the meal stays; the correction names its own author.
     record.corrected_from = record.corrected_from or record.status

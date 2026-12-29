@@ -735,6 +735,7 @@ export default function Page() {
             {openActions.includes("transfer") ? (
               <AddPatientMovementForm
                 admissionId={occupant.admission_id}
+                patient={{ ageYears: occupant.patient_age, sex: occupant.patient_sex }}
                 wards={wards ?? []}
                 beds={allBeds}
                 isSubmitting={isSubmittingTransfer}

@@ -77,13 +77,13 @@ export function ResultsWorklistPanel({
     {
       key: "accession_number",
       label: translate("lab.col.accession"),
-      width: 170,
+      width: 140,
       render: (row) => (
         <Box>
-          <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, overflowWrap: "anywhere" }}>
             {row.accession_number}
           </Typography>
-          <Typography sx={{ fontSize: "0.6875rem", color: meridian.textSecondary }}>
+          <Typography sx={{ fontSize: "0.6875rem", color: meridian.textSecondary, overflowWrap: "anywhere" }}>
             {row.order_number}
           </Typography>
         </Box>
@@ -110,21 +110,16 @@ export function ResultsWorklistPanel({
           <Badge variant="outline">
             {row.order_type === "lab" ? t("doctor.orderType.lab") : (row.modality?.toUpperCase() ?? t("sidebar.radiology"))}
           </Badge>
+          {row.priority !== "routine" && (
+            <Badge variant={PRIORITY_BADGE[row.priority]}>{t(`doctor.orderPriority.${row.priority}`)}</Badge>
+          )}
         </Stack>
-      ),
-    },
-    {
-      key: "priority",
-      label: translate("receptionist.priority"),
-      width: 110,
-      render: (row) => (
-        <Badge variant={PRIORITY_BADGE[row.priority]}>{t(`doctor.orderPriority.${row.priority}`)}</Badge>
       ),
     },
     {
       key: "result_status",
       label: translate("common.ui.result"),
-      width: 170,
+      width: 150,
       render: (row) => (
         <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>
           {row.result_status ? (
@@ -139,8 +134,7 @@ export function ResultsWorklistPanel({
     {
       key: "reported_at",
       label: translate("nurse.msg.reported"),
-      align: "right",
-      width: 150,
+      width: 135,
       render: (row) =>
         row.reported_at ? (
           <Box>

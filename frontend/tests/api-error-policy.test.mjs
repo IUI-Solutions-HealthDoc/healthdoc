@@ -254,3 +254,18 @@ test("bad_range and range_too_long show human-readable date range copy", () => {
     "Select a date range of 31 days or fewer.",
   );
 });
+
+test("every refused box is named as the form names it", () => {
+  const at = (field, msg) => ({ type: "range", loc: ["body", field], msg });
+  assert.equal(
+    userFacingApiError(422, [
+      at("gestation_weeks", "Input should be less than or equal to 45"),
+      at("weight_kg", "Input should be greater than or equal to 20"),
+      at("bp_systolic", "Input should be less than or equal to 260"),
+      at("bp_diastolic", "Input should be greater than or equal to 20"),
+      at("hemoglobin_g_dl", "Input should be less than or equal to 22"),
+    ]),
+    "Gestation weeks must be 45 or less; weight (kg) must be 20 or more; BP systolic must be 260 or less; " +
+      "BP diastolic must be 20 or more; hemoglobin (g/dL) must be 22 or less.",
+  );
+});

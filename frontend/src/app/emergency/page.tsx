@@ -76,7 +76,7 @@ function DialogError({ message }: { message: string | null }) {
 }
 
 export default function Page() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const role = useUserRole();
   const canConsult = canRoleAccessPath(role, "/doctor/consultation");
   const acuityStyles = useMemo(
@@ -708,7 +708,7 @@ export default function Page() {
                         </td>
                         <td className="px-4 py-2 whitespace-nowrap">
                           {tr.disposition_at
-                            ? new Date(tr.disposition_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+                            ? formatDateTime(tr.disposition_at, undefined, locale)
                             : "—"}
                         </td>
                         <td className="px-4 py-2 text-xs text-muted-foreground">{tr.disposition_notes || "—"}</td>
@@ -902,7 +902,7 @@ export default function Page() {
                           · {formatAgeSexShort(item.age_years, item.sex)}
                         </span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">{t("emergency.ui.visitVisitNumberArrivedValue", { visit_number: item.visit_number, value: new Date(item.arrival_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{t("emergency.ui.visitVisitNumberArrivedValue", { visit_number: item.visit_number, value: formatDateTime(item.arrival_time, undefined, locale) })}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {activeTriageByVisit.get(item.visit_id) ? (

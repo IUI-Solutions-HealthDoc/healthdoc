@@ -16,6 +16,7 @@ from app.audit.actions import AuditAction
 from app.audit.service import write_audit_log
 from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.common.given_reason import GivenReason, OptionalReason
 from app.common.idempotency import (
     check_idempotency,
     hash_request_body,
@@ -274,7 +275,7 @@ class BedCreate(BaseModel):
 
 class BedStatusChange(BaseModel):
     status: Literal["vacant", "maintenance"]
-    reason: str = Field(min_length=3, max_length=300)
+    reason: GivenReason = Field(min_length=3, max_length=300)
 
 
 class BedOut(BaseModel):
@@ -413,7 +414,7 @@ class BedRenameRequest(BaseModel):
     bed_number: str = Field(
         min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+(?:[ ./-][A-Za-z0-9]+)*$"
     )
-    reason: str | None = Field(default=None, max_length=300)
+    reason: OptionalReason = Field(default=None, max_length=300)
 
 
 @router.patch(
@@ -468,7 +469,7 @@ class WardDepartmentChange(BaseModel):
 
     department_id: uuid.UUID | None = None
     #: One pick moves every bed of the ward to another HOD, so it says why.
-    reason: str = Field(min_length=3, max_length=300)
+    reason: GivenReason = Field(min_length=3, max_length=300)
 
 
 async def _department_name(db: AsyncSession, department_id: uuid.UUID | None) -> str | None:

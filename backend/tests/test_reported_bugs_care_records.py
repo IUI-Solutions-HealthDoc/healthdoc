@@ -23,7 +23,14 @@ from tests.pg_fixtures import db, engine  # noqa: F401
 
 
 def _vitals(measured_at):
-    return VitalsCreate(patient_id=uuid.uuid4(), encounter_id=uuid.uuid4(), measured_at=measured_at)
+    return VitalsCreate(patient_id=uuid.uuid4(), encounter_id=uuid.uuid4(), measured_at=measured_at, pulse_bpm=80)
+
+
+def test_a_vitals_record_needs_a_reading():
+    """The nurse's empty form was saved as a row of dashes (found 30 Dec 2026)."""
+    with pytest.raises(ValidationError, match="at least one reading"):
+        VitalsCreate(patient_id=uuid.uuid4(), admission_id=uuid.uuid4())
+    assert VitalsCreate(patient_id=uuid.uuid4(), admission_id=uuid.uuid4(), pain_score=0).pain_score == 0
 
 
 def test_a_reading_must_say_its_time_zone():
@@ -34,7 +41,7 @@ def test_a_reading_must_say_its_time_zone():
 
 
 @pytest.mark.parametrize("model, field, extra", [
-    (VitalsCreate, "measured_at", {"patient_id": uuid.uuid4(), "encounter_id": uuid.uuid4()}),
+    (VitalsCreate, "measured_at", {"patient_id": uuid.uuid4(), "encounter_id": uuid.uuid4(), "pulse_bpm": 80}),
     (IntakeOutputCreate, "recorded_at", {"admission_id": uuid.uuid4(), "entry_type": "intake_oral", "volume_ml": 100}),
 ])
 def test_a_reading_cannot_be_from_the_future(model, field, extra):

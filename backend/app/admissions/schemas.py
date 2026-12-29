@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
+from app.common.given_reason import GivenReason, OptionalReason
+
 #: A clinical time may run slightly ahead of the server clock (a ward PC's
 #: clock drift); beyond this it is a typo or a time-zone slip, not care given.
 _FUTURE_TOLERANCE = timedelta(minutes=5)
@@ -44,6 +46,8 @@ class AdmissionOut(BaseModel):
     status: str
     patient_name: str | None = None
     patient_identifier: str | None = None
+    patient_age: int | None = None
+    patient_sex: str | None = None
     visit_number: str | None = None
     ward_name: str | None = None
     ward_name_hi: str | None = None
@@ -67,7 +71,8 @@ class AdmittableVisitOut(BaseModel):
 class TransferRequest(BaseModel):
     to_ward_id: UUID
     to_bed_id: UUID
-    reason: str | None = None
+    #: The record showed who moved the patient and when, never why (HOD-B12).
+    reason: GivenReason = Field(max_length=500)
 
 
 class DischargeRequest(BaseModel):
@@ -158,7 +163,7 @@ class ClinicalDispositionUpdate(BaseModel):
 
 
 class ClinicalDispositionCancel(BaseModel):
-    reason: str = Field(default="Cancelled by ward staff", min_length=3, max_length=300)
+    reason: GivenReason = Field(default="Cancelled by ward staff", min_length=3, max_length=300)
 
 
 class ClinicalDispositionOut(BaseModel):
@@ -225,7 +230,7 @@ class PendingDischargeItemOut(BaseModel):
 # ---------------- HD-16: ADMISSION CHECKLIST ----------------
 class AdmissionChecklistTaskUpdate(BaseModel):
     status: str = Field(..., description="pending | completed | skipped")
-    skipped_reason: str | None = None
+    skipped_reason: OptionalReason = None
     notes: str | None = None
 
 
