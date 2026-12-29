@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.audit.models import AuditLog
 from app.departments import router as departments
+from app.departments import service
 from app.departments.schemas import DepartmentUpdate, RoomUpdate
 from app.users.models import Facility
 
@@ -67,3 +68,22 @@ async def test_another_facilitys_department_is_not_found(db, seed):
         with pytest.raises(HTTPException) as refused:
             await call
         assert refused.value.status_code == 404
+
+
+async def test_two_open_departments_cannot_share_a_name(db, seed):
+    dept, _room, admin = seed
+    dept.name, dept.code = "Cardiology", "CARD"
+    await db.flush()
+
+    with pytest.raises(HTTPException) as refused:
+        await service.create_department(db, " cardiology ", "CARD2", admin.facility_id)
+    assert (refused.value.status_code, "Cardiology" in str(refused.value.detail).title()) == (409, True)
+
+    dept.is_active = False
+    await db.flush()
+    second = await service.create_department(db, "Cardiology", "CARD2", admin.facility_id)
+    assert second.code == "CARD2"
+    with pytest.raises(HTTPException) as refused:
+        await departments.update_department(
+            dept.id, DepartmentUpdate(is_active=True), current_db_user=admin, db=db)
+    assert refused.value.status_code == 409

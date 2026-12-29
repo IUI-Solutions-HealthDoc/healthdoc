@@ -79,6 +79,12 @@ def donor_scope(facility_id: uuid.UUID):
     return select(BloodDonor.id).join(User, User.id == BloodDonor.created_by).where(User.facility_id == facility_id)
 
 
+def _shown_group(code: str) -> str:
+    """The stored "a_pos" as people read it: "A+"."""
+    letters, _, rh = code.partition("_")
+    return letters.upper() + ("+" if rh == "pos" else "-")
+
+
 async def _refuse_known_bag(db: AsyncSession, facility_id: uuid.UUID, bag_number: str) -> None:
     """Say which bag number is taken, but only for the hospital's own stock.
 
@@ -623,8 +629,8 @@ async def create_crossmatch(
     if recipient_bg and payload.compatibility_result == "compatible":
         if not is_abo_rh_compatible(unit.blood_group, recipient_bg, unit.component_type):
             raise ValueError(
-                f"ABO/Rh incompatibility: donor unit ({unit.blood_group}, {unit.component_type}) "
-                f"cannot be marked compatible for recipient ({recipient_bg})"
+                f"{_shown_group(unit.blood_group)} {unit.component_type.replace('_', ' ')} is not compatible "
+                f"with a recipient of group {_shown_group(recipient_bg)}. Mark it incompatible."
             )
 
     xm = BloodCrossmatch(
