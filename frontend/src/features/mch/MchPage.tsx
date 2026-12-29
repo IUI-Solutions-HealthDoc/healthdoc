@@ -330,6 +330,11 @@ function ActivePregnancy({ pregnancy, onChanged }: { pregnancy: Pregnancy; onCha
         ) : null}
       </div>
       <p className="text-xs text-muted-foreground">{summaryLine(pregnancy, t)}</p>
+      {pregnancy.high_risk && pregnancy.high_risk_by_name ? (
+        <p className="text-xs text-muted-foreground">
+          {t("mch.markedHighRiskBy", { name: pregnancy.high_risk_by_name, when: formatDateTime(pregnancy.high_risk_at ?? "") })}
+        </p>
+      ) : null}
       <VisitTable pregnancy={pregnancy} />
 
       <form noValidate className="grid gap-2 border-t border-border pt-3 md:grid-cols-6"

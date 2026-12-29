@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.actions import AuditAction
 from app.audit.service import audited_mutation
 from app.common.enums import ConsentChannel, ConsentStatus
+from app.common.given_reason import clinical_text
 from app.consent.models import (
     BreakGlassGrant,
     ConsentPurpose,
@@ -69,6 +70,12 @@ _LEGAL_DIRECT_TRANSITIONS: dict[str, set[str]] = {
 # not a front-desk one: a receptionist or nurse marking it granted would let
 # the desk manufacture the patient's approval.
 CONSENT_MANAGER_DECISION_ROLES = frozenset({"admin", "doctor"})
+
+# Consent to a treatment, not to reading the chart. Each one is for one named
+# operation or transfusion, so a patient can hold several, and the doctor who
+# explained it records it: the desk cannot say what the patient was told.
+TREATMENT_CONSENT_PURPOSES = frozenset({"surgery", "anaesthesia", "blood_transfusion"})
+TREATMENT_CONSENT_ROLE = "doctor"
 
 # Not specified anywhere in the schema doc -- best guess, confirm before
 # merge. Only used when a withdrawn consent actually had a scope to act on.
@@ -259,6 +266,7 @@ async def create_consent_record(
     consent_artefact_id: str | None = None,
     consent_artefact_signature: str | None = None,
     consent_manager_id: uuid.UUID | None = None,
+    actor_roles: Collection[str] = (),
 ) -> ConsentRecord:
     await require_patient_scope(db, patient_id, facility_id)
     await require_visit_scope(db, visit_id, patient_id, facility_id)
@@ -286,6 +294,27 @@ async def create_consent_record(
     purpose = await db.get(ConsentPurpose, purpose_id)
     if purpose is None:
         raise HTTPException(404, "Consent purpose not found")
+    treatment = None
+    if purpose.purpose_code in TREATMENT_CONSENT_PURPOSES:
+        if TREATMENT_CONSENT_ROLE not in actor_roles:
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "doctor_records_treatment_consent",
+                    "message": "A doctor records consent for an operation, anaesthesia or a blood transfusion.",
+                },
+            )
+        try:
+            treatment = clinical_text(" ".join((scope[0] if scope else "").split()))
+        except ValueError as exc:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "treatment_required",
+                    "message": "Write what the patient agrees to, for example the name of the operation.",
+                },
+            ) from exc
+        scope = [treatment]
     is_abdm_manager_channel = channel == ConsentChannel.ABDM_CONSENT_MANAGER.value
     if is_abdm_manager_channel and consent_manager_id is None:
         raise HTTPException(
@@ -319,17 +348,21 @@ async def create_consent_record(
     if status == ConsentStatus.GRANTED.value and (
         expires_at is None or (expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)) > now_utc
     ):
-        existing_active = (
+        active_scopes = (
             await db.execute(
-                sa.select(ConsentRecord.id).where(
+                sa.select(ConsentRecord.scope).where(
                     ConsentRecord.patient_id == patient_id,
                     ConsentRecord.purpose_id == purpose_id,
                     ConsentRecord.status == ConsentStatus.GRANTED.value,
                     sa.or_(ConsentRecord.expires_at.is_(None), ConsentRecord.expires_at > now_utc),
-                ).limit(1)
+                )
             )
-        ).scalar_one_or_none()
-        if existing_active is not None:
+        ).scalars().all()
+        if treatment is None:
+            already_granted = bool(active_scopes)
+        else:
+            already_granted = any(held and held[0].casefold() == treatment.casefold() for held in active_scopes)
+        if already_granted:
             raise HTTPException(
                 409,
                 detail={
@@ -378,6 +411,7 @@ async def create_consent_record(
             "purpose_id": str(purpose_id),
             "channel": channel,
             "status": status,
+            **({"treatment": treatment} if treatment else {}),
             "consent_manager_id": str(consent_manager_id)
             if consent_manager_id
             else None,
@@ -471,7 +505,10 @@ async def withdraw_consent(
         visit_id=record.visit_id,
     ) as audit:
         withdrawn_at = datetime.now(UTC)
-        cascaded_actions = _build_cascade_plan(record.scope)
+        # A withdrawn operation leaves no shared data to clean up.
+        cascaded_actions = (
+            None if record.purpose_code in TREATMENT_CONSENT_PURPOSES else _build_cascade_plan(record.scope)
+        )
         withdrawal = ConsentWithdrawal(
             id=uuid.uuid4(),
             consent_id=consent_id,

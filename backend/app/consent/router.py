@@ -177,6 +177,7 @@ async def create_consent_record(
         facility_id=user.facility_id,
         created_by=user.id,
         granted_by_user_id=user.id,
+        actor_roles=user.roles,
         **payload.model_dump(),
     )
     response = ConsentRecordOut.model_validate(record)

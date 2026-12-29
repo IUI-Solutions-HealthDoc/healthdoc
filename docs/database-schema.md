@@ -247,6 +247,8 @@ do not merge out of order.**
 | 0126 | dose_entered_in_error | ALTER medication_administration: CHECK on status gains `entered_in_error`, allowed only with correction_of_id | A dose recorded for the wrong patient could only be corrected to "held" or "refused", both of which say something that did not happen. |
 | 0127 | indent_decision_reason | ALTER indents ADD decision_reason text; CHECK on status gains `cancelled` | A refused indent gave no reason and still read "approved by". Whoever raised one could not take it back. |
 | 0128 | order_requested_item | ALTER orders ADD requested_item text NULL | An order for an outside lab has no lab or imaging row, so the name of the test was lost. |
+| 0129 | procedure_consent_purposes | SEED consent_purposes: surgery, anaesthesia, blood_transfusion | Clinical review was the only purpose, so consent for an operation could not be recorded. |
+| 0130 | mch_high_risk_by | ALTER mch_pregnancies ADD high_risk_at timestamptz, high_risk_by → users (both nullable) | Who marked a pregnancy as high risk and when. Rows marked earlier stay null; the audit trail has them. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -2326,8 +2328,9 @@ high_risk boolean NOT NULL DEFAULT false          -- a clinician's flag; reason 
 high_risk_reason text
 end_reason text                                   -- required when ended (CHECK)
 closed_at timestamptz · closed_by UUID → users    -- 0117; null on pregnancies closed before it
+high_risk_at timestamptz · high_risk_by UUID → users    -- 0130; null on pregnancies marked before it
 created_by UUID NOT NULL → users
-UNIQUE (facility_id, patient_id) WHERE status = 'active'; INDEX (facility_id, status), (patient_id), (created_by), (closed_by)
+UNIQUE (facility_id, patient_id) WHERE status = 'active'; INDEX (facility_id, status), (patient_id), (created_by), (closed_by), (high_risk_by)
 ```
 
 **mch_anc_visits** (0103) — one antenatal visit

@@ -15,7 +15,7 @@ import Typography from "@mui/material/Typography";
 
 import { Button } from "@/components/ui/Button";
 import { formatDateTime } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
 import {
   getAdmissionChecklist,
@@ -228,7 +228,7 @@ export function AdmissionChecklistPanel({
                       )}
                       <Chip
                         size="small"
-                        label={task.category}
+                        label={t(`ipd.checklistCategory.${task.category}` as MessageKey)}
                         sx={{
                           height: 20,
                           fontSize: "0.6875rem",

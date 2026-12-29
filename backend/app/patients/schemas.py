@@ -74,6 +74,14 @@ def _normalise_mobile(value: str | None) -> str | None:
     return f"+91{digits}"
 
 
+def mobile_in_search(term: str) -> str | None:
+    """The mobile number a search box holds, in the stored form, or None when it holds something else."""
+    try:
+        return _normalise_mobile(term)
+    except ValueError:
+        return None
+
+
 def _normalise_abha(value: str | None) -> str | None:
     if value is None:
         return None

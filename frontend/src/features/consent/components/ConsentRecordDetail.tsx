@@ -20,7 +20,7 @@ import { transitionConsentStatus, withdrawConsent } from "../api/consent";
 import {
   consentChannelLabel,
   consentGrantedByLabel,
-  consentPurposeLabel,
+  consentRecordTitle,
   consentStatusLabel,
 } from "../i18nLabels";
 import { formatDate, formatDateTime } from "../lib/formatters";
@@ -163,7 +163,7 @@ export function ConsentRecordDetail({
             <Typography sx={{ m: 0, mt: 0.4, fontSize: "0.8125rem", color: meridian.textSecondary }}>
               {[
                 record.patient?.uhid ?? patientUhid,
-                consentPurposeLabel(t, record.purpose_code, record.purpose_label),
+                consentRecordTitle(t, record),
                 formatDateTime(record.granted_at ?? record.created_at),
               ].filter(Boolean).join(" · ")}
             </Typography>
@@ -180,7 +180,7 @@ export function ConsentRecordDetail({
         >
           <Meta
             label={t("field.purpose")}
-            value={consentPurposeLabel(t, record.purpose_code, record.purpose_label)}
+            value={consentRecordTitle(t, record)}
           />
           <Meta
             label={t("field.channel")}

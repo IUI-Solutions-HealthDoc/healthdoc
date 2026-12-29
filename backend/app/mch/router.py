@@ -8,7 +8,7 @@ facility (another facility's pregnancy is 404).
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, Self
 
@@ -132,6 +132,8 @@ class PregnancyOut(BaseModel):
     status: str
     high_risk: bool
     high_risk_reason: str | None
+    high_risk_at: datetime | None = None
+    high_risk_by_name: str | None = None
     end_reason: str | None
     closed_at: datetime | None = None
     closed_by_name: str | None = None
@@ -160,12 +162,15 @@ async def _full(db: AsyncSession, pregnancy: Pregnancy) -> PregnancyOut:
     # before `closed_by` existed can still say it.
     closer_id = pregnancy.closed_by or (delivery.recorded_by if delivery is not None else None)
     closer = await db.scalar(select(User.full_name).where(User.id == closer_id)) if closer_id else None
+    marker_id = pregnancy.high_risk_by
+    marker = await db.scalar(select(User.full_name).where(User.id == marker_id)) if marker_id else None
     return PregnancyOut.model_validate(pregnancy).model_copy(
         update={
             "anc_visits": [AncVisitOut.model_validate(v) for v in visits],
             "delivery": delivery_out,
             "closed_at": pregnancy.closed_at or (delivery.created_at if delivery is not None else None),
             "closed_by_name": closer,
+            "high_risk_by_name": marker,
         }
     )
 
@@ -254,7 +259,7 @@ async def register_pregnancy(
                 "pregnancy_age",
                 f"This patient is recorded as {age} years old. Check the date of birth before registering a pregnancy.",
             )
-        if payload.lmp_date and payload.lmp_date < today.replace(year=today.year - 1):
+        if payload.lmp_date and payload.lmp_date < today - timedelta(days=365):
             raise _refuse("lmp_too_old", "The last menstrual period is more than a year ago. Check the date.")
         if payload.lmp_date and payload.edd:
             gap = (payload.edd - payload.lmp_date).days
@@ -303,6 +308,8 @@ async def flag_risk(
         if payload.high_risk and reason is None:
             raise HTTPException(422, {"code": "risk_reason_required", "message": "Say why this pregnancy is high risk"})
         pregnancy.high_risk, pregnancy.high_risk_reason = payload.high_risk, reason if payload.high_risk else None
+        pregnancy.high_risk_at = datetime.now(UTC) if payload.high_risk else None
+        pregnancy.high_risk_by = current_user.id if payload.high_risk else None
         await db.flush()
         return await _full(db, pregnancy)
 

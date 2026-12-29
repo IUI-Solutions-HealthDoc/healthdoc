@@ -198,17 +198,19 @@ def _check_ward_eligibility(
 async def find_admittable_visits(
     db: AsyncSession, *, facility_id: UUID, q: str, limit: int = 20, include_admitted: bool = False,
 ) -> list[dict]:
-    """Open visits a ward can admit, found by UHID, THID, visit number or name.
+    """Open visits a ward can admit, found by UHID, THID, mobile, visit number or name.
 
     The Admit form offered only "paste Visit UUID", so an emergency patient
     was admitted with an id copied out of a network response (QA 16 Oct 2026).
     """
     from app.common.search import escape_like
+    from app.patients.schemas import mobile_in_search
 
     term = q.strip()
     if len(term) < 2:
         return []
     like = f"%{escape_like(term)}%"
+    mobile = mobile_in_search(term)
     admitted = select(Admission.patient_id).where(Admission.status == "admitted")
     conditions = [Visit.facility_id == facility_id, Visit.status.notin_(CLOSED_VISIT_STATUSES)]
     if not include_admitted:
@@ -223,6 +225,7 @@ async def find_admittable_visits(
                 Patient.thid.ilike(like, escape="\\"),
                 Visit.visit_number.ilike(like, escape="\\"),
                 Patient.full_name.ilike(like, escape="\\"),
+                *([Patient.mobile == mobile] if mobile else []),
             ),
         )
         .order_by(Visit.created_at.desc())

@@ -59,6 +59,23 @@ export function consentPurposeLabel(
   return purposeCode.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+const TREATMENT_PURPOSES = ["surgery", "anaesthesia", "blood_transfusion"];
+
+/** Consent to an operation or transfusion, which names what it is for. */
+export function isTreatmentConsent(purposeCode: string | null | undefined): boolean {
+  return TREATMENT_PURPOSES.includes(purposeCode ?? "");
+}
+
+/** "Surgery or procedure: Appendicectomy", or the purpose alone. */
+export function consentRecordTitle(
+  t: TranslateFn,
+  record: { purpose_code?: string | null; purpose_label?: string | null; scope?: string[] | null },
+): string {
+  const purpose = consentPurposeLabel(t, record.purpose_code, record.purpose_label);
+  const treatment = isTreatmentConsent(record.purpose_code) ? record.scope?.[0] : null;
+  return treatment ? `${purpose}: ${treatment}` : purpose;
+}
+
 export function accessChannelLabel(t: TranslateFn, channel: AccessChannel): string {
   return t(`consent.access.${channel}`);
 }

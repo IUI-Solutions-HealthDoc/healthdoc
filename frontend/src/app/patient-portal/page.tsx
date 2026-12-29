@@ -1,5 +1,6 @@
 "use client";
 
+import { isTreatmentConsent } from "@/features/consent/i18nLabels";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -36,6 +37,9 @@ const READABLE: Record<string, string> = {
   get admissions() { return translate("patientPortal.msg.admissionRecord"); },
   get clinical_review() { return translate("patientPortal.msg.clinicalReview"); },
   get treatment() { return translate("consent.purpose.TREATMENT"); },
+  get surgery() { return translate("consent.purpose.surgery"); },
+  get anaesthesia() { return translate("consent.purpose.anaesthesia"); },
+  get blood_transfusion() { return translate("consent.purpose.blood_transfusion"); },
 };
 
 function humanise(value: string | null): string {
@@ -43,6 +47,11 @@ function humanise(value: string | null): string {
   if (READABLE[value]) return READABLE[value];
   const words = value.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The operation a treatment consent is for, else what the purpose means. */
+function consentNote(consent: { purpose_code: string; purpose_description: string | null; scope: string[] | null }): string | null {
+  return (isTreatmentConsent(consent.purpose_code) && consent.scope?.[0]) || consent.purpose_description;
 }
 
 type AccessEntry = PortalDashboard["accessHistory"]["items"][number];
@@ -306,7 +315,7 @@ export default function Page() {
                   <table className="w-full text-left text-sm">
                     <thead className="bg-muted/50 text-muted-foreground"><tr><th className="p-3">{t("field.purpose")}</th><th className="p-3">{t("common.status")}</th><th className="p-3">{t("consent.status.granted")}</th><th className="p-3">{t("receptionist.scanShare.expires")}</th></tr></thead>
                     <tbody>{paginatedConsents.map((consent) => (
-                      <tr key={consent.id} className="border-t border-border"><td className="p-3"><span className="font-medium">{humanise(consent.purpose_code)}</span>{consent.purpose_description ? <span className="block text-xs text-muted-foreground">{consent.purpose_description}</span> : null}</td><td className="p-3 capitalize">{humanise(consent.status)}</td><td className="p-3">{formatDateTime(consent.granted_at)}</td><td className="p-3">{consent.expires_at ? formatDateTime(consent.expires_at) : t("patientPortal.noExpiry")}</td></tr>
+                      <tr key={consent.id} className="border-t border-border"><td className="p-3"><span className="font-medium">{humanise(consent.purpose_code)}</span>{consentNote(consent) ? <span className="block text-xs text-muted-foreground">{consentNote(consent)}</span> : null}</td><td className="p-3 capitalize">{humanise(consent.status)}</td><td className="p-3">{formatDateTime(consent.granted_at)}</td><td className="p-3">{consent.expires_at ? formatDateTime(consent.expires_at) : t("patientPortal.noExpiry")}</td></tr>
                     ))}</tbody>
                   </table>
                 </div>

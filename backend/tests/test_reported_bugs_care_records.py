@@ -121,6 +121,13 @@ async def test_a_closed_pregnancy_says_who_closed_it(db):  # noqa: F811
     preg = await mch.register_pregnancy(
         mch.PregnancyCreate(patient_id=mother), current_user=nurse, db=db, idempotency_key=_key())
     assert (preg.closed_at, preg.closed_by_name) == (None, None)
+    marked = await mch.flag_risk(
+        preg.id, mch.RiskFlag(high_risk=True, reason="Severe anaemia"), current_user=nurse, db=db, idempotency_key=_key())
+    assert marked.high_risk_by_name == "Staff"
+    assert marked.high_risk_at is not None
+    cleared = await mch.flag_risk(
+        preg.id, mch.RiskFlag(high_risk=False), current_user=nurse, db=db, idempotency_key=_key())
+    assert (cleared.high_risk_at, cleared.high_risk_by_name) == (None, None)
     closed = await mch.end_pregnancy(
         preg.id, mch.PregnancyEnd(reason="Moved to another district"), current_user=nurse, db=db, idempotency_key=_key())
     assert closed.status == "ended"
