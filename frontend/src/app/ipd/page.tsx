@@ -414,7 +414,7 @@ export default function IpdPage() {
                             setAdmitDispositionId(item.disposition_id);
                             setTab("admit");
                           }}
-                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition"
+                          className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition"
                         >
                           {t("ipd.admitToBed")}
                         </button>

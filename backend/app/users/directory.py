@@ -82,3 +82,11 @@ async def realm_role_members(role: str) -> frozenset[str]:
 
 async def doctor_subs() -> frozenset[str]:
     return await realm_role_members("doctor")
+
+
+async def stock_approver_subs() -> frozenset[str]:
+    """Staff who may stand behind a stock correction: whoever runs the store or answers for a department."""
+    members: set[str] = set()
+    for role in ("pharmacist", "admin", "supervisor", "hod"):
+        members |= await realm_role_members(role)
+    return frozenset(members)

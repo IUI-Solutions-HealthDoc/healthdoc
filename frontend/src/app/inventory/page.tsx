@@ -53,6 +53,10 @@ function Inventory() {
   const stockMovement = useRef<HTMLElement>(null);
   const [alerts, setAlerts] = useState<ReorderAlertItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Raised whenever a tab below adds, moves or removes stock, so the figures
+  // above it never show yesterday's shelf.
+  const [stockVersion, setStockVersion] = useState(0);
+  const stockChanged = useCallback(() => setStockVersion((version) => version + 1), []);
 
   const load = useCallback(async () => {
     // Reorder, expiry, purchasing and receiving reads are pharmacist/admin-only
@@ -69,7 +73,7 @@ function Inventory() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, stockVersion]);
 
   if (authLoading) {
     return <p className="p-6 text-sm text-muted-foreground">{t("common.loading")}</p>;
@@ -96,7 +100,7 @@ function Inventory() {
           <h1 className="text-3xl font-semibold">{t("inventory.title")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{t("inventory.subtitle")}</p>
         </div>
-        <button type="button" className="text-sm underline" onClick={() => void load()}>
+        <button type="button" className="text-sm underline" onClick={stockChanged}>
           {t("common.refresh")}
         </button>
       </div>
@@ -169,7 +173,7 @@ function Inventory() {
 
       <section className="space-y-4">
         <h2 className="text-xl font-semibold">{t("inventory.batchExpiryTitle")}</h2>
-        <ExpiryTracker />
+        <ExpiryTracker refreshKey={stockVersion} />
       </section>
 
       {/*
@@ -195,7 +199,7 @@ function Inventory() {
               onClick={() => setTab(entry.id)}
               className={`px-4 py-2 text-sm ${
                 tab === entry.id
-                  ? "border-b-2 border-blue-700 font-medium text-blue-700"
+                  ? "border-b-2 border-primary font-medium text-primary"
                   : "text-muted-foreground"
               }`}
             >
@@ -205,10 +209,10 @@ function Inventory() {
         </div>
 
         {tab === "purchase-orders" ? <PurchaseOrderWorkspace /> : null}
-        {tab === "grn" ? <GrnWorkspace /> : null}
-        {tab === "transfers" ? <StockTransferWorkspace /> : null}
-        {tab === "indents" ? <IndentWorkspace prefill={indentPrefill} /> : null}
-        {tab === "adjustments" ? <AdjustmentWorkspace /> : null}
+        {tab === "grn" ? <GrnWorkspace onStockChange={stockChanged} /> : null}
+        {tab === "transfers" ? <StockTransferWorkspace onStockChange={stockChanged} /> : null}
+        {tab === "indents" ? <IndentWorkspace prefill={indentPrefill} onStockChange={stockChanged} /> : null}
+        {tab === "adjustments" ? <AdjustmentWorkspace onStockChange={stockChanged} /> : null}
       </section>
     </div>
   );

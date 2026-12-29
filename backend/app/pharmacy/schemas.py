@@ -322,9 +322,17 @@ class GrnItemCreate(BaseModel):
     item_id: UUID
     batch_number: str = Field(min_length=1, max_length=50)
     expiry_date: date
-    quantity: Decimal = Field(gt=0)
+    quantity: Decimal = Field(gt=0, le=9_999_999)
     unit_price: Decimal | None = Field(default=None, ge=0)
     issue_rate_mrp: Decimal | None = Field(default=None, ge=0)
+
+    @field_validator("quantity")
+    @classmethod
+    def _whole_units(cls, value: Decimal) -> Decimal:
+        # Suppliers deliver whole tablets, vials and packs, as in an order.
+        if value != value.to_integral_value():
+            raise ValueError("Enter a whole number.")
+        return value
 
     @model_validator(mode="after")
     def strip_batch_number(self) -> "GrnItemCreate":
@@ -383,7 +391,7 @@ class GrnOut(BaseModel):
 
 class IndentItemCreate(BaseModel):
     item_id: UUID
-    quantity_requested: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    quantity_requested: Decimal = Field(gt=0, le=100_000, max_digits=12, decimal_places=2)
 
     @field_validator("quantity_requested")
     @classmethod
@@ -442,9 +450,16 @@ class ReorderAlertsResponse(BaseModel):
 class AdjustmentCreate(BaseModel):
     item_id: UUID
     batch_id: UUID
-    quantity_change: Decimal
+    quantity_change: Decimal = Field(ge=-9_999_999, le=9_999_999, decimal_places=2)
     reason: GivenReason
     first_approver_id: UUID
+
+    @field_validator("quantity_change")
+    @classmethod
+    def _changes_something(cls, value: Decimal) -> Decimal:
+        if value == 0:
+            raise ValueError("Enter a quantity other than 0.")
+        return value
 
 
 class AdjustmentOut(BaseModel):

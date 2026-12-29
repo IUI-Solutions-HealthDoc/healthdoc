@@ -17,6 +17,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { toast } from "@/components/ui/toast";
 import { searchMedicines } from "@/features/pharmacy/api";
 import type { MedicineSearchResult } from "@/features/pharmacy/types";
@@ -24,7 +26,7 @@ import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { ApiError } from "@/lib/api";
 import { formatDate, localToday } from "@/lib/dates";
 import { formatQuantity } from "@/lib/format-quantity";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import {
   cancelGrn,
@@ -36,6 +38,7 @@ import {
   listSuppliers,
   verifyGrn,
 } from "./api";
+import { STORE_TYPES, storeTypeLabel } from "./labels";
 import type {
   GrnItemDraft,
   GrnListRow,
@@ -55,15 +58,10 @@ const EMPTY_LINE: GrnItemDraft = {
   issue_rate_mrp: "",
 };
 
-const STORE_TYPES: StockLocationType[] = [
-  "central",
-  "pharmacy",
-  "ward",
-  "lab",
-  "radiology",
-  "emergency",
-  "ot",
-];
+/** Suppliers deliver whole tablets, vials and packs. */
+function isWhole(quantity: string): boolean {
+  return /^[1-9]\d{0,6}$/.test(quantity.trim());
+}
 
 function statusTone(status: string): string {
   if (status === "verified") return "bg-green-100 text-green-800";
@@ -72,7 +70,7 @@ function statusTone(status: string): string {
   return "bg-amber-100 text-amber-900";
 }
 
-export function GrnWorkspace() {
+export function GrnWorkspace({ onStockChange }: { onStockChange?: () => void } = {}) {
   const { locale, t } = useLocale();
   const { user: currentUser } = useCurrentUser();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -169,7 +167,7 @@ export function GrnWorkspace() {
             line.item_id &&
             line.batch_number.trim().length > 0 &&
             Boolean(line.expiry_date) &&
-            Number(line.quantity) > 0
+            isWhole(line.quantity)
           ),
       ),
     [lines],
@@ -182,7 +180,7 @@ export function GrnWorkspace() {
           line.item_id &&
           line.batch_number.trim().length > 0 &&
           Boolean(line.expiry_date) &&
-          Number(line.quantity) > 0,
+          isWhole(line.quantity),
       ),
     [lines],
   );
@@ -194,7 +192,7 @@ export function GrnWorkspace() {
       !line.item_id && t("inventory.col.item"),
       !line.batch_number.trim() && t("inventory.grn.batchNo"),
       !line.expiry_date && t("inventory.grn.expiry"),
-      !(Number(line.quantity) > 0) && t("inventory.field.quantity"),
+      !isWhole(line.quantity) && t("inventory.grn.wholeQuantity"),
     ].filter(Boolean);
     return t("inventory.grn.lineNeeds", { fields: missing.join(", ") });
   };
@@ -203,10 +201,19 @@ export function GrnWorkspace() {
   const expiredOnArrival = (line: GrnItemDraft) =>
     Boolean(line.expiry_date && receivedDate) && line.expiry_date < receivedDate;
 
+  // Why the button is grey while the form is still empty. A line that has been
+  // started names its own missing fields.
+  const stillNeeded = !supplierId
+    ? t("inventory.grn.chooseSupplier")
+    : readyLines.length === 0 && incompleteLines.length === 0
+      ? t("inventory.grn.addOneLine")
+      : null;
+
   const canSubmit =
     !lines.some(expiredOnArrival) &&
     Boolean(supplierId) &&
     Boolean(receivedDate) &&
+    receivedDate <= localToday() &&
     readyLines.length > 0 &&
     incompleteLines.length === 0 &&
     !busy;
@@ -259,22 +266,25 @@ export function GrnWorkspace() {
     try {
       await verifyGrn(grnId, stockLocationId);
       toast.success(t("inventory.grn.verifiedToast"));
+      onStockChange?.();
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.verifyReceipt"));
+      toast.error(reason instanceof ApiError ? reason.message : t("inventory.err.verifyReceipt"));
     } finally {
       setBusy(false);
     }
   };
 
+  const [cancelling, setCancelling] = useState<GrnListRow | null>(null);
   const handleCancelDraft = async (grnId: string) => {
     setBusy(true);
     try {
       await cancelGrn(grnId);
+      setCancelling(null);
       toast.success(t("inventory.grn.cancelledToast"));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.cancelGrn"));
+      toast.error(reason instanceof ApiError ? reason.message : t("inventory.err.cancelGrn"));
     } finally {
       setBusy(false);
     }
@@ -289,7 +299,7 @@ export function GrnWorkspace() {
       toast.success(t("inventory.store.addedToast"));
       await reload();
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : t("inventory.err.addStore"));
+      toast.error(reason instanceof ApiError ? reason.message : t("inventory.err.addStore"));
     } finally {
       setBusy(false);
     }
@@ -345,7 +355,7 @@ export function GrnWorkspace() {
               >
                 {STORE_TYPES.map((lt) => (
                   <option key={lt} value={lt}>
-                    {lt}
+                    {storeTypeLabel(lt, t)}
                   </option>
                 ))}
               </select>
@@ -354,7 +364,7 @@ export function GrnWorkspace() {
               type="button"
               disabled={busy || newStore.trim().length < 2}
               onClick={() => void handleAddStore()}
-              className="rounded bg-blue-700 px-3 py-1.5 text-xs text-white disabled:bg-gray-300"
+              className="rounded bg-primary px-3 py-1.5 text-xs text-white disabled:bg-gray-300"
             >
               {t("inventory.store.addStoreButton")}
             </button>
@@ -367,7 +377,7 @@ export function GrnWorkspace() {
                 key={loc.id}
                 className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-700"
               >
-                {loc.name}{loc.location_type ? ` (${loc.location_type})` : ""}
+                {loc.name}{loc.location_type ? ` (${storeTypeLabel(loc.location_type, t)})` : ""}
               </span>
             ))}
           </div>
@@ -389,7 +399,7 @@ export function GrnWorkspace() {
               <option value="">{t("inventory.grn.noPo")}</option>
               {linkableOrders.map((po) => (
                 <option key={po.id} value={po.id}>
-                  {po.po_number} · {po.supplier_name} · {po.status}
+                  {po.po_number} · {po.supplier_name} · {t(`inventory.po.status.${po.status}`)}
                 </option>
               ))}
             </select>
@@ -432,10 +442,15 @@ export function GrnWorkspace() {
             <span className="block text-gray-700">{t("inventory.grn.receivedOn")}</span>
             <input
               type="date"
+              max={localToday()}
               className="mt-1 w-full rounded border border-gray-300 p-2"
               value={receivedDate}
               onChange={(event) => setReceivedDate(event.target.value)}
+              aria-invalid={receivedDate > localToday()}
             />
+            {receivedDate > localToday() ? (
+              <span role="alert" className="text-xs text-danger">{t("inventory.grn.receivedInFuture")}</span>
+            ) : null}
           </label>
         </div>
 
@@ -450,7 +465,7 @@ export function GrnWorkspace() {
                       <span>{line.item_name}</span>
                       <button
                         type="button"
-                        className="text-xs text-blue-700 underline"
+                        className="text-xs text-primary underline"
                         onClick={() => updateLine(index, { item_id: "", item_name: "" })}
                       >
                         {t("common.change")}
@@ -516,8 +531,8 @@ export function GrnWorkspace() {
                   <span className="block text-gray-700">{t("inventory.field.quantity")} *</span>
                   <input
                     type="number"
-                    min="0"
-                    step="0.01"
+                    min="1"
+                    step="1"
                     className="mt-1 w-full rounded border border-gray-300 p-2"
                     value={line.quantity}
                     onChange={(event) => updateLine(index, { quantity: event.target.value })}
@@ -566,7 +581,7 @@ export function GrnWorkspace() {
           ))}
           <button
             type="button"
-            className="text-sm text-blue-700 underline"
+            className="text-sm text-primary underline"
             onClick={() => setLines((current) => [...current, { ...EMPTY_LINE }])}
           >
             {t("inventory.grn.addLine")}
@@ -578,11 +593,12 @@ export function GrnWorkspace() {
             {submitError}
           </p>
         ) : null}
+        {stillNeeded ? <p className="mt-4 text-xs text-gray-600">{stillNeeded}</p> : null}
         <button
           type="button"
           disabled={!canSubmit}
           onClick={() => void submit()}
-          className="mt-5 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-3 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("inventory.grn.recordReceipt")}
         </button>
@@ -619,7 +635,7 @@ export function GrnWorkspace() {
                     </span>
                   </div>
                   <span className={`rounded px-2 py-0.5 text-xs ${statusTone(row.status)}`}>
-                    {row.status}
+                    {t(`inventory.grn.status.${row.status}` as MessageKey)}
                   </span>
                 </div>
 
@@ -664,7 +680,7 @@ export function GrnWorkspace() {
                             <option value="">{t("inventory.grn.verifyIntoStore")}</option>
                             {locations.map((location) => (
                               <option key={location.id} value={location.id}>
-                                {location.name}{location.location_type ? ` (${location.location_type})` : ""}
+                                {location.name}{location.location_type ? ` (${storeTypeLabel(location.location_type, t)})` : ""}
                               </option>
                             ))}
                           </select>
@@ -672,7 +688,7 @@ export function GrnWorkspace() {
                             type="button"
                             disabled={busy || !storeFor[row.id]}
                             onClick={() => void verify(row.id, storeFor[row.id])}
-                            className="rounded bg-blue-700 px-2.5 py-1 text-xs text-white disabled:bg-gray-300"
+                            className="rounded bg-primary px-2.5 py-1 text-xs text-white disabled:bg-gray-300"
                           >
                             {t("inventory.grn.addToStock")}
                           </button>
@@ -681,7 +697,7 @@ export function GrnWorkspace() {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void handleCancelDraft(row.id)}
+                        onClick={() => setCancelling(row)}
                         className="rounded border border-red-300 px-2.5 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
                       >
                         {t("inventory.grn.cancelDraft")}
@@ -694,6 +710,31 @@ export function GrnWorkspace() {
           </ul>
         )}
       </section>
+
+      <Modal
+        open={cancelling !== null}
+        onClose={() => setCancelling(null)}
+        disableClose={busy}
+        title={t("inventory.grn.cancelTitle")}
+        actions={
+          <>
+            <Button variant="outlined" disabled={busy} onClick={() => setCancelling(null)}>{t("inventory.grn.keepDraft")}</Button>
+            <Button
+              variant="contained" color="error" disabled={busy}
+              onClick={() => cancelling && void handleCancelDraft(cancelling.id)}
+            >
+              {t("inventory.grn.cancelDraft")}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm">
+          {t("inventory.grn.cancelBody", {
+            supplier: cancelling?.supplier_name ?? "",
+            invoice: cancelling?.invoice_number ?? "-",
+          })}
+        </p>
+      </Modal>
     </div>
   );
 }

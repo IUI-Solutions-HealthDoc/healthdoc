@@ -71,6 +71,7 @@ def fake_role_directory(monkeypatch):
         return _EveryoneIsADoctor()
 
     monkeypatch.setattr("app.users.directory.doctor_subs", everyone)
+    monkeypatch.setattr("app.users.directory.stock_approver_subs", everyone)
 
 
 @pytest.fixture(autouse=True)

@@ -56,6 +56,8 @@ const STATUS_CLASS: Record<string, string> = {
   cancelled: "bg-gray-100 text-gray-700",
 };
 
+/** The server's limit too: a slip like 99999999 is a request nobody can fill. */
+const MAX_QUANTITY = 100_000;
 /** The store hands over whole tablets, vials and packs. */
 const WHOLE = /^[1-9]\d{0,9}$/;
 
@@ -64,7 +66,10 @@ const WHOLE = /^[1-9]\d{0,9}$/;
  * stock"). The tester looked for a way to raise an indent from the low-stock
  * list and found none (QA 10 Oct 2026); the form below was a separate tab.
  */
-export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
+export function IndentWorkspace({
+  prefill,
+  onStockChange,
+}: { prefill?: DraftLine[]; onStockChange?: () => void } = {}) {
   const { t, locale, localizeField } = useLocale();
   const { user } = useCurrentUser();
   const roles = user?.roles ?? [];
@@ -138,7 +143,9 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
     };
   }, [term, browsing, t]);
 
-  const hasInvalidQuantity = lines.some((l) => !WHOLE.test(l.quantity_requested.trim()));
+  const hasInvalidQuantity = lines.some(
+    (l) => !WHOLE.test(l.quantity_requested.trim()) || Number(l.quantity_requested) > MAX_QUANTITY,
+  );
 
   const submit = async () => {
     if (!departmentId || lines.length === 0 || hasInvalidQuantity) {
@@ -327,7 +334,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                 {line.unit ? <span className="w-20 text-xs text-gray-600">{line.unit}</span> : null}
                 <button
                   type="button"
-                  className="text-xs text-blue-700 underline"
+                  className="text-xs text-primary underline"
                   onClick={() =>
                     setLines((current) => current.filter((_, i) => i !== index))
                   }
@@ -360,7 +367,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
           type="button"
           disabled={busy || !departmentId || lines.length === 0 || hasInvalidQuantity}
           onClick={() => void submit()}
-          className="mt-3 rounded bg-blue-700 px-4 py-2 text-sm text-white disabled:bg-gray-300"
+          className="mt-3 rounded bg-primary px-4 py-2 text-sm text-white disabled:bg-gray-300"
         >
           {t("inventory.indent.raiseButton")}
         </button>
@@ -459,7 +466,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                             t("inventory.indent.approvedToast"),
                           )
                         }
-                        className="rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                        className="rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                       >
                         {t("common.approve")}
                       </button>
@@ -498,12 +505,12 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     disabled={busy}
                     onClick={() =>
                       void act(
-                        () => issueIndent(row.id),
+                        () => issueIndent(row.id).then(() => onStockChange?.()),
                         t("inventory.err.issueIndent"),
                         t("inventory.indent.issuedToast"),
                       )
                     }
-                    className="mt-2 rounded bg-blue-700 px-3 py-1 text-xs text-white disabled:bg-gray-300"
+                    className="mt-2 rounded bg-primary px-3 py-1 text-xs text-white disabled:bg-gray-300"
                   >
                     {t("inventory.indent.issueStock")}
                   </button>

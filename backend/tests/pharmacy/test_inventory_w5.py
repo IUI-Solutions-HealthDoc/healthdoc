@@ -219,6 +219,26 @@ async def test_adjustment_rejects_unusable_first_approver(db_session, inventory_
 
 
 @pytest.mark.asyncio
+async def test_adjustment_rejects_an_approver_outside_the_store(db_session, inventory_seed, monkeypatch):
+    async def nobody():
+        return frozenset()
+
+    monkeypatch.setattr("app.users.directory.stock_approver_subs", nobody)
+    with pytest.raises(HTTPException) as refused:
+        await create_adjustment(
+            db_session,
+            AdjustmentCreate(
+                item_id=inventory_seed["medicine_id"], batch_id=inventory_seed["early_batch_id"],
+                quantity_change=Decimal("-1"), reason="Synthetic regression",
+                first_approver_id=inventory_seed["hod_id"],
+            ),
+            current_user_id=inventory_seed["pharmacist_id"], facility_id=inventory_seed["facility_id"],
+        )
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "not_a_stock_approver"
+
+
+@pytest.mark.asyncio
 async def test_adjustment_requires_different_second_approver(db_session, inventory_seed):
     adjustment = await create_adjustment(
         db_session,

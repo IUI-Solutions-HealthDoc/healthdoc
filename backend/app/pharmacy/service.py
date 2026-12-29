@@ -21,7 +21,7 @@ from app.common.redis import publish_event, stock_alert_channel
 from app.departments.models import Department
 from app.inventory.formulary import extract_brand_stem, infer_medicine_metadata
 from app.inventory.models import InventoryBatch, InventoryItem, StockLedger, StockLocation
-from app.common.patient_scope import require_patient_scope
+from app.common.patient_scope import facility_today, require_patient_scope
 from app.orders.models import Prescription
 from app.pharmacy.models import PharmacyDispense
 from app.patients.models import Patient
@@ -87,6 +87,7 @@ from app.pharmacy.schemas import (
     WardIssuedItemOut,
 )
 from app.pharmacy.schemas import PharmacyMisReport as _PharmacyMisReport
+from app.users import directory
 
 # ---------------------------------------------------------------------------
 # Prescription queue
@@ -2136,8 +2137,19 @@ async def _validate_grn_purchase_order(
         if requested_quantity > remaining:
             raise HTTPException(
                 status_code=409,
-                detail=f"GRN quantity ({requested_quantity}) exceeds remaining purchase order quantity ({remaining}) for {label}",
+                detail=(
+                    f"{requested_quantity.normalize():f} of {label} is more than the {remaining.normalize():f} still due on this purchase order"
+                ),
             )
+
+
+async def _refuse_future_receipt(db: AsyncSession, received_date: _date, *, facility_id: UUID) -> None:
+    if received_date > await facility_today(db, facility_id):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "received_in_future", "message": "The received date cannot be in the future."},
+        )
+
 
 async def create_grn(
     db: AsyncSession,
@@ -2146,6 +2158,7 @@ async def create_grn(
     current_user_id: UUID,
     facility_id: UUID,
 ) -> GrnOut:
+    await _refuse_future_receipt(db, payload.received_date, facility_id=facility_id)
     await _validate_grn_purchase_order(db, payload, facility_id=facility_id)
     grn_id = uuid4()
     await db.execute(
@@ -2280,6 +2293,7 @@ async def update_grn(
     next_supplier = payload.supplier_id or grn_row["supplier_id"]
     next_invoice = payload.invoice_number if payload.invoice_number is not None else grn_row["invoice_number"]
     next_received_date = payload.received_date or grn_row["received_date"]
+    await _refuse_future_receipt(db, next_received_date, facility_id=facility_id)
 
     if payload.items is not None:
         validation_payload = GrnCreate(
@@ -3043,11 +3057,19 @@ async def create_adjustment(
     # The picker is a convenience, not authorization. Direct callers must not
     # nominate inactive/foreign staff, or turn a missing ID into a database 500.
     nominee = await db.scalar(text("""
-        SELECT id FROM users
+        SELECT keycloak_sub FROM users
         WHERE id = :id AND facility_id = :facility_id AND is_active = true
     """), {"id": str(payload.first_approver_id), "facility_id": str(facility_id)})
     if nominee is None:
         raise HTTPException(404, "First approver not found")
+    if nominee not in await directory.stock_approver_subs():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "not_a_stock_approver",
+                "message": "Choose a pharmacist, admin, supervisor or head of department as the first approver.",
+            },
+        )
 
     adjustment_id = uuid4()
     await db.execute(
@@ -3235,11 +3257,10 @@ async def list_adjustment_candidates(
     write path already enforces and a picker that offers a name the server will
     then refuse is worse than an empty one.
 
-    NOT filtered to users who actually hold `pharmacist` or `admin`. Roles live
-    in Keycloak, not in `users`, so answering that here would mean an Admin API
-    round trip on every keystroke of a search box. `POST /adjustments/{id}/approve`
-    is role-gated and remains the enforcement point; this list is a convenience
-    over the same facility, not an authorisation decision.
+    Only those who run the store or answer for a department. The list used to
+    hold every login of the hospital, so a patient or an auditor could be named
+    as the approver of a write-off. Keycloak holds the roles; the answer is
+    cached for a minute, so typing in the search box does not ask it again.
     """
     sql = """
         SELECT id, full_name, designation
@@ -3247,16 +3268,18 @@ async def list_adjustment_candidates(
         WHERE facility_id = :facility_id
           AND id <> :exclude_user_id
           AND is_active = true
+          AND keycloak_sub = ANY(:approvers)
     """
     params: dict[str, object] = {
         "facility_id": str(facility_id),
         "exclude_user_id": str(exclude_user_id),
+        "approvers": sorted(await directory.stock_approver_subs()),
     }
     if search and search.strip():
         # Matches the columns GET /users searches, minus employee_id: a
         # pharmacist picking an approver knows a name, not a payroll number.
-        sql += " AND (full_name ILIKE :term OR username ILIKE :term)"
-        params["term"] = f"%{search.strip()}%"
+        sql += " AND (full_name ILIKE :term ESCAPE '\\' OR username ILIKE :term ESCAPE '\\')"
+        params["term"] = f"%{_escape_like(search.strip())}%"
     sql += " ORDER BY full_name LIMIT 10"
 
     rows = (await db.execute(text(sql), params)).mappings().all()
