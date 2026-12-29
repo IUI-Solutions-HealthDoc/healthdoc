@@ -3,6 +3,7 @@
 import { formatDateTime } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { frequencyLabel, routeLabel } from "@/features/doctor/lib/formatters";
 import { ResultRowsTable, type ResultRow } from "@/features/lab/components/ResultRowsTable";
 import type { PortalDocumentDetail } from "../api";
 
@@ -76,8 +77,8 @@ export function PortalDocumentBody({ document }: { document: PortalDocumentDetai
                     {text(item.medicine_name) ?? missing}
                     {item.status === "stopped" ? ` (${t("patientPortal.ui.stopped")})` : ""}
                   </td>
-                  <td className="p-2">{[text(item.dosage), text(item.route)].filter(Boolean).join(" · ") || "—"}</td>
-                  <td className="p-2">{text(item.frequency) ?? "—"}</td>
+                  <td className="p-2">{[text(item.dosage), routeLabel(text(item.route) ?? "")].filter(Boolean).join(" · ") || "—"}</td>
+                  <td className="p-2">{frequencyLabel(text(item.frequency) ?? "—")}</td>
                   <td className="p-2">
                     {text(item.duration_days) ? t("patientPortal.ui.valueDays", { value: String(item.duration_days) }) : "—"}
                   </td>

@@ -278,8 +278,8 @@ export function ReleasedDocumentsTab() {
                 {/* Patient Demographic Banner */}
                 <div className="print-patient-banner grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-xs md:grid-cols-4">
                   <div>
-                    <span className="block font-semibold uppercase text-muted-foreground">{t("field.uhid")}</span>
-                    <span className="font-bold text-foreground">{activeDoc.patient_uhid ?? "—"}</span>
+                    <span className="block font-semibold uppercase text-muted-foreground">{t("field.uhidThid")}</span>
+                    <span className="font-bold text-foreground">{activeDoc.patient_uhid ?? activeDoc.patient_thid ?? "—"}</span>
                   </div>
                   <div>
                     <span className="block font-semibold uppercase text-muted-foreground">{t("common.ui.patientName")}</span>
@@ -298,7 +298,7 @@ export function ReleasedDocumentsTab() {
                 <PortalDocumentBody document={activeDoc} />
 
                 {/* Print Footer */}
-                <div className="print-footer text-[9px] text-muted-foreground">
+                <div className="print-footer flex justify-between gap-3 text-[9px] text-muted-foreground">
                   <span>{t("patientPortal.ui.generatedViaHealthdocPatientPortal")}</span>
                   <span>{t("patientPortal.ui.confidentialMedicalInformation")}</span>
                 </div>

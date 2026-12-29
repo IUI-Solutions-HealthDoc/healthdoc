@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PageShell } from "@/components/common/PageShell";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
-import { ApiError } from "@/lib/api";
+import { ApiError, formatDateTime } from "@/lib/api";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 
 import { GrievanceForm } from "./GrievanceForm";
@@ -60,7 +60,6 @@ function isReachableContact(contact: string): boolean {
 
 export function DpdpGovernance() {
   const { t, locale } = useLocale();
-  const dateLocale = locale === "hi" ? "hi-IN" : "en-IN";
   const { user, loading: sessionLoading } = useCurrentUser();
   const isAdmin = (user?.roles ?? []).includes("admin");
 
@@ -215,7 +214,7 @@ export function DpdpGovernance() {
           <div className="rounded border border-border p-4 text-sm">
             <p className="font-medium">{dpo.user_name ?? "—"}</p>
             <p className="mt-1 text-muted-foreground">
-              {t("dpdp.dpoAppointed", { date: new Date(dpo.appointed_at).toLocaleDateString(dateLocale) })}
+              {t("dpdp.dpoAppointed", { date: formatDateTime(dpo.appointed_at, "Asia/Kolkata", locale) })}
             </p>
             {dpo.contact_published ? (
               <p className="mt-1">{t("dpdp.dpoPublishedContact", { contact: dpo.published_contact ?? "" })}</p>
@@ -315,7 +314,7 @@ export function DpdpGovernance() {
                 <li key={entry.id} className="text-muted-foreground">
                   {t("dpdp.dpoHistoryEntry", {
                     name: entry.user_name ?? "—",
-                    date: new Date(entry.appointed_at).toLocaleDateString(dateLocale),
+                    date: formatDateTime(entry.appointed_at, "Asia/Kolkata", locale),
                     current: entry.is_active ? t("dpdp.dpoCurrentSuffix") : "",
                   })}
                 </li>
@@ -381,7 +380,7 @@ export function DpdpGovernance() {
                 <p className="mt-1 whitespace-pre-wrap">{grievance.description}</p>
 
                 <p className={`mt-1 text-xs ${isOverdue(grievance) ? "text-danger" : "text-muted-foreground"}`}>
-                  {t("dpdp.grievanceDue", { date: new Date(grievance.due_at).toLocaleString(dateLocale) })}
+                  {t("dpdp.grievanceDue", { date: formatDateTime(grievance.due_at, "Asia/Kolkata", locale) })}
                   {isOverdue(grievance) ? t("dpdp.grievanceOverdue") : ""}
                 </p>
 
