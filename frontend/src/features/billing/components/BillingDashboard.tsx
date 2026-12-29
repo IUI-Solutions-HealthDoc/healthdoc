@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
@@ -137,13 +137,23 @@ function InvoiceWorkspace({
     void refreshPayments();
   }, [refreshList, refreshPayments, setInvoice]);
   const collect = useCollectPayment(selectedId, onPaymentSaved);
+  // On a narrow window the details open below the list; bring them into view.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const shownId = editor.draft?.id === selectedId ? selectedId : null;
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (shownId && panel && panel.getBoundingClientRect().top > window.innerHeight * 0.6) {
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [shownId]);
+
   const canCollect = !!editor.draft &&
     (editor.draft.status === "issued" || editor.draft.status === "partially_paid");
   const showPayments = !!editor.draft &&
     editor.draft.status !== "draft" && editor.draft.status !== "cancelled";
 
   return (
-    <Stack spacing={2.5} component="section" aria-label={t("billing.ui.invoiceDetails")}>
+    <Stack ref={panelRef} spacing={2.5} component="section" aria-label={t("billing.ui.invoiceDetails")} sx={{ scrollMarginTop: "80px" }}>
       {!selectedId ? (
         <Box
           sx={{

@@ -34,6 +34,8 @@ export function InvoicePreviewModal({
 }: Props) {
   const { t } = useLocale();
   if (!invoice) return null;
+  const readyLines = previewData?.new_charge_lines.filter((line) => line.priced).length ?? 0;
+  const unpricedLines = (previewData?.new_charge_lines.length ?? 0) - readyLines;
 
   return (
     <Modal
@@ -96,9 +98,16 @@ export function InvoicePreviewModal({
               p: 1.5,
             }}
           >
-            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, color: "#92400e" }}>
-              {t("billing.preview.unbilledNotice", { count: previewData.new_charge_lines.length })}
-            </Typography>
+            {readyLines > 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, color: "#92400e" }}>
+                {t("billing.preview.unbilledNotice", { count: readyLines })}
+              </Typography>
+            ) : null}
+            {unpricedLines > 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, color: "#92400e" }}>
+                {t("billing.preview.unpricedNotice", { count: unpricedLines })}
+              </Typography>
+            ) : null}
             {previewData.new_charge_lines.map((line) => (
               <Stack
                 key={`${line.reference_type}:${line.reference_id}`}

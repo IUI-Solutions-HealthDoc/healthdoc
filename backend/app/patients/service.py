@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import and_, case, false, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.actions import AuditAction
@@ -331,15 +331,27 @@ async def search_patients(
                 ),
             )]
             key = "name_age"
+        # Someone asked for "Meena" with the right birth date is Meena Kumari
+        # Joshi: a first name alone scores below NAME_MATCH_MIN, so the desk
+        # found nobody and registered the patient a second time. Every typed
+        # word must begin a word of the stored name, which "Test Patient Oct"
+        # against "Dev Patient" doesn't.
+        words = [w for w in full_name.split() if len(w) > 1]
+        every_word = and_(*(
+            Patient.full_name.op("~*")(r"\m" + re.escape(w)) for w in words
+        )) if words else false()
+        score = case((every_word, func.greatest(similarity, NAME_MATCH_MIN)), else_=similarity)
         stmt = (
-            select(Patient, similarity.label("score"))
+            select(Patient, score.label("score"))
             .where(
-                Patient.full_name.op("%")(full_name),
-                similarity >= NAME_MATCH_MIN,
+                or_(
+                    and_(Patient.full_name.op("%")(full_name), similarity >= NAME_MATCH_MIN),
+                    every_word,
+                ),
                 *when,
                 *base_filter,
             )
-            .order_by(similarity.desc())
+            .order_by(score.desc(), Patient.full_name)
             .limit(50)
         )
         for patient, score in (await db.execute(stmt)).all():

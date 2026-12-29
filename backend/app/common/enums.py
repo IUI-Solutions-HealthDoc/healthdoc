@@ -501,6 +501,9 @@ class MedicationAdministrationStatus(CheckedEnum):
     GIVEN = "given"
     HELD = "held"
     REFUSED = "refused"
+    #: Only as a correction (0126): the dose was never given, for example
+    #: recorded for the wrong patient or twice.
+    ENTERED_IN_ERROR = "entered_in_error"
 
 
 class ClinicalIncidentType(CheckedEnum):

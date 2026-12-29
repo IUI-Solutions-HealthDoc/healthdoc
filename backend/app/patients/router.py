@@ -3,7 +3,7 @@ import hashlib
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, Header
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile, Header
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -321,6 +321,7 @@ async def search_patients_endpoint(
                 matched_on=matched_on,
                 matched_fields=matched_fields,
                 merged_from_uhid=merged_from,
+                photo_file_id=patient.photo_file_id,
             )
         )
     return PatientSearchResponse(
@@ -885,6 +886,50 @@ async def get_patient_photo(
         ip_address=client_address(request),
     )
     return PatientPhotoOut(photo_file_id=patient.photo_file_id, download_url=download_url, status="ok")
+
+
+@router.get(
+    "/{patient_id}/photo/content",
+    response_class=Response,
+    responses={200: {"content": {"image/jpeg": {}, "image/png": {}}}},
+    dependencies=[Depends(require_roles("receptionist", "nurse", "doctor", "admin"))],
+)
+async def get_patient_photo_content(
+    patient_id: uuid.UUID,
+    request: Request,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """The photo itself, on the application's own address.
+
+    The file store sits on another host, which the page's content policy does
+    not let an <img> load from. Widening the policy to that host would let any
+    page show any stored file; answering the bytes here keeps it closed.
+    """
+    patient = await db.get(Patient, patient_id)
+    if (patient is None or patient.deleted_at is not None
+            or patient.facility_id != current_db_user.facility_id):
+        raise HTTPException(404, _PATIENT_NOT_FOUND)
+    if patient.photo_file_id is None:
+        raise HTTPException(404, {"code": "photo_not_found", "message": "Patient has no photo attached"})
+    record = await files_service.get_file_record(
+        db, patient.photo_file_id, facility_id=current_db_user.facility_id,
+    )
+    try:
+        data = await files_service.read_file_bytes(
+            record, max_bytes=files_service.MAX_FILE_SIZE_BYTES,
+        )
+    except files_service.FileContentUnavailable:
+        raise HTTPException(404, {"code": "photo_unavailable",
+            "message": "The patient's photo can't be opened"}) from None
+    await files_service.record_view_access(
+        db, record.id, user_id=current_db_user.id, ip_address=client_address(request),
+    )
+    return Response(
+        content=data,
+        media_type=files_service.sniff_content_type(data) or "application/octet-stream",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.delete(

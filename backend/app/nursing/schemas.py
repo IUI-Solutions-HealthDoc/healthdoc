@@ -138,11 +138,20 @@ class MedicationAdministrationCreate(BaseModel):
         description="Required when is_correction is True (minimum 10 characters).",
     )
     requires_acknowledgement: bool = False
+    confirm_repeat: bool = Field(
+        default=False,
+        description="The nurse has seen that this medicine was given within the last hour and gives it again.",
+    )
 
     @model_validator(mode="after")
     def _valid_status_and_reason(self) -> "MedicationAdministrationCreate":
         if self.status not in MedicationAdministrationStatus.values():
             raise ValueError(f"status must be one of: {_one_of(MedicationAdministrationStatus)}")
+        if self.status == MedicationAdministrationStatus.ENTERED_IN_ERROR.value:
+            if self.correction_of_id is None:
+                raise ValueError("Only a correction can say that a dose was recorded by mistake")
+            # One explanation is enough: the correction's own.
+            self.reason = self.reason or self.correction_reason
         if self.status != MedicationAdministrationStatus.GIVEN.value:
             if self.reason is None or not self.reason.strip():
                 raise ValueError(f"reason is required when status is '{self.status}'")

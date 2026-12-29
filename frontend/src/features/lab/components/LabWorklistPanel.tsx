@@ -39,6 +39,9 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
+import { plainResultRows } from "../result-rows";
+import { PlainResultForm } from "./PlainResultForm";
+import { ResultRowsTable } from "./ResultRowsTable";
 import StructuredResultForm from "./StructuredResultForm";
 
 const STATUS_FILTERS: { value: string; labelKey: MessageKey }[] = [
@@ -140,7 +143,6 @@ function ResultTable({ data }: { data: Record<string, unknown> }) {
       ? (data._analytes as Record<string, EvaluatedAnalyteRow>)
       : null;
   const structured = analytes ? Object.entries(analytes) : [];
-  const plain = Object.entries(data).filter(([k]) => !k.startsWith("_"));
 
   if (structured.length > 0) {
     return (
@@ -200,19 +202,8 @@ function ResultTable({ data }: { data: Record<string, unknown> }) {
   }
 
   return (
-    <div className="mt-3 overflow-x-auto rounded-md border border-border">
-      <table className="min-w-full border-collapse text-xs">
-        <tbody className="divide-y divide-border">
-          {plain.map(([k, v]) => (
-            <tr key={k}>
-              <td className="px-3 py-1.5 font-medium text-muted-foreground">{k}</td>
-              <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
-                {v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="mt-3">
+      <ResultRowsTable rows={plainResultRows(data)} />
     </div>
   );
 }
@@ -254,13 +245,10 @@ export function LabWorklistPanel() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<LabResult[]>([]);
   const [barcode, setBarcode] = useState("");
-  const [resultJson, setResultJson] = useState("{}\n");
-  const [remarks, setRemarks] = useState("");
-  const [analytes, setAnalytes] = useState<LabAnalyte[]>([]);
-  const [useStructured, setUseStructured] = useState(true);
+  // null while the test's template is being looked up: no form until then, or
+  // what was typed into the plain one would be lost when the template arrives.
+  const [analytes, setAnalytes] = useState<LabAnalyte[] | null>(null);
   const [amendReason, setAmendReason] = useState("");
-  const [amendJson, setAmendJson] = useState("");
-  const [amendRemarks, setAmendRemarks] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
@@ -357,11 +345,6 @@ export function LabWorklistPanel() {
     try {
       const response = await getLabResultHistory(item.id);
       setHistory(response.items);
-      const current = response.items.find((result) => result.is_current);
-      if (current) {
-        setAmendJson(JSON.stringify(current.result_data, null, 2));
-        setAmendRemarks(current.remarks ?? "");
-      }
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 404) {
         setHistory([]);
@@ -373,32 +356,21 @@ export function LabWorklistPanel() {
 
   function selectRow(item: LabOrderItem) {
     setSelectedId(item.id);
+    selectedIdRef.current = item.id;
     setBarcode(item.barcode ?? "");
-    setResultJson(
-      item.test_name.toLowerCase().includes("hemoglobin")
-        ? '{\n  "hemoglobin_g_dl": null\n}\n'
-        : "{}\n",
-    );
-    setRemarks("");
     setAmendReason("");
     setMessage(null);
     setError(null);
-    setAnalytes([]);
-    setUseStructured(true);
-    const code =
-      item.test_code ||
-      (item.test_name.toLowerCase().includes("hemoglobin")
-        ? "HEMOGLOBIN"
-        : item.test_name.toUpperCase());
-    if (code) {
-      getTestAnalytes(code)
-        .then((res) => {
-          if (res && res.items && res.items.length > 0) {
-            setAnalytes(res.items);
-          }
-        })
-        .catch(() => setAnalytes([]));
-    }
+    setHistory([]);
+    setAnalytes(null);
+    // By code, or by name for an order from before a typed test got a code.
+    getTestAnalytes(item.test_code || item.test_name)
+      .then((res) => {
+        if (selectedIdRef.current === item.id) setAnalytes(res.items ?? []);
+      })
+      .catch(() => {
+        if (selectedIdRef.current === item.id) setAnalytes([]);
+      });
     void loadHistory(item);
   }
 
@@ -508,36 +480,15 @@ export function LabWorklistPanel() {
     }
   }
 
-  async function enterResult() {
+  async function enterResult(data: Record<string, unknown>, remarks: string) {
     if (!selected) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(resultJson);
-    } catch {
-      setError(translate("lab.msg.resultDataMustBeValidJson"));
-      return;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setError(translate("lab.msg.resultDataMustBeAJson"));
-      return;
-    }
-    if (Object.keys(parsed).length === 0) {
-      setError(translate("lab.msg.enterAtLeastOneResultField"));
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      const result = await enterLabResult(
-        selected.id,
-        parsed as Record<string, unknown>,
-        remarks,
-      );
+      const result = await enterLabResult(selected.id, data, remarks);
       updateRow({ ...selected, status: "completed" });
       setHistory([result]);
-      setMessage(
-        translate("lab.msg.preliminaryResultSavedADifferentLab"),
-      );
+      setMessage(translate("lab.msg.preliminaryResultSavedADifferentLab"));
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : t("lab.errResultEntry"));
     } finally {
@@ -584,24 +535,10 @@ export function LabWorklistPanel() {
     }
   }
 
-  async function submitAmendment() {
+  async function submitAmendment(data: Record<string, unknown>, remarks: string) {
     if (!selected || !amendReason.trim()) {
       setError(translate("lab.msg.anAmendmentReasonIsRequired"));
       return;
-    }
-    let parsed: Record<string, unknown> | null = null;
-    if (amendJson.trim()) {
-      try {
-        const value = JSON.parse(amendJson);
-        if (!value || typeof value !== "object" || Array.isArray(value)) {
-          setError(translate("lab.msg.amendedResultDataMustBeA"));
-          return;
-        }
-        parsed = value as Record<string, unknown>;
-      } catch {
-        setError(translate("lab.msg.amendedResultDataMustBeValid"));
-        return;
-      }
     }
     setBusy(true);
     setError(null);
@@ -609,8 +546,8 @@ export function LabWorklistPanel() {
       await amendLabResult(
         selected.id,
         amendReason,
-        parsed,
-        amendRemarks.trim() || null,
+        data,
+        remarks.trim() || null,
       );
       setMessage(translate("lab.msg.resultAmendedANewCorrectedVersion"));
       setAmendReason("");
@@ -622,6 +559,22 @@ export function LabWorklistPanel() {
       setBusy(false);
     }
   }
+
+  // Shown in the open order: on the page behind the panel nobody saw it.
+  const feedback = (
+    <>
+      {error ? (
+        <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+          {error}
+        </p>
+      ) : null}
+      {message ? (
+        <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">
+          {message}
+        </p>
+      ) : null}
+    </>
+  );
 
   return (
     <div className="space-y-6">
@@ -656,16 +609,7 @@ export function LabWorklistPanel() {
 
       {rows === null && !loadError ? <LoadingState label={t("lab.loadingOrders")} /> : null}
       {loadError ? <ErrorState message={loadError} onRetry={() => void load()} /> : null}
-      {error ? (
-        <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
-          {error}
-        </p>
-      ) : null}
-      {message ? (
-        <p role="status" className="rounded-md bg-success-muted p-3 text-sm text-success">
-          {message}
-        </p>
-      ) : null}
+      {selected ? null : feedback}
 
       {rows?.length === 0 ? (
         <EmptyState title={t("lab.emptyTitle")} description={t("lab.emptyDescription")} />
@@ -710,7 +654,7 @@ export function LabWorklistPanel() {
                         <StatusChip status={row.status} />
                       </td>
                       <td className="px-4 py-3">{formatDateTime(row.created_at)}</td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="sticky right-0 bg-card px-4 py-3 text-right">
                         <button
                           type="button"
                           className="font-medium text-primary underline"
@@ -814,6 +758,8 @@ export function LabWorklistPanel() {
           {!canManageResults && (
             <p className="text-sm text-muted-foreground">{t("lab.ui.readOnlyResultViewSampleCollection")}</p>
           )}
+
+          {feedback}
 
           {/* Order metadata — visible before and after specimen collection */}
           <div className="rounded-lg border border-border bg-muted/15 p-4">
@@ -953,94 +899,26 @@ export function LabWorklistPanel() {
           ) : null}
 
           {canManageResults && selected.status === "in_progress" ? (
-            <div className="space-y-4">
-              {analytes.length > 0 && (
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="text-xs text-muted-foreground">
-                    {useStructured
-                      ? t("lab.ui.structuredAnalyteEntryMode")
-                      : t("lab.ui.rawJsonObjectMode")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setUseStructured(!useStructured)}
-                    className="text-xs text-primary underline hover:text-primary/80"
-                  >
-                    {useStructured
-                      ? t("lab.ui.switchToRawJson")
-                      : t("lab.ui.switchToStructuredForm")}
-                  </button>
-                </div>
-              )}
-
-              {analytes.length > 0 && useStructured ? (
-                <StructuredResultForm
-                  analytes={analytes}
-                  testName={selected.test_name}
-                  initialRemarks={remarks}
-                  busy={busy}
-                  onSubmit={async (resultData, formRemarks) => {
-                    setBusy(true);
-                    setError(null);
-                    try {
-                      const result = await enterLabResult(
-                        selected.id,
-                        resultData,
-                        formRemarks,
-                      );
-                      updateRow({ ...selected, status: "completed" });
-                      setHistory([result]);
-                      setMessage(
-                        translate("lab.msg.preliminaryResultSavedWithStructuredClinical"),
-                      );
-                    } catch (reason) {
-                      setError(
-                        reason instanceof ApiError
-                          ? reason.message
-                          : t("lab.errResultEntry"),
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                />
-              ) : (
-                <>
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("lab.ui.resultDataJsonObject")}</span>
-                    <textarea
-                      className="min-h-48 w-full rounded-md border border-border px-3 py-2 font-mono text-sm"
-                      value={resultJson}
-                      onChange={(event) => setResultJson(event.target.value)}
-                      spellCheck={false}
-                    />
-                  </label>
-                  {selected.test_name.toLowerCase().includes("hemoglobin") ? (
-                    <p className="text-xs text-muted-foreground">{t("lab.ui.useNumericField")}{" "}<code>{t("lab.ui.hemoglobinGDl")}</code>{t("lab.ui.configuredCriticalLimitsAreBelow7")}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">{t("lab.ui.enterFieldsAuthorizedByTheLab")}</p>
-                  )}
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("lab.ui.remarks")}</span>
-                    <textarea
-                      className="min-h-20 w-full rounded-md border border-border px-3 py-2"
-                      value={remarks}
-                      onChange={(event) => setRemarks(event.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void enterResult()}
-                    className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-                  >
-                    {busy ? t("lab.statusSaving") : t("lab.savePreliminaryResult")}
-                  </button>
-                </>
-              )}
-            </div>
+            analytes === null ? (
+              <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+            ) : analytes.length > 0 ? (
+              <StructuredResultForm
+                key={selected.id}
+                analytes={analytes}
+                testName={selected.test_name}
+                busy={busy}
+                onSubmit={enterResult}
+              />
+            ) : (
+              <PlainResultForm
+                key={selected.id}
+                testName={selected.test_name}
+                submitLabel={t("lab.savePreliminaryResult")}
+                busy={busy}
+                onSubmit={enterResult}
+              />
+            )
           ) : null}
-
 
           {canManageResults && selected.status === "completed" ? (
             <div className="space-y-3 rounded-md border border-warning bg-warning-muted p-4 text-sm">
@@ -1072,31 +950,32 @@ export function LabWorklistPanel() {
                       placeholder={t("lab.ui.whyIsThisResultBeingCorrected")}
                     />
                   </label>
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("lab.ui.updatedResultDataOptionalJson")}</span>
-                    <textarea
-                      className="min-h-32 w-full rounded-md border border-border px-3 py-2 font-mono text-sm"
-                      value={amendJson}
-                      onChange={(event) => setAmendJson(event.target.value)}
-                      spellCheck={false}
+                  {analytes === null ? (
+                    <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+                  ) : analytes.length > 0 ? (
+                    <StructuredResultForm
+                      key={currentResult.id}
+                      analytes={analytes}
+                      testName={selected.test_name}
+                      initialValues={currentResult.result_data}
+                      initialRemarks={currentResult.remarks ?? ""}
+                      submitLabel={t("lab.submitAmendment")}
+                      busy={busy}
+                      disabled={!amendReason.trim()}
+                      onSubmit={submitAmendment}
                     />
-                  </label>
-                  <label className="block space-y-1 text-sm">
-                    <span className="text-muted-foreground">{t("lab.ui.updatedRemarks")}</span>
-                    <textarea
-                      className="min-h-16 w-full rounded-md border border-border px-3 py-2"
-                      value={amendRemarks}
-                      onChange={(event) => setAmendRemarks(event.target.value)}
+                  ) : (
+                    <PlainResultForm
+                      key={currentResult.id}
+                      testName={selected.test_name}
+                      initialData={currentResult.result_data}
+                      initialRemarks={currentResult.remarks ?? ""}
+                      submitLabel={t("lab.submitAmendment")}
+                      busy={busy}
+                      disabled={!amendReason.trim()}
+                      onSubmit={submitAmendment}
                     />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy || !amendReason.trim()}
-                    onClick={() => void submitAmendment()}
-                    className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-                  >
-                    {busy ? t("lab.statusSaving") : t("lab.submitAmendment")}
-                  </button>
+                  )}
                 </div>
               ) : null}
             </div>

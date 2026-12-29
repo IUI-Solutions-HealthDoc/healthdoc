@@ -20,6 +20,7 @@ import type {
   AppointDpoInput,
   ConsentManager,
   Dpo,
+  DpoCandidate,
   Grievance,
   GrievanceStatus,
   GrievanceTransitionInput,
@@ -44,6 +45,10 @@ export function appointDpo(input: AppointDpoInput): Promise<Dpo> {
     body: JSON.stringify(input),
     idempotencyKey: newIdempotencyKey(),
   });
+}
+
+export function listDpoCandidates(): Promise<DpoCandidate[]> {
+  return api<DpoCandidate[]>("/dpdp/dpo/candidates");
 }
 
 /**
@@ -72,11 +77,12 @@ export async function listGrievances(status?: GrievanceStatus): Promise<Grievanc
   return response.items;
 }
 
-export function raiseGrievance(input: RaiseGrievanceInput): Promise<Grievance> {
+/** The caller keeps the key: sending the same form again must not file it twice. */
+export function raiseGrievance(input: RaiseGrievanceInput, idempotencyKey: string): Promise<Grievance> {
   return api<Grievance>("/dpdp/grievances", {
     method: "POST",
     body: JSON.stringify(input),
-    idempotencyKey: newIdempotencyKey(),
+    idempotencyKey,
   });
 }
 

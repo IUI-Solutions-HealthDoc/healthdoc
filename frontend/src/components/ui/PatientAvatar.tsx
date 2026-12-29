@@ -52,12 +52,13 @@ export function PatientAvatar({
     }
 
     let isMounted = true;
+    let objectUrl: string | null = null;
     getPatientPhoto(patientId)
-      .then((res) => {
-        if (isMounted && res.download_url) {
-          setImgSrc(res.download_url);
-          setLoadFailed(false);
-        }
+      .then((photo) => {
+        if (!isMounted) return;
+        objectUrl = URL.createObjectURL(photo);
+        setImgSrc(objectUrl);
+        setLoadFailed(false);
       })
       .catch(() => {
         if (isMounted) setLoadFailed(true);
@@ -65,6 +66,7 @@ export function PatientAvatar({
 
     return () => {
       isMounted = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [patientId, photoFileId, photoUrl]);
 

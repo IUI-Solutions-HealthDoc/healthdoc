@@ -8,7 +8,7 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import Link from "next/link";
 
-import { listEmergencyWorklist, type EmergencyWorklistItem } from "@/features/emergency/api";
+import { ACUITY_BADGE_KEYS, byUrgency, listEmergencyWorklist, type EmergencyWorklistItem } from "@/features/emergency/api";
 import { getMyProfile, type MyProfile } from "@/features/session/api";
 import { formatDateTime } from "@/lib/api";
 import { meridian } from "@/styles/theme";
@@ -185,7 +185,7 @@ export function DoctorDashboard() {
         >
           <Typography sx={{ fontWeight: 700, fontSize: "0.9375rem", color: "error.main", mb: 1 }}>{t("doctor.ui.emergencyArrivalsAwaitingCareCount", { count: emergencyArrivals.filter((a) => !a.stale).length })}</Typography>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
-            {emergencyArrivals.filter((arr) => !arr.stale).map((arr) => (
+            {emergencyArrivals.filter((arr) => !arr.stale).sort(byUrgency).map((arr) => (
               <Box
                 key={arr.visit_id}
                 sx={{
@@ -204,6 +204,10 @@ export function DoctorDashboard() {
                     {arr.full_name} · {arr.thid ?? arr.uhid}
                   </Typography>
                   <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary" }}>{t("doctor.ui.sexVisitVisitNumberArrivedArrival", { sex: formatAgeSexShort(arr.age_years, arr.sex), visit_number: arr.visit_number, arrival_time: formatDateTime(arr.arrival_time) })}</Typography>
+                  <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, overflowWrap: "anywhere" }}>
+                    {arr.acuity_level ? t(ACUITY_BADGE_KEYS[arr.acuity_level]) : t("doctor.notTriagedYet")}
+                    {arr.chief_complaint ? ` · ${arr.chief_complaint}` : ""}
+                  </Typography>
                 </Box>
                 <Button
                   component={Link}

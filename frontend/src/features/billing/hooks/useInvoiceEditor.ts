@@ -147,7 +147,11 @@ export function useInvoiceEditor(
       const missing = result.unpriced_codes?.length ? translate("billing.msg.noTariffForValue", undefined, { value: result.unpriced_codes.join(", ") }) : "";
       const warning = result.warnings?.length ? ` ${result.warnings.join(" ")}` : "";
       setBuildMessage(
-        translate("billing.msg.linesAddedChargeSAddedLines", undefined, { lines_added: result.lines_added, lines_skipped_unpriced: result.lines_skipped_unpriced, missing, warning }),
+        translate("billing.msg.chargesAdded", undefined, { count: result.lines_added }) +
+          (result.lines_skipped_unpriced
+            ? " " + translate("billing.msg.chargesLeftOut", undefined, { count: result.lines_skipped_unpriced }) + missing
+            : "") +
+          warning,
       );
       if (result.lines_skipped_unpriced) toast.error(translate("billing.msg.someChargesHaveNoTariffAdd"));
       else toast.success(translate("billing.msg.chargesBuilt"), translate("billing.msg.reviewTheRefreshedTotalsBeforeIssuing"));

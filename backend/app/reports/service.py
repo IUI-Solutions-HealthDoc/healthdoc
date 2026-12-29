@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
@@ -40,7 +41,7 @@ KPI_CATALOG: list[KpiCatalogItem] = [
         category="opd",
         unit="count",
         description="Total outpatient doctor consultations completed.",
-        formula="COUNT(visits WHERE visit_type = 'opd' AND status = 'completed')",
+        formula="COUNT(outpatient visits whose doctor's note is finished)",
     ),
     KpiCatalogItem(
         kpi_code="OPD_AVG_WAIT_MINS",
@@ -134,17 +135,7 @@ async def produce_kpi_snapshots(
 
     # 2. OPD Completed Consultations
     if "OPD_VISITS" in target_codes:
-        visits_count = (
-            await db.execute(
-                select(func.count(Visit.id)).where(
-                    Visit.facility_id == facility_id,
-                    Visit.visit_date >= start_dt,
-                    Visit.visit_date <= end_dt,
-                    Visit.visit_type == "opd",
-                    Visit.status == "completed",
-                )
-            )
-        ).scalar_one() or 0
+        visits_count = (await _opd_progress(db, facility_id, start_dt, end_dt))["done"]
         snap = await _upsert_snapshot(
             db, facility_id, "OPD_VISITS", period_start, period_end,
             Decimal(visits_count), Decimal(visits_count), None
@@ -390,6 +381,46 @@ async def _upsert_snapshot(
     )
 
 
+_DONE = ("completed", "closed", "discharged")
+_LEFT = ("cancelled", "lwbs")
+
+
+async def _opd_progress(
+    db: AsyncSession, facility_id: uuid.UUID, start: datetime, end: datetime
+) -> Counter[str]:
+    """Where each OPD visit of the period stands: done, with_doctor, waiting, left.
+
+    Read from the doctor's notes. The visit's own status stays 'registered'
+    after a consultation, so a finished patient was counted as waiting.
+    """
+    rows = await db.execute(
+        select(
+            Visit.status,
+            func.count(Encounter.id).label("notes"),
+            func.count(Encounter.ended_at).label("finished"),
+        )
+        .outerjoin(Encounter, Encounter.visit_id == Visit.id)
+        .where(
+            Visit.facility_id == facility_id,
+            Visit.visit_date >= start,
+            Visit.visit_date <= end,
+            Visit.visit_type == "opd",
+        )
+        .group_by(Visit.id, Visit.status)
+    )
+    counts: Counter[str] = Counter()
+    for status, notes, finished in rows.all():
+        if status in _LEFT:
+            counts["left"] += 1
+        elif status in _DONE or (notes and notes == finished):
+            counts["done"] += 1
+        elif notes or status in ("in_service", "in_consultation"):
+            counts["with_doctor"] += 1
+        else:
+            counts["waiting"] += 1
+    return counts
+
+
 async def get_receptionist_summary(
     db: AsyncSession,
     facility_id: uuid.UUID,
@@ -400,22 +431,7 @@ async def get_receptionist_summary(
     start_dt = datetime.combine(report_date, time.min, tzinfo=tz).astimezone(timezone.utc)
     end_dt = datetime.combine(report_date, time.max, tzinfo=tz).astimezone(timezone.utc)
 
-    visits = (
-        await db.execute(
-            select(Visit).where(
-                Visit.facility_id == facility_id,
-                Visit.visit_date >= start_dt,
-                Visit.visit_date <= end_dt,
-                Visit.visit_type == "opd",
-            )
-        )
-    ).scalars().all()
-
-    total_registered = len(visits)
-    waiting = sum(1 for v in visits if v.status in ("registered", "payment_pending", "waiting", "in_queue"))
-    in_consultation = sum(1 for v in visits if v.status in ("in_service", "in_consultation"))
-    completed = sum(1 for v in visits if v.status in ("completed", "closed", "discharged"))
-    cancelled_or_lwbs = sum(1 for v in visits if v.status in ("cancelled", "lwbs"))
+    progress = await _opd_progress(db, facility_id, start_dt, end_dt)
 
     waits = await _opd_waits(db, facility_id, start_dt, end_dt)
     avg_wait = round(float(sum(waits) / len(waits)), 1) if waits else None
@@ -423,11 +439,11 @@ async def get_receptionist_summary(
     return ReceptionistSummaryOut(
         facility_id=facility_id,
         report_date=report_date,
-        total_registered=total_registered,
-        waiting=waiting,
-        in_consultation=in_consultation,
-        completed=completed,
-        cancelled_or_lwbs=cancelled_or_lwbs,
+        total_registered=progress.total(),
+        waiting=progress["waiting"],
+        in_consultation=progress["with_doctor"],
+        completed=progress["done"],
+        cancelled_or_lwbs=progress["left"],
         average_wait_minutes=avg_wait,
     )
 

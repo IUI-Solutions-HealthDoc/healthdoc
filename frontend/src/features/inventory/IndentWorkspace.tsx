@@ -5,7 +5,7 @@
  *
  * Three roles, three steps, and the endpoints gate them differently:
  *   create  — pharmacist, admin, hod, nurse, doctor (a ward raises the request)
- *   approve — HOD ONLY (the department head owns the budget)
+ *   approve — the department's HOD, or an admin when the HOD raised it
  *   issue   — pharmacist, admin (the store hands the goods over)
  *
  * The buttons follow those gates rather than showing everything and letting the
@@ -53,6 +53,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
   const roles = user?.roles ?? [];
   const isHod = roles.includes("hod");
   const canIssue = roles.includes("pharmacist") || roles.includes("admin");
+  const canDecide = isHod || roles.includes("admin");
   const isHodDeptLocked = isHod && !canIssue && Boolean(user?.department?.id);
   const hodDepartmentId = user?.department?.id ?? "";
   const meId = user?.id ?? null;
@@ -345,7 +346,7 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
       <section>
         <h3 className="text-base font-semibold">
           {t("inventory.indent.listTitle")}
-          {isHod && pendingCount > 0
+          {canDecide && pendingCount > 0
             ? ` · ${t("inventory.indent.awaitingDecision", { count: pendingCount })}`
             : ""}
         </h3>
@@ -417,12 +418,12 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                     : t("inventory.indent.raisedOn", { date: formatDateTime(row.created_at, undefined, locale) })}
                 </p>
                 {row.status === "requested" ? (
-                  isHod && row.created_by && meId && row.created_by === meId ? (
+                  canDecide && row.created_by && meId && row.created_by === meId ? (
                     // Maker-checker: the server refuses a requester's own decision.
                     <p className="mt-2 text-xs text-gray-600">
                       {t("inventory.indent.ownIndent")}
                     </p>
-                  ) : isHod ? (
+                  ) : canDecide ? (
                     <div className="mt-2 flex gap-2">
                       <button
                         type="button"
@@ -458,7 +459,9 @@ export function IndentWorkspace({ prefill }: { prefill?: DraftLine[] } = {}) {
                   )
                 ) : null}
 
-                {row.status === "approved" && canIssue ? (
+                {row.status === "approved" && canIssue && meId && row.approved_by === meId ? (
+                  <p className="mt-2 text-xs text-gray-600">{t("inventory.indent.approverCannotIssue")}</p>
+                ) : row.status === "approved" && canIssue ? (
                   <button
                     type="button"
                     disabled={busy}

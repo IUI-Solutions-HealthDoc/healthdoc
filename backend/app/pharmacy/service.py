@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import func as sa_func
-from sqlalchemy import select, text, update
+from sqlalchemy import bindparam, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Ward
@@ -47,6 +47,7 @@ from app.pharmacy.schemas import (
     GrnCreate,
     GrnItemOut,
     GrnListItem,
+    GrnListLine,
     GrnListOut,
     GrnOut,
     GrnUpdate,
@@ -2646,7 +2647,10 @@ async def approve_indent(
     *,
     current_user_id: UUID,
     facility_id: UUID,
+    decides_for_any_department: bool = False,
 ) -> IndentOut:
+    """The department's HOD decides. An admin may too: a request the HOD raised
+    can't be approved by the HOD, and a hospital has one per department."""
     indent_row = (
         await db.execute(
             text("""
@@ -2669,7 +2673,9 @@ async def approve_indent(
             {"id": str(current_user_id)},
         )
     ).mappings().first()
-    if hod_row is None or hod_row["department_id"] != indent_row["department_id"]:
+    if not decides_for_any_department and (
+        hod_row is None or hod_row["department_id"] != indent_row["department_id"]
+    ):
         raise HTTPException(
             status_code=403, detail="Only the HOD of this indent's own department may decide it"
         )
@@ -2741,6 +2747,13 @@ async def issue_indent(
     if indent_row["status"] != "approved":
         raise HTTPException(
             status_code=409, detail=f"Cannot issue indent in status '{indent_row['status']}'"
+        )
+    # An admin may approve and may issue, but not both on one request.
+    if indent_row["approved_by"] == current_user_id:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "approver_cannot_issue",
+                    "message": "You approved this request, so someone else has to issue it."},
         )
 
     items = (
@@ -3253,9 +3266,9 @@ async def list_grns(
 ) -> GrnListOut:
     """Goods receipts for this facility, newest first.
 
-    `grn.facility_id` is a real column, so this scopes directly. line_count is
-    aggregated rather than the lines being returned per row — a receiving list
-    is scanned, and the lines belong on the one GRN being opened.
+    `grn.facility_id` is a real column, so this scopes directly. The lines come
+    along: whoever verifies a receipt has to see the item, batch, expiry and
+    quantity they vouch for, not "1 line".
     """
     rows = (
         await db.execute(
@@ -3277,7 +3290,23 @@ async def list_grns(
             {"facility_id": str(facility_id), "status": status},
         )
     ).mappings().all()
-    return GrnListOut(items=[GrnListItem(**dict(r)) for r in rows])
+    lines: dict[UUID, list[GrnListLine]] = {}
+    if rows:
+        found = await db.execute(
+            text("""
+                SELECT gi.grn_id, i.name AS item_name, gi.batch_number, gi.expiry_date, gi.quantity
+                FROM grn_items gi
+                JOIN inventory_items i ON i.id = gi.item_id
+                WHERE gi.grn_id IN :ids
+                ORDER BY i.name, gi.batch_number
+            """).bindparams(bindparam("ids", expanding=True)),
+            {"ids": [r["id"] for r in rows]},
+        )
+        for line in found.mappings():
+            lines.setdefault(line["grn_id"], []).append(
+                GrnListLine(**{k: v for k, v in line.items() if k != "grn_id"})
+            )
+    return GrnListOut(items=[GrnListItem(**dict(r), items=lines.get(r["id"], [])) for r in rows])
 
 
 async def list_indents(

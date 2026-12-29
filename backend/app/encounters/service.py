@@ -55,6 +55,13 @@ class StaleEncounterWrite(Exception):
         self.encounter = encounter
 
 
+class PatientNotAdmitted(Exception):
+    """A ward round is written for a patient who is in a bed."""
+
+    def __init__(self, visit_id: UUID):
+        self.visit_id = visit_id
+
+
 class EncounterIncomplete(Exception):
     """Closing a consultation that records nothing (QA 17 Oct 2026)."""
 
@@ -135,6 +142,20 @@ async def create_encounter(
         raise VisitNotFound(payload.visit_id)
 
     await _assert_provider_in_facility(db, payload.provider_user_id, facility_id)
+
+    if payload.encounter_type == "ward_round":
+        from app.admissions.models import Admission
+
+        admitted = (
+            await db.execute(
+                select(Admission.id).where(
+                    Admission.visit_id == visit.id,
+                    Admission.status == "admitted",
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if admitted is None:
+            raise PatientNotAdmitted(visit.id)
 
     encounter = Encounter(
         id=uuid.uuid4(),

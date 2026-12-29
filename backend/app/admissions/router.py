@@ -26,13 +26,15 @@ shape transfer_patient() actually returns.
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admissions import schemas, service
+from app.admissions import discharge_papers, schemas, service
 from app.audit.context import AuditActor
 from app.audit.deps import get_current_actor_dependency
 from app.auth.deps import AuthUser, CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.users.models import Facility, User
 from app.wards.scope import ensure_ward_in_scope, is_department_scoped, ward_filter
 
 router = APIRouter(prefix="/admissions", tags=["admissions"])
@@ -129,19 +131,25 @@ async def list_admissions(
 
 @router.get(
     "/discharges",
-    response_model=list[schemas.DischargeOut],
+    response_model=list[schemas.DischargeListItemOut],
     dependencies=[Depends(require_roles(*_IPD_ROLES))],
 )
 async def list_discharges(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
-) -> list[schemas.DischargeOut]:
+) -> list[schemas.DischargeListItemOut]:
     rows = await service.list_discharges(
         db,
         facility_id=current_db_user.facility_id,
         ward_clause=ward_filter(current_db_user),
     )
-    return [schemas.DischargeOut.model_validate(row) for row in rows]
+    return [
+        schemas.DischargeListItemOut(
+            **schemas.DischargeOut.model_validate(discharge).model_dump(),
+            patient_name=name, patient_uhid=uhid, ward_name=ward, bed_number=bed,
+        )
+        for discharge, name, uhid, ward, bed in rows
+    ]
 
 
 # ---------------- HD-13: CLINICAL DISPOSITION ENDPOINTS ----------------
@@ -185,6 +193,19 @@ async def create_disposition(
             status.HTTP_409_CONFLICT, {"code": exc.code, "message": exc.message}
         ) from exc
     return schemas.ClinicalDispositionOut.model_validate(disp)
+
+
+@router.get("/dispositions", response_model=list[schemas.ClinicalDispositionOut])
+async def list_encounter_dispositions(
+    encounter_id: uuid.UUID,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
+) -> list[schemas.ClinicalDispositionOut]:
+    items = await service.list_encounter_dispositions(
+        db, facility_id=current_db_user.facility_id, encounter_id=encounter_id
+    )
+    return [schemas.ClinicalDispositionOut.model_validate(item) for item in items]
 
 
 @router.get("/to-admit", response_model=list[schemas.PendingAdmissionItemOut])
@@ -355,6 +376,9 @@ async def discharge_admission(
             destination_facility_name=body.destination_facility_name,
             discharged_at=body.discharged_at,
             acknowledge_incomplete_checklist=body.acknowledge_incomplete_checklist,
+            # A doctor who discharges has decided. Anyone else says so if none has.
+            needs_doctor_decision="doctor" not in user.roles,
+            acknowledge_no_doctor_decision=body.acknowledge_no_doctor_decision,
         )
     except service.DischargeRefused as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": exc.code, "message": exc.message}) from exc
@@ -370,6 +394,55 @@ async def discharge_admission(
             {"code": "discharge_before_admission", "message": "The discharge time is before the admission time."},
         ) from None
     return schemas.DischargeOut.model_validate(discharge)
+
+
+@router.get("/{admission_id}/discharge-check", response_model=schemas.DischargeCheckOut)
+async def discharge_check(
+    admission_id: uuid.UUID,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
+) -> schemas.DischargeCheckOut:
+    admission = await service.get_admission(
+        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+    )
+    if admission is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
+    return schemas.DischargeCheckOut(
+        doctor_decision_required="doctor" not in user.roles,
+        doctor_decision=await discharge_papers.doctor_decision(db, admission),
+        open_checklist_items=await discharge_papers.open_mandatory_items(db, admission.id),
+        bill_status=await discharge_papers.bill_status(db, admission.visit_id),
+    )
+
+
+@router.get("/{admission_id}/discharge-summary/print", response_class=HTMLResponse)
+async def print_discharge_summary(
+    admission_id: uuid.UUID,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
+) -> HTMLResponse:
+    try:
+        chart = await service.get_admission_chart(
+            db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        )
+    except service.AdmissionNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found") from None
+    discharge = await service.get_discharge(db, admission_id)
+    if discharge is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "not_discharged", "message": "This patient has not been discharged yet."},
+        )
+    author = await db.get(User, discharge.created_by)
+    return HTMLResponse(
+        discharge_papers.summary_html(
+            chart=chart, discharge=discharge,
+            facility=await db.get(Facility, current_db_user.facility_id),
+            prepared_by=author.full_name if author else None,
+        )
+    )
 
 
 @router.get("/{admission_id}/discharge-summary", response_model=schemas.DischargeSummaryOut)

@@ -26,12 +26,17 @@ import type { ActiveEncounter } from "../types";
 
 export interface SpecialtyEncounterPanelProps {
   encounter: ActiveEncounter;
+  /** Opens the child-health form by itself for a child, and nothing for an adult. */
+  ageYears?: number | null;
 }
 
-export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelProps) {
+/** Child health is offered first up to this age. */
+const CHILD_MAX_AGE = 14;
+
+export function SpecialtyEncounterPanel({ encounter, ageYears }: SpecialtyEncounterPanelProps) {
   const { t } = useLocale();
   const [templates, setTemplates] = React.useState<SpecialtyTemplate[]>([]);
-  const [selectedType, setSelectedType] = React.useState<string>("pediatric");
+  const [selectedType, setSelectedType] = React.useState<string>("");
   const [formData, setFormData] = React.useState<Record<string, unknown>>({});
   // One saved assessment per specialty type on this encounter (the API upserts
   // on encounter + specialty_type and returns them as a list).
@@ -58,8 +63,9 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
         if (first) {
           setSelectedType(first.specialty_type);
           setFormData(first.clinical_data || {});
-        } else if (tmplList.length > 0) {
-          setSelectedType(tmplList[0].specialty_type);
+        } else {
+          const child = typeof ageYears === "number" && ageYears <= CHILD_MAX_AGE;
+          setSelectedType(child && tmplList.some((item) => item.specialty_type === "pediatric") ? "pediatric" : "");
           setFormData({});
         }
       })
@@ -77,7 +83,7 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
     return () => {
       cancelled = true;
     };
-  }, [encounter.id, t]);
+  }, [ageYears, encounter.id, t]);
 
   const activeTemplate = templates.find((t) => t.specialty_type === selectedType);
 
@@ -356,7 +362,9 @@ export function SpecialtyEncounterPanel({ encounter }: SpecialtyEncounterPanelPr
             </Box>
           ))}
         </Box>
-      ) : null}
+      ) : (
+        <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("doctor.specialtyChoose")}</Typography>
+      )}
     </Box>
   );
 }

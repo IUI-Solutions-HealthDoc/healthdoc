@@ -2,6 +2,7 @@
 
 import { formatAge } from "@/lib/format-age";
 import * as React from "react";
+import Link from "next/link";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Drawer from "@mui/material/Drawer";
@@ -20,11 +21,70 @@ import { AdmissionChecklistPanel } from "./AdmissionChecklistPanel";
 import { NoVitals } from "./NoVitals";
 import { formatDateTime } from "@/lib/api";
 import { useLocale, translate } from "@/lib/i18n";
+import { useAuth } from "@/providers/auth-provider";
 
 export interface AdmissionChartDrawerProps {
   admissionId: string | null;
   open: boolean;
   onClose: () => void;
+}
+
+/**
+ * The doctor's notes since admission, and the way to write the next one. An
+ * admitted patient's consultation is finished and read-only, so this is where
+ * notes, orders and prescriptions for the stay start.
+ */
+function WardRounds({ chart, canWrite }: { chart: AdmissionChart; canWrite: boolean }) {
+  const { t } = useLocale();
+  const rounds = chart.ward_rounds ?? [];
+  const visitId = chart.admission.visit_id;
+  return (
+    <Box sx={{ p: 2.5, borderRadius: "12px", backgroundColor: "#ffffff", border: `1px solid ${meridian.border}` }}>
+      <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+        <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>
+          {t("ipd.wardRounds.title", { count: rounds.length })}
+        </Typography>
+        {canWrite && visitId && chart.admission.status === "admitted" ? (
+          <Link
+            href={`/doctor/consultation?visit_id=${encodeURIComponent(visitId)}&ward_round=1`}
+            className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary/90"
+          >
+            {t("ipd.wardRounds.write")}
+          </Link>
+        ) : null}
+      </Stack>
+      {rounds.length === 0 ? (
+        <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary }}>{t("ipd.wardRounds.none")}</Typography>
+      ) : (
+        <Stack spacing={1.5}>
+          {rounds.map((round) => (
+            <Box key={round.id} sx={{ p: 1.5, borderRadius: "8px", border: "1px solid #e2e8f0", backgroundColor: "#f8fafc" }}>
+              <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary }}>
+                {round.started_at ? formatDateTime(round.started_at) : ""}
+                {round.doctor_name ? ` · ${round.doctor_name}` : ""}
+                {round.completed ? "" : ` · ${t("ipd.wardRounds.inProgress")}`}
+              </Typography>
+              {round.chief_complaint ? (
+                <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>{round.chief_complaint}</Typography>
+              ) : null}
+              {([
+                ["doctor.soapSubjective", round.subjective],
+                ["doctor.soapObjective", round.objective],
+                ["doctor.soapAssessment", round.assessment],
+                ["doctor.soapPlan", round.plan],
+              ] as const).map(([label, text]) =>
+                text ? (
+                  <Typography key={label} sx={{ fontSize: "0.8125rem", whiteSpace: "pre-wrap" }}>
+                    <strong>{t(label)}:</strong> {text}
+                  </Typography>
+                ) : null,
+              )}
+            </Box>
+          ))}
+        </Stack>
+      )}
+    </Box>
+  );
 }
 
 export function AdmissionChartDrawer({
@@ -33,6 +93,8 @@ export function AdmissionChartDrawer({
   onClose,
 }: AdmissionChartDrawerProps) {
   const { t, localizeField } = useLocale();
+  const { user } = useAuth();
+  const isDoctor = Boolean(user?.roles?.includes("doctor"));
   const [chart, setChart] = React.useState<AdmissionChart | null>(null);
   const [loading, setLoading] = React.useState<boolean>(false);
   const [tabIndex, setTabIndex] = React.useState<number>(0);
@@ -169,6 +231,7 @@ export function AdmissionChartDrawer({
             {/* Tab 0: Overview */}
             {tabIndex === 0 && (
               <Stack spacing={2.5}>
+                <WardRounds chart={chart} canWrite={isDoctor} />
                 <Box sx={{ p: 2.5, borderRadius: "12px", backgroundColor: "#ffffff", border: `1px solid ${meridian.border}` }}>
                   <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700, mb: 1 }}>{t("ipd.ui.admissionIndicationReason")}</Typography>
                   <Typography sx={{ fontSize: "0.875rem", color: chart.admission.reason ? "#1e293b" : "#94a3b8" }}>

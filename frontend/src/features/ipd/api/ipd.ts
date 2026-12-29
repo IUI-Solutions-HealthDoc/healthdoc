@@ -1,4 +1,5 @@
-import { api, newIdempotencyKey } from "@/lib/api";
+import { api, downloadBlob, newIdempotencyKey } from "@/lib/api";
+import { printDocument } from "@/lib/print-document";
 
 import type { AddAdmissionSchema } from "@/features/ipd/components/AdmissionForm/validation";
 import type { AddDischargeSchema } from "@/features/ipd/components/DischargeForm/validation";
@@ -54,6 +55,22 @@ export interface Discharge {
   discharge_type: "discharged" | "dama" | "deceased" | "absconded" | "transferred";
   discharge_summary: string;
   follow_up_date?: string | null;
+}
+
+export interface DischargeListItem extends Discharge {
+  patient_name: string;
+  patient_uhid: string | null;
+  ward_name: string;
+  bed_number: string;
+}
+
+/** What to look at before confirming a discharge. */
+export interface DischargeCheck {
+  /** False for a doctor, who decides by discharging. */
+  doctor_decision_required: boolean;
+  doctor_decision: { doctor_name: string | null; decided_at: string; reason: string | null } | null;
+  open_checklist_items: string[];
+  bill_status: "none" | "not_issued" | "unpaid" | "settled";
 }
 
 export interface Movement {
@@ -126,7 +143,17 @@ export async function getActiveAdmissions() {
 }
 
 export async function getDischarges() {
-  return api<Discharge[]>("/admissions/discharges", { method: "GET" });
+  return api<DischargeListItem[]>("/admissions/discharges", { method: "GET" });
+}
+
+export async function getDischargeCheck(admissionId: string) {
+  return api<DischargeCheck>(`/admissions/${admissionId}/discharge-check`);
+}
+
+export function printDischargeSummary(admissionId: string): Promise<void> {
+  return printDocument(async () =>
+    (await downloadBlob(`/admissions/${admissionId}/discharge-summary/print`)).text(),
+  );
 }
 
 // ---------------- HD-13: CLINICAL DISPOSITIONS ----------------
@@ -184,6 +211,7 @@ export interface PendingDischargeItem {
   admitted_at: string;
   recommended_by_id?: string | null;
   recommended_by_name?: string | null;
+  disposition_type: "discharge" | "transfer";
   reason?: string | null;
   created_at: string;
 }
@@ -203,6 +231,13 @@ export async function createClinicalDisposition(data: {
     method: "POST",
     body: JSON.stringify(data),
   });
+}
+
+export async function getEncounterDispositions(encounterId: string) {
+  return api<ClinicalDisposition[]>(
+    `/admissions/dispositions?encounter_id=${encodeURIComponent(encounterId)}`,
+    { method: "GET" },
+  );
 }
 
 export async function getPendingAdmissions() {
@@ -283,6 +318,7 @@ export interface AdmissionChart {
   };
   admission: {
     id: string;
+    visit_id?: string;
     admitted_at: string | null;
     status: string;
     ward_id: string;
@@ -292,6 +328,18 @@ export interface AdmissionChart {
     bed_number: string;
     reason?: string | null;
   };
+  /** Newest first. Missing from an older backend. */
+  ward_rounds?: Array<{
+    id: string;
+    started_at: string | null;
+    completed: boolean;
+    doctor_name: string | null;
+    chief_complaint: string | null;
+    subjective: string | null;
+    objective: string | null;
+    assessment: string | null;
+    plan: string | null;
+  }>;
   vitals: Array<{
     id: string;
     measured_at: string | null;

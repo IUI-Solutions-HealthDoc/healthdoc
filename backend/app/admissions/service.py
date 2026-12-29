@@ -15,10 +15,11 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, case, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admissions import discharge_papers
 from app.admissions.models import (
     Admission,
     AdmissionChecklistTask,
@@ -126,6 +127,8 @@ class ChecklistSkipReasonRequired(Exception):
 
 DISPOSITION_TYPES = ("admit", "discharge", "transfer", "follow_up")
 DISPOSITION_PRIORITIES = ("routine", "urgent", "emergency")
+# The two decisions that end an inpatient stay here.
+LEAVING_DISPOSITIONS = ("discharge", "transfer")
 
 
 class DispositionInvalid(Exception):
@@ -526,19 +529,20 @@ async def list_discharges(
     *,
     facility_id: UUID,
     ward_clause: ColumnElement[bool] | None = None,
-) -> list[Discharge]:
-    """Facility-scoped discharge list, newest first."""
+) -> list[tuple[Discharge, str, str | None, str, str]]:
+    """Facility-scoped discharges with patient, ward and bed, newest first."""
     query = (
-        select(Discharge)
+        select(Discharge, Patient.full_name, func.coalesce(Patient.uhid, Patient.thid), Ward.name, Bed.bed_number)
         .join(Admission, Admission.id == Discharge.admission_id)
+        .join(Patient, Patient.id == Admission.patient_id)
         .join(Ward, Ward.id == Admission.ward_id)
+        .join(Bed, Bed.id == Admission.bed_id)
         .where(Ward.facility_id == facility_id)
         .order_by(Discharge.discharged_at.desc())
     )
     if ward_clause is not None:
         query = query.where(ward_clause)
-    rows = await db.execute(query)
-    return list(rows.scalars().all())
+    return [tuple(row) for row in (await db.execute(query)).all()]
 
 
 async def discharge_patient(
@@ -552,6 +556,8 @@ async def discharge_patient(
     destination_facility_name: str | None = None,
     discharged_at: datetime | None = None,
     acknowledge_incomplete_checklist: bool = False,
+    needs_doctor_decision: bool = False,
+    acknowledge_no_doctor_decision: bool = False,
 ) -> Discharge:
     if admission.status != "admitted":
         raise AdmissionNotActive(admission.id, admission.status)
@@ -567,18 +573,20 @@ async def discharge_patient(
         admitted_at = admitted_at.replace(tzinfo=UTC)
     if discharged_at is not None and admitted_at is not None and discharged_at < admitted_at:
         raise DischargeBeforeAdmission()
+    without_doctor_decision = (
+        needs_doctor_decision
+        and discharge_type in discharge_papers.PLANNED
+        and await discharge_papers.doctor_decision(db, admission) is None
+    )
+    if without_doctor_decision and not acknowledge_no_doctor_decision:
+        raise DischargeRefused(
+            "doctor_decision_missing",
+            "No doctor has asked for this discharge in HealthDoc. Ask the doctor, or confirm the discharge anyway.",
+        )
     # Discharge went through with the checklist at 1 of 6 and no warning
     # (QA 16 Oct 2026). Leaving with mandatory items open needs saying so.
     if discharge_type == "discharged" and not acknowledge_incomplete_checklist:
-        open_items = (
-            await db.execute(
-                select(AdmissionChecklistTask.title).where(
-                    AdmissionChecklistTask.admission_id == admission.id,
-                    AdmissionChecklistTask.is_mandatory.is_(True),
-                    AdmissionChecklistTask.status == "pending",
-                )
-            )
-        ).scalars().all()
+        open_items = await discharge_papers.open_mandatory_items(db, admission.id)
         if open_items:
             raise DischargeRefused(
                 "checklist_incomplete",
@@ -621,13 +629,13 @@ async def discharge_patient(
                     ClinicalDisposition.visit_id == admission.visit_id,
                     ClinicalDisposition.patient_id == admission.patient_id,
                 ),
-                ClinicalDisposition.disposition_type == "discharge",
+                ClinicalDisposition.disposition_type.in_(LEAVING_DISPOSITIONS),
                 ClinicalDisposition.status == "pending",
             )
         )
     ).scalars().all()
     for disp in pending_discharge_disps:
-        disp.status = "discharged"
+        disp.status = "transferred" if disp.disposition_type == "transfer" else "discharged"
         disp.updated_by = created_by
 
     visit = await db.get(Visit, admission.visit_id)
@@ -646,7 +654,10 @@ async def discharge_patient(
     await write_audit_log(
         db, facility_id=visit.facility_id, action="discharge", resource_type="discharges",
         resource_id=discharge.id, user_id=created_by, patient_id=admission.patient_id, visit_id=admission.visit_id,
-        new_value={"discharge_type": discharge_type},
+        new_value={
+            "discharge_type": discharge_type,
+            **({"without_doctor_decision": True} if without_doctor_decision else {}),
+        },
     )
     return discharge
 
@@ -1006,6 +1017,21 @@ async def list_pending_admissions(
     return results
 
 
+async def list_encounter_dispositions(
+    db: AsyncSession, *, facility_id: UUID, encounter_id: UUID
+) -> list[ClinicalDisposition]:
+    """What the doctor decided in one consultation or ward round, newest first."""
+    rows = await db.execute(
+        select(ClinicalDisposition)
+        .where(
+            ClinicalDisposition.facility_id == facility_id,
+            ClinicalDisposition.encounter_id == encounter_id,
+        )
+        .order_by(ClinicalDisposition.created_at.desc())
+    )
+    return list(rows.scalars())
+
+
 async def list_pending_discharges(
     db: AsyncSession,
     *,
@@ -1020,6 +1046,7 @@ async def list_pending_discharges(
             Patient.id.label("patient_id"),
             Patient.full_name.label("patient_name"),
             Patient.uhid.label("patient_uhid"),
+            Patient.thid.label("patient_thid"),
             Ward.id.label("ward_id"),
             Ward.name.label("ward_name"),
             Ward.name_hi.label("ward_name_hi"),
@@ -1029,6 +1056,7 @@ async def list_pending_discharges(
             ClinicalDisposition.created_by.label("recommended_by_id"),
             User.full_name.label("recommended_by_name"),
             ClinicalDisposition.reason,
+            ClinicalDisposition.disposition_type,
             ClinicalDisposition.created_at,
         )
         .join(Admission, Admission.patient_id == ClinicalDisposition.patient_id)
@@ -1038,7 +1066,9 @@ async def list_pending_discharges(
         .outerjoin(User, User.id == ClinicalDisposition.created_by)
         .where(
             ClinicalDisposition.facility_id == facility_id,
-            ClinicalDisposition.disposition_type == "discharge",
+            # A transfer to another hospital also ends the stay here, so the ward
+            # has to see it in the same list.
+            ClinicalDisposition.disposition_type.in_(LEAVING_DISPOSITIONS),
             ClinicalDisposition.status == "pending",
             Admission.status == "admitted",
         )
@@ -1054,8 +1084,9 @@ async def list_pending_discharges(
         if item["admission_id"] in seen_admissions:
             continue
         seen_admissions.add(item["admission_id"])
+        thid = item.pop("patient_thid", None)
         if not item.get("patient_uhid"):
-            item["patient_uhid"] = "Pending UHID"
+            item["patient_uhid"] = thid or "Pending UHID"
         results.append(item)
     return results
 
@@ -1294,6 +1325,7 @@ async def get_admission_chart(
     # Admission info
     admission_info = {
         "id": str(admission.id),
+        "visit_id": str(admission.visit_id),
         "admitted_at": admission.admitted_at.isoformat() if admission.admitted_at else None,
         "status": admission.status,
         "ward_id": str(admission.ward_id),
@@ -1365,6 +1397,36 @@ async def get_admission_chart(
             "diagnosis_type": d.diagnosis_type,
             "is_primary": d.is_primary,
         })
+
+    # Ward rounds of this stay, newest first, so the ward reads the doctor's plan
+    # where it reads everything else about the patient.
+    from app.users.models import User
+
+    rounds_res = await db.execute(
+        select(Encounter, User.full_name)
+        .outerjoin(User, User.id == Encounter.provider_user_id)
+        .where(
+            Encounter.visit_id == admission.visit_id,
+            Encounter.facility_id == facility_id,
+            Encounter.encounter_type == "ward_round",
+        )
+        .order_by(Encounter.started_at.desc().nullslast(), Encounter.created_at.desc())
+        .limit(30)
+    )
+    ward_rounds_list = [
+        {
+            "id": str(encounter.id),
+            "started_at": encounter.started_at.isoformat() if encounter.started_at else None,
+            "completed": encounter.ended_at is not None,
+            "doctor_name": doctor_name,
+            "chief_complaint": encounter.chief_complaint,
+            "subjective": encounter.subjective,
+            "objective": encounter.objective,
+            "assessment": encounter.assessment,
+            "plan": encounter.plan,
+        }
+        for encounter, doctor_name in rounds_res.all()
+    ]
 
     # Orders (Labs, Radiology, Procedures) scoped strictly to this admission's visit
     from app.orders.models import Order
@@ -1468,4 +1530,5 @@ async def get_admission_chart(
         "medications": medications_list,
         "checklist_summary": checklist_summary,
         "ot_cases": ot_cases_list,
+        "ward_rounds": ward_rounds_list,
     }

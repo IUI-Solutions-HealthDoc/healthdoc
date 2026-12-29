@@ -9,15 +9,6 @@ export const DISCHARGE_TYPE_LABELS: Record<DischargeType, string> = {
   get transferred() { return translate("ipd.msg.transferredToAnotherFacility"); },
 };
 
-export const MODULE_LABELS: Record<string, string> = {
-  get pharmacy() { return translate("doctor.orderType.pharmacy"); },
-  get billing() { return translate("nav.billing"); },
-  get nursing() { return translate("ipd.msg.nursing"); },
-  lab: "Lab",
-  get radiology() { return translate("sidebar.radiology"); },
-  get patient() { return translate("common.patient"); },
-};
-
 export const DEFAULT_VALUES = {
   admission_id: "",
   discharged_at: "",

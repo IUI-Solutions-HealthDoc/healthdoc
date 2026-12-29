@@ -25,28 +25,29 @@ import type { SoapNote } from "../components/SoapNotePanel";
 
 export type ConsultationStatus = "draft" | "saved" | "completed";
 
+const EMPTY_SOAP: SoapNote = { subjective: "", objective: "", assessment: "", plan: "" };
+
 /** Owns the one persisted encounter for this visit and restores it on reload. */
 export function useConsultation(context: EncounterContext) {
   const { t } = useLocale();
   const [encounter, setEncounter] = useState<ActiveEncounter | null>(null);
-  const [startedAt] = useState(() => new Date().toISOString());
-  const [createKey] = useState(() => newIdempotencyKey());
+  const [startedAt, setStartedAt] = useState(() => new Date().toISOString());
+  const [createKey, setCreateKey] = useState(() => newIdempotencyKey());
   const [loading, setLoading] = useState(true);
   const [encounterType, setEncounterType] = useState<EncounterType>("consultation");
   const [chiefComplaint, setChiefComplaint] = useState("");
   const [status, setStatus] = useState<ConsultationStatus>("draft");
   const [saving, setSaving] = useState(false);
   const [completing, setCompleting] = useState(false);
-  const [soap, setSoap] = useState<SoapNote>({
-    subjective: "",
-    objective: "",
-    assessment: "",
-    plan: "",
-  });
+  const [soap, setSoap] = useState<SoapNote>(EMPTY_SOAP);
   const [noteStatus, setNoteStatus] = useState<NoteStatus>("pending");
   const [conflict, setConflict] = useState<UpdateEncounterInput | null>(null);
   const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
   const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "failed">("idle");
+  const autoSaveStatusRef = useRef(autoSaveStatus);
+  useEffect(() => {
+    autoSaveStatusRef.current = autoSaveStatus;
+  }, [autoSaveStatus]);
   const hydrated = useRef(false);
 
   const fingerprint = useMemo(
@@ -62,13 +63,17 @@ export function useConsultation(context: EncounterContext) {
     void getEncounterForVisit(context.visit_id, context.patient_id)
       .then((existing) => {
         if (cancelled) return;
-        if (!existing) {
+        // On a ward round the doctor goes on with their own open note. Anything
+        // else on this visit is finished or a colleague's, so a new one starts.
+        const ownOpenNote =
+          existing && !existing.ended_at && existing.provider_user_id === context.provider_user_id;
+        if (!existing || (context.ward_round && !ownOpenNote)) {
+          const type: EncounterType = context.ward_round ? "ward_round" : context.emergency ? "emergency" : "consultation";
+          setEncounterType(type);
+          // The complaint from triage, for the doctor to check and save.
+          if (!context.ward_round) setChiefComplaint(context.triage_complaint ?? "");
           setLastSavedFingerprint(
-            draftFingerprint({
-              encounterType: "consultation",
-              chiefComplaint: "",
-              soap: { subjective: "", objective: "", assessment: "", plan: "" },
-            }),
+            draftFingerprint({ encounterType: type, chiefComplaint: "", soap: EMPTY_SOAP }),
           );
           return;
         }
@@ -112,7 +117,24 @@ export function useConsultation(context: EncounterContext) {
     return () => {
       cancelled = true;
     };
-  }, [context.patient_id, context.visit_id, t]);
+  }, [context.patient_id, context.provider_user_id, context.visit_id, context.ward_round, context.emergency, context.triage_complaint, t]);
+
+  /** After a finished round: an empty note for the next one. */
+  const startNextRound = useCallback(() => {
+    setEncounter(null);
+    setStartedAt(new Date().toISOString());
+    setCreateKey(newIdempotencyKey());
+    setEncounterType("ward_round");
+    setChiefComplaint("");
+    setSoap(EMPTY_SOAP);
+    setNoteStatus("pending");
+    setConflict(null);
+    setAutoSaveStatus("idle");
+    setLastSavedFingerprint(
+      draftFingerprint({ encounterType: "ward_round", chiefComplaint: "", soap: EMPTY_SOAP }),
+    );
+    setStatus("draft");
+  }, []);
 
   const patchSoap = useCallback(
     (patch: Partial<SoapNote>) => setSoap((previous) => ({ ...previous, ...patch })),
@@ -197,7 +219,9 @@ export function useConsultation(context: EncounterContext) {
     if (!dirty || loading || saving || completing || conflict || chiefComplaint.trim() === "") {
       return;
     }
-    setAutoSaveStatus("pending");
+    // Only when it changes: setting it again on every key made React stop with
+    // "maximum update depth" and drop a letter when somebody typed very fast.
+    if (autoSaveStatusRef.current !== "pending") setAutoSaveStatus("pending");
     const timer = window.setTimeout(() => {
       void saveEncounter(true);
     }, 3_000);
@@ -211,13 +235,13 @@ export function useConsultation(context: EncounterContext) {
       const completed = await completeEncounter(encounter, new Date().toISOString());
       setEncounter(completed);
       setStatus("completed");
-      toast.success(t("doctor.toast.consultationCompleted"));
+      toast.success(t(encounterType === "ward_round" ? "doctor.toast.wardRoundCompleted" : "doctor.toast.consultationCompleted"));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("doctor.toast.completeConsultationFailed"));
     } finally {
       setCompleting(false);
     }
-  }, [encounter, t]);
+  }, [encounter, encounterType, t]);
 
   return {
     encounter,
@@ -234,6 +258,7 @@ export function useConsultation(context: EncounterContext) {
     canWriteChildren,
     saveEncounter,
     complete,
+    startNextRound,
     soap,
     patchSoap,
     noteStatus,

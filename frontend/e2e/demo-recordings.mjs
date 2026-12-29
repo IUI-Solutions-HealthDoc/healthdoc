@@ -33,7 +33,7 @@ async function login(page, role) {
   await page.waitForSelector("button:not([disabled])", { timeout: 30_000 });
   const clicked = await page.evaluate(() => {
     const button = [...document.querySelectorAll("button")].find((candidate) =>
-      candidate.textContent?.includes("Sign in with Keycloak"),
+      candidate.textContent?.includes("Sign in to HealthDoc"),
     );
     button?.click();
     return Boolean(button);

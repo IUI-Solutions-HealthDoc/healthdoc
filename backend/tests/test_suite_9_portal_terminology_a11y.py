@@ -260,7 +260,7 @@ async def test_patient_portal_released_documents_query_and_details(db, suite_9_s
         is_current=True,
         findings="Cardiothoracic ratio normal. Clear lung fields. No focal consolidation.",
         impression="Normal chest radiograph. No acute cardiopulmonary pathology.",
-        status="signed",
+        status="final",
         created_by=user_id,
     )
     db.add(rad_report)
@@ -384,7 +384,9 @@ async def test_patient_portal_released_documents_query_and_details(db, suite_9_s
     )
     assert lab_detail.document_type == "lab_report"
     assert lab_detail.content["accession_number"] == "ACC-L-9001"
-    assert lab_detail.content["result_data"]["total_cholesterol"] == 195
+    assert ("total_cholesterol", "195") in {
+        (row["name"], row["value"]) for row in lab_detail.content["rows"]
+    }
 
     # TEST: Detail View for Radiology Report
     rad_detail = await get_my_document_detail(

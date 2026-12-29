@@ -49,7 +49,7 @@ export async function login(browser, username) {
   loginPage.on("response", capture);
   try {
     await loginPage.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    await click(loginPage, "Sign in with Keycloak");
+    await click(loginPage, "Sign in to HealthDoc");
     await loginPage.waitForSelector("#username");
     await loginPage.type("#username", username);
     await loginPage.type("#password", "devpass");

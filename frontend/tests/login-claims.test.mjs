@@ -18,8 +18,8 @@ test("rendered auth banner does not imply certification or configured optional s
   ).default);
   const text = content(ui.render({ children: "Login form" }));
   assertEvidenceBoundCopy(text);
-  assert.match(text, /M1\/M2\/M3 sandbox verification in progress/);
-  assert.match(text, /Imaging integration requires facility setup/);
+  assert.match(text, /Tested on the ABDM sandbox, certification in progress/);
+  assert.match(text, /X-ray and scan requests, images and reports/);
   assert.match(text, /Login form/);
 });
 
@@ -45,7 +45,7 @@ test("rendered sign-in keeps the real identity flow without unsupported complian
   const tree = ui.render({});
   assertEvidenceBoundCopy(content(tree));
   const button = nodes(tree).find((node) => node.type === "button");
-  assert.equal(content(button), "Sign in with Keycloak");
+  assert.equal(content(button), "Sign in to HealthDoc");
   assert.equal(button.props.disabled, false);
   assert.deepEqual(calls, [], "Rendering the page must not start a login");
 });

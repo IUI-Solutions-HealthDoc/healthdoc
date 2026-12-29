@@ -1,4 +1,5 @@
 import { api, newIdempotencyKey } from "@/lib/api";
+import type { MessageKey } from "@/lib/i18n";
 
 export interface EmergencyPatientInput {
   full_name?: string;
@@ -49,6 +50,38 @@ export function registerEmergencyPatient(
   });
 }
 
+/** One chart on the supervisor's identity page. Mirrors backend IdentityCase. */
+export interface IdentityCase {
+  patient_id: string;
+  thid: string | null;
+  uhid: string | null;
+  full_name: string;
+  sex: string | null;
+  age_years: number | null;
+  registered_at: string;
+  promotion: {
+    id: string;
+    status: string;
+    reason: string | null;
+    requested_by_name: string | null;
+    requested_at: string;
+    approved_by_name: string | null;
+    approved_at: string | null;
+    can_approve: boolean;
+    can_unmerge: boolean;
+  } | null;
+}
+
+export interface IdentityCases {
+  to_request: IdentityCase[];
+  pending: IdentityCase[];
+  approved: IdentityCase[];
+}
+
+export function listIdentityCases(): Promise<IdentityCases> {
+  return api<IdentityCases>("/emergency/patients/identity-cases");
+}
+
 /** Supervisor A: open a pending THID→UHID promotion (maker). */
 export function requestThidPromotion(
   patientId: string,
@@ -96,6 +129,24 @@ export interface EmergencyWorklistItem {
   visit_type: string;
   /** Open longer than 24 h: shown apart for review, never auto-closed. */
   stale?: boolean;
+  /** From triage; null until a nurse has triaged the patient. */
+  acuity_level?: EmergencyAcuity | null;
+  chief_complaint?: string | null;
+}
+
+export const ACUITY_BADGE_KEYS = {
+  resuscitation: "emergency.acuityBadgeP1",
+  emergent: "emergency.acuityBadgeP2",
+  urgent: "emergency.acuityBadgeP3",
+  non_urgent: "emergency.acuityBadgeP4",
+} as const satisfies Record<EmergencyAcuity, MessageKey>;
+
+const ACUITY_ORDER: EmergencyAcuity[] = ["resuscitation", "emergent", "urgent", "non_urgent"];
+
+/** Most urgent first; not triaged yet comes before "urgent", since nobody has looked. */
+export function byUrgency(a: EmergencyWorklistItem, b: EmergencyWorklistItem): number {
+  const rank = (item: EmergencyWorklistItem) => (item.acuity_level ? ACUITY_ORDER.indexOf(item.acuity_level) : 1.5);
+  return rank(a) - rank(b) || a.arrival_time.localeCompare(b.arrival_time);
 }
 
 export function listEmergencyWorklist(): Promise<EmergencyWorklistItem[]> {

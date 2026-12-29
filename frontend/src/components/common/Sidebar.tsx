@@ -264,7 +264,9 @@ const NAV_ITEMS: readonly NavItem[] = [
     areaByRole: { [ROLES.ADMIN]: "hospital_services" },
     roles: [ROLES.PHARMACIST, ROLES.ADMIN],
   },
-  { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical", roles: [ROLES.PHARMACIST, ROLES.HOD],
+  { href: "/inventory", labelKey: "sidebar.inventory", icon: Package, area: "clinical",
+    areaByRole: { [ROLES.ADMIN]: "hospital_services" },
+    roles: [ROLES.PHARMACIST, ROLES.HOD, ROLES.ADMIN],
     // A head of department gets only the indents there, and the page is titled so.
     labelKeyByRole: { [ROLES.HOD]: "sidebar.departmentIndents" } },
   // Patient portal

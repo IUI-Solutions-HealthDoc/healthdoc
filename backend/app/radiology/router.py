@@ -28,6 +28,7 @@ from app.files.minio_client import ensure_bucket, get_minio_client
 from app.files.scanner import require_clean
 from app.files.service import INFECTED_FILE, MAX_FILE_SIZE_BYTES, sniff_content_type
 from app.orders.models import Order
+from app.orders.progress import close_order_if_fulfilled
 from app.radiology.fhir import build_diagnostic_report_bundle
 from app.radiology.models import RadiologyAttachment, RadiologyOrderItem, RadiologyReport
 from app.radiology.schemas import (
@@ -674,6 +675,7 @@ async def sign_off_radiology_report(
                             new_value={"version": new_report.version, "status": "final",
                                        "drafted_by": str(current.created_by)})
     await db.flush()
+    await close_order_if_fulfilled(db, item.order_id, actor_id=current_db_user.id)
     await db.refresh(new_report)
 
     from app.integrations.abdm.hip.publisher import publish_order_document

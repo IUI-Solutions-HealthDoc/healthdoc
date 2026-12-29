@@ -198,9 +198,13 @@ async def publish_released_document(
 
 async def publish_encounter(db: AsyncSession, encounter: Encounter, actor_id: uuid.UUID) -> None:
     visit = await db.get(Visit, encounter.visit_id)
-    await publish_document(
-        db, kind="encounter", source_id=encounter.id, visit=visit, actor_id=actor_id
-    )
+    # A ward round isn't an outpatient consultation, the record type this kind
+    # is shared as. The stay reaches the patient as its discharge summary; the
+    # round's prescriptions and readings below are shared as usual.
+    if encounter.encounter_type != "ward_round":
+        await publish_document(
+            db, kind="encounter", source_id=encounter.id, visit=visit, actor_id=actor_id
+        )
     prescriptions = (
         (
             await db.execute(

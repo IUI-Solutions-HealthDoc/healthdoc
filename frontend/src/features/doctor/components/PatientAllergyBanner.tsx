@@ -23,7 +23,11 @@ import type { Allergy } from "../types";
  * An allergy with no ingredient_code is called out explicitly, because it
  * cannot be matched automatically and silence would read as "checked and clear".
  */
-export function PatientAllergyBanner({ patientId }: { patientId: string }) {
+export function PatientAllergyBanner({ patientId, canRecord = true }: {
+  patientId: string;
+  /** False where the signed-in role may read allergies but not add one (pharmacist). */
+  canRecord?: boolean;
+}) {
   const { t } = useLocale();
   const [allergies, setAllergies] = React.useState<Allergy[]>([]);
   const [loaded, setLoaded] = React.useState(false);
@@ -53,22 +57,22 @@ export function PatientAllergyBanner({ patientId }: { patientId: string }) {
     };
   }, [patientId, reloadKey, t]);
 
-  // The banner sits on the doctor's consultation; POST /allergies allows
-  // doctor, nurse and admin, and the server remains the authority.
-  const action = adding ? (
+  // Shown wherever a medicine is prescribed, dispensed or given. POST /allergies
+  // allows doctor, nurse and admin, and the server remains the authority.
+  const action = !canRecord ? null : adding ? (
       <RecordAllergyForm
         patientId={patientId}
         onCancel={() => setAdding(false)}
         onSaved={(a) => {
           setAdding(false);
-          toast.success(`Allergy recorded: ${a.substance_text}`);
+          toast.success(t("doctor.toastAllergyRecorded", { substance: a.substance_text }));
           setReloadKey((k) => k + 1);
         }}
       />
     ) : (
       <Box sx={{ mt: 1 }}>
         <Button variant="outlined" size="small" onClick={() => setAdding(true)}>
-          + Record allergy
+          {t("doctor.ui.recordAllergyButton")}
         </Button>
       </Box>
     );

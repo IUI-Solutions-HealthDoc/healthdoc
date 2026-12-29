@@ -74,6 +74,40 @@ class PromotionOut(BaseModel):
     unmerge_reason: str | None
 
 
+class PromotionCase(BaseModel):
+    """The latest promotion of one chart, with names instead of ids."""
+
+    id: uuid.UUID
+    status: str
+    reason: str | None = None
+    requested_by_name: str | None = None
+    requested_at: datetime
+    approved_by_name: str | None = None
+    approved_at: datetime | None = None
+    #: Maker-checker, decided here so the screen can say it before the click.
+    can_approve: bool
+    can_unmerge: bool
+
+
+class IdentityCase(BaseModel):
+    """A chart on a temporary number, or one that was given a permanent UHID."""
+
+    patient_id: uuid.UUID
+    thid: str | None = None
+    uhid: str | None = None
+    full_name: str
+    sex: str | None = None
+    age_years: int | None = None
+    registered_at: datetime
+    promotion: PromotionCase | None = None
+
+
+class IdentityCases(BaseModel):
+    to_request: list[IdentityCase]
+    pending: list[IdentityCase]
+    approved: list[IdentityCase]
+
+
 class EmergencyWorklistItem(BaseModel):
     """Active emergency arrival item for clinicians without requiring an OPD token."""
     model_config = ConfigDict(from_attributes=True)
@@ -93,6 +127,9 @@ class EmergencyWorklistItem(BaseModel):
     #: closed. Shown apart for review; never closed automatically, since
     #: whether the patient was treated is a clinical record, not a timer.
     stale: bool = False
+    #: From triage. None until a nurse has triaged the patient.
+    acuity_level: str | None = None
+    chief_complaint: str | None = None
 
 
 # ---------------------------------------------------------------------------

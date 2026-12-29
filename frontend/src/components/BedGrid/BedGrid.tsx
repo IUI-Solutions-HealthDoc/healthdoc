@@ -7,12 +7,15 @@ type BedGridProps = {
   /** Highlights the selected bed. Used as a bed picker in the admission and transfer forms. */
   selectedBedId?: string | null;
   onBedClick?: (bed: Bed) => void;
+  /** Ward names by id. Given when the beds come from several wards, whose bed numbers repeat. */
+  wardNames?: Record<string, string>;
 };
 
 export default function BedGrid({
   beds,
   selectedBedId = null,
   onBedClick,
+  wardNames,
 }: BedGridProps) {
   const { t } = useLocale();
   if (beds.length === 0) {
@@ -24,8 +27,11 @@ export default function BedGrid({
   }
 
   const selectable = typeof onBedClick === "function";
-  const sortedBeds = [...beds].sort((a, b) =>
-    a.bed_number.localeCompare(b.bed_number, undefined, { numeric: true, sensitivity: "base" }),
+  const wardOf = (bed: Bed) => (bed.ward_id ? wardNames?.[bed.ward_id] : undefined) ?? "";
+  const sortedBeds = [...beds].sort(
+    (a, b) =>
+      wardOf(a).localeCompare(wardOf(b)) ||
+      a.bed_number.localeCompare(b.bed_number, undefined, { numeric: true, sensitivity: "base" }),
   );
 
   return (
@@ -68,7 +74,10 @@ export default function BedGrid({
               .join(" ")}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold">{bed.bed_number}</h3>
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold">{bed.bed_number}</h3>
+                {wardOf(bed) ? <p className="break-words text-xs text-muted-foreground">{wardOf(bed)}</p> : null}
+              </div>
 
               <span
                 className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${BED_STATUS_STYLES[effectiveStatus]}`}

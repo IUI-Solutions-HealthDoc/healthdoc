@@ -11,6 +11,9 @@ export interface StructuredResultFormProps {
   initialRemarks?: string;
   onSubmit: (resultData: Record<string, unknown>, remarks: string) => Promise<void>;
   busy?: boolean;
+  /** Replaces the first-entry wording when a released result is corrected. */
+  submitLabel?: string;
+  disabled?: boolean;
 }
 
 type ClinicalFlag = "normal" | "abnormal_low" | "abnormal_high" | "critical_low" | "critical_high";
@@ -53,6 +56,8 @@ export default function StructuredResultForm({
   initialRemarks = "",
   onSubmit,
   busy = false,
+  submitLabel,
+  disabled = false,
 }: StructuredResultFormProps) {
   const { t } = useLocale();
 
@@ -250,7 +255,7 @@ export default function StructuredResultForm({
       <div className="flex items-center justify-end gap-3 pt-2">
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || disabled}
           className={`rounded-md px-4 py-2 font-medium text-white shadow-sm disabled:opacity-50 ${
             hasCritical ? "bg-red-600 hover:bg-red-700" : "bg-primary hover:bg-primary/90"
           }`}
@@ -259,7 +264,7 @@ export default function StructuredResultForm({
             ? t("lab.structured.saving")
             : hasCritical
               ? t("lab.structured.saveWithAlert")
-              : t("lab.structured.savePreliminary")}
+              : submitLabel ?? t("lab.structured.savePreliminary")}
         </button>
       </div>
     </form>

@@ -223,7 +223,9 @@ export function MisDashboard() {
       <Box
         sx={{
           position: "relative",
-          overflow: "hidden",
+          // "hidden" can still be scrolled sideways by the browser, which cut
+          // off the first letters of the title.
+          overflow: "clip",
           borderRadius: "20px",
           border: `1px solid ${meridian.border}`,
           background: `linear-gradient(135deg, #001f54 0%, #0a3a6e 48%, #1a5678 100%)`,

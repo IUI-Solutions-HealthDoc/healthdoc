@@ -412,6 +412,8 @@ class PatientSearchResult(BaseModel):
     # first; a mobile hit whose name and DOB also match says so (QA 10 Oct).
     matched_fields: list[str] = Field(default_factory=list)
     merged_from_uhid: str | None = None
+    # Lets the desk show the face beside the name; the image is read separately.
+    photo_file_id: uuid.UUID | None = None
 
 
 class PatientSearchResponse(BaseModel):

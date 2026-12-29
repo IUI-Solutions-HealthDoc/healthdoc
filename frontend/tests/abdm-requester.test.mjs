@@ -4,6 +4,8 @@ import { compile, componentHarness, nodes, content, flush } from "./helpers/comp
 import { userFacingApiError } from "../src/lib/api-error-policy.mjs";
 import { translate } from "./helpers/i18n-stub.mjs";
 
+const formatAbha = compile(new URL("../src/lib/format-abha.ts", import.meta.url), {});
+
 const { validateUserProfile } = compile(new URL("../src/features/admin/validation.ts", import.meta.url), {
   "./constants": {}, "./role-policy": {},
 });
@@ -43,7 +45,7 @@ for (const ready of [false, undefined, true]) {
       "./api": { HI_TYPES: ["WellnessRecord"], PURPOSES: ["CAREMGT", "PATRQT", "BTG"], loadWorkspace: async () => workspace, askConsent: async (...args) => { calls.push(args); }, askRecords: async () => assert.fail("Unexpected records request") },
       "./ExternalRecordViewer": { ExternalRecordViewer: "viewer" },
       "./DocumentSharing": { DocumentSharing: "sharing" }, "./labels": labels,
-      "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/sex-label": { sexLabel: (_t, value) => value ?? "—" },
+      "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/format-abha": formatAbha, "@/lib/sex-label": { sexLabel: (_t, value) => value ?? "—" },
     }).AbdmWorkspace);
     let tree = ui.render({});
     const inputs = nodes(tree).filter((n) => n.type === "input");
@@ -107,7 +109,7 @@ async function listed(t, request) {
     "./api": { HI_TYPES: ["Prescription"], PURPOSES: ["CAREMGT"], loadWorkspace: async () => workspace, askConsent: async () => {}, askRecords: async () => {} },
     "./ExternalRecordViewer": { ExternalRecordViewer: "viewer" },
     "./DocumentSharing": { DocumentSharing: "sharing" }, "./labels": labels,
-      "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/sex-label": { sexLabel: (_t, value) => value ?? "—" },
+      "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/format-abha": formatAbha, "@/lib/sex-label": { sexLabel: (_t, value) => value ?? "—" },
   }).AbdmWorkspace);
   let tree = ui.render({});
   const inputs = nodes(tree).filter((n) => n.type === "input");
@@ -164,7 +166,7 @@ test("the search refuses a missing or future date of birth itself, without a bro
     "@/features/receptionist/api": { searchPatients: async (query) => { searches.push(query); return { items: [] }; } },
     "@/lib/api": { getUserFacingError: (_, fallback) => fallback, newIdempotencyKey: () => "k", formatDateTime: (iso) => iso },
     "./api": { HI_TYPES: [], PURPOSES: [] }, "./ExternalRecordViewer": {}, "./DocumentSharing": {}, "./labels": labels,
-    "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/sex-label": {},
+    "@/lib/dates": { localToday: () => "2026-12-28" }, "@/lib/format-abha": formatAbha, "@/lib/sex-label": {},
   }).AbdmWorkspace);
   const submit = async () => {
     const form = nodes(ui.render({})).find((n) => n.type === "form");

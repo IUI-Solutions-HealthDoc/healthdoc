@@ -27,6 +27,7 @@ import type {
 import { ApiError, apiErrorCode, formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { formatQuantity } from "@/lib/format-quantity";
+import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
 import { useLocale, translate } from "@/lib/i18n";
 
 interface LineDraft {
@@ -78,6 +79,7 @@ function DispenseLine({
   alreadyDispensed,
   course,
   disabled,
+  stockVersion,
   onControlledFlag,
   onChange,
 }: {
@@ -86,6 +88,8 @@ function DispenseLine({
   alreadyDispensed?: string;
   course?: string;
   disabled?: boolean;
+  /** Changes with every supply, so the stock shown is the stock left. */
+  stockVersion: number;
   onControlledFlag: (itemId: string, controlled: boolean) => void;
   onChange: (patch: Partial<LineDraft>) => void;
 }) {
@@ -116,7 +120,7 @@ function DispenseLine({
     return () => {
       cancelled = true;
     };
-  }, [item.id, item.medicine_item_id, item.medicine_name, onControlledFlag]);
+  }, [item.id, item.medicine_item_id, item.medicine_name, onControlledFlag, stockVersion]);
 
   useEffect(() => {
     const term = draft.substituteTerm.trim();
@@ -618,6 +622,9 @@ function Dispense() {
               <p className="text-danger">{t("pharmacy.dispense.patientUnknown")}</p>
             )}
             <div className="mt-2"><PaediatricDoseNotice ageYears={prescription.patient_age_years} /></div>
+            <div className="mt-3">
+              <PatientAllergyBanner key={prescription.patient_id} patientId={prescription.patient_id} canRecord={false} />
+            </div>
             {prescription.notes ? (
               <p className="mt-2">
                 {t("pharmacy.dispense.notes")} {prescription.notes}
@@ -660,6 +667,7 @@ function Dispense() {
                   alreadyDispensed={priorQty}
                   course={history?.course_by_item?.[item.id]}
                   disabled={itemClosed}
+                  stockVersion={result?.version ?? 0}
                   onControlledFlag={handleControlledFlag}
                   onChange={(patch) => updateDraft(item.id, patch)}
                 />

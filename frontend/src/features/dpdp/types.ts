@@ -31,6 +31,7 @@ export interface Dpo {
   id: string;
   facility_id: string;
   user_id: string;
+  user_name: string | null;
   appointed_at: string;
   /**
    * Whether the contact is published to data principals.
@@ -48,6 +49,13 @@ export interface Dpo {
   created_at: string;
 }
 
+/** Staff who can be appointed: no patient logins, no platform accounts. */
+export interface DpoCandidate {
+  id: string;
+  full_name: string;
+  designation: string | null;
+}
+
 export interface AppointDpoInput {
   user_id: string;
   /** Set when succeeding a sitting DPO, so the handover is recorded rather
@@ -61,6 +69,8 @@ export interface Grievance {
   id: string;
   grievance_number: string;
   patient_id: string;
+  patient_name: string | null;
+  patient_uhid: string | null;
   facility_id: string;
   grievance_type: GrievanceType;
   description: string;

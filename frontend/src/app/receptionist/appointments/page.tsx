@@ -437,7 +437,7 @@ export default function AppointmentsPage() {
               type="button"
               onClick={() => setBooking(true)}
               disabled={referenceState !== "ready"}
-              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="mt-4 inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
               {t("receptionist.bookAppointment")}

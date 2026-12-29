@@ -47,9 +47,12 @@ from app.common.sse import (
 from app.diagnostics.service import resolve_processing
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.orders.models import Order
+from app.orders.progress import close_order_if_fulfilled
 from app.pathology.models import CriticalAlert, LabAnalyte, LabOrderItem, LabResult, LabSpecimenEvent
 from app.users.models import User
 from app.pathology.analyte_service import evaluate_result_analytes, get_analytes_for_test
+from app.pathology.result_rows import result_rows
+from app.pathology.test_codes import derive_test_code, resolve_test_code
 from app.pathology.schemas import (
     CriticalAlertAcknowledgeRequest,
     CriticalAlertListOut,
@@ -192,7 +195,9 @@ async def create_lab_order_item(
     item = LabOrderItem(
         order_id=order_id,
         accession_number=accession_number,
-        test_code=payload.test_code,
+        test_code=await resolve_test_code(
+            db, current_db_user.facility_id, test_code=payload.test_code, test_name=payload.test_name,
+        ),
         test_name=payload.test_name,
         sample_type=payload.sample_type,
         department_id=payload.department_id,
@@ -581,6 +586,13 @@ async def get_test_analytes(
     analytes = await get_analytes_for_test(
         db, test_code, patient_sex=sex, patient_age_days=age_days
     )
+    if not analytes:
+        # An order from before codes were derived is asked for by its name.
+        known = derive_test_code(test_code)
+        if known and known != test_code:
+            analytes = await get_analytes_for_test(
+                db, known, patient_sex=sex, patient_age_days=age_days
+            )
     return LabAnalyteListOut(items=[LabAnalyteOut.model_validate(a) for a in analytes])
 
 
@@ -759,7 +771,7 @@ async def enter_result(
     try:
         evaluated_data, flagged = await evaluate_result_analytes(
             db,
-            item.test_code,
+            item.test_code or derive_test_code(item.test_name),
             payload.result_data,
             patient_sex=p_sex,
             patient_age_days=p_age_days,
@@ -842,6 +854,7 @@ async def verify_result(
                             action="verify", actor_id=current_db_user.id,
                             facility_id=current_db_user.facility_id)
     await db.flush()
+    await close_order_if_fulfilled(db, item.order_id, actor_id=current_db_user.id)
     await db.refresh(current)
 
     from app.integrations.abdm.hip.publisher import publish_order_document
@@ -886,7 +899,7 @@ async def amend_result(
     try:
         evaluated_data, flagged = await evaluate_result_analytes(
             db,
-            item.test_code,
+            item.test_code or derive_test_code(item.test_name),
             dict(raw_next),
             patient_sex=p_sex,
             patient_age_days=p_age_days,
@@ -989,7 +1002,7 @@ async def ingest_lis_result(
     try:
         evaluated_data, flagged = await evaluate_result_analytes(
             db,
-            item.test_code,
+            item.test_code or derive_test_code(item.test_name),
             dict(payload.results),
             patient_sex=p_sex,
             patient_age_days=p_age_days,
@@ -1055,30 +1068,15 @@ async def get_printable_lab_report(
     patient = await db.get(Patient, order.patient_id) if order and order.patient_id else None
     facility = await db.get(Facility, current_db_user.facility_id)
 
-    analytes = (current.result_data or {}).get("_analytes")
     rows_html = []
-    if isinstance(analytes, dict) and analytes:
-        for code, info in analytes.items():
-            if not isinstance(info, dict):
-                continue
-            ref = "—"
-            if info.get("reference_low") is not None or info.get("reference_high") is not None:
-                ref = f"{info.get('reference_low', '')} – {info.get('reference_high', '')}".strip(" –")
-            flag = str(info.get("flag", "normal"))
-            badge = "" if flag == "normal" else f" <strong>[{html_escape(flag.upper())}]</strong>"
-            rows_html.append(
-                f"<tr><td>{html_escape(str(info.get('analyte_name', code)))}</td>"
-                f"<td>{html_escape(str(info.get('value', '')))}{badge}</td>"
-                f"<td>{html_escape(str(info.get('unit') or '—'))}</td>"
-                f"<td>{html_escape(ref)}</td></tr>"
-            )
-    else:
-        for k, v in (current.result_data or {}).items():
-            if str(k).startswith("_"):
-                continue
-            rows_html.append(
-                f"<tr><td>{html_escape(str(k))}</td><td>{html_escape(str(v))}</td><td>—</td><td>—</td></tr>"
-            )
+    for row in result_rows(current.result_data):
+        badge = f" <strong>[{html_escape(row['flag'].replace('_', ' ').upper())}]</strong>" if row["flag"] else ""
+        rows_html.append(
+            f"<tr><td>{html_escape(row['name'])}</td>"
+            f"<td>{html_escape(row['value'] or '—')}{badge}</td>"
+            f"<td>{html_escape(row['unit'] or '—')}</td>"
+            f"<td>{html_escape(row['reference_range'] or '—')}</td></tr>"
+        )
 
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lab Report {html_escape(item.accession_number)}</title>

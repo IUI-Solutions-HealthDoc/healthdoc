@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -11,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
-from app.common.enums import GrievanceStatus
+from app.common.enums import GrievanceStatus, GrievanceType
 from app.dpdp.models import (
     ConsentManager,
     DataProtectionOfficer,
@@ -28,6 +29,11 @@ from app.dpdp.schemas import (
 from app.opd.service import _business_date
 from app.patients.models import Patient
 from app.users.models import Facility, User
+
+#: The longest a hospital may take to answer, DPDP Rules 2025, rule 14(3).
+GRIEVANCE_RESPONSE_DAYS = 90
+#: Concerns one patient may have open from the portal at a time.
+MAX_OPEN_PATIENT_CONCERNS = 5
 
 
 class DpoNotFound(Exception):
@@ -77,6 +83,88 @@ async def _facility_user(
     if user is None:
         raise ResourceNotFound("user_not_found")
     return user
+
+
+async def staff_names(
+    db: AsyncSession, user_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    rows = await db.execute(
+        select(User.id, User.full_name).where(User.id.in_(set(user_ids)))
+    )
+    return {user_id: name for user_id, name in rows.all()}
+
+
+async def patient_labels(
+    db: AsyncSession, patient_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, tuple[str, str | None]]:
+    rows = await db.execute(
+        select(Patient.id, Patient.full_name, Patient.uhid, Patient.thid).where(
+            Patient.id.in_(set(patient_ids))
+        )
+    )
+    return {pid: (name, uhid or thid) for pid, name, uhid, thid in rows.all()}
+
+
+async def dpo_candidates(
+    db: AsyncSession, *, facility_id: uuid.UUID, not_staff: frozenset[str]
+) -> list[User]:
+    """Active staff by name. `not_staff` holds the accounts of patients and of
+    the platform, which live in the same table."""
+    rows = await db.execute(
+        select(User)
+        .where(User.facility_id == facility_id, User.is_active.is_(True))
+        .order_by(func.lower(User.full_name), User.id)
+    )
+    return [user for user in rows.scalars() if user.keycloak_sub not in not_staff]
+
+
+async def raise_patient_concern(
+    db: AsyncSession,
+    *,
+    patient_id: uuid.UUID,
+    facility_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    grievance_type: GrievanceType,
+    description: str,
+) -> PatientGrievance:
+    """A concern the patient raises in the portal, on the hospital's register."""
+    # Two requests at once would both count four open ones.
+    await db.execute(select(Patient.id).where(Patient.id == patient_id).with_for_update())
+    still_open = await db.scalar(
+        select(func.count())
+        .select_from(PatientGrievance)
+        .where(
+            PatientGrievance.patient_id == patient_id,
+            PatientGrievance.status.in_(
+                (GrievanceStatus.PENDING.value, GrievanceStatus.UNDER_REVIEW.value)
+            ),
+        )
+    )
+    if (still_open or 0) >= MAX_OPEN_PATIENT_CONCERNS:
+        raise GrievanceConflict("too_many_open_concerns")
+    return await create_grievance(
+        db,
+        payload=GrievanceCreate(
+            patient_id=patient_id,
+            grievance_type=grievance_type,
+            description=description,
+            due_at=datetime.now(UTC) + timedelta(days=GRIEVANCE_RESPONSE_DAYS),
+        ),
+        facility_id=facility_id,
+        actor_id=actor_id,
+    )
+
+
+async def patient_concerns(
+    db: AsyncSession, *, patient_id: uuid.UUID
+) -> list[PatientGrievance]:
+    rows = await db.execute(
+        select(PatientGrievance)
+        .where(PatientGrievance.patient_id == patient_id)
+        .order_by(PatientGrievance.created_at.desc(), PatientGrievance.id)
+        .limit(50)
+    )
+    return list(rows.scalars())
 
 
 async def appoint_dpo(

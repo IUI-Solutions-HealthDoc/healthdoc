@@ -80,6 +80,8 @@ class DischargeRequest(BaseModel):
     discharged_at: AwareDatetime | None = None
     #: The ward confirms leaving with mandatory checklist items still open.
     acknowledge_incomplete_checklist: bool = False
+    #: The ward confirms leaving although no doctor has asked for it here.
+    acknowledge_no_doctor_decision: bool = False
 
     _discharged_not_future = field_validator("discharged_at")(_not_in_future)
 
@@ -94,6 +96,29 @@ class DischargeOut(BaseModel):
     destination_facility_id: UUID | None
     destination_facility_name: str | None
     model_config = {"from_attributes": True}
+
+
+class DischargeListItemOut(DischargeOut):
+    patient_name: str
+    patient_uhid: str | None
+    ward_name: str
+    bed_number: str
+
+
+class DoctorDecisionOut(BaseModel):
+    doctor_name: str | None
+    decided_at: datetime
+    reason: str | None
+
+
+class DischargeCheckOut(BaseModel):
+    """What to look at before confirming. Only the first two need a yes."""
+
+    #: False for a doctor, who takes the decision by discharging.
+    doctor_decision_required: bool
+    doctor_decision: DoctorDecisionOut | None
+    open_checklist_items: list[str]
+    bill_status: Literal["none", "not_issued", "unpaid", "settled"]
 
 
 class MovementOut(BaseModel):
@@ -192,6 +217,7 @@ class PendingDischargeItemOut(BaseModel):
     admitted_at: datetime
     recommended_by_id: UUID | None = None
     recommended_by_name: str | None = None
+    disposition_type: Literal["discharge", "transfer"]
     reason: str | None = None
     created_at: datetime
 
@@ -233,4 +259,5 @@ class AdmissionChartOut(BaseModel):
     medications: list[dict]
     checklist_summary: dict
     ot_cases: list[dict] = Field(default_factory=list)
+    ward_rounds: list[dict] = Field(default_factory=list)
 
