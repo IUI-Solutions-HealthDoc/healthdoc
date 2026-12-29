@@ -457,6 +457,9 @@ export default function IpdPage() {
                     <p className="text-xs text-slate-500">
                       {item.patient_uhid} · {localizeField(item.ward_name, item.ward_name_hi ?? null)} {t("ipd.bedShort")} {item.bed_number}
                     </p>
+                    {item.disposition_type === "transfer" && (
+                      <p className="mt-2 text-xs font-semibold text-amber-800">{t("ipd.dispositionTransfer")}</p>
+                    )}
                     {item.recommended_by_name && (
                       <p className="mt-2 text-xs text-slate-700">
                         <strong className="text-slate-900">{t("ipd.doctorLabel")}:</strong> {item.recommended_by_name}

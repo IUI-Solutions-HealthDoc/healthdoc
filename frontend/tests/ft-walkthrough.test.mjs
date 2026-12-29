@@ -280,3 +280,37 @@ test("a ward confirms exactly the open points the discharge form lists, read whe
   await submit();
   assert.equal(sent[1].acknowledge_incomplete_checklist, true);
 });
+
+test("on a ward round the doctor sends the patient home or on, and is never offered another bed", () => {
+  const panel = componentHarness((runtime) => compile(source("features/ipd/components/ClinicalDispositionPanel.tsx"), {
+    ...runtime,
+    ...Object.fromEntries(["Alert", "Box", "Chip", "MenuItem", "Stack", "TextField", "Typography"]
+      .map((name) => [`@mui/material/${name}`, { default: name }])),
+    "@/components/ui/Button": { Button: "button" },
+    "@/styles/theme": { meridian: {} },
+    "@/features/doctor/panelSx": { doctorPanelSx: {}, doctorButtonSx: {} },
+    "@/features/ipd/api/ipd": { getWards: async () => [] },
+    "@/features/ipd/wardEligibility": { sortWardsByEligibility: () => [] },
+  }).ClinicalDispositionPanel);
+  const offered = (context) => nodes(panel.render({ context, encounter: { id: "e" } }))
+    .filter((node) => node.type === "button").map((node) => content(node).trim());
+  const labels = (...names) => names.map((name) => translate(`ipd.disposition${name}`));
+  assert.deepEqual(offered({ ward_round: true }).slice(0, -1), labels("Discharge", "Transfer"));
+  assert.deepEqual(offered({}).slice(0, -1), labels("Admit", "Discharge", "Transfer", "FollowUp"));
+});
+
+test("the medicine chart strikes out the withdrawn dose, not the note that withdraws it", () => {
+  const types = compile(source("components/tables/EMARTable/EMARTable.types.ts"), { "@/lib/i18n": { translate } });
+  const Row = compile(source("components/tables/EMARTable/MedicationRow.tsx"), {
+    "react/jsx-runtime": jsxRuntime,
+    "./constants": compile(source("components/tables/EMARTable/constants.ts"), {}),
+    "./EMARTable.types": types,
+    "@/lib/api": { formatDateTime: String },
+    "@/lib/i18n": { useLocale: () => ({ t: translate }) },
+  }).default;
+  const badge = (medication, corrected) => nodes(Row({ medication, corrected }))
+    .find((node) => node.type === "span" && content(node) === types.MEDICATION_STATUS_LABELS[medication.status]);
+  assert.match(badge({ status: "given" }, true).props.className, /line-through/);
+  assert.doesNotMatch(badge({ status: "given" }, false).props.className, /line-through/);
+  assert.doesNotMatch(badge({ status: "entered_in_error" }, false).props.className, /line-through/);
+});

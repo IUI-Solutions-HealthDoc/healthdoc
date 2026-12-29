@@ -22,6 +22,15 @@ import type { Ward } from "@/features/nurse/components/WardSelector/WardSelector
 import { sortWardsByEligibility } from "@/features/ipd/wardEligibility";
 import { useLocale, translate } from "@/lib/i18n";
 
+export const DISPOSITION_LABELS = {
+  admit: "ipd.dispositionAdmit",
+  discharge: "ipd.dispositionDischarge",
+  transfer: "ipd.dispositionTransfer",
+  follow_up: "ipd.dispositionFollowUp",
+} as const;
+
+type DispositionType = keyof typeof DISPOSITION_LABELS;
+
 export interface ClinicalDispositionPanelProps {
   context: EncounterContext;
   encounter: ActiveEncounter;
@@ -32,9 +41,12 @@ export function ClinicalDispositionPanel({
   encounter,
 }: ClinicalDispositionPanelProps) {
   const { t, localizeField } = useLocale();
-  const [dispositionType, setDispositionType] = React.useState<
-    "admit" | "discharge" | "transfer" | "follow_up"
-  >("admit");
+  // On a ward round the patient already has a bed: the only decisions left are
+  // the two that end the stay.
+  const choices: DispositionType[] = context.ward_round
+    ? ["discharge", "transfer"]
+    : ["admit", "discharge", "transfer", "follow_up"];
+  const [dispositionType, setDispositionType] = React.useState<DispositionType>(choices[0]);
   const [priority, setPriority] = React.useState<"routine" | "urgent" | "emergency">("routine");
   const [recommendedWardId, setRecommendedWardId] = React.useState<string>("");
   const [reason, setReason] = React.useState<string>("");
@@ -122,13 +134,13 @@ export function ClinicalDispositionPanel({
         <Box>
           <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{t("ipd.dispositionTitle")}</Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.25 }}>
-            {t("ipd.dispositionSubtitle")}
+            {t(context.ward_round ? "ipd.dispositionWardRoundSubtitle" : "ipd.dispositionSubtitle")}
           </Typography>
         </Box>
         {savedDisposition && (
           <Chip
             size="small"
-            label={translate("ipd.msg.dispositionValueStatus", undefined, { value: savedDisposition.disposition_type.toUpperCase(), status: savedDisposition.status })}
+            label={t("ipd.dispositionRecordedChip", { decision: t(DISPOSITION_LABELS[savedDisposition.disposition_type]) })}
             color={savedDisposition.disposition_type === "admit" ? "primary" : "default"}
             sx={{ fontWeight: 600 }}
           />
@@ -149,21 +161,14 @@ export function ClinicalDispositionPanel({
 
       {/* Disposition Type Selection */}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-        {(
-          [
-            { key: "admit", label: t("ipd.dispositionAdmit") },
-            { key: "discharge", label: t("ipd.dispositionDischarge") },
-            { key: "transfer", label: t("ipd.dispositionTransfer") },
-            { key: "follow_up", label: t("ipd.dispositionFollowUp") },
-          ] as const
-        ).map((item) => {
-          const isSelected = dispositionType === item.key;
+        {choices.map((key) => {
+          const isSelected = dispositionType === key;
           return (
             <Button
-              key={item.key}
+              key={key}
               variant={isSelected ? "contained" : "outlined"}
               size="small"
-              onClick={() => setDispositionType(item.key)}
+              onClick={() => setDispositionType(key)}
               sx={{
                 ...doctorButtonSx,
                 textTransform: "none",
@@ -174,7 +179,7 @@ export function ClinicalDispositionPanel({
                 }),
               }}
             >
-              {item.label}
+              {t(DISPOSITION_LABELS[key])}
             </Button>
           );
         })}

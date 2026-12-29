@@ -217,6 +217,7 @@ class PendingDischargeItemOut(BaseModel):
     admitted_at: datetime
     recommended_by_id: UUID | None = None
     recommended_by_name: str | None = None
+    disposition_type: Literal["discharge", "transfer"]
     reason: str | None = None
     created_at: datetime
 

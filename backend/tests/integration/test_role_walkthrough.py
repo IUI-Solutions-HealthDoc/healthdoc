@@ -212,6 +212,30 @@ def test_a_ward_can_discharge_without_a_doctors_request_when_it_says_so(hospital
                  "AND jsonb_exists(new_value::jsonb, 'without_doctor_decision')", id=patient)
 
 
+def test_a_transfer_decided_on_the_ward_round_reaches_the_ward(hospital):
+    patient = hospital.patient()
+    visit = hospital.visit(patient)
+    admission = hospital.admit(patient, visit)
+    note = hospital.note(visit, "ward_round")["id"]
+    hospital.call("doctor", "POST", "/admissions/dispositions", 201, json={
+        "patient_id": str(patient), "visit_id": visit, "encounter_id": note,
+        "disposition_type": "transfer", "reason": "Needs a heart centre"})
+
+    [waiting] = hospital.call("nurse", "GET", "/admissions/to-discharge")
+    assert (waiting["admission_id"], waiting["disposition_type"], waiting["reason"]) == (
+        admission, "transfer", "Needs a heart centre")
+    [decision] = hospital.call("doctor", "GET", f"/admissions/dispositions?encounter_id={note}")
+    assert (decision["disposition_type"], decision["status"]) == ("transfer", "pending")
+    assert hospital.call("doctor", "GET", f"/admissions/dispositions?encounter_id={uuid.uuid4()}") == []
+
+    hospital.call("nurse", "POST", f"/admissions/{admission}/discharge", json={
+        "discharged_at": datetime.now(UTC).isoformat(), "discharge_type": "transferred",
+        "discharge_summary": "Sent on by ambulance.", "destination_facility_name": "City Heart Centre",
+        "acknowledge_incomplete_checklist": True})
+    [decision] = hospital.call("doctor", "GET", f"/admissions/dispositions?encounter_id={note}")
+    assert decision["status"] == "transferred"
+
+
 def test_a_test_ordered_by_name_gets_a_code_and_its_order_closes_with_the_result(hospital):
     patient = hospital.patient()
     visit = hospital.visit(patient)

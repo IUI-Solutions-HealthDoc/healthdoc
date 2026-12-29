@@ -211,6 +211,7 @@ export interface PendingDischargeItem {
   admitted_at: string;
   recommended_by_id?: string | null;
   recommended_by_name?: string | null;
+  disposition_type: "discharge" | "transfer";
   reason?: string | null;
   created_at: string;
 }
@@ -230,6 +231,13 @@ export async function createClinicalDisposition(data: {
     method: "POST",
     body: JSON.stringify(data),
   });
+}
+
+export async function getEncounterDispositions(encounterId: string) {
+  return api<ClinicalDisposition[]>(
+    `/admissions/dispositions?encounter_id=${encodeURIComponent(encounterId)}`,
+    { method: "GET" },
+  );
 }
 
 export async function getPendingAdmissions() {

@@ -223,9 +223,8 @@ const ROLE_DASHBOARDS = [
     dashboards: [
       {
         path: "/supervisor/merges",
-        // This workspace is intentionally mutation-driven: it cannot call an
-        // identity API until a supervisor supplies a patient or merge-log ID.
-        expectCalls: false,
+        // The list of temporary numbers waiting for a UHID loads with the page.
+        expectCalls: true,
         expectedText: "Identity merges",
         exercise: "supervisorMergeTabs",
       },
@@ -503,18 +502,31 @@ async function exercisePatientConsent(page) {
 }
 
 async function exerciseSupervisorMergeTabs(page) {
-  const steps = [["2. Approve", "Approve pending promotion"], ["3. Unmerge", "Unmerge approved promotion"]];
-  for (const [label, heading] of steps) {
+  // Each step names itself in its button (with a count once the list has
+  // loaded) and explains itself in the line below.
+  const steps = [
+    ["2. Approve", "Requests waiting for a decision."],
+    ["3. Undo", "Patients who were given a UHID."],
+    ["1. Request permanent number", "Emergency patients who still have a temporary number"],
+  ];
+  for (const [label, hint] of steps) {
     await page.evaluate((wanted) => {
       const button = [...document.querySelectorAll("#main-content button")].find(
-        (candidate) => candidate.textContent?.trim() === wanted,
+        (candidate) => candidate.textContent?.trim().startsWith(wanted),
       );
       button?.click();
     }, label);
     await page.waitForFunction(
-      (wanted) => document.querySelector("#main-content h2")?.textContent === wanted,
+      (wantedLabel, wantedHint) => {
+        const main = document.querySelector("#main-content");
+        const pressed = main?.querySelector('button[aria-pressed="true"]');
+        return Boolean(
+          pressed?.textContent?.trim().startsWith(wantedLabel) && main?.textContent?.includes(wantedHint),
+        );
+      },
       { timeout: 10_000 },
-      heading,
+      label,
+      hint,
     );
   }
 }

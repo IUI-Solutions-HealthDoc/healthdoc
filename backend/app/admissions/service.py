@@ -127,6 +127,8 @@ class ChecklistSkipReasonRequired(Exception):
 
 DISPOSITION_TYPES = ("admit", "discharge", "transfer", "follow_up")
 DISPOSITION_PRIORITIES = ("routine", "urgent", "emergency")
+# The two decisions that end an inpatient stay here.
+LEAVING_DISPOSITIONS = ("discharge", "transfer")
 
 
 class DispositionInvalid(Exception):
@@ -627,13 +629,13 @@ async def discharge_patient(
                     ClinicalDisposition.visit_id == admission.visit_id,
                     ClinicalDisposition.patient_id == admission.patient_id,
                 ),
-                ClinicalDisposition.disposition_type == "discharge",
+                ClinicalDisposition.disposition_type.in_(LEAVING_DISPOSITIONS),
                 ClinicalDisposition.status == "pending",
             )
         )
     ).scalars().all()
     for disp in pending_discharge_disps:
-        disp.status = "discharged"
+        disp.status = "transferred" if disp.disposition_type == "transfer" else "discharged"
         disp.updated_by = created_by
 
     visit = await db.get(Visit, admission.visit_id)
@@ -1015,6 +1017,21 @@ async def list_pending_admissions(
     return results
 
 
+async def list_encounter_dispositions(
+    db: AsyncSession, *, facility_id: UUID, encounter_id: UUID
+) -> list[ClinicalDisposition]:
+    """What the doctor decided in one consultation or ward round, newest first."""
+    rows = await db.execute(
+        select(ClinicalDisposition)
+        .where(
+            ClinicalDisposition.facility_id == facility_id,
+            ClinicalDisposition.encounter_id == encounter_id,
+        )
+        .order_by(ClinicalDisposition.created_at.desc())
+    )
+    return list(rows.scalars())
+
+
 async def list_pending_discharges(
     db: AsyncSession,
     *,
@@ -1029,6 +1046,7 @@ async def list_pending_discharges(
             Patient.id.label("patient_id"),
             Patient.full_name.label("patient_name"),
             Patient.uhid.label("patient_uhid"),
+            Patient.thid.label("patient_thid"),
             Ward.id.label("ward_id"),
             Ward.name.label("ward_name"),
             Ward.name_hi.label("ward_name_hi"),
@@ -1038,6 +1056,7 @@ async def list_pending_discharges(
             ClinicalDisposition.created_by.label("recommended_by_id"),
             User.full_name.label("recommended_by_name"),
             ClinicalDisposition.reason,
+            ClinicalDisposition.disposition_type,
             ClinicalDisposition.created_at,
         )
         .join(Admission, Admission.patient_id == ClinicalDisposition.patient_id)
@@ -1047,7 +1066,9 @@ async def list_pending_discharges(
         .outerjoin(User, User.id == ClinicalDisposition.created_by)
         .where(
             ClinicalDisposition.facility_id == facility_id,
-            ClinicalDisposition.disposition_type == "discharge",
+            # A transfer to another hospital also ends the stay here, so the ward
+            # has to see it in the same list.
+            ClinicalDisposition.disposition_type.in_(LEAVING_DISPOSITIONS),
             ClinicalDisposition.status == "pending",
             Admission.status == "admitted",
         )
@@ -1063,8 +1084,9 @@ async def list_pending_discharges(
         if item["admission_id"] in seen_admissions:
             continue
         seen_admissions.add(item["admission_id"])
+        thid = item.pop("patient_thid", None)
         if not item.get("patient_uhid"):
-            item["patient_uhid"] = "Pending UHID"
+            item["patient_uhid"] = thid or "Pending UHID"
         results.append(item)
     return results
 

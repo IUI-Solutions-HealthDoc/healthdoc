@@ -14,7 +14,7 @@ import Typography from "@mui/material/Typography";
 import { Button } from "@/components/ui/Button";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { meridian } from "@/styles/theme";
-import { getPendingAdmissions, type PendingAdmissionItem } from "@/features/ipd/api/ipd";
+import { getEncounterDispositions, type ClinicalDisposition } from "@/features/ipd/api/ipd";
 import { listDiagnoses } from "../api/consultation";
 import { listOrders } from "../api/orders";
 import { listPrescriptions, type SavedPrescription } from "../api/prescriptions";
@@ -33,7 +33,10 @@ import { SoapNotePanel } from "./SoapNotePanel";
 import { SpecialtyEncounterPanel } from "./SpecialtyEncounterPanel";
 import { StaleWritePanel } from "./StaleWritePanel";
 import { VitalsPanel } from "./VitalsPanel";
-import { ClinicalDispositionPanel } from "@/features/ipd/components/ClinicalDispositionPanel";
+import {
+  ClinicalDispositionPanel,
+  DISPOSITION_LABELS,
+} from "@/features/ipd/components/ClinicalDispositionPanel";
 import { useLocale } from "@/lib/i18n";
 
 export interface ConsultationWorkspaceProps {
@@ -41,10 +44,12 @@ export interface ConsultationWorkspaceProps {
 }
 
 function CompletedEncounterSummary({ context, encounter }: { context: EncounterContext; encounter: ActiveEncounter }) {
+  const { t } = useLocale();
   const [diagnoses, setDiagnoses] = useState<Array<CreateDiagnosisInput & { id: string }>>([]);
   const [orders, setOrders] = useState<PlacedOrder[]>([]);
   const [prescriptions, setPrescriptions] = useState<SavedPrescription[]>([]);
-  const [dispositions, setDispositions] = useState<PendingAdmissionItem[]>([]);
+  // null: the decision could not be read, which is not the same as none recorded.
+  const [dispositions, setDispositions] = useState<ClinicalDisposition[] | null>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -54,22 +59,18 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
       listDiagnoses(encounter.id),
       listOrders(encounter.id),
       listPrescriptions(encounter.id),
-      getPendingAdmissions(),
+      getEncounterDispositions(encounter.id),
     ])
       .then(([dxRes, ordRes, rxRes, dispRes]) => {
         if (!live) return;
         setDiagnoses(dxRes.status === "fulfilled" ? dxRes.value : []);
         setOrders(ordRes.status === "fulfilled" ? ordRes.value : []);
         setPrescriptions(rxRes.status === "fulfilled" ? rxRes.value : []);
-        if (dispRes.status === "fulfilled") {
-          setDispositions(
-            dispRes.value.filter(
-              (d) => d.encounter_id === encounter.id || d.visit_id === encounter.visit_id,
-            ),
-          );
-        } else {
-          setDispositions([]);
-        }
+        setDispositions(
+          dispRes.status === "fulfilled"
+            ? dispRes.value.filter((d) => d.status !== "cancelled")
+            : null,
+        );
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -77,7 +78,7 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
     return () => {
       live = false;
     };
-  }, [encounter.id, encounter.visit_id]);
+  }, [encounter.id]);
 
   return (
     <Box sx={{ ...doctorPanelSx, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -156,16 +157,19 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, mb: 0.5 }}>
               Clinical Disposition
             </Typography>
-            {dispositions.length === 0 ? (
+            {dispositions === null ? (
               <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                No pending admission disposition recorded for this encounter.
+                {t("doctor.summaryDispositionFailed")}
+              </Typography>
+            ) : dispositions.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
+                {t("doctor.summaryNoDisposition")}
               </Typography>
             ) : (
               <Stack spacing={0.5}>
                 {dispositions.map((disp) => (
-                  <Typography key={disp.disposition_id} sx={{ fontSize: "0.8125rem" }}>
-                    <strong>Admit</strong> ({disp.priority.toUpperCase()})
-                    {disp.recommended_ward_name ? ` → ${disp.recommended_ward_name}` : ""}
+                  <Typography key={disp.id} sx={{ fontSize: "0.8125rem" }}>
+                    <strong>{t(DISPOSITION_LABELS[disp.disposition_type])}</strong>
                     {disp.reason ? ` — ${disp.reason}` : ""}
                   </Typography>
                 ))}
@@ -339,10 +343,13 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
         </Stack>
       </Box>
       <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} aria-labelledby="complete-consultation-title">
-        <DialogTitle id="complete-consultation-title">{t("doctor.completeConfirmTitle")}</DialogTitle>
+        <DialogTitle id="complete-consultation-title">{t(encounterType === "ward_round" ? "doctor.completeWardRoundTitle" : "doctor.completeConfirmTitle")}</DialogTitle>
         <DialogContent>
           <Typography sx={{ fontSize: "0.875rem", mb: 1 }}>
-            {t("doctor.completeConfirmBody", { name: context.patient_name })}
+            {t(
+              encounterType === "ward_round" ? "doctor.completeWardRoundBody" : "doctor.completeConfirmBody",
+              { name: context.patient_name },
+            )}
           </Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
             {t("doctor.completeChiefComplaint", { complaint: chiefComplaint.trim() })}
@@ -355,7 +362,7 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
         </DialogContent>
         <DialogActions>
           <Button variant="outlined" onClick={() => setConfirmOpen(false)}>{t("common.cancel")}</Button>
-          <Button variant="contained" onClick={() => void confirmComplete()}>{t("doctor.completeConfirmAction")}</Button>
+          <Button variant="contained" onClick={() => void confirmComplete()}>{t(encounterType === "ward_round" ? "doctor.completeWardRound" : "doctor.completeConfirmAction")}</Button>
         </DialogActions>
       </Dialog>
     </Box>

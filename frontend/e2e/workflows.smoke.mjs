@@ -66,6 +66,15 @@ async function click(page, label, scope = "body") {
   }, label, scope);
 }
 
+/** The steps of the identity screen carry a count, so they match by their start. */
+async function mergeStep(page, label) {
+  await page.waitForFunction((wanted) => {
+    const button = [...document.querySelectorAll("#main-content nav button")].find((b) => b.textContent?.trim().startsWith(`${wanted} (`));
+    button?.click();
+    return Boolean(button);
+  }, { timeout: 30_000 }, label);
+}
+
 async function field(page, label, value) {
   await page.evaluate((wanted, next) => {
     const labels = [...document.querySelectorAll("#main-content label")];
@@ -478,14 +487,14 @@ const workflows = {
 
       // The maker-checker rule itself: the screen offers no approval of one's
       // own request, and the server refuses one that is sent anyway.
-      await click(page, "2. Approve");
+      await mergeStep(page, "2. Approve");
       await text(page, "You requested this. Another supervisor must approve it.");
       await record(page, { role: "supervisor", name: "Identity merges — self-approval is not offered", detail: "The supervisor who raised the request sees that another supervisor must approve it. The server's own refusal is covered by the backend tests." });
     });
 
     await withRole("dev.supervisor2", async (page) => {
       await open(page, "/supervisor/merges");
-      await click(page, "2. Approve");
+      await mergeStep(page, "2. Approve");
       await field(page, "Find by name, THID or UHID", thid);
       await click(page, "Approve");
       const approved = await responseTo(page, "POST", `/emergency/patients/promotions/${mergeLogId}/approve`, () => click(page, "Confirm and assign UHID", '[role="dialog"]'));
@@ -496,7 +505,7 @@ const workflows = {
 
     await withRole("dev.supervisor", async (page) => {
       await open(page, "/supervisor/merges");
-      await click(page, "3. Undo");
+      await mergeStep(page, "3. Undo");
       await field(page, "Find by name, THID or UHID", thid);
       await click(page, "Take back");
       await muiField(page, "Reason (required)", "Synthetic verification rollback.");

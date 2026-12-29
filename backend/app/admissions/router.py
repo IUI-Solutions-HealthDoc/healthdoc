@@ -195,6 +195,19 @@ async def create_disposition(
     return schemas.ClinicalDispositionOut.model_validate(disp)
 
 
+@router.get("/dispositions", response_model=list[schemas.ClinicalDispositionOut])
+async def list_encounter_dispositions(
+    encounter_id: uuid.UUID,
+    current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+    _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
+) -> list[schemas.ClinicalDispositionOut]:
+    items = await service.list_encounter_dispositions(
+        db, facility_id=current_db_user.facility_id, encounter_id=encounter_id
+    )
+    return [schemas.ClinicalDispositionOut.model_validate(item) for item in items]
+
+
 @router.get("/to-admit", response_model=list[schemas.PendingAdmissionItemOut])
 async def list_pending_admissions(
     current_db_user: CurrentDbUser,

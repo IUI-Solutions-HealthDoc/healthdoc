@@ -75,7 +75,7 @@ export default function MedicationRow({
 
       <td className="px-4 py-3">
         <span
-          className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${MEDICATION_STATUS_STYLES[medication.status]}`}
+          className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium ${MEDICATION_STATUS_STYLES[medication.status]} ${corrected ? "line-through opacity-60" : ""}`}
         >
           {MEDICATION_STATUS_LABELS[medication.status]}
         </span>
