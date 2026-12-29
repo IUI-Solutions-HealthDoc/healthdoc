@@ -38,6 +38,21 @@ function kindLabel(kind: string): (typeof KIND_LABEL)[keyof typeof KIND_LABEL] |
   return kind in KIND_LABEL ? KIND_LABEL[kind as keyof typeof KIND_LABEL] : null;
 }
 
+const LEFT_AS = {
+  discharged: "monitor.left.discharged",
+  dama: "monitor.left.dama",
+  deceased: "monitor.left.deceased",
+  absconded: "monitor.left.absconded",
+  transferred: "monitor.left.transferred",
+} as const;
+
+/** A discharge carries its stored code; every other event carries words already. */
+function eventDetail(event: { kind: string; detail: string | null }, t: ReturnType<typeof useLocale>["t"]): string | null {
+  return event.kind === "discharged" && event.detail && event.detail in LEFT_AS
+    ? t(LEFT_AS[event.detail as keyof typeof LEFT_AS])
+    : event.detail;
+}
+
 export function ActivityTrail({ facilityId }: { facilityId: string }) {
   const { locale, t } = useLocale();
   const [day, setDay] = useState("");
@@ -133,7 +148,7 @@ export function ActivityTrail({ facilityId }: { facilityId: string }) {
                       {event.patient}
                     </button>
                     <span>
-                      {event.detail}
+                      {eventDetail(event, t)}
                       {event.staff ? <span className="text-xs text-muted-foreground"> · {event.staff}</span> : null}
                     </span>
                   </li>

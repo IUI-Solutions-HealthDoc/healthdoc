@@ -93,7 +93,7 @@ export interface MonitorFacilityDetail {
   equipment: { name: string; category: string; location: string | null; critical: boolean; status: string; since: string; reason: string | null }[];
   equipment_total?: number | null;
   staff: { name: string; designation: string | null; department: string | null; shift: string | null; active_today: boolean; waiting: number }[];
-  wards: { ward: string; department: string | null; beds: number; occupied: number; free: number; maintenance: number }[];
+  wards: { ward: string; department: string | null; beds: number; occupied: number; free: number; cleaning: number; maintenance: number }[];
   stock_short: { item: string; strength: string | null; available: string; reorder_level: string }[];
   expiring: { item: string; batch: string; expiry: string; quantity: string }[];
   list_limit: number;

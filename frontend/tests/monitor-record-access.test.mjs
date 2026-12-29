@@ -32,6 +32,7 @@ function setup(answers) {
       "@/lib/sex-label": { sexLabel: (_t, v) => v },
       "@/lib/useRetryKey": { useRetryKey: () => ({ keyFor: () => "key-1", saved() {} }) },
       "@/features/diagnostics/OutsourcedBadge": { OutsourcedBadge: "badge" },
+      "@/features/lab/result-rows": { resultLine: () => "" },
       "../charts": { Loading: ({ error, loading }) => error ?? loading, Stat: "stat", StatGrid: "grid", whole: new Intl.NumberFormat("en-IN") },
       "../ControlRoomContext": { useControlRoom: () => ({ board, district: null, facilityId: null, setFacilityId() {}, refreshKey: 0, facilityName }) },
       "../formatters": { apiErrorCodeOf: (e) => e.code, formatDispenseStatus: (v) => v, formatMonitorError: (_e, fallback) => fallback },

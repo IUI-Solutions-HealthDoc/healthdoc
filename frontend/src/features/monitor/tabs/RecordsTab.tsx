@@ -19,6 +19,7 @@ import { useLocale } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
 import { useRetryKey } from "@/lib/useRetryKey";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
+import { resultLine } from "@/features/lab/result-rows";
 
 import { Loading, Stat, StatGrid, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
@@ -80,6 +81,10 @@ function formatVisitType(vtype: string, t: ReturnType<typeof useLocale>["t"]): s
       return t("monitor.rec.visitTypeEmergency");
     case "day_care":
       return t("monitor.rec.visitTypeDayCare");
+    case "teleconsult":
+      return t("monitor.rec.visitTypeTeleconsult");
+    case "direct_service":
+      return t("monitor.rec.visitTypeDirect");
     default:
       return vtype.replaceAll("_", " ");
   }
@@ -161,7 +166,7 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
                   <OutsourcedBadge processing={l.processing} partner={l.partner_lab} />
                   {l.result ? (
                     <div className="text-xs text-muted-foreground">
-                      {Object.entries(l.result).map(([k, v]) => `${k}: ${String(v)}`).join(" · ")}
+                      {resultLine(l.result)}
                     </div>
                   ) : null}
                 </li>

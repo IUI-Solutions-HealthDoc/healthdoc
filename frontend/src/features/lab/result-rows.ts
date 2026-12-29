@@ -60,6 +60,21 @@ export function plainResultRows(data: Record<string, unknown>): ResultRow[] {
     });
 }
 
+/** One line for a list, whichever way the lab stored it: "Hemoglobin: 6 g/dL · Platelet Count: 200 10^3/uL". */
+export function resultLine(data: Record<string, unknown>): string {
+  const analytes = data._analytes;
+  const evaluated = analytes && typeof analytes === "object" && !Array.isArray(analytes)
+    ? (analytes as Record<string, { analyte_name?: unknown; unit?: unknown }>)
+    : {};
+  return plainResultRows(data)
+    .map((row) => {
+      const known = evaluated[row.name];
+      const unit = row.unit || text(known?.unit);
+      return `${text(known?.analyte_name) || row.name}: ${row.value}${unit ? ` ${unit}` : ""}`;
+    })
+    .join(" · ");
+}
+
 export interface TypedRow {
   name: string;
   value: string;
