@@ -455,7 +455,7 @@ async def test_refused_token_keeps_the_visit_and_reports_why(db, world, fake_vis
     appt = await _book(db, world)
     result = await _check_in(db, world, appt, queue_id=queue.id)
     assert result.token_status == "not_issued"
-    assert "closed" in result.token_not_issued_reason.lower()
+    assert "paused" in result.token_not_issued_reason.lower()
     assert await db.get(Visit, result.visit_id) is not None
 
 
