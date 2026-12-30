@@ -25,7 +25,7 @@ import { getFacilityCapabilities } from "@/features/admin/api";
 import type { FacilityCapabilities } from "@/features/admin/types";
 import { localToday } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
-import { kpiGoodDirection, kpiSnapshotToMetricCardProps, kpiLabel, kpiUnit } from "@/lib/kpi";
+import { formatKpiValue, kpiGoodDirection, kpiSnapshotToMetricCardProps, kpiLabel, kpiUnit } from "@/lib/kpi";
 import { useAuth } from "@/providers/auth-provider";
 import { meridian } from "@/styles/theme";
 
@@ -95,7 +95,7 @@ export function MisDashboard() {
       code === "OPD_VISITS" ||
       code === "ED_CENSUS" ||
       code === "REVENUE_COLLECTED";
-    const formatted = isCount ? String(Math.round(abs)) : abs.toFixed(abs >= 10 ? 0 : 1);
+    const formatted = isCount ? formatKpiValue(Math.round(abs), code) : abs.toFixed(abs >= 10 ? 0 : 1);
     return t("reports.kpi.deltaVsPrior", { sign, formatted, unit });
   };
   const {

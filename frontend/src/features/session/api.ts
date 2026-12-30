@@ -53,8 +53,14 @@ export interface MyProfile extends CurrentUser {
   qualification?: string | null;
 }
 
+let running: Promise<CurrentUser> | null = null;
+
+/** The top bar, the page and its parts ask at the same moment; one request answers them all. */
 export function getMe(): Promise<CurrentUser> {
-  return api<CurrentUser>("/users/me");
+  running ??= api<CurrentUser>("/users/me").finally(() => {
+    running = null;
+  });
+  return running;
 }
 
 export function getMyProfile(): Promise<MyProfile> {

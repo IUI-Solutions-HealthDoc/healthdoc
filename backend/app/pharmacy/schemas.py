@@ -179,6 +179,9 @@ class DispenseItemOut(BaseModel):
         description="not_required | pending | approved | rejected — only substituted "
         "items are ever anything other than not_required",
     )
+    rejection_reason: str | None = Field(
+        default=None, description="What the doctor wrote when refusing the substitute"
+    )
     batches: list[BatchAllocation] = Field(
         default_factory=list, description="Which batch(es) fulfilled this item, FEFO order"
     )

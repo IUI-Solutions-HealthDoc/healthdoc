@@ -1435,7 +1435,7 @@ async def list_dispenses_for_prescription(
                     SELECT pdi.id, pdi.prescription_item_id, pdi.batch_id,
                            pdi.quantity_prescribed, pdi.quantity_dispensed,
                            pdi.is_substitute, pdi.substitute_item_id,
-                           pdi.substitute_reason, pdi.approval_status,
+                           pdi.substitute_reason, pdi.approval_status, pdi.rejection_reason,
                            ib.batch_number, ib.expiry_date
                     FROM pharmacy_dispense_items pdi
                     LEFT JOIN inventory_batches ib ON ib.id = pdi.batch_id
@@ -1462,6 +1462,7 @@ async def list_dispenses_for_prescription(
                     "substitute_item_id": r["substitute_item_id"],
                     "substitute_reason": r["substitute_reason"],
                     "approval_status": r["approval_status"] or "not_required",
+                    "rejection_reason": r["rejection_reason"],
                     "batches": [],
                 },
             )
@@ -1576,7 +1577,7 @@ async def approve_substitution(
             quantity_prescribed=item_row["quantity_prescribed"], quantity_dispensed=Decimal("0"),
             is_substitute=True, substitute_item_id=item_row["substitute_item_id"],
             substitute_reason=payload.rejection_reason, is_partial=True,
-            approval_status="rejected", batches=[],
+            approval_status="rejected", rejection_reason=payload.rejection_reason, batches=[],
         )
 
     allocations, short = await _fefo_allocate(

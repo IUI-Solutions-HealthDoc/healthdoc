@@ -35,7 +35,7 @@ export function KpiSparklineCard({ code, data, loading }: Props) {
       title={kpiLabel(code)}
       description={
         last != null
-          ? t("reports.kpi.spark.latest", { value: formatKpiValue(last), unit: unit ? ` ${unit}` : "", date: formatPeriodShort(lastPoint!.period_start) })
+          ? t("reports.kpi.spark.latest", { value: formatKpiValue(last, code), unit: unit ? ` ${unit}` : "", date: formatPeriodShort(lastPoint!.period_start) })
           : t("reports.kpi.spark.noPoints")
       }
       height={112}

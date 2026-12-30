@@ -113,10 +113,10 @@ export function KpiLatestTable({ latest, codes = CORE_KPI_CODES, loading }: Prop
                 <TableCell sx={{ fontSize: "0.875rem", fontWeight: 700, color: meridian.textPrimary }}>
                   {loading || !row
                     ? "—"
-                    : `${formatKpiValue(row.value)}${unit ? ` ${unit}` : ""}`}
+                    : `${formatKpiValue(row.value, code)}${unit ? ` ${unit}` : ""}`}
                 </TableCell>
                 <TableCell sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
-                  {row?.numerator != null ? formatKpiValue(row.numerator) : "—"}
+                  {row?.numerator != null ? formatKpiValue(row.numerator, code) : "—"}
                 </TableCell>
                 <TableCell sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
                   {row?.denominator != null ? formatKpiValue(row.denominator) : "—"}

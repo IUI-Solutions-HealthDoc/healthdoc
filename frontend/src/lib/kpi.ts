@@ -14,7 +14,7 @@ const KPI_DISPLAY: Record<string, { label: string; unit?: string }> = {
   ED_LWBS_RATE: { get label() { return translate("reports.kpi.code.edLwbsRate"); }, unit: "%" },
   BED_OCCUPANCY_RATE: { get label() { return translate("reports.kpi.code.bedOccupancyRate"); }, unit: "%" },
   LAB_TURNAROUND_HOURS: { get label() { return translate("reports.kpi.code.labTurnaroundHours"); }, unit: "hrs" },
-  REVENUE_COLLECTED: { get label() { return translate("reports.kpi.code.revenueCollected"); }, unit: "INR" },
+  REVENUE_COLLECTED: { get label() { return translate("reports.kpi.code.revenueCollected"); } },
   avg_opd_wait_minutes: { get label() { return translate("common.msg.avgOpdWait"); }, unit: "min" },
   sharp_injury_count: { get label() { return translate("common.msg.sharpInjuries"); } },
 };
@@ -47,7 +47,7 @@ export function kpiSnapshotToMetricCardProps(
 ): Pick<MetricCardProps, "label" | "value" | "unit"> {
   return {
     label: kpiLabel(snapshot.kpi_code),
-    value: formatKpiValue(snapshot.value),
+    value: formatKpiValue(snapshot.value, snapshot.kpi_code),
     unit: kpiUnit(snapshot.kpi_code),
   };
 }
@@ -60,9 +60,14 @@ export function kpiSnapshotsToChartPoints(rows: KpiSnapshot[]): KpiChartPoint[] 
 }
 
 /**
- * A KPI figure as people read it: 137, 0, 37.3 or 12,500. The stored value has
- * four decimals and a numerator can have twenty.
+ * A KPI figure as people read it: 137, 0, 37.3 or 12,500, and money as ₹12,500.
+ * The stored value has four decimals and a numerator can have twenty.
  */
-export function formatKpiValue(value: string | number): string {
+export function formatKpiValue(value: string | number, kpi_code?: string): string {
+  if (kpi_code === "REVENUE_COLLECTED") {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency", currency: "INR", minimumFractionDigits: 0, maximumFractionDigits: 2,
+    }).format(Number(value));
+  }
   return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 }).format(Number(value));
 }

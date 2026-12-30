@@ -648,6 +648,8 @@ export interface ResultWorklistItem {
   reported_at?: string;
   /** Status of this item's doctor_reviews row, absent until a review is opened. */
   review_status?: DoctorReviewStatus;
+  /** Why radiology cancelled the scan. */
+  cancel_reason?: string | null;
   /** True only when a reported lab result or radiology report carries a critical finding. */
   is_critical?: boolean;
 }
