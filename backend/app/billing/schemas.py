@@ -92,7 +92,7 @@ class InvoiceSchemeUpdate(BaseModel):
 
 
 class InvoiceDiscountUpdate(BaseModel):
-    discount_amount: Money = Field(..., ge=0)
+    discount_amount: Money = Field(..., ge=0, decimal_places=2)
     reason: GivenReason = Field(..., min_length=3, max_length=300)
 
 
@@ -144,7 +144,8 @@ class PMJAYEligibilityResponse(BaseModel):
 class PaymentCreate(BaseModel):
     """Body for POST /billing/invoices/{invoice_id}/payments."""
 
-    amount: Money = Field(..., gt=0, description="Must not exceed the invoice's remaining balance.")
+    # Two decimals or refused: the column keeps two, so 10.555 was stored as 10.56.
+    amount: Money = Field(..., gt=0, decimal_places=2, description="Must not exceed the invoice's remaining balance.")
     mode: PaymentMode
     currency: str = Field("INR", min_length=3, max_length=3)
     collected_at: str | None = Field(None, description="ISO-8601 UTC; defaults to now() if omitted.")
@@ -259,7 +260,7 @@ class InvoiceDetailOut(BaseModel):
 class RefundCreate(BaseModel):
     """Body for POST /billing/payments/{payment_id}/refunds."""
 
-    amount: Money = Field(..., gt=0, description="Must not exceed the payment's un-refunded balance.")
+    amount: Money = Field(..., gt=0, decimal_places=2, description="Must not exceed the payment's un-refunded balance.")
     reason: GivenReason = Field(..., min_length=1)
 
 

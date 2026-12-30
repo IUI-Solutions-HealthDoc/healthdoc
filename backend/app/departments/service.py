@@ -23,6 +23,24 @@ def _clamp_page_size(page_size: int) -> int:
 # DEPARTMENTS
 # --------------------------------------------------------------------------- #
 
+async def _refuse_known_name(
+    db: AsyncSession, facility_id: uuid.UUID, name: str, *, besides: uuid.UUID | None = None
+) -> None:
+    """Two departments of one name can't be told apart in any list of the app.
+
+    A closed department doesn't count, so its name can be used again.
+    """
+    statement = select(Department.id).where(
+        Department.facility_id == facility_id,
+        Department.is_active.is_(True),
+        func.lower(func.trim(Department.name)) == name.strip().lower(),
+    )
+    if besides is not None:
+        statement = statement.where(Department.id != besides)
+    if (await db.execute(statement.limit(1))).scalar_one_or_none() is not None:
+        raise HTTPException(409, f"A department named '{name.strip()}' already exists at this facility")
+
+
 async def create_department(
     db: AsyncSession, name: str, code: str, facility_id: uuid.UUID,
     name_hi: str | None = None,
@@ -37,6 +55,7 @@ async def create_department(
     ).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(409, f"Department code '{code}' already exists at this facility")
+    await _refuse_known_name(db, facility_id, name)
 
     dept = Department(
         id=uuid.uuid4(),
@@ -117,6 +136,11 @@ async def update_department(
             raise HTTPException(409, f"Department code '{code}' already exists at this facility")
         dept.code = code
 
+    # Only a new name, or opening a closed department again, can cause a clash.
+    # A clash from before this rule must not block the other fields.
+    renamed = name is not None and name.strip().lower() != (dept.name or "").strip().lower()
+    if renamed or (is_active and not dept.is_active):
+        await _refuse_known_name(db, dept.facility_id, name or dept.name, besides=dept.id)
     if name is not None:
         dept.name = name
     if update_name_hi:

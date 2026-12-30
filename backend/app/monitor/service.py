@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, delete, func, or_, select
+from sqlalchemy import and_, case, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admissions.models import Admission, Bed, Ward
@@ -24,7 +24,7 @@ from app.common.patient_scope import facility_timezone
 from app.departments.models import Department
 from app.equipment.models import Equipment
 from app.equipment.service import NOT_WORKING
-from app.integrations.abdm.hip.models import AbdmCareContext
+from app.integrations.abdm.hip.models import AbdmCareContextLink
 from app.integrations.abdm.models import ScanShareTicket
 from app.inventory.models import InventoryBatch, InventoryItem, StockLocation
 from app.mch.models import AncVisit, Delivery, Pregnancy
@@ -231,6 +231,8 @@ async def _wards(db: AsyncSession, facility_id) -> list[dict]:
         .group_by(Admission.ward_id)
         .subquery()
     )
+    # From the admission, not beds.status: the mirror drifts.
+    taken = exists().where(Admission.bed_id == Bed.id, Admission.status == "admitted")
     rows = (
         await db.execute(
             select(
@@ -238,6 +240,8 @@ async def _wards(db: AsyncSession, facility_id) -> list[dict]:
                 Department.name,
                 func.count(Bed.id).filter(Bed.status != "maintenance"),
                 func.count(Bed.id).filter(Bed.status == "maintenance"),
+                func.count(Bed.id).filter(Bed.status == "cleaning", ~taken),
+                func.count(Bed.id).filter(Bed.status.notin_(("maintenance", "cleaning", "reserved")), ~taken),
                 func.coalesce(func.max(occupied.c.n), 0),
             )
             .outerjoin(Bed, Bed.ward_id == Ward.id)
@@ -255,10 +259,11 @@ async def _wards(db: AsyncSession, facility_id) -> list[dict]:
             "department": department,
             "beds": usable,
             "occupied": int(admitted),
-            "free": max(usable - int(admitted), 0),
+            "free": free,
+            "cleaning": cleaning,
             "maintenance": maintenance,
         }
-        for ward, department, usable, maintenance, admitted in rows
+        for ward, department, usable, maintenance, cleaning, free, admitted in rows
     ]
 
 
@@ -406,12 +411,17 @@ async def _adoption_today(db: AsyncSession, facility_id, day_start) -> dict[str,
     abha_linked       those visits whose patient has an ABHA number or address
     scan_share        Scan-and-Share tickets checked in today
     prescriptions     e-prescriptions written today
-    abdm_records      records offered to the patient's ABHA today (care contexts)
+    abdm_records      records whose link to the patient's ABHA was confirmed today.
+                      Not care contexts: one is prepared for every finished
+                      document, also for patients without an ABHA.
     """
     async def count(stmt) -> int:
         return int((await db.execute(stmt)).scalar_one() or 0)
 
     visits_today = (Visit.facility_id == facility_id, Visit.visit_date >= day_start)
+    linked = func.jsonb_array_elements_text(AbdmCareContextLink.care_context_references).table_valued(
+        "value", joins_implicitly=True
+    )
     return {
         "registrations": await count(select(func.count(Visit.id)).where(*visits_today)),
         "abha_linked": await count(
@@ -430,8 +440,10 @@ async def _adoption_today(db: AsyncSession, facility_id, day_start) -> dict[str,
             )
         ),
         "abdm_records": await count(
-            select(func.count(AbdmCareContext.id)).where(
-                AbdmCareContext.facility_id == facility_id, AbdmCareContext.created_at >= day_start
+            select(func.count(func.distinct(linked.c.value))).select_from(AbdmCareContextLink, linked).where(
+                AbdmCareContextLink.facility_id == facility_id,
+                AbdmCareContextLink.status == "confirmed",
+                AbdmCareContextLink.confirmed_at >= day_start,
             )
         ),
     }

@@ -510,6 +510,7 @@ export default function Page() {
                             <input
                               value={editBedNumber}
                               maxLength={20}
+                              aria-label={t("admin.ui.newBedNumber")}
                               onChange={(e) => setEditBedNumber(e.target.value)}
                               className="w-28 rounded-md border border-border px-2 py-1 font-mono text-xs"
                             />

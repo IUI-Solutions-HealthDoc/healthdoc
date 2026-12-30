@@ -85,3 +85,18 @@ test("a typed value is marked high or low only against the plain range the lab t
   assert.equal(plainResultRows({ Hb: { value: 9.2, unit: "g/dL", reference_range: "12 - 16" } })[0].flag, "abnormal_low");
   assert.equal(plainResultRows({ Hb: 9.2 })[0].flag, null);
 });
+
+test("a result reads as words in a list, whichever way the lab stored it", () => {
+  const { resultLine } = compile(new URL("../src/features/lab/result-rows.ts", import.meta.url), {});
+  assert.equal(
+    resultLine({
+      HB: 6,
+      PLT: 200,
+      _analytes: { HB: { analyte_name: "Hemoglobin", unit: "g/dL", value: 6 }, PLT: { unit: "10^3/uL", value: 200 } },
+    }),
+    "Hemoglobin: 6 g/dL · PLT: 200 10^3/uL",
+  );
+  // The control room printed "[object Object]" for these.
+  assert.equal(resultLine({ Iron: { value: 30, unit: "µg/dL", reference_range: "60 - 170" } }), "Iron: 30 µg/dL");
+  assert.equal(resultLine({ Malaria: "Not seen" }), "Malaria: Not seen");
+});

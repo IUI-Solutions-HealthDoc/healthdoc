@@ -59,6 +59,12 @@ def test_the_sign_in_theme_carries_its_own_scripts_and_fonts():
         assert (THEME / "resources/fonts" / font).is_file()
 
 
+def test_a_connection_lasts_for_more_than_a_few_screens():
+    """At nginx's default of 1000 requests a desk could lose one every twenty screens."""
+    [limit] = re.findall(r"^\s*keepalive_requests (\d+);", SHARED, re.M)
+    assert int(limit) == 10000
+
+
 def test_a_rate_limited_request_is_not_reported_as_an_outage():
     assert "limit_req_status 429;" in SHARED
 

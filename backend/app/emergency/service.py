@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.actions import AuditAction
@@ -421,12 +422,13 @@ async def get_emergency_worklist(
             )
         ).scalars()
     }
+    care = await _untriaged_care(db, facility_id)
     items = []
     # Visits from early September still sat in "awaiting care" in mid October
     # (QA 10 Oct 2026); the board flags them instead of mixing them in.
     stale_before = datetime.now(UTC) - timedelta(hours=EMERGENCY_STALE_HOURS)
     for visit, patient in result.all():
-        if visit.id in closed:
+        if visit.id in closed or visit.id in care.on_a_ward:
             continue
         created = visit.created_at if visit.created_at.tzinfo else visit.created_at.replace(tzinfo=UTC)
         triage = triage_of.get(visit.id)
@@ -445,8 +447,108 @@ async def get_emergency_worklist(
             "stale": created < stale_before,
             "acuity_level": triage.acuity_level if triage else None,
             "chief_complaint": triage.chief_complaint if triage else None,
+            "seen_at": (triage.clinician_seen_at if triage else None) or care.seen_at.get(visit.id),
+            "admission_ordered": visit.id in care.admission_ordered,
         })
     return items
+
+
+@dataclass(frozen=True)
+class _Care:
+    """What the clinical record says about emergency visits, triaged or not."""
+
+    seen_at: dict[uuid.UUID, datetime]
+    admission_ordered: set[uuid.UUID]
+    on_a_ward: set[uuid.UUID]
+
+
+async def _untriaged_care(db: AsyncSession, facility_id: uuid.UUID) -> _Care:
+    """A doctor may take an arrival straight into consultation.
+
+    The board knew only triage, so that patient went on reading "awaiting
+    triage" after the doctor had seen them, ordered a bed, and even after the
+    ward had admitted them.
+    """
+    from app.admissions.models import Admission, ClinicalDisposition
+    from app.opd.models import Encounter, Visit
+
+    emergency_visits = select(Visit.id).where(
+        Visit.facility_id == facility_id,
+        Visit.visit_type == "emergency",
+        Visit.status.in_(["registered", "in_consultation"]),
+    )
+    seen = await db.execute(
+        select(Encounter.visit_id, func.min(func.coalesce(Encounter.started_at, Encounter.created_at)))
+        .where(Encounter.visit_id.in_(emergency_visits))
+        .group_by(Encounter.visit_id)
+    )
+    ordered = await db.execute(
+        select(ClinicalDisposition.visit_id).where(
+            ClinicalDisposition.visit_id.in_(emergency_visits),
+            ClinicalDisposition.disposition_type == "admit",
+            ClinicalDisposition.status == "pending",
+        )
+    )
+    admitted = await db.execute(select(Admission.visit_id).where(Admission.visit_id.in_(emergency_visits)))
+    return _Care(
+        seen_at={visit_id: _aware(when) for visit_id, when in seen.all()},
+        admission_ordered=set(ordered.scalars().all()),
+        on_a_ward=set(admitted.scalars().all()),
+    )
+
+
+async def follow_doctors_decision(db: AsyncSession, visit_id: uuid.UUID, *, actor_id: uuid.UUID) -> None:
+    """Carry the outcome a doctor recorded in the consultation to the ED board.
+
+    Otherwise a patient the doctor had sent home stayed "in treatment" until
+    somebody entered the same outcome a second time. An admission order counts
+    at once, like the board's own Admit. Going home or to another hospital
+    counts when the consultation is completed: until then the doctor may still
+    be writing.
+    """
+    from app.admissions.models import ClinicalDisposition
+    from app.emergency.models import EmergencyTriage
+    from app.opd.models import Encounter, Visit
+
+    visit = await db.get(Visit, visit_id)
+    if visit is None or visit.visit_type != "emergency" or visit.status not in ("registered", "in_consultation"):
+        return
+    decision = (
+        await db.execute(
+            select(ClinicalDisposition)
+            .where(ClinicalDisposition.visit_id == visit_id, ClinicalDisposition.status == "pending")
+            .order_by(ClinicalDisposition.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if decision is None:
+        return
+    if decision.disposition_type != "admit":
+        still_open = (
+            await db.execute(
+                select(Encounter.id).where(Encounter.visit_id == visit_id, Encounter.ended_at.is_(None)).limit(1)
+            )
+        ).first()
+        if still_open is not None:
+            return
+        visit.status = "completed"
+
+    triage = (
+        await db.execute(
+            select(EmergencyTriage)
+            .where(EmergencyTriage.visit_id == visit_id, EmergencyTriage.status.in_(ACTIVE_TRIAGE_STATUSES))
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if triage is not None:
+        now = datetime.now(timezone.utc)
+        triage.disposition = {"admit": "admit", "transfer": "transfer"}.get(decision.disposition_type, "discharge")
+        triage.status = "admitted" if decision.disposition_type == "admit" else "discharged"
+        triage.disposition_at = now
+        triage.disposition_notes = decision.reason
+        triage.updated_by = actor_id
+        triage.updated_at = now
+    await db.flush()
 
 
 # ---------------------------------------------------------------------------
@@ -510,7 +612,7 @@ async def create_triage(
     2026). A change of acuity goes through re-triage, which keeps the reason.
     """
     from app.emergency.models import EmergencyTriage
-    from app.opd.models import Visit
+    from app.opd.models import Encounter, Visit
 
     visit = (
         await db.execute(select(Visit).where(Visit.id == payload.visit_id).with_for_update())
@@ -534,6 +636,15 @@ async def create_triage(
             "This patient is already on the triage board. Use Re-triage to change the acuity.",
         )
 
+    # A doctor may already have opened the consultation.
+    seen_at, seen_by = (
+        await db.execute(
+            select(func.coalesce(Encounter.started_at, Encounter.created_at), Encounter.provider_user_id)
+            .where(Encounter.visit_id == visit.id)
+            .order_by(Encounter.created_at)
+            .limit(1)
+        )
+    ).first() or (None, None)
     triage = EmergencyTriage(
         id=uuid.uuid4(),
         facility_id=facility_id,
@@ -542,9 +653,10 @@ async def create_triage(
         acuity_level=payload.acuity_level,
         chief_complaint=payload.chief_complaint,
         triage_notes=payload.triage_notes,
-        assigned_doctor_id=payload.assigned_doctor_id,
+        assigned_doctor_id=payload.assigned_doctor_id or seen_by,
         assigned_bay=payload.assigned_bay,
-        status="waiting",
+        clinician_seen_at=seen_at,
+        status="in_treatment" if seen_at else "waiting",
         triaged_at=payload.triaged_at or datetime.now(timezone.utc),
         triaged_by=triaged_by,
         created_by=triaged_by,
@@ -655,6 +767,13 @@ async def update_triage(
                 "This is a priority 1 or 2 patient. Confirm that discharging them home is intended.",
                 422,
             )
+        if payload.disposition == "transfer" and not (payload.disposition_notes or "").strip():
+            # The record is the only place that says where a sick patient went.
+            raise TriageRefused(
+                "transfer_destination_required",
+                "Write where the patient is being transferred to, and why, in the notes.",
+                422,
+            )
         triage.disposition = payload.disposition
         triage.disposition_at = now
         if payload.disposition_notes is not None:
@@ -669,20 +788,23 @@ async def update_triage(
             if visit is not None and visit.status in ("registered", "in_consultation", "in_service", "waiting"):
                 visit.status = "lwbs" if payload.disposition == "lwbs" else "completed"
         if payload.disposition == "admit":
-            from app.admissions.service import create_clinical_disposition
+            from app.admissions.service import DispositionConflict, DispositionInvalid, create_clinical_disposition
 
-            await create_clinical_disposition(
-                db,
-                facility_id=facility_id,
-                patient_id=triage.patient_id,
-                visit_id=triage.visit_id,
-                disposition_type="admit",
-                created_by=updated_by,
-                priority="emergency" if triage.acuity_level in HIGH_ACUITY else "urgent",
-                recommended_ward_id=payload.recommended_ward_id,
-                reason=triage.disposition_notes or triage.chief_complaint,
-                require_ward=False,
-            )
+            try:
+                await create_clinical_disposition(
+                    db,
+                    facility_id=facility_id,
+                    patient_id=triage.patient_id,
+                    visit_id=triage.visit_id,
+                    disposition_type="admit",
+                    created_by=updated_by,
+                    priority="emergency" if triage.acuity_level in HIGH_ACUITY else "urgent",
+                    recommended_ward_id=payload.recommended_ward_id,
+                    reason=triage.disposition_notes or triage.chief_complaint,
+                    require_ward=False,
+                )
+            except (DispositionConflict, DispositionInvalid) as exc:
+                raise TriageRefused(exc.code, exc.message) from exc
     elif payload.status is not None and payload.status not in ("waiting", "in_treatment"):
         # Leaving the board without a disposition hid why the patient left.
         raise TriageRefused("disposition_required", "Record a disposition to close this triage.", 422)
@@ -845,9 +967,14 @@ async def get_emergency_metrics(
     closed_visit_ids = {t.visit_id for t in all_triages if t not in active}
     active_visit_ids = {t.visit_id for t in active}
     untriaged = [v for v in open_visits if v.id not in active_visit_ids and v.id not in closed_visit_ids]
+    # Not triaged, but the clinical record says where they are.
+    care = await _untriaged_care(db, facility_id)
+    untriaged = [v for v in untriaged if v.id not in care.on_a_ward]
+    untriaged_boarding = [v for v in untriaged if v.id in care.admission_ordered]
+    untriaged_seen = [v for v in untriaged if v.id in care.seen_at and v.id not in care.admission_ordered]
+    awaiting_triage = [v for v in untriaged if v.id not in care.seen_at and v.id not in care.admission_ordered]
     waiting = [t for t in active if t.status == "waiting"]
     in_tx = [t for t in active if t.status == "in_treatment"]
-    lwbs = [t for t in all_triages if t.status == "lwbs" or t.disposition == "lwbs"]
 
     arrivals = {
         v.id: _aware(v.created_at)
@@ -860,6 +987,21 @@ async def get_emergency_metrics(
         ).all()
     }
     window_start = datetime.now(timezone.utc) - timedelta(hours=DOOR_TO_CLINICIAN_WINDOW_HOURS)
+    # Like door-to-clinician, a shift measure. It divided everybody who had ever
+    # left by the patients here right now, so the rate only ever climbed.
+    lwbs = [
+        t for t in all_triages
+        if (t.status == "lwbs" or t.disposition == "lwbs") and (_aware(t.disposition_at or t.updated_at) >= window_start)
+    ]
+    arrivals_in_window = (
+        await db.execute(
+            select(func.count()).select_from(Visit).where(
+                Visit.facility_id == facility_id,
+                Visit.visit_type == "emergency",
+                Visit.created_at >= window_start,
+            )
+        )
+    ).scalar_one()
     door_times = []
     for t in all_triages:
         seen = _aware(t.clinician_seen_at)
@@ -868,14 +1010,18 @@ async def get_emergency_metrics(
         arrived = arrivals.get(t.visit_id) or _aware(t.triaged_at)
         if seen >= arrived:
             door_times.append((seen - arrived).total_seconds() / 60)
+    for visit in untriaged:
+        seen = care.seen_at.get(visit.id)
+        if seen is not None and seen >= window_start and seen >= _aware(visit.created_at):
+            door_times.append((seen - _aware(visit.created_at)).total_seconds() / 60)
     avg_door = (sum(door_times) / len(door_times)) if door_times else None
 
     return {
         "active_census": len(active) + len(untriaged),
-        "waiting_count": len(waiting) + len(untriaged),
-        "awaiting_triage_count": len(untriaged),
-        "in_treatment_count": len(in_tx),
-        "boarding_count": len(boarding),
+        "waiting_count": len(waiting) + len(awaiting_triage),
+        "awaiting_triage_count": len(awaiting_triage),
+        "in_treatment_count": len(in_tx) + len(untriaged_seen),
+        "boarding_count": len(boarding) + len(untriaged_boarding),
         "resuscitation_count": len([t for t in active if t.acuity_level == "resuscitation"]),
         "emergent_count": len([t for t in active if t.acuity_level == "emergent"]),
         "urgent_count": len([t for t in active if t.acuity_level == "urgent"]),
@@ -883,4 +1029,5 @@ async def get_emergency_metrics(
         "avg_door_to_clinician_minutes": round(avg_door, 1) if avg_door is not None else None,
         "door_to_clinician_window_hours": DOOR_TO_CLINICIAN_WINDOW_HOURS,
         "lwbs_count": len(lwbs),
+        "arrivals_count": max(arrivals_in_window, len(lwbs)),
     }

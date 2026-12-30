@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "@/components/ui/toast";
 import { formatDate, localToday } from "@/lib/dates";
 import { useState } from "react";
 import { Overlay } from "@/components/ui/Overlay";
@@ -147,7 +148,7 @@ export function BloodInventoryGrid({
     if (isSubmitting || !write.isCurrent()) return;
     setError(null);
     if (!bloodGroup || !rhFactor) {
-      setError("Please select both ABO blood group and Rh factor.");
+      setError(t("bloodBank.msg.chooseGroupAndRh"));
       return;
     }
     try {
@@ -166,6 +167,7 @@ export function BloodInventoryGrid({
       );
       if (!write.isCurrent()) return;
       setIsCollectModalOpen(false);
+      toast.success(t("bloodBank.msg.unitSaved", { bag: unitNumber.trim() }));
       setUnitNumber("");
       setDonorId("");
       setBloodGroup("");
@@ -205,7 +207,7 @@ export function BloodInventoryGrid({
     try {
       if (discardOnlyMode) {
         if (!discardReason.trim()) {
-          setUnitActionError("Please enter a discard reason.");
+          setUnitActionError(t("bloodBank.msg.discardReasonRequired"));
           setUnitActionBusy(false);
           return;
         }
@@ -233,9 +235,10 @@ export function BloodInventoryGrid({
         });
       }
       setScreeningUnit(null);
+      toast.success(t(discardOnlyMode ? "bloodBank.msg.unitDiscarded" : "bloodBank.msg.unitScreeningSaved"));
       onRefresh();
     } catch (err: unknown) {
-      setUnitActionError(err instanceof Error ? err.message : "Failed to update blood unit");
+      setUnitActionError(err instanceof Error ? err.message : t("bloodBank.msg.unitUpdateFailed"));
     } finally {
       setUnitActionBusy(false);
     }
@@ -283,9 +286,10 @@ export function BloodInventoryGrid({
       }
       await splitBloodUnitComponents(splitUnit.id, { components }, crypto.randomUUID());
       setSplitUnit(null);
+      toast.success(t("bloodBank.msg.unitSplit"));
       onRefresh();
     } catch (err: unknown) {
-      setSplitError(err instanceof Error ? err.message : "Failed to separate components");
+      setSplitError(err instanceof Error ? err.message : t("bloodBank.msg.unitSplitFailed"));
     } finally {
       setSplitBusy(false);
     }

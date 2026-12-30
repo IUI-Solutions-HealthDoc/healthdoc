@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Overlay } from "@/components/ui/Overlay";
 import {
@@ -121,11 +122,12 @@ export function BloodBankPage() {
         crypto.randomUUID(),
       );
       setIssueTarget(null);
+      toast.success(t("bloodBank.msg.unitIssued"));
       setIssueDestination("");
       setIssueNotes("");
       await loadData();
     } catch (err: unknown) {
-      setIssueError(err instanceof Error ? err.message : "Failed to issue blood unit");
+      setIssueError(err instanceof Error ? err.message : t("bloodBank.msg.issueFailed"));
     } finally {
       setIssueBusy(false);
     }
@@ -146,11 +148,12 @@ export function BloodBankPage() {
         crypto.randomUUID(),
       );
       setReactionTarget(null);
+      toast.success(t("bloodBank.msg.reactionSaved"));
       setReactionText("");
       setReactionSeverity("mild");
       await loadData();
     } catch (err: unknown) {
-      setReactionError(err instanceof Error ? err.message : "Failed to log transfusion reaction");
+      setReactionError(err instanceof Error ? err.message : t("bloodBank.msg.reactionFailed"));
     } finally {
       setReactionBusy(false);
     }

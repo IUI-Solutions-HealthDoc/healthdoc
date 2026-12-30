@@ -8,6 +8,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { useLocale, type MessageKey } from "@/lib/i18n";
+import { visitTypeShort } from "@/lib/visit-type";
 import { meridian } from "@/styles/theme";
 import { formatINR } from "../lib/formatters";
 import { InvoiceStatusChip } from "./InvoiceStatusChip";
@@ -184,7 +185,7 @@ export function InvoiceListPanel({
                   }}
                 >
                   {inv.patient?.uhid ?? "—"} ·{" "}
-                  {inv.visit?.visit_type ? inv.visit.visit_type.toUpperCase() : "—"} ·{" "}
+                  {visitTypeShort(inv.visit?.visit_type, t)} ·{" "}
                   {formatINR(inv.net_amount)}
                 </Typography>
               </Button>

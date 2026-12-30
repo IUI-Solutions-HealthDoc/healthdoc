@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.common.enums import Sex
 from app.common.given_reason import GivenReason, OptionalReason
-from app.patients.schemas import _normalise_mobile
+from app.patients.schemas import _normalise_mobile, _validate_full_name
 
 
 class EmergencyPatientCreate(BaseModel):
@@ -19,6 +19,13 @@ class EmergencyPatientCreate(BaseModel):
     # facility_id removed from payload (blocker 3 equivalent) — sourced from
     # current_db_user.facility_id in the router so a nurse at facility A
     # cannot register an emergency patient into facility B.
+
+    @field_validator("full_name")
+    @classmethod
+    def _name_or_unknown(cls, value: str | None) -> str | None:
+        """Blank means unknown. A name that was given follows the desk's rule:
+        "12345" became a chart, and later a UHID, under a number."""
+        return _validate_full_name(value) if value and value.strip() else None
 
     # The same rule as desk registration: an emergency contact number is the
     # one most likely to be needed in a hurry, so it is the worst one to store
@@ -131,6 +138,10 @@ class EmergencyWorklistItem(BaseModel):
     #: From triage. None until a nurse has triaged the patient.
     acuity_level: str | None = None
     chief_complaint: str | None = None
+    #: When a doctor opened the consultation, also for a patient nobody triaged.
+    seen_at: datetime | None = None
+    #: The doctor ordered admission; the patient is waiting for a bed.
+    admission_ordered: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -263,5 +274,7 @@ class EmergencyMetricsOut(BaseModel):
     avg_door_to_clinician_minutes: float | None = None
     door_to_clinician_window_hours: int | None = None
     awaiting_triage_count: int = 0
+    #: Both over the same window as door-to-clinician.
     lwbs_count: int
+    arrivals_count: int = 0
 

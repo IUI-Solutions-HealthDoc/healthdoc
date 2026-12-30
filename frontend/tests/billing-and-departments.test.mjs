@@ -164,6 +164,7 @@ function revenueCard() {
       getPendingInvoices: async () => ({ count: 0, total_balance_due: "0.00" }),
       getSchemeBreakdown: async () => ({ lines: [] }),
     },
+    "@/features/billing/constants": { schemeLabel: (code) => code },
     "@/features/billing/lib/formatters": { formatINR: String },
     "@/features/billing/lib/money": { fromMoney: String },
   }).BillingMisPanel);

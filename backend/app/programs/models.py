@@ -27,6 +27,9 @@ class CareProgram(Base, UUIDPk, Timestamps):
 
 class ProgramEnrolment(Base, UUIDPk, Timestamps):
     __tablename__ = "program_enrolments"
+    __audit_resource_type__ = "program_enrolments"
+    __audit_facility_id_field__ = "facility_id"
+    __audit_patient_id_field__ = "patient_id"
 
     facility_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -52,6 +55,12 @@ class ProgramEnrolment(Base, UUIDPk, Timestamps):
 
 class ProgramVisit(Base, UUIDPk, Timestamps):
     __tablename__ = "program_visits"
+    __audit_resource_type__ = "program_visits"
+    __audit_facility_from_patient__ = True
+    __audit_patient_lookup__ = (
+        "SELECT patient_id FROM program_enrolments WHERE id = :key", "enrolment_id")
+    #: The trail says who, when and for whom. What was written stays in the record.
+    __audit_exclude_fields__ = ("clinical_summary",)
 
     enrolment_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("program_enrolments.id", ondelete="CASCADE"), nullable=False, index=True

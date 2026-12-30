@@ -17,6 +17,9 @@ from app.common.models import Blame, Timestamps, UUIDPk
 
 class Allergy(Base, UUIDPk, Timestamps, Blame):
     __tablename__ = "allergies"
+    __audit_resource_type__ = "allergies"
+    __audit_facility_from_patient__ = True
+    __audit_patient_id_field__ = "patient_id"
     __table_args__ = (
         CheckConstraint(AllergenType.sql_check("allergen_type"),
                         name="allergen_type"),

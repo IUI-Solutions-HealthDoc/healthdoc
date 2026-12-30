@@ -26,6 +26,11 @@ from app.common.models import Blame, Timestamps, UUIDPk
 
 class ClinicalIncident(Base, UUIDPk, Timestamps, Blame):
     __tablename__ = "clinical_incidents"
+    __audit_resource_type__ = "clinical_incidents"
+    __audit_facility_id_field__ = "facility_id"
+    __audit_patient_id_field__ = "patient_id"
+    #: The trail says who, when and for whom. What was written stays in the record.
+    __audit_exclude_fields__ = ("description", "immediate_action", "root_cause", "corrective_action")
     __table_args__ = (
         CheckConstraint(ClinicalIncidentType.sql_check("incident_type"), name="incident_type"),
         CheckConstraint(ClinicalIncidentSeverity.sql_check("severity"), name="severity"),

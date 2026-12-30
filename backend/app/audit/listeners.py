@@ -52,6 +52,9 @@ against it is audited automatically for the app's whole lifetime:
         __audit_department_id_field__ = None       # optional
         ...
 
+A table without a hospital column says so with
+`__audit_facility_from_patient__ = True`; the hospital is then the patient's.
+
 IMPORTANT — this file alone does not audit any other module's tables.
 It only builds the mechanism. Every OTHER module's own developer has to
 add those class attributes to their own models for their tables to
@@ -119,7 +122,7 @@ logger = logging.getLogger(__name__)
 _PENDING_KEY = "_audit_pending_entries"
 
 
-def _audit_config(obj: Any) -> tuple[str, str] | None:
+def _audit_config(obj: Any) -> tuple[str, str | None] | None:
     """
     Returns (resource_type, facility_id_field_name) if this object's
     class opted into auto-audit via __audit_resource_type__, else None
@@ -131,7 +134,7 @@ def _audit_config(obj: Any) -> tuple[str, str] | None:
         return None
 
     facility_field = getattr(cls, "__audit_facility_id_field__", None)
-    if facility_field is None:
+    if facility_field is None and not getattr(cls, "__audit_facility_from_patient__", False):
         logger.error(
             "%s sets __audit_resource_type__='%s' but not "
             "__audit_facility_id_field__ — skipping auto-audit for this "
@@ -182,6 +185,27 @@ def _resolve_patient(session: Session, obj: Any, patient_field: str | None) -> U
         return None
     statement = text(sql).bindparams(bindparam("key", type_=PG_UUID(as_uuid=True)))
     found = session.connection().execute(statement, {"key": key}).scalar()
+    return UUID(str(found)) if found is not None and not isinstance(found, UUID) else found
+
+
+def _resolve_facility(
+    session: Session, obj: Any, facility_field: str | None, patient_id: UUID | None
+) -> UUID | None:
+    """The hospital, from the row or, for a clinical table without one, its patient.
+
+    Doses given, vitals, allergies and vaccinations carry only the patient, and
+    left no entry in the audit trail at all because of that (QA 30 Dec 2026).
+    """
+    if facility_field is not None:
+        return getattr(obj, facility_field, None)
+    return _hospital_of_patient(session, patient_id) if patient_id is not None else None
+
+
+def _hospital_of_patient(session: Session, patient_id: UUID) -> UUID | None:
+    statement = text("SELECT facility_id FROM patients WHERE id = :key").bindparams(
+        bindparam("key", type_=PG_UUID(as_uuid=True))
+    )
+    found = session.connection().execute(statement, {"key": patient_id}).scalar()
     return UUID(str(found)) if found is not None and not isinstance(found, UUID) else found
 
 
@@ -298,13 +322,14 @@ def _capture_audit_diffs(session: Session, flush_context, instances) -> None:
         patient_field = getattr(cls, "__audit_patient_id_field__", None)
         visit_field = getattr(cls, "__audit_visit_id_field__", None)
         department_field = getattr(cls, "__audit_department_id_field__", None)
+        patient_id = _resolve_patient(session, obj, patient_field)
         pending.append(
             {
                 "phase": AuditAction.UPDATE,
                 "resource_type": resource_type,
                 "resource_id": getattr(obj, "id", None),
-                "facility_id": getattr(obj, facility_field, None),
-                "patient_id": _resolve_patient(session, obj, patient_field),
+                "facility_id": _resolve_facility(session, obj, facility_field, patient_id),
+                "patient_id": patient_id,
                 "visit_id": _resolve_related_id(obj, visit_field),
                 "department_id": _resolve_related_id(obj, department_field),
                 "blame_user": _blame_user(obj, created=False),
@@ -322,6 +347,7 @@ def _capture_audit_diffs(session: Session, flush_context, instances) -> None:
         patient_field = getattr(cls, "__audit_patient_id_field__", None)
         visit_field = getattr(cls, "__audit_visit_id_field__", None)
         department_field = getattr(cls, "__audit_department_id_field__", None)
+        patient_id = _resolve_patient(session, obj, patient_field)
         pending.append(
             {
                 "phase": AuditAction.DELETE,
@@ -330,8 +356,8 @@ def _capture_audit_diffs(session: Session, flush_context, instances) -> None:
                 # deleted instance's attributes post-flush can raise
                 # ObjectDeletedError if SQLAlchemy tries to refresh it.
                 "resource_id": getattr(obj, "id", None),
-                "facility_id": getattr(obj, facility_field, None),
-                "patient_id": _resolve_related_id(obj, patient_field),
+                "facility_id": _resolve_facility(session, obj, facility_field, patient_id),
+                "patient_id": patient_id,
                 "visit_id": _resolve_related_id(obj, visit_field),
                 "department_id": _resolve_related_id(obj, department_field),
                 "old_value": _column_snapshot(obj, want_old=True),
@@ -358,8 +384,9 @@ def _write_captured_audit_entries(session: Session, flush_context) -> None:
         if entry["phase"] == AuditAction.CREATE:
             obj = entry.pop("obj")
             entry["resource_id"] = getattr(obj, "id", None)
-            entry["facility_id"] = getattr(obj, entry["facility_field"], None)
             entry["patient_id"] = _resolve_patient(session, obj, entry["patient_field"])
+            entry["facility_id"] = _resolve_facility(
+                session, obj, entry["facility_field"], entry["patient_id"])
             entry["blame_user"] = _blame_user(obj, created=True)
             entry["visit_id"] = _resolve_related_id(obj, entry["visit_field"])
             entry["department_id"] = _resolve_related_id(obj, entry["department_field"])

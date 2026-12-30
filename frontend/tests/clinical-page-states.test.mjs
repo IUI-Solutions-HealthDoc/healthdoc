@@ -253,6 +253,7 @@ test("blood bank: a failed read is a failure with retry, not an empty inventory,
   const unitLoads = [];
   let grid;
   const h = componentHarness((runtime) => compile(source("features/blood-bank/BloodBankPage.tsx"), {
+    "@/components/ui/toast": { toast: { success() {}, error() {} } },
     ...runtime,
     ...pageChrome,
     "lucide-react": icons("AlertCircle", "AlertTriangle", "CheckCircle2", "Droplets", "Heart", "Package", "RefreshCw", "Send", "ShieldAlert", "TestTube", "X"),

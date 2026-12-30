@@ -16,13 +16,13 @@ export const SCHEME_OPTIONS: {
 }[] = [
   {
     code: "self_pay",
-    label: "Self-pay / Cash",
+    get label() { return translate("billing.msg.selfPay"); },
     scheme_code: null,
     get description() { return translate("billing.msg.patientPaysNetAmountInFull"); },
   },
   {
     code: "PMJAY",
-    label: "PM-JAY (Ayushman Bharat)",
+    get label() { return translate("billing.msg.pmjay"); },
     scheme_code: "PMJAY",
     get description() { return translate("billing.msg.ayushmanBharatSchemeAdjustmentApplied"); },
   },
@@ -33,3 +33,8 @@ export const SCHEME_OPTIONS: {
     get description() { return translate("billing.msg.corporateStateOtherCoverage"); },
   },
 ];
+
+/** The name of a scheme as reports show it; an unknown scheme keeps its own code. */
+export function schemeLabel(code: string): string {
+  return SCHEME_OPTIONS.find((option) => option.code === code)?.label ?? code;
+}

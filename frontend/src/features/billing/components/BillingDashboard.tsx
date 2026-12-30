@@ -20,6 +20,7 @@ import { useInvoiceDetail } from "../hooks/useInvoiceDetail";
 import { useInvoiceEditor } from "../hooks/useInvoiceEditor";
 import { useInvoicePayments } from "../hooks/useInvoicePayments";
 import { useInvoices } from "../hooks/useInvoices";
+import { isMoneyTyping } from "../lib/money";
 import type { InvoiceWithItems } from "../types";
 import { InvoiceHeader } from "./InvoiceHeader";
 import { InvoiceListPanel } from "./InvoiceListPanel";
@@ -30,9 +31,6 @@ import { PaymentsPanel } from "./PaymentsPanel";
 import { SchemeSelector } from "./SchemeSelector";
 
 import "../receipt-print.css";
-
-/** What the discount box accepts while typing: rupees and up to two decimals. */
-const DISCOUNT_TYPING = /^\d*(\.\d{0,2})?$/;
 
 export function BillingDashboard() {
   const { t } = useLocale();
@@ -234,7 +232,7 @@ function InvoiceWorkspace({
                   label={t("billing.ui.discountAmount")}
                   value={discountInput}
                   onChange={(e) => {
-                    if (DISCOUNT_TYPING.test(e.target.value)) setDiscountInput(e.target.value);
+                    if (isMoneyTyping(e.target.value)) setDiscountInput(e.target.value);
                   }}
                   placeholder="0.00"
                   slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
@@ -258,7 +256,7 @@ function InvoiceWorkspace({
                     discountReason.trim().length < 3
                   }
                   onClick={async () => {
-                    await editor.applyDiscount(Number(discountInput), discountReason);
+                    if (!(await editor.applyDiscount(Number(discountInput), discountReason))) return;
                     setDiscountInput("");
                     setDiscountReason("");
                   }}

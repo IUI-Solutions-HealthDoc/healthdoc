@@ -298,6 +298,10 @@ async def update_encounter(
         ).scalars().all()
         for appt in appts:
             appt.status = "completed"
+        from app.emergency.service import follow_doctors_decision
+
+        await db.flush()
+        await follow_doctors_decision(db, encounter.visit_id, actor_id=actor_id)
     encounter._pending_queue_event = pending_queue_event  # type: ignore[attr-defined]
 
     encounter.updated_by = actor_id
