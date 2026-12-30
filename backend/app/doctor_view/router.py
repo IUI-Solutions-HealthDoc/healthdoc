@@ -49,6 +49,7 @@ class MedicineLine(BaseModel):
     frequency: str | None
     duration_days: int | None
     route: str | None
+    stopped: bool = False
 
 
 class DiagnosticLine(BaseModel):
@@ -188,7 +189,7 @@ async def my_patients(
         )).all():
             medicines[enc_id].append(MedicineLine(
                 medicine_name=item.medicine_name, dosage=item.dosage, frequency=item.frequency,
-                duration_days=item.duration_days, route=item.route,
+                duration_days=item.duration_days, route=item.route, stopped=item.stopped_at is not None,
             ))
         for enc_id, item in (await db.execute(
             select(Order.encounter_id, LabOrderItem).join(LabOrderItem, LabOrderItem.order_id == Order.id)

@@ -164,6 +164,7 @@ async def _medicines_by_visit(db: AsyncSession, visits) -> dict[uuid.UUID, list[
                 "medicine": item.medicine_name, "dosage": item.dosage, "frequency": item.frequency,
                 "duration_days": item.duration_days, "route": item.route,
                 "dispense_status": item_status, "quantity_dispensed": given,
+                "stopped": item.stopped_at is not None,
             }
             continue
         if _DISPENSE_RANK.get(item_status, 2) < _DISPENSE_RANK.get(line["dispense_status"], 2):

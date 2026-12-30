@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.common.business_date import latest_date_anywhere
-from app.common.given_reason import OptionalReason
+from app.common.given_reason import GivenReason, OptionalReason
 
 _SC_ONLY_INSULIN_PATTERN = re.compile(
     r"\b(lantus|glargine|detemir|degludec|aspart|lispro|mixtard|humalog|novorapid|tresiba|toujeo|levemir|novomix|apidra|insulatard)\b",
@@ -247,7 +247,17 @@ class PrescriptionItemOut(BaseModel):
     priority: str = "routine"
     allergy_override_reason: str | None
     allergy_override_by: UUID | None
+    stopped_at: datetime | None = None
+    stopped_by_name: str | None = None
+    stop_reason: str | None = None
     model_config = {"from_attributes": True}
+
+
+class MedicineStop(BaseModel):
+    """Body for POST /orders/prescriptions/items/{item_id}/stop."""
+    model_config = {"extra": "forbid"}
+
+    reason: GivenReason = Field(max_length=500)
 
 
 class PrescriptionOut(BaseModel):
@@ -268,6 +278,8 @@ class PrescriptionOut(BaseModel):
     patient_uhid: str | None = None
     patient_age_years: int | None = None
     patient_sex: str | None = None
+    #: The person asking may stop its medicines (see app.orders.stopping).
+    can_stop: bool = False
     model_config = {"from_attributes": True}
 
 

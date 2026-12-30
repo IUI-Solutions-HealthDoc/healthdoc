@@ -399,7 +399,7 @@ async def create_prescription(
             .outerjoin(InventoryItem, InventoryItem.id == PrescriptionItem.medicine_item_id)
             .where(
                 Encounter.visit_id == encounter.visit_id,
-                PrescriptionItem.status.notin_(("cancelled", "discontinued")),
+                PrescriptionItem.status.notin_(("cancelled", "stopped")),
             )
         )
     ).all()

@@ -8,6 +8,7 @@ import Typography from "@mui/material/Typography";
 import { Button } from "@/components/ui/Button";
 import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
+import { unusualVitals, vitalAgeGroup, VITAL_AGE_GROUP_KEYS, type PatientAge } from "@/lib/vital-ranges";
 import { meridian } from "@/styles/theme";
 import { BELOW_SYSTOLIC, useVitals, type VitalsForm } from "../hooks/useVitals";
 import { doctorPanelSx, doctorButtonSx } from "../panelSx";
@@ -32,11 +33,15 @@ const VITAL_LABEL_KEYS: Record<keyof VitalsForm, MessageKey> = {
 
 export interface VitalsPanelProps {
   encounter: ActiveEncounter;
+  /** Picks the usual ranges that readings are compared with. */
+  age: PatientAge;
 }
 
-export function VitalsPanel({ encounter }: VitalsPanelProps) {
+export function VitalsPanel({ encounter, age }: VitalsPanelProps) {
   const { t } = useLocale();
   const { form, setField, bmi, whr, anyEntered, saving, record, history, historyFailed, errors } = useVitals(encounter);
+  const ageGroup = vitalAgeGroup(age);
+  const unusual: Partial<Record<keyof VitalsForm, string>> = unusualVitals(form, ageGroup);
 
   // The unit is part of the label: as an end adornment inside a quarter-width
   // field it ran into the label text (QA 12 Oct 2026).
@@ -51,9 +56,13 @@ export function VitalsPanel({ encounter }: VitalsPanelProps) {
       helperText={
         errors[key] === BELOW_SYSTOLIC
           ? t("doctor.vitalBelowSystolic")
-          : errors[key] ? t("doctor.vitalAllowed", { range: errors[key] as string }) : undefined
+          : errors[key] ? t("doctor.vitalAllowed", { range: errors[key] as string })
+          : unusual[key] ? t("vitals.unusual", { range: unusual[key] }) : undefined
       }
-      slotProps={{ inputLabel: { shrink: true } }}
+      slotProps={{
+        inputLabel: { shrink: true },
+        formHelperText: errors[key] || !unusual[key] ? undefined : { role: "status", sx: { color: "warning.dark", fontWeight: 500 } },
+      }}
     />
   );
   const latest = (history ?? []).slice(0, 3);
@@ -65,7 +74,8 @@ export function VitalsPanel({ encounter }: VitalsPanelProps) {
         <Box>
           <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{t("doctor.vitalsTitle")}</Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.25 }}>
-            {t("doctor.vitalsSubtitle")}
+            {t("doctor.vitalsSubtitle")}{" "}
+            {ageGroup ? t("vitals.comparedWith", { group: t(VITAL_AGE_GROUP_KEYS[ageGroup]) }) : t("vitals.ageUnknown")}
           </Typography>
         </Box>
         <Button variant="outlined" size="small" sx={doctorButtonSx} disabled={!anyEntered || saving} onClick={record}>

@@ -139,7 +139,14 @@ export type ClinicalIncident = {
   immediate_action: string;
   reported_by: string;
   reported_by_name?: string | null;
+  ward_name?: string | null;
+  ward_name_hi?: string | null;
+  department_name?: string | null;
+  department_name_hi?: string | null;
+  patient_name?: string | null;
+  patient_identifier?: string | null;
   reviewed_by: string | null;
+  reviewed_by_name?: string | null;
   reviewed_at: string | null;
   root_cause: string | null;
   corrective_action: string | null;

@@ -5,6 +5,7 @@ export default function NumberField({
   placeholder,
   registration,
   error,
+  warning,
   required = false,
   // `step` defaults to 1 on a native number input, so 37.1 is "invalid" and
   // the browser blocks the whole form submit — showing a native bubble and no
@@ -16,6 +17,7 @@ export default function NumberField({
 }: NumberFieldProps) {
   const fieldId = `field-${registration.name}`;
   const errorId = `${fieldId}-error`;
+  const warningId = `${fieldId}-warning`;
 
   return (
     <div className="space-y-2">
@@ -32,7 +34,7 @@ export default function NumberField({
         placeholder={placeholder}
         aria-required={required || undefined}
         aria-invalid={!!error}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={error ? errorId : warning ? warningId : undefined}
         className="
           w-full
           rounded-lg
@@ -53,6 +55,11 @@ export default function NumberField({
           {error.message}
         </p>
       )}
+      {warning && !error ? (
+        <p id={warningId} role="status" className="text-xs font-medium text-amber-700 dark:text-amber-400">
+          {warning}
+        </p>
+      ) : null}
     </div>
   );
 }

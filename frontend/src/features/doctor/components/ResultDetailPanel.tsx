@@ -23,6 +23,7 @@ import { CriticalBadge } from "./CriticalBadge";
 import { LabResultViewer } from "./LabResultViewer";
 import { RadiologyReportViewer } from "./RadiologyReportViewer";
 import { ResultSignOffModal } from "./ResultSignOffModal";
+import type { LabCorrection } from "@/features/lab/types";
 import { useLocale } from "@/lib/i18n";
 
 export interface ResultDetailPanelProps {
@@ -31,6 +32,8 @@ export interface ResultDetailPanelProps {
   labResult: LabResult | null;
   radReport: RadiologyReport | null;
   versions: { version: number; is_current: boolean; status: string; created_at: string }[];
+  /** A change the lab asked for and nobody has approved yet. */
+  pendingCorrection: LabCorrection | null;
   viewingVersion: number | null;
   onVersionChange: (v: number) => void;
   viewingIsCurrent: boolean;
@@ -46,6 +49,7 @@ export function ResultDetailPanel({
   labResult,
   radReport,
   versions,
+  pendingCorrection,
   viewingVersion,
   onVersionChange,
   viewingIsCurrent,
@@ -68,7 +72,11 @@ export function ResultDetailPanel({
         <Badge variant="outline">
           {item.order_type === "lab" ? t("doctor.orderType.lab") : (item.modality?.toUpperCase() ?? t("sidebar.radiology"))}
         </Badge>
-        {status && <StatusChip status={status} />}
+        {labResult && !viewingIsCurrent ? (
+          <Badge variant="secondary">{t("lab.resultStatus.superseded")}</Badge>
+        ) : status ? (
+          <StatusChip status={status} />
+        ) : null}
         {(Boolean(labResult?.result_data?._has_critical) ||
           Boolean((radReport as { is_critical?: boolean } | null)?.is_critical)) && <CriticalBadge />}
       </Stack>
@@ -104,6 +112,25 @@ export function ResultDetailPanel({
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>{t("doctor.ui.viewingASupersededVersionCorrectionsCreate")}</Typography>
         </Box>
       )}
+
+      {pendingCorrection ? (
+        <Box role="note" sx={{ px: 1.5, py: 1, borderRadius: "12px", border: `1px solid ${meridian.warning}` }}>
+          <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>{t("labCorrection.doctorNotice")}</Typography>
+          <Typography sx={{ fontSize: "0.8125rem" }}>
+            {t("labCorrection.reason")}: {pendingCorrection.amendment_reason}
+          </Typography>
+        </Box>
+      ) : null}
+
+      {labResult?.status === "corrected" && labResult.amendment_reason ? (
+        <Box role="note" sx={{ px: 1.5, py: 1, borderRadius: "12px", border: `1px solid ${meridian.border}`, backgroundColor: meridian.muted }}>
+          <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>{t("labCorrection.correctedNotice")}</Typography>
+          <Typography sx={{ fontSize: "0.8125rem" }}>
+            {t("labCorrection.reason")}: {labResult.amendment_reason}
+            {labResult.approved_by_name ? ` · ${t("labCorrection.approvedBy", { name: labResult.approved_by_name })}` : ""}
+          </Typography>
+        </Box>
+      ) : null}
 
       <Divider />
 

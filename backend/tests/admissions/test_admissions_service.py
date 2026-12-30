@@ -161,6 +161,7 @@ class TestTransferPatient:
 
 
 class TestDischargePatient:
+    @pytest.mark.usefixtures("outbox_on")
     async def test_discharge_frees_bed_and_fires_notifications_and_fhir_stub(
         self, db, seed, visit, ward, bed,
     ):

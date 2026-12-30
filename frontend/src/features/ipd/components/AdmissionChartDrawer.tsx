@@ -19,6 +19,8 @@ import {
 } from "@/features/ipd/api/ipd";
 import { AdmissionChecklistPanel } from "./AdmissionChecklistPanel";
 import { NoVitals } from "./NoVitals";
+import { frequencyLabel, routeLabel } from "@/features/doctor/lib/formatters";
+import { medicineEnded, StopMedicineButton, StoppedNote } from "@/features/prescriptions/StopMedicine";
 import { formatDateTime } from "@/lib/api";
 import { sexLabel } from "@/lib/sex-label";
 import { useLocale, translate } from "@/lib/i18n";
@@ -450,14 +452,38 @@ export function AdmissionChartDrawer({
                   ) : (
                     <Stack spacing={1}>
                       {chart.medications.map((m) => (
-                        <Box key={m.id} sx={{ p: 1.5, borderRadius: "8px", border: "1px solid #e2e8f0" }}>
-                          <Typography sx={{ fontWeight: 600, fontSize: "0.875rem" }}>
-                            {m.medicine_name}
-                          </Typography>
-                          <Typography sx={{ fontSize: "0.75rem", color: "#64748b" }}>
-                            {m.dosage || ""} · {m.frequency || ""} · {m.route || ""} · {m.duration_days ? `${m.duration_days} days` : ""}
-                          </Typography>
-                        </Box>
+                        <Stack
+                          key={m.id}
+                          direction="row"
+                          spacing={1.5}
+                          sx={{ p: 1.5, borderRadius: "8px", border: "1px solid #e2e8f0", alignItems: "center", justifyContent: "space-between" }}
+                        >
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography
+                              sx={{ fontWeight: 600, fontSize: "0.875rem", ...(medicineEnded(m) ? { textDecoration: "line-through", opacity: 0.7 } : {}) }}
+                            >
+                              {m.medicine_name}
+                            </Typography>
+                            <Typography sx={{ fontSize: "0.75rem", color: "#64748b" }}>
+                              {[
+                                m.dosage,
+                                m.frequency ? frequencyLabel(m.frequency) : null,
+                                m.route ? routeLabel(m.route) : null,
+                                m.duration_days ? t("pharmacy.dispense.daysUnit", { count: m.duration_days }) : null,
+                              ].filter(Boolean).join(" · ")}
+                            </Typography>
+                            <StoppedNote medicine={m} />
+                          </Box>
+                          {m.can_stop ? (
+                            <StopMedicineButton
+                              itemId={m.id}
+                              medicineName={m.medicine_name}
+                              onStopped={() => {
+                                if (admissionId) void fetchChart(admissionId);
+                              }}
+                            />
+                          ) : null}
+                        </Stack>
                       ))}
                     </Stack>
                   )}

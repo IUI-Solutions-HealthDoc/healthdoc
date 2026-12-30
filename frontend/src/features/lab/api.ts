@@ -4,6 +4,7 @@ import type {
   CriticalAlert,
   CriticalAlertList,
   LabAnalyteList,
+  LabCorrection,
   LabMisSummary,
   LabOrderItem,
   LabOrderItemList,
@@ -71,14 +72,30 @@ export function amendLabResult(
   amendmentReason: string,
   resultData: Record<string, unknown> | null,
   remarks: string | null,
-): Promise<LabResult> {
-  return api<LabResult>(`/pathology/order-items/${itemId}/results/amend`, {
+): Promise<LabCorrection> {
+  return api<LabCorrection>(`/pathology/order-items/${itemId}/results/amend`, {
     method: "PUT",
     body: JSON.stringify({
       amendment_reason: amendmentReason.trim(),
       result_data: resultData,
       remarks: remarks?.trim() || null,
     }),
+  });
+}
+
+export function listLabCorrections(status: LabCorrection["status"]): Promise<{ items: LabCorrection[] }> {
+  return api<{ items: LabCorrection[] }>(`/pathology/result-corrections?status=${status}`, { cache: "no-store" });
+}
+
+export function approveLabCorrection(correctionId: string, idempotencyKey: string): Promise<LabResult> {
+  return api<LabResult>(`/pathology/result-corrections/${correctionId}/approve`, { method: "POST", idempotencyKey });
+}
+
+export function rejectLabCorrection(correctionId: string, reason: string, idempotencyKey: string): Promise<LabCorrection> {
+  return api<LabCorrection>(`/pathology/result-corrections/${correctionId}/reject`, {
+    method: "POST",
+    idempotencyKey,
+    body: JSON.stringify({ reason }),
   });
 }
 
@@ -143,11 +160,11 @@ export function listCriticalAlerts(
 
 export function acknowledgeCriticalAlert(
   alertId: string,
-  note?: string,
+  note: string,
 ): Promise<CriticalAlert> {
   return api<CriticalAlert>(`/pathology/critical-alerts/${alertId}/acknowledge`, {
     method: "POST",
-    body: JSON.stringify({ acknowledgement_note: note?.trim() || null }),
+    body: JSON.stringify({ acknowledgement_note: note.trim() }),
   });
 }
 

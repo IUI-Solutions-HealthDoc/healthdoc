@@ -61,6 +61,8 @@ class BedOccupantOut(BaseModel):
     patient_name: str | None
     uhid: str | None
     patient_age: int | None = None
+    #: From the date of birth, None when only an age in years is on file.
+    patient_age_days: int | None = None
     patient_sex: str | None = None
     admitted_at: datetime
 
@@ -69,6 +71,10 @@ class BedGridItemOut(BaseModel):
     bed_id: uuid.UUID
     bed_number: str
     status: str
+    #: Set only when the bed belongs to another department than its ward.
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    department_name_hi: str | None = None
     occupant: BedOccupantOut | None
 
 

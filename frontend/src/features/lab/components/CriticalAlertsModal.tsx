@@ -6,7 +6,20 @@ import { acknowledgeCriticalAlert, listCriticalAlerts } from "@/features/lab/api
 import type { CriticalAlert } from "@/features/lab/types";
 import { Overlay } from "@/components/ui/Overlay";
 import { formatDateTime } from "@/lib/api";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, type MessageKey } from "@/lib/i18n";
+
+/** The server refuses a shorter one too (CriticalAlertAcknowledgeRequest). */
+const NOTE_MIN = 10;
+
+/** Picked instead of typed, and still editable before it is saved. */
+const QUICK_NOTES: MessageKey[] = [
+  "lab.critical.quick.treating",
+  "lab.critical.quick.informed",
+  "lab.critical.quick.repeat",
+  "lab.critical.quick.known",
+];
+
+const noteTooShort = (note: string | undefined) => (note ?? "").trim().length < NOTE_MIN;
 
 interface CriticalAlertsModalProps {
   isOpen: boolean;
@@ -226,9 +239,23 @@ export function CriticalAlertsModal({
 
                   <div className="mt-4 pt-3 border-t border-border/60">
                     {isUnack ? (
+                      <>
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          aria-label={t("lab.critical.quickNote")}
+                          value=""
+                          onChange={(e) => setAckNote({ ...ackNote, [alert.id]: e.target.value })}
+                          className="rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground sm:max-w-44"
+                        >
+                          <option value="">{t("lab.critical.quickNote")}</option>
+                          {QUICK_NOTES.map((key) => (
+                            <option key={key} value={t(key)}>{t(key)}</option>
+                          ))}
+                        </select>
                         <input
                           type="text"
+                          aria-label={t("lab.critical.noteLabel")}
+                          maxLength={500}
                           placeholder={t("lab.critical.ackPlaceholder")}
                           value={ackNote[alert.id] || ""}
                           onChange={(e) => setAckNote({ ...ackNote, [alert.id]: e.target.value })}
@@ -237,7 +264,7 @@ export function CriticalAlertsModal({
                         <button
                           type="button"
                           onClick={() => void handleAcknowledge(alert.id)}
-                          disabled={submittingId === alert.id}
+                          disabled={submittingId === alert.id || noteTooShort(ackNote[alert.id])}
                           className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-1 disabled:opacity-50"
                         >
                           {submittingId === alert.id
@@ -245,6 +272,12 @@ export function CriticalAlertsModal({
                             : t("lab.critical.acknowledge")}
                         </button>
                       </div>
+                      {noteTooShort(ackNote[alert.id]) ? (
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          {t("lab.critical.noteNeeded", { count: NOTE_MIN })}
+                        </p>
+                      ) : null}
+                      </>
                     ) : (
                       <div className="flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400">
                         <CheckCircle size={14} />

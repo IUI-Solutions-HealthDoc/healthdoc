@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { formatDateTime, newIdempotencyKey } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { StartVisit } from "./StartVisit";
+import { useDeskCounter } from "./useDeskCounter";
 import {
   listScanShareTickets, getScanShareTicket, checkInScanShareTicket,
   type ScanShareTicketItem,
@@ -28,7 +29,9 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
   const [selected, setSelected] = useState<ScanShareTicketItem | null>(null);
   const [filter, setFilter] = useState("active");
   const [query, setQuery] = useState("");
-  const [counter, setCounter] = useState("");
+  const { counters, counter: deskCounter } = useDeskCounter();
+  const [picked, setCounter] = useState<string | null>(null);
+  const counter = picked ?? deskCounter ?? "";
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -39,7 +42,7 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
   const writing = useRef(false);
   // Kept while the ticket and counter are unchanged, so retrying after a lost
   // response repeats the same request rather than issuing a new one.
-  const checkInAttempt = useRef<{ ticketId: string; counter: string; key: string } | null>(null);
+  const checkInAttempt = useRef<{ ticketId: string; counter: string | null; key: string } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -71,7 +74,7 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
     selection.current++;
     setSelected(ticket?.status === "active" && Date.parse(ticket.expires_at) <= Date.now()
       ? { ...ticket, status: "expired" } : ticket);
-    setCounter(ticket?.counter ?? "");
+    setCounter(null);
     setError("");
     setNotice("");
   }
@@ -92,10 +95,10 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
 
   async function checkIn(event: React.FormEvent) {
     event.preventDefault();
-    if (!selected || !counter.trim() || writing.current) return;
+    if (!selected || (counters.length > 0 && !counter) || writing.current) return;
     const ticketId = selected.id;
     const request = selection.current;
-    const actualCounter = counter.trim();
+    const actualCounter = counters.length > 0 ? counter : null;
     writing.current = true;
     setSaving(true);
     setError("");
@@ -208,17 +211,20 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
               {fact(t("receptionist.scanShare.expires"), formatDateTime(selected.expires_at))}
             </dl>
             {selected.status === "active" && !expired && <form onSubmit={checkIn} className="space-y-3">
-              <label className="block text-sm">{t("receptionist.scanShare.counterLabel")}
-                <input name="counter" autoComplete="off" required maxLength={50} value={counter} disabled={saving}
-                  onChange={(e) => setCounter(e.target.value)} className="mt-1 h-10 w-full rounded-md border border-border px-3" />
-              </label>
-              <button disabled={saving || !counter.trim()} className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
+              {counters.length > 0 ? <label className="block text-sm">{t("receptionist.scanShare.counterLabel")}
+                <select name="counter" required value={counter} disabled={saving}
+                  onChange={(e) => setCounter(e.target.value)} className="mt-1 h-10 w-full rounded-md border border-border bg-card px-3">
+                  <option value="">{t("counter.choose")}</option>
+                  {counters.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label> : null}
+              <button disabled={saving || (counters.length > 0 && !counter)} className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
                 {saving ? t("receptionist.scanShare.confirming") : t("receptionist.scanShare.checkIn")}
               </button>
             </form>}
             {expired && <p role="status">{t("receptionist.scanShare.expiredHint")}</p>}
             {selected.status === "checked_in" && <>
-              <p>{t("receptionist.scanShare.counterLine", { counter: selected.counter ?? t("receptionist.scanShare.notRecorded") })} · {selected.checked_in_at
+              <p>{selected.counter ? `${t("receptionist.scanShare.counterLine", { counter: selected.counter })} · ` : ""}{selected.checked_in_at
                 ? formatDateTime(selected.checked_in_at) : t("receptionist.scanShare.historicalCheckIn")}</p>
               <button type="button" onClick={printSlip} className="rounded border px-3 py-2">{t("receptionist.scanShare.printSlip")}</button>
               {selected.patient_id && selected.patient_name && patientNumber(selected)
@@ -240,7 +246,9 @@ function ReceptionTicketDesk({ onClose }: { onClose: () => void }) {
       <div id="scan-share-slip-print-root" className="thermal-slip hidden">
         <h2>{t("receptionist.scanShare.slipTitle")}</h2>
         <p>{selected.patient_name ?? t("receptionist.scanShare.slipPatient")} · {patientNumber(selected) ?? t("receptionist.scanShare.slipUhidMissing")}</p>
-        <p>{t("receptionist.scanShare.slipTokenCounter", { token: selected.token_number, counter: selected.counter ?? "" })}</p>
+        <p>{selected.counter
+          ? t("receptionist.scanShare.slipTokenCounter", { token: selected.token_number, counter: selected.counter })
+          : t("receptionist.scanShare.slipToken", { token: selected.token_number })}</p>
         <p>{selected.checked_in_at ? formatDateTime(selected.checked_in_at) : t("receptionist.scanShare.slipCheckInMissing")}</p>
         <QRCode value={selected.id} size={80} />
         <p>{t("receptionist.scanShare.slipFooter")}</p>

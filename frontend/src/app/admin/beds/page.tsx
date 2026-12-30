@@ -29,6 +29,8 @@ interface BedItem {
   bed_number: string;
   status: BedStatus;
   occupant: unknown | null;
+  /** Set only when the bed belongs to another department than its ward. */
+  department_id: string | null;
 }
 
 
@@ -161,6 +163,15 @@ export default function Page() {
   };
 
   const ward = wards?.find((w) => w.id === wardId) ?? null;
+
+  const setBedDepartment = (bed: BedItem, departmentId: string) => run(
+    () => api(`/wards/${wardId}/beds/${bed.bed_id}/department`, {
+      method: "PATCH",
+      body: JSON.stringify({ department_id: departmentId || null }),
+    }),
+    t("admin.beds.departmentSaved", { bed: bed.bed_number }),
+  );
+  const wardDepartment = departments.find((department) => department.id === ward?.department_id);
 
   // Cancel throws the draft away. It only hid the form, so the next ward
   // opened with the last one's name, type and ages.
@@ -494,6 +505,7 @@ export default function Page() {
                 <tr>
                   <th className="px-3 py-2 text-left">{t("ipd.bed")}</th>
                   <th className="px-3 py-2 text-left">{t("common.status")}</th>
+                  <th className="px-3 py-2 text-left">{t("receptionist.department")}</th>
                   <th className="px-3 py-2 text-left">{t("admin.ui.reasonForTheChange")}</th>
                   <th className="px-3 py-2 text-left">{t("receptionist.action")}</th>
                 </tr>
@@ -552,6 +564,21 @@ export default function Page() {
                         )}
                       </td>
                       <td className="px-3 py-2">{BED_STATUS_LABELS[occupied ? "occupied" : bed.status]}</td>
+                      <td className="px-3 py-2">
+                        <select value={bed.department_id ?? ""} disabled={busy}
+                          aria-label={t("admin.beds.departmentOf", { bed: bed.bed_number })}
+                          onChange={(e) => void setBedDepartment(bed, e.target.value)}
+                          className="w-full min-w-40 rounded-md border border-border bg-background px-2 py-1">
+                          <option value="">
+                            {wardDepartment
+                              ? t("admin.beds.wardDepartment", { name: localizeField(wardDepartment.name, wardDepartment.name_hi) })
+                              : t("admin.beds.wardDepartmentNone")}
+                          </option>
+                          {departments.filter((department) => department.id !== ward?.department_id).map((department) => (
+                            <option key={department.id} value={department.id}>{localizeField(department.name, department.name_hi)}</option>
+                          ))}
+                        </select>
+                      </td>
                       <td className="px-3 py-2">
                         {occupied ? <span className="text-muted-foreground">{t("admin.ui.patientAdmitted")}</span> : (
                           <input value={reasons[bed.bed_id] ?? ""} maxLength={300}

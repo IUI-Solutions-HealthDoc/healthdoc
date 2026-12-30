@@ -386,6 +386,11 @@ export interface AdmissionChart {
     route?: string | null;
     status: string;
     instructions?: string | null;
+    stopped_at?: string | null;
+    stopped_by_name?: string | null;
+    stop_reason?: string | null;
+    /** The signed-in person may stop it. */
+    can_stop?: boolean;
   }>;
   checklist_summary: {
     total: number;

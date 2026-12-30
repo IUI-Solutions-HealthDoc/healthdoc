@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.admissions import discharge_papers
 from app.admissions.models import (
@@ -681,7 +682,12 @@ async def get_discharge(db: AsyncSession, admission_id: UUID) -> Discharge | Non
     return result.scalar_one_or_none()
 
 
-async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id: UUID) -> list[dict]:
+async def get_ward_bed_grid(
+    db: AsyncSession,
+    ward_id: UUID,
+    caller_facility_id: UUID,
+    bed_clause: ColumnElement[bool] | None = None,
+) -> list[dict]:
     """One row per bed, with the occupant's identity if occupied --
     authenticated clinical view, unlike the public queue display.
     Matches §20.1 (nurses manage patient list + bed status together)."""
@@ -703,13 +709,17 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
     # Safe to join rather than aggregate because uq_admissions_active_bed
     # (0034) is a partial unique on bed_id WHERE status='admitted' -- at most
     # one active admission per bed, so no bed can fan out into two rows.
-    rows = await db.execute(
+    from app.departments.models import Department
+
+    query = (
         select(
-            Bed.id, Bed.bed_number, Bed.status,
+            Bed.id, Bed.bed_number, Bed.status, Bed.department_id, Department.name, Department.name_hi,
             Admission.id, Admission.patient_id, Admission.admitted_at,
             Patient,
         )
         .select_from(Bed)
+        .join(Ward, Ward.id == Bed.ward_id)
+        .outerjoin(Department, Department.id == Bed.department_id)
         .outerjoin(
             Admission,
             and_(Admission.bed_id == Bed.id, Admission.status == "admitted"),
@@ -718,9 +728,13 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
         .where(Bed.ward_id == ward_id)
         .order_by(Bed.bed_number)
     )
+    if bed_clause is not None:
+        query = query.where(bed_clause)
+    rows = await db.execute(query)
 
+    today = datetime.now(UTC).date()
     grid = []
-    for (bed_id, bed_number, bed_status,
+    for (bed_id, bed_number, bed_status, department_id, department_name, department_name_hi,
          admission_id, patient_id, admitted_at, patient) in rows.all():
         occupant = None
         if admission_id is not None:
@@ -730,6 +744,7 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
                 "patient_name": patient.full_name if patient else None,
                 "uhid": patient.uhid if patient else None,
                 "patient_age": _patient_age_years(patient),
+                "patient_age_days": (today - patient.dob).days if patient and patient.dob else None,
                 "patient_sex": patient.sex if patient else None,
                 "admitted_at": admitted_at,
             }
@@ -737,6 +752,9 @@ async def get_ward_bed_grid(db: AsyncSession, ward_id: UUID, caller_facility_id:
             "bed_id": bed_id,
             "bed_number": bed_number,
             "status": bed_status,
+            "department_id": department_id,
+            "department_name": department_name,
+            "department_name_hi": department_name_hi,
             "occupant": occupant,
         })
     grid.sort(key=lambda item: natural_bed_sort_key(item["bed_number"]))
@@ -1457,18 +1475,22 @@ async def get_admission_chart(
 
     # Medications (Prescriptions) scoped strictly to this admission's visit (never lifetime OPD history)
     from app.orders.models import Prescription, PrescriptionItem
+    stopper = aliased(User)
     presc_res = await db.execute(
-        select(PrescriptionItem)
+        select(PrescriptionItem, stopper.full_name)
         .join(Prescription, Prescription.id == PrescriptionItem.prescription_id)
         .join(Encounter, Encounter.id == Prescription.encounter_id)
+        .outerjoin(stopper, stopper.id == PrescriptionItem.stopped_by)
         .where(Encounter.visit_id == admission.visit_id)
-        .order_by(PrescriptionItem.created_at.desc())
-        .limit(30)
+        # The ones in force first, so a long list can't push one off the end.
+        .order_by(PrescriptionItem.status.in_(("cancelled", "stopped")), PrescriptionItem.created_at.desc())
+        .limit(100)
     )
     medications_list = []
-    for pi in presc_res.scalars().all():
+    for pi, stopped_by_name in presc_res.all():
         medications_list.append({
             "id": str(pi.id),
+            "prescription_id": pi.prescription_id,
             "medicine_name": pi.medicine_name,
             "dosage": pi.dosage,
             "frequency": pi.frequency,
@@ -1476,6 +1498,9 @@ async def get_admission_chart(
             "route": pi.route,
             "status": pi.status,
             "instructions": pi.instructions,
+            "stopped_at": pi.stopped_at.isoformat() if pi.stopped_at else None,
+            "stopped_by_name": stopped_by_name,
+            "stop_reason": pi.stop_reason,
         })
 
     # OT surgical cases & operative records linked to this admission or visit

@@ -192,9 +192,22 @@ class PrescriptionItem(Base, UUIDPk, Timestamps):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
 
+    # 0131: stopped by a doctor. All three or none. Doses already on the chart
+    # keep pointing at this row, so it is never deleted or rewritten.
+    stopped_at = Column(DateTime(timezone=True), nullable=True)
+    stopped_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    stop_reason = Column(Text, nullable=True)
+
     __table_args__ = (
         Index("ix_prescription_items_prescription_id", "prescription_id"),
         Index("ix_prescription_items_priority", "priority"),
+        Index("ix_prescription_items_stopped_by", "stopped_by"),
+        CheckConstraint(
+            "(status = 'stopped') = (stopped_at IS NOT NULL) "
+            "AND (stopped_at IS NULL) = (stopped_by IS NULL) "
+            "AND (stopped_at IS NULL) = (stop_reason IS NULL)",
+            name="stopped",
+        ),
         CheckConstraint(
             "(allergy_override_reason IS NULL AND allergy_override_by IS NULL) "
             "OR (char_length(allergy_override_reason) >= 20 AND allergy_override_by IS NOT NULL)",

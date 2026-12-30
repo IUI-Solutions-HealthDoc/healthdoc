@@ -73,6 +73,8 @@ class FacilityOut(BaseModel):
     timezone: str
     #: Whether the counter's stock QR code leads anywhere (0105).
     publish_pharmacy_stock: bool = False
+    #: The reception counters it uses. Empty: it has one desk and asks for none.
+    reception_counters: list[str] = []
 
 
 class DepartmentOut(BaseModel):

@@ -15,7 +15,7 @@ from app.common.enums import (
     ClinicalIncidentSeverity, ClinicalIncidentStatus, ClinicalIncidentType,
     IntakeOutputType, MedicationAdministrationStatus, NursingShift,
 )
-from app.common.given_reason import ClinicalText, OptionalReason
+from app.common.given_reason import ClinicalText, OptionalClinicalText, OptionalReason
 
 
 def _one_of(enum_cls: type) -> str:
@@ -349,9 +349,10 @@ class IncidentReport(BaseModel):
 
 class IncidentReviewRequest(BaseModel):
     status: str = Field(..., description=_one_of(ClinicalIncidentStatus))
-    root_cause: str | None = None
-    corrective_action: str | None = Field(
+    root_cause: OptionalClinicalText = Field(default=None, max_length=4000)
+    corrective_action: OptionalClinicalText = Field(
         default=None,
+        max_length=4000,
         description="Both this and root_cause are required to close. A register "
                     "of closed incidents with no findings teaches nobody anything.")
 
@@ -381,7 +382,15 @@ class IncidentOut(BaseModel):
     reported_by: UUID
     #: Resolved for display: the register showed the first letters of an id.
     reported_by_name: str | None = None
+    ward_name: str | None = None
+    ward_name_hi: str | None = None
+    department_name: str | None = None
+    department_name_hi: str | None = None
+    #: Not sent to an auditor, who reads the register and not the chart.
+    patient_name: str | None = None
+    patient_identifier: str | None = None
     reviewed_by: UUID | None
+    reviewed_by_name: str | None = None
     reviewed_at: datetime | None
     root_cause: str | None
     corrective_action: str | None

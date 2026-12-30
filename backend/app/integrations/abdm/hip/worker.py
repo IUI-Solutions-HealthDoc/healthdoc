@@ -518,6 +518,7 @@ async def _clinical_facts(
             "frequency": item.frequency,
             "route": item.route,
             "instructions": item.instructions,
+            "status": item.status,
         }
         for item in prescription_items
     ]

@@ -88,12 +88,41 @@ export interface LabResult {
   amendment_reason: string | null;
   status: "preliminary" | "final" | "corrected" | string;
   created_by: string;
+  created_by_name?: string | null;
+  /** Who approved it, for a corrected result. */
+  approved_by_name?: string | null;
   created_at: string;
   tat_minutes: number | null;
 }
 
+/** A change to a released result: waiting for, or decided by, a second person. */
+export interface LabCorrection {
+  id: string;
+  lab_order_item_id: string;
+  accession_number: string;
+  test_name: string;
+  patient_name: string | null;
+  patient_uhid: string | null;
+  status: "pending" | "approved" | "rejected";
+  amendment_reason: string;
+  requested_at: string;
+  requested_by_name: string | null;
+  decided_at: string | null;
+  decided_by_name: string | null;
+  decision_note: string | null;
+  /** Null outside the lab. */
+  released_data: Record<string, unknown> | null;
+  proposed_data: Record<string, unknown> | null;
+  remarks: string | null;
+  can_approve: boolean;
+  can_reject: boolean;
+  /** Nobody else here has a title that may approve it. */
+  approver_exists: boolean;
+}
+
 export interface LabResultHistory {
   items: LabResult[];
+  pending_correction?: LabCorrection | null;
 }
 
 export interface CriticalLabAlert {

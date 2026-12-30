@@ -258,6 +258,7 @@ export function DoctorPatientsView({ pickDoctor = false }: { pickDoctor?: boolea
                           {m.medicine_name}
                           {[m.dosage, m.frequency, m.duration_days ? t("doctorView.days", { count: m.duration_days }) : null, m.route]
                             .filter(Boolean).map((v) => ` · ${v}`).join("")}
+                          {m.stopped ? <span className="ml-1 text-xs font-medium text-danger">({t("medicineStop.tag")})</span> : null}
                         </li>
                       ))}
                     </ul>

@@ -7,15 +7,15 @@ import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllerg
 import { toast } from "@/components/ui/toast";
 import { localDateTimeNow } from "@/lib/dates";
 import { useLocale, translate } from "@/lib/i18n";
+import { medicineEnded, type MedicineStopInfo } from "@/features/prescriptions/StopMedicine";
 import type { MedicationRecord, MedicationStatus } from "@/components/tables/EMARTable";
 
-export interface PrescriptionOption {
+export interface PrescriptionOption extends MedicineStopInfo {
   id: string;
   medicine_name: string;
   dosage: string;
   route: string;
   priority?: string;
-  status: string;
 }
 
 function normalizeEmarRoute(raw?: string | null): string {
@@ -107,8 +107,8 @@ export default function MedicationAdministrationModal({
       setCorrectionReason("");
       setNotes(correctionRecord.notes ?? "");
     } else {
-      const firstActive = prescriptionItems.find((p) => p.status !== "stopped");
-      setPrescriptionItemId(firstActive?.id ?? prescriptionItems[0]?.id ?? "");
+      const firstActive = prescriptionItems.find((p) => !medicineEnded(p));
+      setPrescriptionItemId(firstActive?.id ?? "");
       setStatus("given");
       setDoseGiven(firstActive?.dosage ?? "");
       setRoute(normalizeEmarRoute(firstActive?.route));
@@ -267,7 +267,7 @@ export default function MedicationAdministrationModal({
         )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-sm">
-          {!isCorrection && prescriptionItems.length > 0 ? (
+          {!isCorrection && prescriptionItems.some((p) => !medicineEnded(p)) ? (
             <label className="block space-y-1">
               <span className="font-medium text-foreground">{t("nurse.ui.prescriptionItem")}</span>
               <select
@@ -287,16 +287,16 @@ export default function MedicationAdministrationModal({
                 required
               >
                 {prescriptionItems.map((item) => (
-                  <option key={item.id} value={item.id} disabled={item.status === "stopped"}>
+                  <option key={item.id} value={item.id} disabled={medicineEnded(item)}>
                     {item.priority && item.priority !== "routine" ? `[${item.priority.toUpperCase()}] ` : ""}
                     {item.medicine_name} — {item.dosage} ({item.route})
-                    {item.status === "stopped" ? " (STOPPED)" : ""}
+                    {medicineEnded(item) ? ` (${t("medicineStop.tag")})` : ""}
                   </option>
                 ))}
               </select>
             </label>
           ) : !isCorrection ? (
-            <p role="note" className="rounded-md border border-border bg-muted p-3">{t("nurse.medicationModal.nothingPrescribed")}</p>
+            <p role="note" className="rounded-md border border-border bg-muted p-3">{t(prescriptionItems.length > 0 ? "medicineStop.allStopped" : "nurse.medicationModal.nothingPrescribed")}</p>
           ) : null}
 
           <div className="grid grid-cols-2 gap-4">

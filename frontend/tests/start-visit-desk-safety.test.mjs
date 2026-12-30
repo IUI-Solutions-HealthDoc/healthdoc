@@ -15,7 +15,7 @@ class ApiError extends Error {
   }
 }
 
-function setup() {
+function setup({ counter = null } = {}) {
   const calls = [];
   let keyCounter = 0;
   const request = (name) => (...args) =>
@@ -30,6 +30,8 @@ function setup() {
       "@/features/consent/handoff": { handPatientToConsent() {} },
       "@/lib/auth/routes": { canRoleAccessPath: () => false },
       "@/providers/auth-provider": { useAuth: () => ({ user: { role: "receptionist" } }) },
+      "./DeskCounterSelect": { DeskCounterSelect: "DeskCounterSelect" },
+      "./useDeskCounter": { useDeskCounter: () => ({ counters: counter ? [counter] : [], counter, setCounter() {} }) },
       "./api": {
         createVisit: request("createVisit"),
         getVisit: request("getVisit"),
@@ -136,9 +138,17 @@ test("an open visit already on file is reused instead of opening a second one", 
   assert.match(content(view.render({ patient: patientA })), /GEN-001/);
 });
 
+test("a visit carries the desk's counter only when there is one", async () => {
+  for (const counter of [null, "Counter 2"]) {
+    const { view, take } = setup({ counter });
+    button(await renderWithQueues(view, take, patientA), "Create visit").props.onClick();
+    assert.equal(take("createVisit").args[0].reception_counter, counter ?? undefined);
+  }
+});
+
 test("the desk no longer offers vitals entry", () => {
   const source = readFileSync(new URL("../src/features/receptionist/StartVisit.tsx", import.meta.url), "utf8");
-  for (const removed of ["deskPulse", "deskBpSys", "Desk Observations", "useDeskCounter"]) {
+  for (const removed of ["deskPulse", "deskBpSys", "Desk Observations"]) {
     assert.equal(source.includes(removed), false, removed);
   }
 });

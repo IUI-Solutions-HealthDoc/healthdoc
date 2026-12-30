@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { newIdempotencyKey } from "@/lib/api";
+import { medicineEnded } from "@/features/prescriptions/StopMedicine";
 import { useLocale } from "@/lib/i18n";
 import { checkAllergies, createPrescription } from "../api";
-import { listPrescriptions, type SavedPrescription } from "../api/prescriptions";
+import { listPrescriptions, withItem, type SavedPrescription, type SavedPrescriptionItem } from "../api/prescriptions";
 import { ALLERGY_OVERRIDE_REASON_MIN, FREQUENCIES_WITHOUT_DURATION } from "../constants";
 import type {
   ActiveEncounter,
@@ -145,7 +146,7 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
       const inSaved = savedPrescriptions.some((rx) =>
         rx.items.some(
           (i) =>
-            i.status !== "cancelled" &&
+            !medicineEnded(i) &&
             (i.medicine_item_id === m.id ||
               i.medicine_name.trim().toLowerCase() === normalizedName),
         ),
@@ -198,7 +199,7 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
       const existsInSaved = savedPrescriptions.some((rx) =>
         rx.items.some(
           (i) =>
-            i.status !== "cancelled" &&
+            !medicineEnded(i) &&
             (i.medicine_item_id === next.id ||
               i.medicine_name.trim().toLowerCase() === normalizedNext),
         ),
@@ -323,6 +324,11 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     }
   }, [alerts, encounter, items, notes, overrideReason, t]);
 
+  const itemStopped = useCallback(
+    (item: SavedPrescriptionItem) => setSavedPrescriptions((prev) => withItem(prev, item)),
+    [],
+  );
+
   return {
     items,
     notes,
@@ -336,6 +342,7 @@ export function usePrescription(encounter: ActiveEncounter, context: EncounterCo
     overrideOk,
     saving,
     savedPrescriptions,
+    itemStopped,
     interactionWarnings,
     addMedicine,
     replaceMedicine,

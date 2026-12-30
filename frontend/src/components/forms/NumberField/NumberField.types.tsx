@@ -12,6 +12,9 @@ export interface NumberFieldProps {
 
   error?: FieldError;
 
+  /** Shown under the field while there is no error. The form can still be saved. */
+  warning?: string;
+
   /** Marks the label with * and tells screen readers. Validation stays in the schema. */
   required?: boolean;
 

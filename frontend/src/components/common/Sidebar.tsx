@@ -30,6 +30,7 @@ import {
   RotateCcw,
   Search,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   Shirt,
   SlidersHorizontal,
@@ -50,7 +51,7 @@ import {
 import { ROLES, type Role } from "@/config/roles";
 import { canRoleAccessPath } from "@/lib/auth/routes";
 import { workspaceRoles } from "@/lib/auth";
-import { deskCounterLabel, useDeskCounter } from "@/features/receptionist/useDeskCounter";
+import { DeskCounterSelect } from "@/features/receptionist/DeskCounterSelect";
 import { roleLabel as labelForRole } from "@/lib/auth/role-labels";
 import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
@@ -216,6 +217,8 @@ const NAV_ITEMS: readonly NavItem[] = [
   // Clinical (and Clinical & blood bank for Admin)
   { href: "/hod", labelKey: "sidebar.hodDashboard", icon: LayoutDashboard, area: "clinical", roles: [ROLES.HOD] },
   { href: "/hod/doctors", labelKey: "sidebar.doctorActivity", icon: Stethoscope, area: "clinical", roles: [ROLES.HOD] },
+  { href: "/hod/inpatients", labelKey: "sidebar.inpatients", icon: Bed, area: "clinical", roles: [ROLES.HOD] },
+  { href: "/hod/incidents", labelKey: "sidebar.incidents", icon: ShieldAlert, area: "clinical", roles: [ROLES.HOD, ROLES.ADMIN] },
   { href: "/doctor/dashboard", labelKey: "sidebar.doctorQueue", icon: Stethoscope, area: "clinical", roles: [ROLES.DOCTOR] },
   { href: "/doctor/my-patients", labelKey: "sidebar.myPatients", icon: Users, area: "clinical", roles: [ROLES.DOCTOR] },
   { href: "/doctor/consultation", labelKey: "sidebar.consultation", icon: ClipboardList, area: "clinical", roles: [ROLES.DOCTOR] },
@@ -322,7 +325,6 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
   const heldKey = workspaceRoles(user).join(",");
   const held = useMemo(() => (heldKey ? (heldKey.split(",") as Role[]) : []), [heldKey]);
   const roleLabel = role ? labelForRole(t, role) : t("common.unassigned");
-  const { counter, setDeskCounter, availableCounters } = useDeskCounter();
 
   useEffect(() => {
     // Escape closes the menu only where it lies over the page. Beside the page
@@ -542,22 +544,10 @@ export default function Sidebar({ open, setOpen }: SidebarProps) {
 
           {/* The top bar has no room for this on a phone. */}
           {held.includes(ROLES.RECEPTIONIST) ? (
-            <label className="mx-3 mt-3 block text-xs font-medium text-muted-foreground sm:hidden">
-              {t("counter.label")}
-              <select
-                id="sidebar-desk-counter"
-                name="desk_counter"
-                value={counter}
-                onChange={(event) => setDeskCounter(event.target.value)}
-                className="mt-1 h-9 w-full rounded-md border border-border/80 bg-card px-2 text-sm font-semibold text-foreground"
-              >
-                {availableCounters.map((item) => (
-                  <option key={item} value={item}>
-                    {deskCounterLabel(t, item)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <DeskCounterSelect
+              id="sidebar-desk-counter"
+              className="mx-3 mt-3 block text-xs font-medium text-muted-foreground sm:hidden"
+            />
           ) : null}
 
           <div className="px-3 pt-3 pb-2">

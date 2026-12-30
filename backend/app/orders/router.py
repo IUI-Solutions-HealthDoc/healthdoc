@@ -15,18 +15,20 @@ from app.auth.deps import CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.common.patient_brief import patient_briefs
 from app.common.idempotency import (
+    RequiredIdempotencyKey,
     check_idempotency,
     hash_request_body,
     missing_idempotency_key,
     record_idempotent_response,
 )
-from app.orders import results_worklist, service
+from app.orders import results_worklist, service, stopping
 from app.orders.external_referrals import ReferralState, list_external_referrals
 from app.orders.schemas import (
     ExternalReferralListOut,
     ExternalResultCreate,
     ExternalResultListOut,
     ExternalResultOut,
+    MedicineStop,
     OrderCreate,
     OrderListOut,
     OrderOut,
@@ -41,6 +43,16 @@ from app.orders.schemas import (
 from app.users.models import User
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+async def _items_out(db: AsyncSession, items) -> list[PrescriptionItemOut]:
+    names = await stopping.stopper_names(db, items)
+    return [
+        PrescriptionItemOut.model_validate(item).model_copy(update={"stopped_by_name": names.get(item.stopped_by)})
+        for item in items
+    ]
+
+
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 _EXTERNAL_RESULT_ROLES = ("doctor", "nurse", "admin")
 
@@ -302,6 +314,7 @@ async def list_prescriptions(
     rows = await service.list_prescriptions_for_encounter(
         db, encounter_id, current_db_user.facility_id
     )
+    can_stop = await stopping.stoppable_prescriptions(db, current_db_user, [rx.id for rx, _ in rows])
     return PrescriptionListOut(
         items=[
             PrescriptionOut(
@@ -312,7 +325,8 @@ async def list_prescriptions(
                 notes=rx.notes,
                 created_at=rx.created_at,
                 updated_at=rx.updated_at,
-                items=[PrescriptionItemOut.model_validate(i) for i in items],
+                items=await _items_out(db, items),
+                can_stop=rx.id in can_stop,
             )
             for rx, items in rows
         ]
@@ -389,8 +403,9 @@ async def create_prescription(
         id=prescription.id, encounter_id=prescription.encounter_id, facility_id=prescription.facility_id,
         patient_id=prescription.patient_id, notes=prescription.notes,
         created_at=prescription.created_at, updated_at=prescription.updated_at,
-        items=[PrescriptionItemOut.model_validate(i) for i in items],
+        items=await _items_out(db, items),
         interaction_warnings=warnings,
+        can_stop=prescription.id in await stopping.stoppable_prescriptions(db, current_db_user, [prescription.id]),
     )
     if idempotency_key:
         await record_idempotent_response(
@@ -420,6 +435,26 @@ async def get_prescription(prescription_id: UUID, current_db_user: CurrentDbUser
         id=prescription.id, encounter_id=prescription.encounter_id, facility_id=prescription.facility_id,
         patient_id=prescription.patient_id, notes=prescription.notes,
         created_at=prescription.created_at, updated_at=prescription.updated_at,
-        items=[PrescriptionItemOut.model_validate(i) for i in items],
+        items=await _items_out(db, items),
+        can_stop=prescription.id in await stopping.stoppable_prescriptions(db, current_db_user, [prescription.id]),
         **(brief.model_dump(exclude={"patient_id"}) if brief else {}),
     )
+
+
+@router.post("/prescriptions/items/{item_id}/stop", response_model=PrescriptionItemOut,
+             dependencies=[Depends(require_roles("doctor", "hod"))])
+async def stop_prescribed_medicine(
+    item_id: UUID, payload: MedicineStop, current_db_user: CurrentDbUser,
+    idempotency_key: RequiredIdempotencyKey, db: AsyncSession = Depends(get_db),
+) -> PrescriptionItemOut:
+    """Stop one medicine from now on. Doses already given stay on the chart."""
+    endpoint = "POST /orders/prescriptions/items/{item_id}/stop"
+    cached = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload, item_id), current_db_user.id)
+    if cached is not None:
+        return PrescriptionItemOut.model_validate(cached.response_body)
+    _, item = await stopping.stop_medicine(db, item_id=item_id, user=current_db_user, reason=payload.reason)
+    (response,) = await _items_out(db, [item])
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, http_status.HTTP_200_OK, response.model_dump(mode="json"), current_db_user.id)
+    return response

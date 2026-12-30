@@ -34,7 +34,7 @@ export interface PatientSeen {
   patient_sex: string | null;
   chief_complaint: string | null;
   diagnoses: string[];
-  medicines: { medicine_name: string; dosage: string | null; frequency: string | null; duration_days: number | null; route: string | null }[];
+  medicines: { medicine_name: string; dosage: string | null; frequency: string | null; duration_days: number | null; route: string | null; stopped?: boolean }[];
   diagnostics: { category: string; name: string; status: string; processing: string; partner_lab: string | null }[];
 }
 
