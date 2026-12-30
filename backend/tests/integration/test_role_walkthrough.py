@@ -496,3 +496,27 @@ def test_a_new_price_and_its_withdrawal_are_in_the_audit_trail(hospital):
     assert [row["action"] for row in entries] == ["create", "update"]
     assert entries[0]["new_value"]["unit_price"] == "250.00"
     assert {row["user_id"] for row in entries} == {hospital.users["admin"]}
+
+
+def test_the_lab_list_can_be_searched(hospital):
+    """By patient, number, sample or test; the total counts what was found."""
+    for name, test in (("Asha Rao Test", "Serum iron"), ("Kiran Das Test", "Blood 100% sugar")):
+        patient = hospital.patient(name)
+        order = hospital.call("doctor", "POST", "/orders", 201, json={
+            "encounter_id": hospital.note(hospital.visit(patient))["id"], "patient_id": str(patient),
+            "created_by": str(hospital.users["doctor"]), "order_type": "lab", "priority": "routine"})["id"]
+        hospital.call("doctor", "POST", f"/pathology/order-items?order_id={order}", 201,
+                      json={"test_name": test, "sample_type": "blood"})
+
+    def found(term: str) -> list[str]:
+        page = hospital.call("lab1", "GET", "/pathology/order-items", params={"search": term})
+        assert page["total"] == len(page["items"])
+        return sorted(row["test_name"] for row in page["items"])
+
+    assert found("asha") == ["Serum iron"]
+    assert found("  sugar ") == ["Blood 100% sugar"]
+    assert found("%") == ["Blood 100% sugar"]
+    assert found("nobody") == []
+    assert len(found("")) == 2
+    number = hospital.call("lab1", "GET", "/pathology/order-items", params={"search": "iron"})["items"][0]["accession_number"]
+    assert found(number) == ["Serum iron"]

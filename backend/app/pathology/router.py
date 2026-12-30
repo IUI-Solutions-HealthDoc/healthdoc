@@ -32,7 +32,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from html import escape as html_escape
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.service import write_audit_log
@@ -40,6 +40,7 @@ from app.auth.deps import AuthUser, CurrentDbUser, get_current_db_user, require_
 from app.common.accession import LAB, allocate_accession_number
 from app.common.patient_brief import patient_briefs
 from app.common.db import SessionLocal, get_db
+from app.common.search import escape_like
 from app.common.shared_catalogue import require_sole_facility
 from app.common.sse import (
     HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream, counted_stream, refuse_too_many_streams,
@@ -49,6 +50,7 @@ from app.common.idempotency import check_idempotency, hash_request_body, record_
 from app.orders.models import Order
 from app.orders.progress import close_order_if_fulfilled
 from app.orders.worklist_order import urgent_first
+from app.patients.models import Patient
 from app.pathology.models import CriticalAlert, LabAnalyte, LabOrderItem, LabResult, LabSpecimenEvent
 from app.users.models import User
 from app.pathology.analyte_service import evaluate_result_analytes, get_analytes_for_test
@@ -488,6 +490,10 @@ async def list_lab_order_items(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     status: str | None = None,
+    search: Annotated[str | None, Query(
+        max_length=100,
+        description="Patient name, UHID or THID, order or accession number, sample barcode or test.",
+    )] = None,
     db: AsyncSession = Depends(get_db),
 ):
     query = (
@@ -505,6 +511,12 @@ async def list_lab_order_items(
     )
     if status:
         query = query.where(LabOrderItem.status == status)
+    if search and search.strip():
+        like = f"%{escape_like(search.strip())}%"
+        query = query.join(Patient, Patient.id == Order.patient_id).where(or_(*(
+            column.ilike(like, escape="\\")
+            for column in (Patient.full_name, Patient.uhid, Patient.thid, Order.order_number,
+                           LabOrderItem.accession_number, LabOrderItem.barcode, LabOrderItem.test_name))))
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar()
     result = await db.execute(

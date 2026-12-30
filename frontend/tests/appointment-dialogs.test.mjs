@@ -40,7 +40,7 @@ function dialog(name, props, stubs = {}) {
       "@/components/ui/Modal": { Modal },
       "@/lib/api": lib,
       "@/lib/dates": dates,
-      "@/features/receptionist/api": { searchPatients: async () => ({ items: [PATIENT] }) },
+      "@/features/receptionist/api": { searchPatients: stubs.searchPatients ?? (async () => ({ items: [PATIENT] })) },
       "@/features/receptionist/patientValidation": compile(at("features/receptionist/patientValidation.ts"), {}),
       "../api": api,
       "./api": api,
@@ -116,6 +116,17 @@ test("an empty booking marks its fields, goes to the first one and sends nothing
   assert.match(view.text(), /select a patient/i);
   assert.equal(view.field("department_id")["aria-invalid"], true);
   assert.deepEqual(view.focused, ["f-patient"]);
+  assert.equal(view.sent("createAppointment").length, 0);
+});
+
+test("saving after a search without a match still asks for the patient", async () => {
+  const view = booking({ searchPatients: async () => ({ items: [] }) });
+  view.type("patient_query", "9876543210");
+  view.button("Search").onClick({ preventDefault() {} });
+  await flush();
+  assert.match(view.text(), /No patient matches/);
+  await view.submit();
+  assert.match(view.text(), /No patient matches.*select a patient/i);
   assert.equal(view.sent("createAppointment").length, 0);
 });
 

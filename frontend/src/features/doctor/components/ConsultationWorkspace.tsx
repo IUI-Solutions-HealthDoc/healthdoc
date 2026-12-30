@@ -277,7 +277,7 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
         <>
           <VitalsPanel encounter={encounter} />
           <DiagnosesPanel encounter={encounter} />
-          <SpecialtyEncounterPanel encounter={encounter} ageYears={context.age_years} />
+          <SpecialtyEncounterPanel encounter={encounter} ageYears={context.age_years} sex={context.sex} />
           <OrdersPanel encounter={encounter} patientLabel={`${context.patient_name} · ${context.uhid || context.patient_id}`} />
           <PrescriptionWorkspace context={context} encounter={encounter} />
           <ClinicalDispositionPanel context={context} encounter={encounter} />

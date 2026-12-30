@@ -253,6 +253,9 @@ export function LabWorklistPanel() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState("");
+  const latestLoad = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<LabResult[]>([]);
   const [barcode, setBarcode] = useState("");
@@ -294,13 +297,17 @@ export function LabWorklistPanel() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const load = useCallback(async (manual = false) => {
+    // A slow answer to an earlier search must not replace the newer list.
+    const thisLoad = ++latestLoad.current;
     setRefreshing(true);
     try {
       const response = await listLabWork({
         page,
         page_size: PAGE_SIZE,
         status: statusFilter,
+        search: searched,
       });
+      if (thisLoad !== latestLoad.current) return;
       setRows(response.items);
       setTotal(response.total);
       setLoadError(null);
@@ -321,15 +328,24 @@ export function LabWorklistPanel() {
         toast.success(t("lab.worklistRefreshed"));
       }
     } catch (reason) {
+      if (thisLoad !== latestLoad.current) return;
       setLoadError(reason instanceof ApiError ? reason.message : t("lab.errLoadWorklist"));
     } finally {
-      setRefreshing(false);
+      if (thisLoad === latestLoad.current) setRefreshing(false);
     }
-  }, [page, statusFilter, t]);
+  }, [page, searched, statusFilter, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearched(query.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     setPage(1);
@@ -630,6 +646,16 @@ export function LabWorklistPanel() {
         <RefreshButton onClick={() => void load(true)} loading={refreshing} />
       </div>
 
+      <input
+        type="search"
+        aria-label={t("lab.searchLabel")}
+        placeholder={t("lab.searchLabel")}
+        value={query}
+        maxLength={100}
+        onChange={(event) => setQuery(event.target.value)}
+        className="h-10 w-full max-w-md rounded-md border border-border bg-card px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+      />
+
       <div className="flex flex-wrap gap-2">
         {STATUS_FILTERS.map((filter) => (
           <button
@@ -650,7 +676,10 @@ export function LabWorklistPanel() {
       {selected ? null : feedback}
 
       {rows?.length === 0 ? (
-        <EmptyState title={t("lab.emptyTitle")} description={t("lab.emptyDescription")} />
+        <EmptyState
+          title={t(searched ? "lab.emptySearchTitle" : "lab.emptyTitle")}
+          description={t(searched ? "lab.emptySearchDescription" : "lab.emptyDescription")}
+        />
       ) : null}
 
       {rows && rows.length > 0 ? (
