@@ -228,6 +228,7 @@ test("late consent transition cannot show success in a different patient's works
 test("blood crossmatch uses the backend unit_id and clears compatibility when the recipient changes", async () => {
   const writes = [];
   const h = componentHarness((runtime) => compile(source("features/blood-bank/components/BloodCrossmatchModal.tsx"), {
+    "@/components/ui/toast": { toast: { success() {}, error() {} } },
     "@/lib/useClinicalWrite": clinicalWrite(runtime),
     ...runtime,
     "lucide-react": Object.fromEntries(["AlertTriangle", "CheckCircle2", "Droplet", "FileCheck", "Search", "TestTube", "X"].map((key) => [key, "icon"])),
@@ -259,6 +260,7 @@ test("blood crossmatch uses the backend unit_id and clears compatibility when th
 test("lost blood issue response retries the same issue, without another crossmatch", async () => {
   const matches = [], issues = [];
   const h = componentHarness((runtime) => compile(source("features/blood-bank/components/BloodCrossmatchModal.tsx"), {
+    "@/components/ui/toast": { toast: { success() {}, error() {} } },
     ...runtime, "@/lib/useClinicalWrite": clinicalWrite(runtime),
     "lucide-react": Object.fromEntries(["AlertTriangle", "CheckCircle2", "Droplet", "FileCheck", "Search", "TestTube", "X"].map((key) => [key, "icon"])),
     "../types": { formatBloodGroup: () => "O+" },

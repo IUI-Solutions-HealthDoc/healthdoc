@@ -158,9 +158,9 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                 <thead className="text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="py-1">{t("monitor.ward")}</th>
-                    <th className="py-1 text-right">{t("monitor.free")}</th>
-                    <th className="py-1 text-right">{t("monitor.occupied")}</th>
-                    <th className="py-1 text-right">{t("monitor.maintenance")}</th>
+                    <th className="py-1 pl-2 text-right">{t("monitor.free")}</th>
+                    <th className="py-1 pl-2 text-right">{t("monitor.occupied")}</th>
+                    <th className="py-1 pl-2 text-right">{t("monitor.maintenance")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -172,6 +172,11 @@ export function FacilityDetail({ facilityId, onClose }: { facilityId: string; on
                       </td>
                       <td className={`py-1 text-right tabular-nums ${ward.free === 0 ? "font-semibold text-red-700" : ""}`}>
                         {ward.free}/{ward.beds}
+                        {ward.cleaning > 0 ? (
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {t("monitor.beingCleaned", { count: ward.cleaning })}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="py-1 text-right tabular-nums">{ward.occupied}</td>
                       <td className="py-1 text-right tabular-nums">{ward.maintenance}</td>

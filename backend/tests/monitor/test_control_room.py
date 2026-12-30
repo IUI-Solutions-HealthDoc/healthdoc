@@ -184,7 +184,7 @@ async def test_capture_counts_from_the_source_tables(db):
     beds = [uuid.uuid4() for _ in range(4)]
     for i, bed in enumerate(beds):
         await run(sa.text("INSERT INTO beds (id, ward_id, bed_number, status) VALUES (:b, :w, :n, :s)"),
-                  {"b": bed, "w": ward, "n": f"B{i}", "s": "maintenance" if i == 3 else "vacant"})
+                  {"b": bed, "w": ward, "n": f"B{i}", "s": {2: "cleaning", 3: "maintenance"}.get(i, "vacant")})
     # Mirror says vacant; the admission is the truth.
     await run(sa.text("INSERT INTO admissions (id, visit_id, patient_id, ward_id, bed_id, admitted_at, "
                       "created_by, status) VALUES (:a, :v, :p, :w, :b, :t, :u, 'admitted')"),
@@ -219,7 +219,7 @@ async def test_capture_counts_from_the_source_tables(db):
     assert pulse.staff_rostered_today == 1
     # The drill-down: names an officer can act on, no patients.
     assert pulse.detail["wards"] == [
-        {"ward": "General", "department": None, "beds": 3, "occupied": 1, "free": 2, "maintenance": 1}
+        {"ward": "General", "department": None, "beds": 3, "occupied": 1, "free": 1, "cleaning": 1, "maintenance": 1}
     ]
     [short] = pulse.detail["stock_short"]
     assert (short["available"], short["reorder_level"]) == ("30.00", "100.00")
@@ -722,10 +722,21 @@ async def test_adoption_counts_todays_digital_activity(db):
     await run(sa.text("INSERT INTO scan_share_tickets (id, facility_id, token_number, abha_address, expires_at, checked_in_at, status) "
                       "VALUES (:id, :f, 'T1', 'someone@sbx', :exp, :at, 'checked_in')"),
               {"id": uuid.uuid4(), "f": fid, "exp": NOW + timedelta(hours=1), "at": NOW - timedelta(hours=1)})
+    # A prepared document is not a shared one: only a link the gateway confirmed today counts, once per record.
+    await run(sa.text("INSERT INTO abdm_care_contexts (id, facility_id, patient_id, reference, display, hi_type, created_by, created_at) "
+                      "VALUES (:id, :f, :p, 'CC-9', 'OPD note', 'OPConsultation', :u, :at)"),
+              {"id": uuid.uuid4(), "f": fid, "p": without, "u": user, "at": NOW - timedelta(minutes=30)})
+    for refs, status, at in (('["CC-1", "CC-2"]', "confirmed", NOW - timedelta(minutes=20)),
+                             ('["CC-2"]', "confirmed", NOW - timedelta(minutes=10)),
+                             ('["CC-3"]', "pending", None),
+                             ('["CC-4"]', "confirmed", NOW - timedelta(days=1))):
+        await run(sa.text("INSERT INTO abdm_care_context_links (id, facility_id, patient_id, abha_address, care_context_references, "
+                          "status, confirmed_at) VALUES (:id, :f, :p, 'someone@sbx', CAST(:r AS jsonb), :s, :at)"),
+                  {"id": uuid.uuid4(), "f": fid, "p": with_abha, "r": refs, "s": status, "at": at})
     await db.flush()
     pulse = await service.capture_facility(db, facility, now=NOW)
     assert pulse.detail["adoption"] == {
-        "registrations": 2, "abha_linked": 1, "scan_share": 1, "prescriptions": 1, "abdm_records": 0,
+        "registrations": 2, "abha_linked": 1, "scan_share": 1, "prescriptions": 1, "abdm_records": 2,
     }
 
 

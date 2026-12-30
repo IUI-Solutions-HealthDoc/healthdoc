@@ -34,6 +34,7 @@ from app.audit.context import AuditActor
 from app.audit.deps import get_current_actor_dependency
 from app.auth.deps import AuthUser, CurrentDbUser, require_roles
 from app.common.db import get_db
+from app.emergency.service import follow_doctors_decision
 from app.users.models import Facility, User
 from app.wards.scope import ensure_ward_in_scope, is_department_scoped, ward_filter
 
@@ -180,6 +181,7 @@ async def create_disposition(
             notes=body.notes,
             created_by=actor_id,
         )
+        await follow_doctors_decision(db, body.visit_id, actor_id=actor_id)
     except service.VisitNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Visit not found")
     except service.WardNotFound:

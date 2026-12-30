@@ -132,6 +132,10 @@ export interface EmergencyWorklistItem {
   /** From triage; null until a nurse has triaged the patient. */
   acuity_level?: EmergencyAcuity | null;
   chief_complaint?: string | null;
+  /** When a doctor opened the consultation, also for a patient nobody triaged. */
+  seen_at?: string | null;
+  /** The doctor ordered admission; the patient is waiting for a bed. */
+  admission_ordered?: boolean;
 }
 
 export const ACUITY_BADGE_KEYS = {
@@ -209,12 +213,15 @@ export interface EmergencyMetricsOut {
   active_census: number;
   waiting_count: number;
   in_treatment_count: number;
+  boarding_count?: number;
   resuscitation_count: number;
   emergent_count: number;
   urgent_count: number;
   non_urgent_count: number;
   avg_door_to_clinician_minutes: number | null;
+  /** Left without being seen, and arrivals, over the last 24 hours. */
   lwbs_count: number;
+  arrivals_count: number;
   awaiting_triage_count?: number;
   door_to_clinician_window_hours?: number | null;
   facility_id?: string;

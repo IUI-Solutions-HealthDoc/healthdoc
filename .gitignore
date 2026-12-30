@@ -67,3 +67,6 @@ Postman collections from ABDM/
 # at docs/role-verification-evidence.md IS tracked; regenerate the images it
 # links to with the commands in docs/local-role-verification.md.
 /docs/evidence/
+
+# A Redis started inside the checkout leaves its data here
+dump.rdb

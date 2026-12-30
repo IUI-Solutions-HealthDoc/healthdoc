@@ -16,6 +16,7 @@ import {
   getPendingInvoices,
   getSchemeBreakdown,
 } from "@/features/billing/api/mis";
+import { schemeLabel } from "@/features/billing/constants";
 import { formatINR } from "@/features/billing/lib/formatters";
 import { fromMoney } from "@/features/billing/lib/money";
 import type {
@@ -259,7 +260,7 @@ export function BillingMisPanel() {
                 <tbody className="divide-y divide-border tabular-nums">
                   {schemes.lines.map((line) => (
                     <tr key={line.scheme_code}>
-                      <td className="py-2 pr-4 font-medium">{line.scheme_code}</td>
+                      <td className="py-2 pr-4 font-medium">{schemeLabel(line.scheme_code)}</td>
                       <td className="px-4 py-2 text-right">{line.invoice_count}</td>
                       <td className="px-4 py-2 text-right">{formatINR(fromMoney(line.net_billed))}</td>
                       <td className="py-2 pl-4 text-right">{formatINR(fromMoney(line.collected_total))}</td>

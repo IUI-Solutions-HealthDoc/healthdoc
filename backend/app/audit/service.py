@@ -83,9 +83,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, String, cast, func, or_, select
+from sqlalchemy import ColumnElement, String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.audit.context import get_current_actor
 from app.audit.models import AuditLog
@@ -358,7 +360,11 @@ async def audited_mutation(
 # doc §4.4) — one shape, so a reviewer diffing an exported CSV against
 # the API response never has to reconcile two different field lists for
 # "the same data".
+# The first four are for the person reading the file: the hospital's own time,
+# and names in place of ids. The rest is the stored record, unchanged, so the
+# file can still be checked against the database and the seal.
 CSV_COLUMNS: tuple[str, ...] = (
+    "local_time", "user_name", "username", "patient_number",
     "id", "user_id", "role", "action", "resource_type", "resource_id",
     "patient_id", "old_value", "new_value", "created_at", "entry_hash",
 )
@@ -499,8 +505,23 @@ async def list_audit_logs(
     return list(items), total
 
 
-def _csv_row(row: AuditLog) -> list[str]:
+def _csv_text(value: str | None) -> str:
+    """Text people typed: a leading = + - @ would run as a formula in Excel."""
+    value = value or ""
+    return f"'{value}" if value[:1] in {"=", "+", "-", "@", "\t", "\r"} else value
+
+
+def _csv_row(
+    row: AuditLog, user_name: str | None, username: str | None, patient_number: str | None, tz: ZoneInfo
+) -> list[str]:
+    if row.user_id is None and row.role == "monitor" and isinstance(row.new_value, dict):
+        # Control-room logins have no row in users; the entry carries their name.
+        username = row.new_value.get("monitor_username")
     return [
+        row.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S"),
+        _csv_text(user_name),
+        _csv_text(username if isinstance(username, str) else None),
+        _csv_text(patient_number),
         str(row.id),
         str(row.user_id) if row.user_id else "",
         row.role or "",
@@ -545,7 +566,22 @@ async def stream_audit_logs_csv(
         resource_type=resource_type, date_from=date_from, date_to=date_to,
         action=action, search=search,
     )
-    q = select(AuditLog).where(*conditions).order_by(AuditLog.created_at.desc())
+    # Local imports: app.audit sits under every module, so it must not import
+    # their models at load time (see app/audit/deps.py).
+    from app.common.patient_scope import facility_timezone
+    from app.patients.models import Patient
+    from app.users.models import User
+
+    # Aliased: the search filter looks up users and patients itself, and would
+    # otherwise bind to these joined rows instead of reading its own.
+    actor, patient = aliased(User), aliased(Patient)
+    q = (
+        select(AuditLog, actor.full_name, actor.username, func.coalesce(patient.uhid, patient.thid))
+        .outerjoin(actor, actor.id == AuditLog.user_id)
+        .outerjoin(patient, and_(patient.id == AuditLog.patient_id, patient.facility_id == AuditLog.facility_id))
+        .where(*conditions)
+        .order_by(AuditLog.created_at.desc())
+    )
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -556,9 +592,10 @@ async def stream_audit_logs_csv(
     buf.truncate(0)
 
     async with SessionLocal() as session:
+        tz = await facility_timezone(session, facility_id)
         result = await session.stream(q)
-        async for row in result.scalars():
-            writer.writerow(_csv_row(row))
+        async for row, user_name, username, patient_number in result:
+            writer.writerow(_csv_row(row, user_name, username, patient_number, tz))
             yield buf.getvalue()
             buf.seek(0)
             buf.truncate(0)

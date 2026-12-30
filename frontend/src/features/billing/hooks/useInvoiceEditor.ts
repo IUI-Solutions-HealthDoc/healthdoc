@@ -181,8 +181,9 @@ export function useInvoiceEditor(
   );
 
   const applyDiscount = useCallback(
-    async (discountAmount: number, reason: string) => {
-      if (!draft || !canBuild) return;
+    /** True once saved, so the form keeps what was typed when it was refused. */
+    async (discountAmount: number, reason: string): Promise<boolean> => {
+      if (!draft || !canBuild) return false;
       setBusy(true);
       try {
         const updated = await applyInvoiceDiscount(
@@ -193,8 +194,10 @@ export function useInvoiceEditor(
         setDraft(updated);
         onSaved?.(updated);
         toast.success(translate("billing.msg.discountUpdated"));
+        return true;
       } catch (e) {
         toast.error(e instanceof Error ? e.message : translate("billing.msg.discountUpdateFailed"));
+        return false;
       } finally {
         setBusy(false);
       }

@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { Overlay } from "@/components/ui/Overlay";
 import { AlertCircle, CheckCircle2, Heart, Pencil, Plus, Search, UserCheck, UserX, X } from "lucide-react";
@@ -113,6 +114,7 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
       );
       if (!write.isCurrent()) return;
       setIsRegisterModalOpen(false);
+      toast.success(t("bloodBank.msg.donorSaved", { name: fullName.trim() }));
       // Reset
       setFullName("");
       setBloodGroup("");
@@ -152,9 +154,10 @@ export function BloodDonorRegistry({ donors, onRefresh }: BloodDonorRegistryProp
         remarks: rsRemarks.trim() || null,
       });
       setRescreenDonor(null);
+      toast.success(t("bloodBank.msg.donorScreeningSaved"));
       onRefresh();
     } catch (err: unknown) {
-      setRsError(err instanceof Error ? err.message : "Failed to update donor screening");
+      setRsError(err instanceof Error ? err.message : t("bloodBank.msg.donorScreeningFailed"));
     } finally {
       setRsBusy(false);
     }

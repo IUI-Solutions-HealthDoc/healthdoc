@@ -26,6 +26,7 @@ import { localDateTimeNow } from "@/lib/dates";
 import { formatAgeSexShort } from "@/lib/format-age";
 import { sortWardsByEligibility } from "@/features/ipd/wardEligibility";
 import { useLocale } from "@/lib/i18n";
+import { visitTypeShort } from "@/lib/visit-type";
 
 /** Who is being admitted, shown instead of a visit UUID. */
 interface ChosenPatient {
@@ -313,7 +314,7 @@ export default function AdmissionForm({
                       >
                         <span className="font-medium">{r.patient_name}</span>
                         <span className="ml-2 text-xs text-muted-foreground">
-                          {[r.patient_identifier, formatAgeSexShort(r.patient_age, r.patient_sex ?? "unknown"), r.visit_number, r.visit_type.toUpperCase()]
+                          {[r.patient_identifier, formatAgeSexShort(r.patient_age, r.patient_sex ?? "unknown"), r.visit_number, visitTypeShort(r.visit_type, t)]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>

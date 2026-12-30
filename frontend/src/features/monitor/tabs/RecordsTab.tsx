@@ -18,7 +18,9 @@ import { formatDateTime } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { visitTypeShort } from "@/lib/visit-type";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
+import { resultLine } from "@/features/lab/result-rows";
 
 import { Loading, Stat, StatGrid, whole } from "../charts";
 import { useControlRoom } from "../ControlRoomContext";
@@ -70,21 +72,6 @@ function visitTime(iso: string | null, multiDay: boolean, locale: "en" | "hi"): 
   return clockTime(iso, locale);
 }
 
-function formatVisitType(vtype: string, t: ReturnType<typeof useLocale>["t"]): string {
-  switch (vtype.toLowerCase()) {
-    case "opd":
-      return t("doctorView.opd");
-    case "ipd":
-      return t("doctorView.ipd");
-    case "emergency":
-      return t("monitor.rec.visitTypeEmergency");
-    case "day_care":
-      return t("monitor.rec.visitTypeDayCare");
-    default:
-      return vtype.replaceAll("_", " ");
-  }
-}
-
 const DISPENSE_TONE: Record<string, string> = {
   dispensed: "bg-emerald-100 text-emerald-800",
   partially_dispensed: "bg-amber-100 text-amber-900",
@@ -107,7 +94,7 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
               r.patient_sex ? sexLabel(t, r.patient_sex) : null,
             ].filter(Boolean).join(" · ")}
           </span>
-          <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{formatVisitType(r.visit_type, t)}</span>
+          <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{visitTypeShort(r.visit_type, t)}</span>
         </span>
         <span className="text-xs text-muted-foreground">
           {t("monitor.rec.arrived")} {visitTime(r.arrived_at, multiDay, locale)} · {t("monitor.rec.seen")} {visitTime(r.seen_at, multiDay, locale)}
@@ -161,7 +148,7 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
                   <OutsourcedBadge processing={l.processing} partner={l.partner_lab} />
                   {l.result ? (
                     <div className="text-xs text-muted-foreground">
-                      {Object.entries(l.result).map(([k, v]) => `${k}: ${String(v)}`).join(" · ")}
+                      {resultLine(l.result)}
                     </div>
                   ) : null}
                 </li>

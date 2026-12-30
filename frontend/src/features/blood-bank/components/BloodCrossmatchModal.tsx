@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "@/components/ui/toast";
 import { useEffect, useRef, useState } from "react";
 import { Overlay } from "@/components/ui/Overlay";
 import {
@@ -155,6 +156,7 @@ export function BloodCrossmatchModal({
         if (!mounted.current) return;
         setCompletedSlip(issued.id);
       } else {
+        toast.success(t("bloodBank.msg.crossmatchSaved"));
         onSuccess();
         onClose();
       }

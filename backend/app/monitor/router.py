@@ -195,6 +195,7 @@ class WardOut(BaseModel):
     beds: int
     occupied: int
     free: int
+    cleaning: int = 0  # figures captured before it was counted have no such key
     maintenance: int
 
 

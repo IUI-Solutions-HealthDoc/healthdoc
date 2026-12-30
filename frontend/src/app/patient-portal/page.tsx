@@ -155,8 +155,8 @@ export default function Page() {
   const paginatedHistory = historyItems.slice((historyPage - 1) * HISTORY_PAGE_SIZE, historyPage * HISTORY_PAGE_SIZE);
 
   return (
-    <main id="main-content" className="mx-auto max-w-6xl space-y-6 p-6">
-      <header role="banner" className="flex flex-wrap items-start justify-between gap-4">
+    <div className="mx-auto max-w-6xl space-y-6 p-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium uppercase tracking-wide text-primary">{t("area.patient")}</p>
           <h1 className="mt-2 text-3xl font-semibold">{t("patientPortal.title")}</h1>
@@ -402,6 +402,6 @@ export default function Page() {
       )}
     </>
   ) : null}
-    </main>
+    </div>
   );
 }

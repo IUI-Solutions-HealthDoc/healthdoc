@@ -2143,7 +2143,10 @@ async def get_scheme_breakdown(
 ) -> SchemeBreakdownResponse:
     """Groups invoices created in [date_from, date_to] (facility-local dates)
     by scheme_code (NULL -> 'self_pay'). collected_total nets out refunds,
-    same as get_daily_revenue."""
+    same as get_daily_revenue.
+
+    A draft has not been billed yet and a cancelled invoice never will be, so
+    neither counts as billed. They used to, which overstated "Net billed"."""
     date_from, date_to = await _mis_date_range(db, facility_id, date_from, date_to)
 
     tz = await _facility_timezone(db, facility_id)
@@ -2159,6 +2162,7 @@ async def get_scheme_breakdown(
         )
         .where(
             Invoice.facility_id == facility_id,
+            Invoice.status.not_in(("draft", "cancelled")),
             invoice_day.between(date_from, date_to),
         )
         .group_by(scheme_col)

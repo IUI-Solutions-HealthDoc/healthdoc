@@ -527,6 +527,42 @@ async def test_disposition_rules(db):
     assert exc.value.code == "triage_closed"
 
 
+async def test_a_transfer_says_where_the_patient_went(db):
+    from app.emergency.service import TriageRefused
+
+    facility, _, doctor, _, visit, triage = await _triaged(db)
+    for notes in (None, "   "):
+        with pytest.raises(TriageRefused) as exc:
+            await update_triage(
+                db, triage.id, EmergencyTriageUpdate(disposition="transfer", disposition_notes=notes),
+                facility_id=facility.id, updated_by=doctor.id,
+            )
+        assert exc.value.code == "transfer_destination_required"
+        assert triage.disposition is None
+
+    moved = await update_triage(
+        db, triage.id,
+        EmergencyTriageUpdate(disposition="transfer", disposition_notes="District hospital, needs neurosurgery"),
+        facility_id=facility.id, updated_by=doctor.id,
+    )
+    assert moved.disposition_notes == "District hospital, needs neurosurgery"
+    assert visit.status == "completed"
+
+
+@pytest.mark.parametrize("name", ["12345", "Ram7", "<b>Ram</b>"])
+async def test_an_emergency_name_follows_the_desk_rule(name):
+    """A chart was opened under the name "12345". Leaving the name out stays allowed."""
+    from pydantic import ValidationError
+
+    from app.emergency.schemas import EmergencyPatientCreate
+
+    with pytest.raises(ValidationError):
+        EmergencyPatientCreate(full_name=name, sex="male", age_years=30)
+    for unknown in (None, "", "  "):
+        assert EmergencyPatientCreate(full_name=unknown, sex="male", age_years=30).full_name is None
+    assert EmergencyPatientCreate(full_name=" Ram  Lal ", sex="male", age_years=30).full_name == "Ram Lal"
+
+
 async def test_confirmed_discharge_closes_the_visit_and_leaves_the_worklist(db):
     from app.emergency.service import get_emergency_worklist
 
@@ -584,3 +620,127 @@ async def test_recently_disposed_lists_the_last_day_of_dispositions_only(db):
     triage.disposition_at = datetime.now(timezone.utc) - timedelta(hours=25)
     await db.flush()
     assert await list_active_triages(db, facility.id, status_filter=RECENTLY_DISPOSED) == []
+
+
+# ===========================================================================
+# A doctor takes an arrival straight into consultation
+# ===========================================================================
+
+async def _consulted(db, *, triaged=False):
+    """An emergency visit with an open consultation, triaged first or not."""
+    from app.encounters.schemas import EncounterCreate
+    from app.encounters.service import create_encounter
+
+    if triaged:
+        facility, patient, doctor, _, visit, _ = await _triaged(db)
+    else:
+        facility, patient, doctor, nurse, _, _ = await _setup_patient_and_admission(db)
+        visit = await _emergency_visit(db, facility, patient, nurse.id)
+    encounter = await create_encounter(
+        db,
+        EncounterCreate(
+            visit_id=visit.id, provider_user_id=doctor.id, encounter_type="emergency",
+            chief_complaint="Found unconscious", started_at=datetime.now(timezone.utc),
+        ),
+        actor_id=doctor.id, facility_id=facility.id,
+    )
+    return facility, patient, doctor, visit, encounter
+
+
+async def _decide(db, facility, patient, doctor, visit, kind):
+    from app.admissions.models import ClinicalDisposition
+    from app.emergency.service import follow_doctors_decision
+
+    db.add(ClinicalDisposition(
+        id=uuid.uuid4(), facility_id=facility.id, patient_id=patient.id, visit_id=visit.id,
+        disposition_type=kind, priority="urgent", status="pending", reason="Head injury", created_by=doctor.id,
+    ))
+    await db.flush()
+    await follow_doctors_decision(db, visit.id, actor_id=doctor.id)
+
+
+async def _complete(db, doctor, encounter):
+    from app.encounters.schemas import EncounterUpdate
+    from app.encounters.service import update_encounter
+
+    await update_encounter(db, encounter, EncounterUpdate(ended_at=datetime.now(timezone.utc)), actor_id=doctor.id)
+
+
+async def test_a_patient_the_doctor_has_seen_is_not_awaiting_triage(db):
+    from app.emergency.service import get_emergency_worklist
+
+    facility, patient, doctor, visit, encounter = await _consulted(db)
+    metrics = await get_emergency_metrics(db, facility.id)
+    assert (metrics["active_census"], metrics["waiting_count"], metrics["awaiting_triage_count"]) == (1, 0, 0)
+    assert metrics["in_treatment_count"] == 1
+    assert metrics["avg_door_to_clinician_minutes"] is not None
+
+    await _decide(db, facility, patient, doctor, visit, "admit")
+    await _complete(db, doctor, encounter)
+    metrics = await get_emergency_metrics(db, facility.id)
+    assert (metrics["active_census"], metrics["in_treatment_count"], metrics["boarding_count"]) == (1, 0, 1)
+    (item,) = await get_emergency_worklist(db, facility.id)
+    assert item["admission_ordered"] is True and item["seen_at"] is not None
+
+
+async def test_a_patient_on_a_ward_leaves_the_emergency_list(db):
+    from app.admissions.models import Admission
+    from app.emergency.service import get_emergency_worklist
+
+    facility, patient, doctor, visit, _ = await _consulted(db)
+    # The ward row itself isn't read here, and SQLite doesn't check the keys.
+    db.add(Admission(
+        id=uuid.uuid4(), visit_id=visit.id, patient_id=patient.id, ward_id=uuid.uuid4(), bed_id=uuid.uuid4(),
+        admitted_at=datetime.now(timezone.utc), status="admitted", created_by=doctor.id,
+    ))
+    await db.flush()
+    assert await get_emergency_worklist(db, facility.id) == []
+    assert (await get_emergency_metrics(db, facility.id))["active_census"] == 0
+
+
+@pytest.mark.parametrize(("kind", "status", "outcome"), [
+    ("discharge", "discharged", "discharge"), ("follow_up", "discharged", "discharge"),
+    ("transfer", "discharged", "transfer"),
+])
+async def test_the_doctors_outcome_closes_the_board_when_the_consultation_is_completed(db, kind, status, outcome):
+    from app.emergency.service import get_emergency_worklist
+
+    facility, patient, doctor, visit, encounter = await _consulted(db, triaged=True)
+    await _decide(db, facility, patient, doctor, visit, kind)
+    assert [t["status"] for t in await list_active_triages(db, facility.id)] == ["in_treatment"]
+    assert visit.status == "registered"
+
+    await _complete(db, doctor, encounter)
+    assert await list_active_triages(db, facility.id) == []
+    (closed,) = await list_active_triages(db, facility.id, status_filter="recently_disposed")
+    assert (closed["status"], closed["disposition"], closed["disposition_notes"]) == (status, outcome, "Head injury")
+    assert visit.status == "completed"
+    assert await get_emergency_worklist(db, facility.id) == []
+
+
+async def test_a_doctors_admission_order_shows_on_the_board_at_once(db):
+    facility, patient, doctor, visit, _ = await _consulted(db, triaged=True)
+    await _decide(db, facility, patient, doctor, visit, "admit")
+    # Still on the board, as admitted, until a ward has a bed.
+    assert [t["status"] for t in await list_active_triages(db, facility.id)] == ["admitted"]
+    assert visit.status == "registered"
+    assert (await get_emergency_metrics(db, facility.id))["boarding_count"] == 1
+
+
+async def test_completing_without_a_decision_changes_nothing_on_the_board(db):
+    facility, _, doctor, visit, encounter = await _consulted(db, triaged=True)
+    await _complete(db, doctor, encounter)
+    assert [t["status"] for t in await list_active_triages(db, facility.id)] == ["in_treatment"]
+    assert visit.status == "registered"
+
+
+async def test_left_without_being_seen_is_a_share_of_the_last_days_arrivals(db):
+    facility, _, doctor, nurse, visit, triage = await _triaged(db)
+    await update_triage(
+        db, triage.id, EmergencyTriageUpdate(disposition="lwbs"), facility_id=facility.id, updated_by=nurse.id,
+    )
+    metrics = await get_emergency_metrics(db, facility.id)
+    assert (metrics["lwbs_count"], metrics["arrivals_count"]) == (1, 1)
+    triage.disposition_at = datetime.now(timezone.utc) - timedelta(hours=25)
+    await db.flush()
+    assert (await get_emergency_metrics(db, facility.id))["lwbs_count"] == 0

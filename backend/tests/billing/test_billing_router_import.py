@@ -17,6 +17,9 @@ from __future__ import annotations
 import importlib
 
 import pytest
+from pydantic import ValidationError
+
+from app.billing.schemas import InvoiceDiscountUpdate, PaymentCreate, RefundCreate
 
 
 def test_billing_router_module_imports_cleanly():
@@ -56,3 +59,15 @@ def test_every_billing_route_has_exactly_one_dependency_per_param():
                     "resolved by more than one dependency source."
                 )
                 seen_names.add(sub_param.name)
+
+
+@pytest.mark.parametrize("amount", ["10.555", "0.001"])
+def test_a_third_decimal_is_refused_not_rounded(amount):
+    """The column keeps two decimals, so a typed 10.555 became a receipt for 10.56."""
+    with pytest.raises(ValidationError):
+        PaymentCreate(amount=amount, mode="cash")
+    with pytest.raises(ValidationError):
+        RefundCreate(amount=amount, reason="typed twice")
+    with pytest.raises(ValidationError):
+        InvoiceDiscountUpdate(discount_amount=amount, reason="staff family")
+    assert str(PaymentCreate(amount="10.50", mode="cash").amount) == "10.50"

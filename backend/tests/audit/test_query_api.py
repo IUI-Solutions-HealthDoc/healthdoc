@@ -25,6 +25,7 @@ import csv
 import io
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import Request
@@ -199,10 +200,40 @@ async def test_csv_export_header_and_rows_match_filters(
 
     assert rows[0] == list(service.CSV_COLUMNS)
     assert len(rows) == 2, f"expected header + 1 data row, got {len(rows)} rows: {rows}"
-    assert rows[1][0] == str(match.id)
-    assert rows[1][1] == str(user_id)
-    assert rows[1][3] == "view"
-    assert rows[1][6] == str(patient_id)
+    row = dict(zip(rows[0], rows[1], strict=True))
+    assert row["id"] == str(match.id)
+    assert row["user_id"] == str(user_id)
+    assert row["action"] == "view"
+    assert row["patient_id"] == str(patient_id)
+
+
+async def test_csv_export_can_be_read_without_the_database(
+    engine: AsyncEngine, bind_export_to_test_engine, facility_id, user_id
+):
+    """AUD-B6: the file held only ids and UTC times, so nobody could read it."""
+    async with engine.begin() as conn:
+        name, login = (await conn.execute(
+            text("SELECT full_name, username FROM users WHERE id = :u"), {"u": user_id}
+        )).one()
+        zone = (await conn.execute(
+            text("SELECT timezone FROM facilities WHERE id = :f"), {"f": facility_id}
+        )).scalar_one()
+    seen = await _insert_audit_row(engine, facility_id, user_id=user_id, resource_type="rosters")
+    await _insert_audit_row(
+        engine, facility_id, role="monitor", resource_type="patients", new_value='{"monitor_username": "=state.monitor"}'
+    )
+
+    async def export(**filters):
+        chunks = [c async for c in service.stream_audit_logs_csv(facility_id=facility_id, **filters)]
+        return list(csv.DictReader(io.StringIO("".join(chunks))))
+
+    # Searching by a name goes through users too; the join must not disturb it.
+    [row] = await export(search=login)
+    assert (row["user_name"], row["username"], row["id"]) == (name, login, str(seen.id))
+    assert row["local_time"] == seen.created_at.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M:%S")
+    # No users row for a control-room login, and typed text can't run as a formula.
+    [monitor] = await export(resource_type="patients")
+    assert (monitor["user_name"], monitor["username"]) == ("", "'=state.monitor")
 
 
 async def test_csv_export_empty_result_is_header_only(

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { compile } from "./helpers/component-harness.mjs";
+
 import { extractValidationErrors, getActionableErrorMessage } from "../src/features/billing/lib/errors.mjs";
 
 test("extractValidationErrors extracts field-level errors from FastAPI 422 detail payload", () => {
@@ -48,4 +50,10 @@ test("getActionableErrorMessage falls back gracefully when no field details exis
 
   const genericError = { code: 422, message: "Please check the highlighted fields and try again.", payload: null };
   assert.equal(getActionableErrorMessage(genericError), "Please check the highlighted fields and try again.");
+});
+
+test("a money box takes rupees and up to two decimals, nothing that would be rounded", () => {
+  const { isMoneyTyping } = compile(new URL("../src/features/billing/lib/money.ts", import.meta.url), {});
+  for (const text of ["", "0", "870.5", "10.56", "10.", ".5"]) assert.equal(isMoneyTyping(text), true, text);
+  for (const text of ["10.555", "-10", "1e3", "+5", "10,5", "ten"]) assert.equal(isMoneyTyping(text), false, text);
 });

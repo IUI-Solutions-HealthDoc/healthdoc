@@ -174,7 +174,7 @@ export function HospitalTable({
         <div className="max-h-[34rem] overflow-auto">
           <table className="w-full min-w-[50rem] table-fixed text-xs">
             <colgroup>
-              {["7%", "16%", "7%", "7%", "5%", "6.5%", "8.5%", "7%", "6.5%", "7%", "7%", "5.5%", "7%", "9%"].map(
+              {["7%", "15%", "8.5%", "6.5%", "5%", "6.5%", "8.5%", "7%", "6.5%", "7%", "7%", "5.5%", "7%", "9%"].map(
                 (width, index) => (
                   <col key={index} style={{ width }} />
                 ),
