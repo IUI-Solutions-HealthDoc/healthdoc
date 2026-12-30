@@ -500,7 +500,8 @@ export default function Page() {
           {beds === null ? <p className="text-sm text-muted-foreground">{t("admin.ui.loadingBeds")}</p> : beds.length === 0 ? (
             <p className="text-sm text-amber-800">{t("admin.ui.thisWardHasNoBedsYet")}</p>
           ) : (
-            <table className="min-w-full border-collapse text-sm">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[46rem] border-collapse text-sm">
               <thead className="bg-muted">
                 <tr>
                   <th className="px-3 py-2 text-left">{t("ipd.bed")}</th>
@@ -601,6 +602,7 @@ export default function Page() {
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </section>
       ) : null}

@@ -819,7 +819,7 @@ export default function Page() {
               {t("receptionist.queueRosterHeading", { count: tokens.waiting_count })}
             </h2>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground">{t("receptionist.currentCounter")}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t("receptionist.nowServingLabel")}</span>
               <span className="rounded bg-primary px-2.5 py-1 font-mono text-xs font-bold text-primary-foreground shadow-xs">
                 {tokens.now_serving ?? "—"}
               </span>

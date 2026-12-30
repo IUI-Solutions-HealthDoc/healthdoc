@@ -32,7 +32,7 @@ export function CriticalAlertsModal({
   onClose,
   onAlertAcknowledged,
 }: CriticalAlertsModalProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [alerts, setAlerts] = useState<CriticalAlert[]>([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<"unacknowledged" | "all">("unacknowledged");
@@ -189,7 +189,7 @@ export function CriticalAlertsModal({
                       </div>
                       <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-3">
                         <span className="flex items-center gap-1">
-                          <Clock size={12} /> {formatDateTime(alert.created_at)}
+                          <Clock size={12} /> {formatDateTime(alert.created_at, undefined, locale)}
                         </span>
                         <span className="font-medium text-foreground">
                           {alert.patient_name
@@ -213,7 +213,7 @@ export function CriticalAlertsModal({
                     {isScan ? (
                       <div className="text-sm font-semibold text-red-600">{t("lab.critical.scanFinding")}</div>
                     ) : (
-                      <div className="text-right">
+                      <div>
                         <div className="text-2xl font-black text-red-600 dark:text-red-400">
                           {alert.value}{" "}
                           <span className="text-sm font-normal text-muted-foreground">{alert.unit || ""}</span>
@@ -283,7 +283,7 @@ export function CriticalAlertsModal({
                         <CheckCircle size={14} />
                         <span className="font-semibold">
                           {t("lab.critical.acknowledgedAt", {
-                            time: alert.acknowledged_at ? formatDateTime(alert.acknowledged_at) : "",
+                            time: alert.acknowledged_at ? formatDateTime(alert.acknowledged_at, undefined, locale) : "",
                           })}
                         </span>
                         {alert.acknowledgement_note && (

@@ -10,7 +10,7 @@ export function DeskCounterSelect({ id, bar = false, className }: { id: string; 
   if (counters.length === 0) return null;
   return (
     <label className={className}>
-      <span className={bar ? "hidden font-medium text-muted-foreground lg:inline" : undefined}>
+      <span className={bar ? "mb-0! hidden font-medium text-muted-foreground lg:inline" : undefined}>
         {t("counter.label")}{bar ? ":" : ""}
       </span>
       <select
@@ -20,7 +20,7 @@ export function DeskCounterSelect({ id, bar = false, className }: { id: string; 
         value={counter ?? ""}
         onChange={(event) => setCounter(event.target.value)}
         className={bar
-          ? "h-full max-w-44 cursor-pointer bg-transparent pr-8 font-semibold text-foreground focus:outline-none"
+          ? "mt-0! h-full max-w-44 cursor-pointer bg-transparent pr-8 font-semibold text-foreground focus:outline-none"
           : "mt-1 h-10 w-full rounded-md border border-border bg-card px-2 text-sm font-medium text-foreground"}
       >
         <option value="">{t("counter.choose")}</option>

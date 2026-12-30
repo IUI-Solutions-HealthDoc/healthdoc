@@ -315,14 +315,17 @@ def test_a_head_of_department_reviews_only_their_own_incidents(hospital):
             "incident_type": "patient_fall", "severity": "no_harm", "occurred_at": datetime.now(UTC).isoformat(),
             "description": "Slipped beside the bed", "immediate_action": "Examined by the doctor", **where})["id"]
 
-    ours, nowhere = report(department_id=str(hospital.department)), report()
+    patient = hospital.patient()
+    admission = hospital.admit(patient, hospital.visit(patient))
+    # A report that names only the patient's stay belongs to the ward they lie in.
+    ours, by_stay, nowhere = report(department_id=str(hospital.department)), report(admission_id=admission), report()
 
     def listed(name: str) -> set[str]:
         return {row["id"] for row in hospital.call(name, "GET", "/nursing/incidents")}
 
-    assert listed("hod") == {ours}
+    assert listed("hod") == {ours, by_stay}
     assert listed("other_hod") == set()
-    assert listed("admin") == {ours, nowhere}
+    assert listed("admin") == {ours, by_stay, nowhere}
 
     path, closing = f"/nursing/incidents/{ours}/review", {
         "status": "closed", "root_cause": "Wet floor", "corrective_action": "Floor signs put up"}

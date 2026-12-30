@@ -74,11 +74,13 @@ export function VitalsPanel({ encounter, age }: VitalsPanelProps) {
         <Box>
           <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>{t("doctor.vitalsTitle")}</Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary, mt: 0.25 }}>
-            {t("doctor.vitalsSubtitle")}{" "}
+            {t("doctor.vitalsSubtitle")}
+          </Typography>
+          <Typography sx={{ fontSize: "0.8125rem", color: meridian.textSecondary }}>
             {ageGroup ? t("vitals.comparedWith", { group: t(VITAL_AGE_GROUP_KEYS[ageGroup]) }) : t("vitals.ageUnknown")}
           </Typography>
         </Box>
-        <Button variant="outlined" size="small" sx={doctorButtonSx} disabled={!anyEntered || saving} onClick={record}>
+        <Button variant="outlined" size="small" sx={{ ...doctorButtonSx, flexShrink: 0, whiteSpace: "nowrap" }} disabled={!anyEntered || saving} onClick={record}>
           {saving ? t("doctor.vitalsRecording") : t("doctor.vitalsRecord")}
         </Button>
       </Stack>

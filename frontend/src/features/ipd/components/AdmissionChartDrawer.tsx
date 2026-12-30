@@ -243,7 +243,7 @@ export function AdmissionChartDrawer({
                 <Box sx={{ p: 2.5, borderRadius: "12px", backgroundColor: "#ffffff", border: `1px solid ${meridian.border}` }}>
                   <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700, mb: 1.5 }}>{t("ipd.ui.latestBaselineVitalSigns")}</Typography>
                   {chart.vitals.length > 0 ? (
-                    <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap", gap: 1.5 }}>
+                    <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1.5 }}>
                       <Box sx={{ p: 1.5, borderRadius: "8px", backgroundColor: "#f1f5f9", minWidth: 100 }}>
                         <Typography sx={{ fontSize: "0.6875rem", color: "#64748b" }}>{t("ipd.ui.temperature")}</Typography>
                         <Typography sx={{ fontSize: "1.125rem", fontWeight: 700 }}>

@@ -13,7 +13,6 @@ import { RefreshButton } from "@/components/common/RefreshButton";
 import { getActiveAdmissions, type Admission } from "@/features/ipd/api/ipd";
 import { AdmissionChartDrawer } from "@/features/ipd/components/AdmissionChartDrawer";
 import { formatDateTime, getUserFacingError } from "@/lib/api";
-import { formatAge } from "@/lib/format-age";
 import { useLocale } from "@/lib/i18n";
 import { sexLabel } from "@/lib/sex-label";
 
@@ -53,7 +52,7 @@ export function DepartmentInpatients() {
       ) : null}
       {admissions && admissions.length > 0 ? (
         <div className="surface-card overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[40rem] text-left text-sm">
             <thead className="border-b border-border text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">{t("hodInpatients.patient")}</th>
@@ -68,7 +67,7 @@ export function DepartmentInpatients() {
                   <td className="px-4 py-3">
                     <span className="font-medium">{row.patient_name || t("nurse.ward.unnamedPatient")}</span>
                     <span className="block text-xs text-muted-foreground">
-                      {[row.patient_identifier, sexLabel(t, row.patient_sex), formatAge(row.patient_age)].filter(Boolean).join(" · ")}
+                      {[row.patient_identifier, sexLabel(t, row.patient_sex), row.patient_age == null ? t("patient.ageUnknown") : t("patient.ageShort", { years: row.patient_age })].filter(Boolean).join(" · ")}
                     </span>
                   </td>
                   <td className="px-4 py-3">

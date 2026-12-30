@@ -132,8 +132,10 @@ def department_clause(user: DbUser) -> ColumnElement[bool] | None:
         ClinicalIncident.department_id == user.department_id,
         ClinicalIncident.ward_id.in_(select(Ward.id).where(Ward.department_id == user.department_id)),
         ClinicalIncident.admission_id.in_(
-            select(Admission.id).join(Bed, Bed.id == Admission.bed_id)
-            .where(Bed.department_id == user.department_id)),
+            select(Admission.id)
+            .join(Bed, Bed.id == Admission.bed_id)
+            .join(Ward, Ward.id == Bed.ward_id)
+            .where(or_(Bed.department_id == user.department_id, Ward.department_id == user.department_id))),
     )
 
 
