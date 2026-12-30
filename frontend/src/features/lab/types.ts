@@ -125,6 +125,7 @@ export interface LabWorklistParams {
   page?: number;
   page_size?: number;
   status?: string;
+  search?: string;
 }
 
 export interface LabTatByTest {

@@ -28,12 +28,14 @@ export interface SpecialtyEncounterPanelProps {
   encounter: ActiveEncounter;
   /** Opens the child-health form by itself for a child, and nothing for an adult. */
   ageYears?: number | null;
+  /** The obstetrics form isn't offered for a man. */
+  sex?: string;
 }
 
 /** Child health is offered first up to this age. */
 const CHILD_MAX_AGE = 14;
 
-export function SpecialtyEncounterPanel({ encounter, ageYears }: SpecialtyEncounterPanelProps) {
+export function SpecialtyEncounterPanel({ encounter, ageYears, sex }: SpecialtyEncounterPanelProps) {
   const { t } = useLocale();
   const [templates, setTemplates] = React.useState<SpecialtyTemplate[]>([]);
   const [selectedType, setSelectedType] = React.useState<string>("");
@@ -281,7 +283,7 @@ export function SpecialtyEncounterPanel({ encounter, ageYears }: SpecialtyEncoun
           { id: "pediatric", label: t("doctor.specialtyPediatric"), icon: "🧸" },
           { id: "cardiology", label: t("doctor.specialtyCardiology"), icon: "❤️" },
           { id: "obstetrics", label: t("doctor.specialtyObstetrics"), icon: "🤰" },
-        ].map((spec) => {
+        ].filter((spec) => spec.id !== "obstetrics" || sex !== "male" || savedRecords.obstetrics).map((spec) => {
           const isSelected = selectedType === spec.id;
           return (
             <Box

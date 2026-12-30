@@ -79,7 +79,7 @@ export function AppointmentPatientPicker({ id, patient, onChange, missing }: {
             if (event.key === "Enter") void search(event);
           }}
           aria-invalid={missing || message?.tone === "error" ? true : undefined}
-          aria-describedby={message || missing ? `${id}-message` : undefined}
+          aria-describedby={[message && `${id}-message`, missing && `${id}-missing`].filter(Boolean).join(" ") || undefined}
           className="h-10 min-w-0 flex-1 rounded-md border border-border bg-card px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-danger"
         />
         <button
@@ -99,9 +99,9 @@ export function AppointmentPatientPicker({ id, patient, onChange, missing }: {
         >
           {message.text}
         </p>
-      ) : missing ? (
-        <p id={`${id}-message`} className={FIELD_ERROR}>{t("receptionist.errSelectPatient")}</p>
       ) : null}
+      {/* Also below "No patient matches": Save answered nothing there (QA 30 Dec 2026). */}
+      {missing ? <p id={`${id}-missing`} role="alert" className={FIELD_ERROR}>{t("receptionist.errSelectPatient")}</p> : null}
       {results.length > 0 ? (
         <ul className="mt-2 max-h-40 divide-y divide-border overflow-y-auto rounded-md border border-border">
           {results.map((found) => (

@@ -22,6 +22,7 @@ function worklistQuery(params: LabWorklistParams = {}): string {
   if (params.status && params.status !== "all") {
     search.set("status", params.status);
   }
+  if (params.search?.trim()) search.set("search", params.search.trim());
   return search.toString();
 }
 
