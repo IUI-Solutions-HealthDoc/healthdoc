@@ -490,9 +490,10 @@ async def list_lab_order_items(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     status: str | None = None,
-    search: str | None = Query(
-        None, max_length=100,
-        description="Patient name, UHID or THID, order or accession number, sample barcode or test."),
+    search: Annotated[str | None, Query(
+        max_length=100,
+        description="Patient name, UHID or THID, order or accession number, sample barcode or test.",
+    )] = None,
     db: AsyncSession = Depends(get_db),
 ):
     query = (
