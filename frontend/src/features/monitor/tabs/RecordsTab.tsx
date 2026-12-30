@@ -129,6 +129,7 @@ function Record({ r, multiDay }: { r: PatientRecord; multiDay: boolean }) {
                     <span className="text-xs text-muted-foreground">
                       {[m.dosage, m.frequency, m.duration_days ? t("doctorView.days", { count: m.duration_days }) : null].filter(Boolean).map((v) => ` · ${v}`).join("")}
                     </span>
+                    {m.stopped ? <span className="ml-1 text-xs font-medium text-danger">({t("medicineStop.tag")})</span> : null}
                     <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${DISPENSE_TONE[m.dispense_status] ?? "bg-sky-100 text-sky-900"}`}>
                       {formatDispenseStatus(m.dispense_status, t)}{m.quantity_dispensed ? ` (${m.quantity_dispensed})` : ""}
                     </span>

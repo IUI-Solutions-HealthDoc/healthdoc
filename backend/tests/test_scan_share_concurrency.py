@@ -29,7 +29,8 @@ async def test_two_desks_cannot_reassign_the_same_reception_ticket():
     try:
         async with Session.begin() as db:
             db.add(Facility(id=facility_id, code="SS" + uuid.uuid4().hex[:8],
-                            name="Synthetic reception concurrency", state_code="TS"))
+                            name="Synthetic reception concurrency", state_code="TS",
+                            reception_counters=["Desk A", "Desk B"]))
             await db.flush()
             # The check-in's retry receipt belongs to a real user.
             db.add(User(id=caller.id, keycloak_sub=str(uuid.uuid4()), username=f"desk-{uuid.uuid4().hex[:8]}",

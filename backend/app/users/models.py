@@ -7,7 +7,7 @@ from sqlalchemy import (
 )
 from datetime import datetime
 import zoneinfo
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.common.db import Base
@@ -47,6 +47,11 @@ class Facility(Base, UUIDPk, Timestamps):
     #: /pharmacy-stock/<facility id> page the counter's QR code opens.
     publish_pharmacy_stock: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    #: 0131: names of the reception counters, in the order shown. Empty, the
+    #: default, means that this hospital does not use counters.
+    reception_counters: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'")
     )
 
     __table_args__ = (

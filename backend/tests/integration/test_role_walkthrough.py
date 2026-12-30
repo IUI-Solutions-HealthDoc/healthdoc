@@ -44,10 +44,13 @@ def _rows(sql: str, **values):
 
 
 class Hospital:
-    """One new hospital with a login per role."""
+    """One new hospital with a login per role, and per name in `more_roles`."""
 
-    def __init__(self, client_as):
+    def __init__(self, client_as, more_roles: dict[str, str] | None = None):
         self._client_as = client_as
+        self.roles = {**ROLES, **(more_roles or {})}
+        #: Home department by login; most have none.
+        self.home: dict[str, uuid.UUID] = {}
         tag = uuid.uuid4().hex[:8]
         self.id = _run(_insert("facilities", code=f"RW{tag}", name="Walkthrough Hospital", state_code="KA",
                                timezone="Asia/Kolkata", block="Test Block", district="Test District"))
@@ -55,7 +58,7 @@ class Hospital:
         self.users = {
             name: _run(_insert("users", keycloak_sub=f"rw-{name}-{tag}", username=f"rw-{name}-{tag}",
                                full_name=f"Test {name.title()}", facility_id=self.id))
-            for name in ROLES
+            for name in self.roles
         }
         self._tag = tag
         _run(_insert("charge_master", facility_id=self.id, charge_code="REGISTRATION", description="Registration",
@@ -63,12 +66,13 @@ class Hospital:
                      is_active=True, created_by=self.users["admin"]))
 
     def as_(self, name: str):
-        sub, role = f"rw-{name}-{self._tag}", ROLES[name]
+        sub, role = f"rw-{name}-{self._tag}", self.roles[name]
         user = AuthUser(sub=sub, username=sub, roles=[role])
         client = self._client_as(user)
         app.dependency_overrides[get_current_user] = lambda: user
         app.dependency_overrides[get_current_db_user] = lambda: DbUser(
-            id=self.users[name], keycloak_sub=sub, username=sub, facility_id=self.id, roles=[role])
+            id=self.users[name], keycloak_sub=sub, username=sub, facility_id=self.id, roles=[role],
+            department_id=self.home.get(name))
         return client
 
     def call(self, name: str, method: str, path: str, expect: int = 200, **kwargs):

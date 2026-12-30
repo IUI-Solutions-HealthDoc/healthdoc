@@ -6,6 +6,7 @@
  * review onto them would spawn a false result version.
  */
 import { api } from "@/lib/api";
+import type { LabCorrection } from "@/features/lab/types";
 import type {
   CreateDoctorReviewInput,
   DoctorReview,
@@ -14,6 +15,12 @@ import type {
   ResultWorklistItem,
   UpdateDoctorReviewInput,
 } from "../types";
+
+interface LabResultHistory {
+  items: LabResult[];
+  /** The lab asked to change the released result; it stands until a second person approves. */
+  pending_correction?: LabCorrection | null;
+}
 
 export type ResultsView = "all" | "unread" | "critical";
 
@@ -51,11 +58,8 @@ export async function listResultsWorklist(
  * Ordering comes from the server. Not re-sorted here — an amendment chain that
  * the browser reorders is a different clinical story than the one the lab filed.
  */
-export async function getLabResults(labOrderItemId: string): Promise<LabResult[]> {
-  const response = await api<{ items: LabResult[] }>(
-    `/pathology/order-items/${labOrderItemId}/results/history`,
-  );
-  return response.items;
+export async function getLabResults(labOrderItemId: string): Promise<LabResultHistory> {
+  return api<LabResultHistory>(`/pathology/order-items/${labOrderItemId}/results/history`);
 }
 
 /**

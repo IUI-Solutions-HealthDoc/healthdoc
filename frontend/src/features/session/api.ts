@@ -27,6 +27,8 @@ export interface CurrentUser {
     name_hi?: string | null;
     timezone: string;
     publish_pharmacy_stock?: boolean;
+    /** Listed by the admin; empty when the hospital uses no counters. */
+    reception_counters?: string[];
   };
   /**
    * The caller's home department, or null.

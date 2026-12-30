@@ -13,6 +13,7 @@ import MedicationAdministrationModal, {
 } from "@/features/nurse/components/MedicationAdministrationModal";
 import { PageHeading } from "@/components/common/PageHeading";
 import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
+import { StoppedNote } from "@/features/prescriptions/StopMedicine";
 import { useLocale } from "@/lib/i18n";
 
 interface Admission {
@@ -139,6 +140,7 @@ function EmarPageContent() {
     }
   }
 
+  const stoppedMedicines = (chart?.medications ?? []).filter((medicine) => medicine.status === "stopped");
   const selectedAdmission = admissions?.find((a) => a.id === selected);
 
   function formatAdmissionOption(admission: Admission): string {
@@ -255,6 +257,22 @@ function EmarPageContent() {
 
       {selected && records === null && !error && (
         <p className="text-sm text-muted-foreground">{t("nurse.emarLoadingChart")}</p>
+      )}
+
+      {stoppedMedicines.length > 0 && (
+        <section className="surface-card p-4 text-sm" aria-label={t("medicineStop.listTitle")}>
+          <h2 className="font-semibold">{t("medicineStop.listTitle")}</h2>
+          <ul className="mt-2 space-y-2">
+            {stoppedMedicines.map((medicine) => (
+              <li key={medicine.id}>
+                <span className="font-medium">
+                  {[medicine.medicine_name, medicine.dosage].filter(Boolean).join(" · ")}
+                </span>
+                <StoppedNote medicine={medicine} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {records && (

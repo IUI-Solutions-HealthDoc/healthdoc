@@ -139,6 +139,7 @@ export function IntegrationConsole() {
     }
   };
 
+  const switchedOff = metrics?.events_enabled === false;
   const hasFailed = (metrics?.dead_letter_count ?? 0) > 0;
 
   return (
@@ -150,6 +151,16 @@ export function IntegrationConsole() {
           <RefreshButton onClick={() => void loadData()} loading={loading} />
         }
       />
+
+      {switchedOff ? (
+        <div role="status" className="rounded-xl border border-border bg-muted/40 p-4 text-sm">
+          <p className="font-semibold text-foreground">{t("integration.off.title")}</p>
+          <p className="mt-1 text-muted-foreground">{t("integration.off.body")}</p>
+          {metrics && metrics.pending_count > 0 ? (
+            <p className="mt-1 text-muted-foreground">{t("integration.off.leftover", { count: metrics.pending_count })}</p>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
@@ -244,7 +255,7 @@ export function IntegrationConsole() {
         {activeTab === "dlq" ? (
           <div className="p-4">
             {deadLetters.length === 0 ? (
-              (metrics?.pending_count ?? 0) > 0 || (metrics?.in_flight_count ?? 0) > 0 ? (
+              !switchedOff && ((metrics?.pending_count ?? 0) > 0 || (metrics?.in_flight_count ?? 0) > 0) ? (
                 <div className="text-center py-10 px-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs space-y-1.5">
                   <Clock className="h-8 w-8 mx-auto text-amber-500" />
                   <p className="font-semibold">
@@ -300,7 +311,7 @@ export function IntegrationConsole() {
                             {t("integration.payload")}
                           </button>
                           <button
-                            disabled={replayingId === dl.id}
+                            disabled={switchedOff || replayingId === dl.id}
                             onClick={() => handleReplay(dl)}
                             className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 shadow-sm"
                           >

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { toast } from "@/components/ui/toast";
 import { getUserFacingError } from "@/lib/api";
+import type { LabCorrection } from "@/features/lab/types";
 import { useLocale } from "@/lib/i18n";
 import {
   createDoctorReview,
@@ -48,6 +49,7 @@ export function useResults() {
   const [selected, setSelected] = useState<ResultWorklistItem | null>(null);
   const [labVersions, setLabVersions] = useState<LabResult[]>([]);
   const [radVersions, setRadVersions] = useState<RadiologyReport[]>([]);
+  const [pendingCorrection, setPendingCorrection] = useState<LabCorrection | null>(null);
   const [viewingVersion, setViewingVersion] = useState<number | null>(null);
   const [reviews, setReviews] = useState<DoctorReview[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -112,6 +114,7 @@ export function useResults() {
     setSelected(item);
     setLabVersions([]);
     setRadVersions([]);
+    setPendingCorrection(null);
     setReviews([]);
     setViewingVersion(null);
     setDetailLoading(false);
@@ -121,8 +124,10 @@ export function useResults() {
     try {
       if (item.order_type === "lab") {
         // An entry the lab took back before release was never a result.
-        const rows = (await getLabResults(item.id)).filter((r) => r.is_current || r.status !== "preliminary");
+        const history = await getLabResults(item.id);
+        const rows = history.items.filter((r) => r.is_current || r.status !== "preliminary");
         if (!isOpen()) return;
+        setPendingCorrection(history.pending_correction ?? null);
         setLabVersions(rows);
         setViewingVersion((rows.find((r) => r.is_current) ?? rows[0])?.version ?? null);
       } else {
@@ -227,6 +232,7 @@ export function useResults() {
     radReport,
     labVersions,
     radVersions,
+    pendingCorrection,
     viewingVersion,
     setViewingVersion,
     viewingIsCurrent,

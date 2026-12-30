@@ -5,7 +5,7 @@ export interface FacilityChoice { id: string; facility_id?: string; name: string
 
 export interface RecordMedicine {
   medicine: string; dosage: string | null; frequency: string | null; duration_days: number | null; route: string | null;
-  dispense_status: string; quantity_dispensed: string | null;
+  dispense_status: string; quantity_dispensed: string | null; stopped?: boolean;
 }
 export interface RecordLab {
   test: string; status: string; processing: string; partner_lab: string | null; ordered_at: string;

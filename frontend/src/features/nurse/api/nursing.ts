@@ -14,6 +14,7 @@ import type { DischargeSummary } from "@/features/ipd/api/ipd";
 import type {
   AdmissionTransferResult,
   ClinicalIncident,
+  ClinicalIncidentStatus,
   FluidBalance,
   IntakeOutputRecord,
   NursingTask,
@@ -163,6 +164,16 @@ export async function reportIncident(data: ReportIncidentPayload) {
     method: "POST",
     body: JSON.stringify(data),
     idempotencyKey: newIdempotencyKey(),
+  });
+}
+
+export async function reviewIncident(
+  incidentId: string,
+  data: { status: ClinicalIncidentStatus; root_cause: string | null; corrective_action: string | null },
+) {
+  return api<ClinicalIncident>(`/nursing/incidents/${incidentId}/review`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
   });
 }
 

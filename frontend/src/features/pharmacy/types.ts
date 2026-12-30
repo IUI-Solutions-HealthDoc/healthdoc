@@ -75,6 +75,9 @@ export interface PrescriptionItem {
   status: string;
   allergy_override_reason: string | null;
   allergy_override_by: string | null;
+  stopped_at?: string | null;
+  stopped_by_name?: string | null;
+  stop_reason?: string | null;
 }
 
 export interface PrescriptionDetail {

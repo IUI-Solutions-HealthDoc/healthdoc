@@ -176,6 +176,7 @@ class PrescriptionItemStatus(CheckedEnum):
     PARTIALLY_DISPENSED = "partially_dispensed"
     DISPENSED = "dispensed"
     SUBSTITUTED = "substituted"
+    STOPPED = "stopped"
     CANCELLED = "cancelled"
 
 

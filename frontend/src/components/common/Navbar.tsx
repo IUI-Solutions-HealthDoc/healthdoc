@@ -8,7 +8,7 @@ import { workspaceRoles } from "@/lib/auth";
 import { roleLabel as labelForRole } from "@/lib/auth/role-labels";
 import { useLocale } from "@/lib/i18n";
 import { officeName } from "@/lib/places";
-import { deskCounterLabel, useDeskCounter } from "@/features/receptionist/useDeskCounter";
+import { DeskCounterSelect } from "@/features/receptionist/DeskCounterSelect";
 import { HealthDocBrand } from "./HealthDocBrand";
 import { listCriticalAlerts } from "@/features/lab/api";
 import { CriticalAlertsModal } from "@/features/lab/components/CriticalAlertsModal";
@@ -22,7 +22,6 @@ interface NavbarProps {
 export default function Navbar({ open, setOpen }: NavbarProps) {
   const { user, logout } = useAuth();
   const { locale, setLocale, t } = useLocale();
-  const { counter, setDeskCounter, availableCounters } = useDeskCounter();
   const [unackAlertCount, setUnackAlertCount] = useState(0);
   const [alertModalOpen, setAlertModalOpen] = useState(false);
   const [me, setMe] = useState<CurrentUser | null>(null);
@@ -172,25 +171,11 @@ export default function Navbar({ open, setOpen }: NavbarProps) {
       {/* Right controls: uniform 36px (h-9) height and grouped order */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 xl:gap-2.5">
         {heldRoles.includes("receptionist") && (
-          <div className="hidden sm:flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 pl-3 pr-1 text-xs whitespace-nowrap">
-            <span className="hidden lg:inline font-medium text-muted-foreground">
-              {t("counter.label")}:
-            </span>
-            <select
-              value={counter}
-              onChange={(e) => setDeskCounter(e.target.value)}
-              className="h-full cursor-pointer bg-transparent pr-8 font-semibold text-foreground focus:outline-none"
-              id="desk-counter"
-              name="desk_counter"
-              aria-label={t("nav.selectCounter")}
-            >
-              {availableCounters.map((c) => (
-                <option key={c} value={c} className="bg-card text-foreground">
-                  {deskCounterLabel(t, c)}
-                </option>
-              ))}
-            </select>
-          </div>
+          <DeskCounterSelect
+            bar
+            id="desk-counter"
+            className="hidden sm:flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 pl-3 pr-1 text-xs whitespace-nowrap"
+          />
         )}
 
         {/* Below sm: one button that names the language it switches to. */}

@@ -136,6 +136,22 @@ async def list_vitals(
 REPEAT_DOSE_WINDOW = timedelta(hours=1)
 
 
+async def _dose_to_correct(
+    db: AsyncSession, payload: MedicationAdministrationCreate
+) -> MedicationAdministration | None:
+    """The entry a correction points to, from the same admission and line (#HD-17)."""
+    if not payload.is_correction and payload.correction_of_id is None:
+        return None
+    if payload.correction_of_id is None:
+        raise HTTPException(400, "correction_of_id is required for a dose correction")
+    original = await db.get(MedicationAdministration, payload.correction_of_id)
+    if original is None:
+        raise HTTPException(404, "Original administration record to correct not found")
+    if original.admission_id != payload.admission_id or original.prescription_item_id != payload.prescription_item_id:
+        raise HTTPException(400, "Correction must belong to the same admission and prescription item")
+    return original
+
+
 async def record_administration(
     db: AsyncSession, payload: MedicationAdministrationCreate, *, recorded_by: uuid.UUID
 ) -> MedicationAdministration:
@@ -163,8 +179,19 @@ async def record_administration(
     )).scalar_one_or_none()
     if item is None:
         raise HTTPException(404, "Prescription item not found")
-    if item.status == "stopped":
-        raise HTTPException(409, "Cannot administer dose: prescription item has been stopped")
+    original = await _dose_to_correct(db, payload)
+    # A correction is about the dose it corrects, so it keeps that dose's time.
+    given_at = payload.administered_at or (
+        original.administered_at if original is not None else datetime.now(timezone.utc))
+    # A dose given before the stop may still be charted, and a wrong entry may
+    # still be corrected: what happened stays on the record.
+    too_late = given_at >= item.stopped_at if item.stopped_at is not None else original is None
+    if (item.status in ("stopped", "cancelled") and too_late
+            and (original is None or payload.status == MedicationAdministrationStatus.GIVEN.value)):
+        raise HTTPException(409, {
+            "code": "medicine_stopped",
+            "message": "This medicine has been stopped by the doctor. No more doses can be recorded.",
+        })
 
     # Doses that a later entry corrected no longer count on their own.
     corrected = select(MedicationAdministration.correction_of_id).where(
@@ -198,7 +225,6 @@ async def record_administration(
     # about rather than refused for good.
     if (payload.status == MedicationAdministrationStatus.GIVEN.value and not payload.confirm_repeat
             and not (payload.is_correction or payload.correction_of_id)):
-        given_at = payload.administered_at or datetime.now(timezone.utc)
         recent = (
             await db.execute(
                 select(MedicationAdministration.administered_at).where(
@@ -219,17 +245,7 @@ async def record_administration(
                 "given_at": recent.isoformat(),
             })
 
-    # 3. Dose correction verification: points to existing row, same admission/item (#HD-17)
-    if payload.is_correction or payload.correction_of_id is not None:
-        if payload.correction_of_id is None:
-            raise HTTPException(400, "correction_of_id is required for a dose correction")
-        original = await db.get(MedicationAdministration, payload.correction_of_id)
-        if original is None:
-            raise HTTPException(404, "Original administration record to correct not found")
-        if original.admission_id != payload.admission_id or original.prescription_item_id != payload.prescription_item_id:
-            raise HTTPException(400, "Correction must belong to the same admission and prescription item")
-
-    # 4. Determine acknowledgement requirement (STAT / URGENT orders require clinician sign-off) (#HD-20)
+    # 3. Determine acknowledgement requirement (STAT / URGENT orders require clinician sign-off) (#HD-20)
     requires_ack = payload.requires_acknowledgement or (item is not None and item.priority in ("stat", "urgent"))
 
     record = MedicationAdministration(
@@ -238,7 +254,7 @@ async def record_administration(
         admission_id=payload.admission_id,
         patient_id=payload.patient_id,
         scheduled_at=payload.scheduled_at,
-        administered_at=payload.administered_at or datetime.now(timezone.utc),
+        administered_at=given_at,
         status=payload.status,
         dose_given=payload.dose_given,
         reason=payload.reason,

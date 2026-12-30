@@ -31,6 +31,7 @@ import {
 } from "@/features/lab/api";
 import type {
   LabAnalyte,
+  LabCorrection,
   LabOrderItem,
   LabResult,
   LabSpecimenEvent,
@@ -42,9 +43,9 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/AsyncState
 import { useLocale, type MessageKey, translate } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 import { OutsourcedBadge } from "@/features/diagnostics/OutsourcedBadge";
-import { plainResultRows } from "../result-rows";
 import { PlainResultForm } from "./PlainResultForm";
-import { ResultRowsTable } from "./ResultRowsTable";
+import { CorrectionCard } from "./CorrectionCard";
+import { ResultTable } from "./ResultTable";
 import StructuredResultForm from "./StructuredResultForm";
 
 const STATUS_FILTERS: { value: string; labelKey: MessageKey }[] = [
@@ -126,91 +127,11 @@ function SpecimenStatusChip({ status, itemStatus }: { status?: string | null; it
   );
 }
 
-type EvaluatedAnalyteRow = {
-  value?: unknown;
-  unit?: string | null;
-  flag?: string;
-  analyte_name?: string;
-  reference_low?: number | null;
-  reference_high?: number | null;
-  delta_pct?: number | null;
-  delta_warning?: boolean;
-};
-
-function ResultTable({ data }: { data: Record<string, unknown> }) {
-  const analytes =
-    data._analytes && typeof data._analytes === "object" && !Array.isArray(data._analytes)
-      ? (data._analytes as Record<string, EvaluatedAnalyteRow>)
-      : null;
-  const structured = analytes ? Object.entries(analytes) : [];
-
-  if (structured.length > 0) {
-    return (
-      <div className="mt-3 overflow-x-auto rounded-md border border-border">
-        <table className="min-w-full border-collapse text-xs">
-          <thead className="bg-muted text-left text-muted-foreground">
-            <tr>
-              <th className="px-3 py-1.5">Parameter</th>
-              <th className="px-3 py-1.5 text-right">Value</th>
-              <th className="px-3 py-1.5">Unit</th>
-              <th className="px-3 py-1.5">Reference</th>
-              <th className="px-3 py-1.5">Flag</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {structured.map(([code, info]) => {
-              const flag = info.flag ?? "normal";
-              const isCrit = flag.startsWith("critical");
-              const isAbn = flag.startsWith("abnormal");
-              const ref =
-                info.reference_low != null || info.reference_high != null
-                  ? `${info.reference_low ?? ""} – ${info.reference_high ?? ""}`.trim()
-                  : "—";
-              return (
-                <tr key={code}>
-                  <td className="px-3 py-1.5 font-medium">{info.analyte_name ?? code}</td>
-                  <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
-                    {String(info.value ?? "—")}
-                  </td>
-                  <td className="px-3 py-1.5 text-muted-foreground">{info.unit ?? "—"}</td>
-                  <td className="px-3 py-1.5 text-muted-foreground tabular-nums">{ref}</td>
-                  <td className="px-3 py-1.5">
-                    {isCrit ? (
-                      <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
-                        {flag.replaceAll("_", " ").toUpperCase()}
-                      </span>
-                    ) : isAbn ? (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                        {flag === "abnormal_low" ? "LOW" : "HIGH"}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">Normal</span>
-                    )}
-                    {info.delta_warning && info.delta_pct != null ? (
-                      <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
-                        Δ {info.delta_pct > 0 ? `+${info.delta_pct}%` : `${info.delta_pct}%`}
-                      </span>
-                    ) : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-
-  return (
-    <div className="mt-3">
-      <ResultRowsTable rows={plainResultRows(data)} />
-    </div>
-  );
-}
-
 function resultStatusLabel(result: LabResult, t: (key: MessageKey) => string): string {
   // Taken back before release: it was never a report.
   if (result.status === "preliminary" && !result.is_current) return t("lab.resultStatus.returned");
+  // It was released and is no longer the result: the value it had stays readable.
+  if (!result.is_current) return t("lab.resultStatus.superseded");
   if (result.status === "preliminary") return t("lab.resultStatus.preliminary");
   if (result.status === "final") return t("lab.resultStatus.final");
   if (result.status === "corrected") return t("lab.resultStatus.corrected");
@@ -227,8 +148,13 @@ function ResultHistory({ items }: { items: LabResult[] }) {
         <article key={result.id} className="rounded-md border border-border p-4 text-sm">
           <div className="flex flex-wrap justify-between gap-3">
             <strong>{t("lab.ui.versionVersionStatusValue", { version: result.version, status: resultStatusLabel(result, t), value: result.is_current ? t("lab.ui.currentSuffix") : "" })}</strong>
-            <span className="text-muted-foreground">{formatDateTime(result.created_at)}</span>
+            <span className="text-muted-foreground">
+              {[formatDateTime(result.created_at), result.created_by_name].filter(Boolean).join(" · ")}
+            </span>
           </div>
+          {result.approved_by_name ? (
+            <p className="mt-1 text-muted-foreground">{t("labCorrection.approvedBy", { name: result.approved_by_name })}</p>
+          ) : null}
           {result.amendment_reason ? (
             <p className="mt-2 text-warning">
               {t(result.status === "preliminary" ? "lab.returnedReason" : "lab.ui.amendmentAmendmentReason", { amendment_reason: result.amendment_reason })}
@@ -258,6 +184,8 @@ export function LabWorklistPanel() {
   const latestLoad = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<LabResult[]>([]);
+  // A change to the released result that waits for a second person.
+  const [correction, setCorrection] = useState<LabCorrection | null>(null);
   const [barcode, setBarcode] = useState("");
   // null while the test's template is being looked up: no form until then, or
   // what was typed into the plain one would be lost when the template arrives.
@@ -320,7 +248,10 @@ export function LabWorklistPanel() {
           setHistory([]);
         } else if (manual && refreshedItem.status !== "placed" && refreshedItem.status !== "in_progress") {
           void getLabResultHistory(refreshedItem.id)
-            .then((res) => setHistory(res.items))
+            .then((res) => {
+              setHistory(res.items);
+              setCorrection(res.pending_correction ?? null);
+            })
             .catch(() => undefined);
         }
       }
@@ -367,6 +298,7 @@ export function LabWorklistPanel() {
   }, [rejectModalOpen, timelineModalOpen, selectedId]);
 
   async function loadHistory(item: LabOrderItem) {
+    setCorrection(null);
     if (item.status === "placed") {
       setHistory([]);
       return;
@@ -374,6 +306,7 @@ export function LabWorklistPanel() {
     try {
       const response = await getLabResultHistory(item.id);
       setHistory(response.items);
+      setCorrection(response.pending_correction ?? null);
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 404) {
         setHistory([]);
@@ -597,13 +530,13 @@ export function LabWorklistPanel() {
     setBusy(true);
     setError(null);
     try {
-      await amendLabResult(
+      const requested = await amendLabResult(
         selected.id,
         amendReason,
         data,
         remarks.trim() || null,
       );
-      setMessage(translate("lab.msg.resultAmendedANewCorrectedVersion"));
+      setMessage(t(requested.approver_exists ? "labCorrection.requested" : "labCorrection.requestedNoApprover"));
       setAmendReason("");
       await loadHistory({ ...selected, status: "released" });
       void load();
@@ -1038,7 +971,16 @@ export function LabWorklistPanel() {
           {selected.status === "released" ? (
             <div className="space-y-4">
               <p className="rounded-md bg-success-muted p-3 text-sm text-success">{t("lab.ui.resultVerifiedAndReleased")}</p>
-              {canManageResults && (currentResult?.status === "final" || currentResult?.status === "corrected") ? (
+              {correction ? (
+                <CorrectionCard
+                  correction={correction}
+                  onDecided={(outcome) => {
+                    setMessage(t(outcome === "approved" ? "labCorrection.approved" : "labCorrection.rejected"));
+                    void loadHistory(selected);
+                    void load();
+                  }}
+                />
+              ) : canManageResults && (currentResult?.status === "final" || currentResult?.status === "corrected") ? (
                 <div className="space-y-3 rounded-md border border-border p-4">
                   <h3 className="font-medium">{t("lab.ui.amendReleasedResult")}</h3>
                   <p className="text-xs text-muted-foreground">{t("lab.ui.createsANewCorrectedVersionThe")}</p>

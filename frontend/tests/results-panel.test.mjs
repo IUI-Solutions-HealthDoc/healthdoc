@@ -30,9 +30,9 @@ test("a slow reply for the previous patient never fills the panel of the one now
   const ui = harness(); ui.state(); ui.effects(); await flush();
   void ui.state().select(row("A"));
   void ui.state().select(row("B"));
-  ui.reads[1].resolve([result("B")]); await flush();
+  ui.reads[1].resolve({ items: [result("B")] }); await flush();
   assert.equal(ui.state().labResult.id, "R-B");
-  ui.reads[0].resolve([result("A")]); await flush();
+  ui.reads[0].resolve({ items: [result("A")] }); await flush();
   assert.equal(ui.state().selected.id, "B");
   assert.equal(ui.state().labResult.id, "R-B");
   assert.equal(ui.state().review.id, "V-B");
@@ -42,7 +42,7 @@ test("closing the panel drops the reply still on its way", async () => {
   const ui = harness(); ui.state(); ui.effects(); await flush();
   void ui.state().select(row("A"));
   ui.state().close();
-  ui.reads[0].resolve([result("A")]); await flush();
+  ui.reads[0].resolve({ items: [result("A")] }); await flush();
   assert.equal(ui.state().selected, null);
   assert.equal(ui.state().labResult, null);
 });

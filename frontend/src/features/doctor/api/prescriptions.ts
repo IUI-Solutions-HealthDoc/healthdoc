@@ -39,6 +39,9 @@ export interface SavedPrescriptionItem {
   instructions: string | null;
   status: string;
   priority: string;
+  stopped_at?: string | null;
+  stopped_by_name?: string | null;
+  stop_reason?: string | null;
 }
 
 export interface SavedPrescription {
@@ -50,6 +53,15 @@ export interface SavedPrescription {
   updated_at: string;
   items: SavedPrescriptionItem[];
   interaction_warnings?: string[];
+  /** The signed-in person may stop its medicines. */
+  can_stop?: boolean;
+}
+
+/** `prescriptions` with one medicine replaced by its newer state. */
+export function withItem(prescriptions: SavedPrescription[], next: SavedPrescriptionItem): SavedPrescription[] {
+  return prescriptions.map((rx) => ({
+    ...rx, items: rx.items.map((item) => (item.id === next.id ? next : item)),
+  }));
 }
 
 interface MedicineSearchWireItem {

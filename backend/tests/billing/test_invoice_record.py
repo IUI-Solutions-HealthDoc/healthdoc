@@ -72,7 +72,8 @@ async def test_issuing_offers_one_invoice_document_dated_by_its_issue(db, issued
     assert context.document_at == invoice.issued_at
     # No amounts or lines in the display; ABDM cuts it at 50 characters.
     assert context.display.startswith("Invoice — ") and invoice.invoice_number in context.display
-    assert "750" not in context.display and len(context.display) <= 50
+    amount_free = context.display.replace(invoice.invoice_number, "")  # the number is random hex
+    assert "750" not in amount_free and len(context.display) <= 50
     job = (await db.execute(select(AbdmJob).where(AbdmJob.target_id == context.id))).scalar_one()
     assert job.kind == "context_notify"
 

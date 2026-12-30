@@ -96,6 +96,9 @@ class Visit(Base, UUIDPk, Timestamps, Blame):
     # the same transaction as the update.
     row_version = Column(Integer, nullable=False, server_default="1")
 
+    #: 0131: the reception counter it was opened at, for hospitals that use them.
+    reception_counter = Column(String(50), nullable=True)
+
     __table_args__ = (
         CheckConstraint(
             # Must match migration 0056's CHECK exactly. The SQLite test fixture

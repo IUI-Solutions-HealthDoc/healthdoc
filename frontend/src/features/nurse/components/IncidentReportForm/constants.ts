@@ -10,9 +10,9 @@ export const INCIDENT_TYPES: { value: IncidentType; label: string }[] = [
   { value: "equipment_failure", get label() { return translate("nurse.msg.equipmentFailure"); } },
   { value: "needlestick", get label() { return translate("nurse.msg.needlestick"); } },
   { value: "transfusion_reaction", get label() { return translate("nurse.msg.transfusionReaction"); } },
-  { value: "hospital_acquired_infection", label: "Hospital-Acquired Infection" },
+  { value: "hospital_acquired_infection", get label() { return translate("nurse.msg.hospitalAcquiredInfection"); } },
   { value: "near_miss", get label() { return translate("nurse.msg.nearMissDidNotReachPatient"); } },
-  { value: "other", label: "Other" },
+  { value: "other", get label() { return translate("nurse.msg.otherIncident"); } },
 ];
 
 // Harm that actually REACHED the patient. near_miss is NOT a severity —
@@ -24,3 +24,8 @@ export const SEVERITIES: { value: IncidentSeverity; label: string }[] = [
   { value: "severe", get label() { return translate("nurse.msg.severe"); } },
   { value: "death", get label() { return translate("nurse.msg.death"); } },
 ];
+
+/** The words for a stored incident type or severity. */
+export function incidentLabel(options: { value: string; label: string }[], value: string): string {
+  return options.find((option) => option.value === value)?.label ?? value.replaceAll("_", " ");
+}

@@ -62,6 +62,7 @@ class VisitWithoutTokenOut(BaseModel):
     department_name_hi: str | None = None
     visit_type: str
     visit_date: datetime
+    reception_counter: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -136,6 +137,8 @@ class QueueTokenListItemOut(QueueTokenOut):
     room_number: str | None
     patient_name: str | None
     patient_identifier: str | None
+    #: The desk the visit was registered at, where the hospital uses counters.
+    reception_counter: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
  
@@ -151,6 +154,8 @@ class DoctorWorklistItemOut(QueueTokenOut):
     full_name: str
     uhid: str
     age_years: int | None
+    #: From the date of birth, None when only an age in years is on file.
+    age_days: int | None = None
     sex: str
     provider_user_id: uuid.UUID
     provider_name: str

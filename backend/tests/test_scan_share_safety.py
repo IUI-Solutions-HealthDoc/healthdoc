@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.auth.deps import AuthUser, DbUser, get_current_user, get_current_db_user
 from app.common.db import get_db
@@ -14,6 +14,7 @@ from app.integrations.abdm.models import ScanShareTicket
 from app.integrations.abdm.scan_share_router import router
 from app.opd.models import Visit
 from app.patients.models import Patient
+from app.users.models import Facility
 
 pytestmark = pytest.mark.asyncio
 
@@ -24,6 +25,10 @@ def _key() -> dict[str, str]:
 
 async def fixture(db, seed):
     dept, _, user = seed
+    await db.execute(
+        update(Facility).where(Facility.id == dept.facility_id)
+        .values(reception_counters=["Desk A", "Desk B", "A", "B"])
+    )
     patient = Patient(
         id=uuid.uuid4(), uhid="TEST-RECEPTION-ONLY", full_name="Synthetic Reception",
         sex="unknown", age_years=30, identity_path="demographics_only",
@@ -61,7 +66,7 @@ async def test_checkin_real_contract_stable_retry_and_counter_conflict(db, seed)
         assert listed.json()[0]["patient_name"] == patient.full_name
         path = f"/abdm/scan-share/tickets/{ticket.id}/check-in"
         before = await db.scalar(select(func.count()).select_from(Visit))
-        response = await client.post(path, json={"counter": " Desk A "}, headers=_key())
+        response = await client.post(path, json={"counter": "Desk A"}, headers=_key())
         assert response.status_code == 200
         saved = response.json()
         assert saved["counter"] == "Desk A"
@@ -125,6 +130,19 @@ async def test_wrong_or_ignored_fields_are_rejected(db, seed, payload):
         response = await client.post(f"/abdm/scan-share/tickets/{ticket.id}/check-in", json=payload, headers=_key())
         assert response.status_code == 422
         assert ticket.status == "active"
+
+
+async def test_a_hospital_without_counters_checks_in_without_one(db, seed):
+    client, ticket, caller, _ = await fixture(db, seed)
+    await db.execute(update(Facility).where(Facility.id == caller.facility_id).values(reception_counters=[]))
+    path = f"/abdm/scan-share/tickets/{ticket.id}/check-in"
+    async with client:
+        refused = await client.post(path, json={"counter": "A"}, headers=_key())
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "unknown_counter")
+        saved = await client.post(path, json={}, headers=_key())
+    assert saved.status_code == 200
+    assert saved.json()["counter"] is None
+    assert (ticket.status, ticket.counter) == ("checked_in", None)
 
 
 async def test_cross_facility_and_deleted_patient_are_not_returned_or_changed(db, seed):

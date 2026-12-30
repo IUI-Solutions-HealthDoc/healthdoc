@@ -389,6 +389,10 @@ class Settings(BaseSettings):
     audit_signing_key: str | None = Field(default=None, repr=False)
     audit_signer_key_id: str = "hmac-sha256-v2"
 
+    # Off until something receives these events: written with nobody to send them
+    # to, they only pile up as "waiting" (app/outbox/service.py::enqueue).
+    outbox_events_enabled: bool = False
+
     # Optional cloud sink for the transactional outbox shipper (scripts/run_background_workers.py).
     # Unset on standalone hospital installations (worker reaps stranded rows without dead-lettering).
     outbox_cloud_endpoint: str | None = None

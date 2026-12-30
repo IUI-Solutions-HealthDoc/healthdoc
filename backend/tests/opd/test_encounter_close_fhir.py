@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("outbox_on")
 async def test_closing_visit_with_stored_note_creates_fhir_bundle(db, seed):
     from app.opd.models import Visit, Encounter
     from app.opd.service import transition_visit_status

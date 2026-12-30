@@ -35,8 +35,9 @@ from app.audit.deps import get_current_actor_dependency
 from app.auth.deps import AuthUser, CurrentDbUser, require_roles
 from app.common.db import get_db
 from app.emergency.service import follow_doctors_decision
+from app.orders.stopping import ENDED, stoppable_prescriptions
 from app.users.models import Facility, User
-from app.wards.scope import ensure_ward_in_scope, is_department_scoped, ward_filter
+from app.wards.scope import admission_filter, ensure_bed_in_scope, is_department_scoped, ward_filter
 
 router = APIRouter(prefix="/admissions", tags=["admissions"])
 
@@ -70,7 +71,7 @@ async def create_admission(
     actor_id = await service.resolve_actor_user_id(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )
-    await ensure_ward_in_scope(db, current_db_user, body.ward_id)
+    await ensure_bed_in_scope(db, current_db_user, body.ward_id, body.bed_id)
     try:
         admission = await service.admit_patient(
             db,
@@ -125,7 +126,7 @@ async def list_admissions(
         db,
         facility_id=current_db_user.facility_id,
         admission_status=admission_status,
-        ward_clause=ward_filter(current_db_user),
+        ward_clause=admission_filter(current_db_user),
     )
     return [schemas.AdmissionOut(**row) for row in await service.describe_admissions(db, rows)]
 
@@ -142,7 +143,7 @@ async def list_discharges(
     rows = await service.list_discharges(
         db,
         facility_id=current_db_user.facility_id,
-        ward_clause=ward_filter(current_db_user),
+        ward_clause=admission_filter(current_db_user),
     )
     return [
         schemas.DischargeListItemOut(
@@ -234,7 +235,7 @@ async def list_pending_discharges(
     items = await service.list_pending_discharges(
         db,
         facility_id=current_db_user.facility_id,
-        ward_clause=ward_filter(current_db_user),
+        ward_clause=admission_filter(current_db_user),
     )
     return [schemas.PendingDischargeItemOut.model_validate(item) for item in items]
 
@@ -306,7 +307,7 @@ async def get_admission(
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> schemas.AdmissionOut:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -326,11 +327,11 @@ async def transfer_admission(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
-    await ensure_ward_in_scope(db, current_db_user, body.to_ward_id)
+    await ensure_bed_in_scope(db, current_db_user, body.to_ward_id, body.to_bed_id)
     try:
         admission = await service.transfer_patient(
             db, admission, to_ward_id=body.to_ward_id, to_bed_id=body.to_bed_id,
@@ -363,7 +364,7 @@ async def discharge_admission(
         db, keycloak_sub=getattr(user, "sub", None), fallback_id=getattr(user, "id", None)
     )
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -406,7 +407,7 @@ async def discharge_check(
     user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> schemas.DischargeCheckOut:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -427,7 +428,7 @@ async def print_discharge_summary(
 ) -> HTMLResponse:
     try:
         chart = await service.get_admission_chart(
-            db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+            db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
         )
     except service.AdmissionNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found") from None
@@ -455,7 +456,7 @@ async def discharge_summary(
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> schemas.DischargeSummaryOut:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -479,10 +480,14 @@ async def get_admission_chart(
 ) -> schemas.AdmissionChartOut:
     try:
         chart_data = await service.get_admission_chart(
-            db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+            db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
         )
     except service.AdmissionNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
+    medicines = chart_data["medications"]
+    can_stop = await stoppable_prescriptions(db, current_db_user, [m["prescription_id"] for m in medicines])
+    for medicine in medicines:
+        medicine["can_stop"] = medicine.pop("prescription_id") in can_stop and medicine["status"] not in ENDED
     return schemas.AdmissionChartOut.model_validate(chart_data)
 
 
@@ -496,7 +501,7 @@ async def get_admission_checklist(
     _user: AuthUser = Depends(require_roles(*_IPD_ROLES)),
 ) -> list[schemas.AdmissionChecklistTaskOut]:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")
@@ -520,7 +525,7 @@ async def update_checklist_task(
     _actor: AuditActor = Depends(get_current_actor_dependency),
 ) -> schemas.AdmissionChecklistTaskOut:
     admission = await service.get_admission(
-        db, admission_id, current_db_user.facility_id, ward_clause=ward_filter(current_db_user)
+        db, admission_id, current_db_user.facility_id, ward_clause=admission_filter(current_db_user)
     )
     if admission is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Admission not found")

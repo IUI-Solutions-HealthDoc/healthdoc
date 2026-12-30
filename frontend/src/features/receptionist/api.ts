@@ -629,7 +629,8 @@ export function getScanShareTicket(reference: string): Promise<ScanShareTicketIt
 
 export function checkInScanShareTicket(
   ticketId: string,
-  counter: string,
+  /** Null in a hospital that uses no counters. */
+  counter: string | null,
   idempotencyKey: string,
 ): Promise<ScanShareCheckInResponse> {
   return api<ScanShareCheckInResponse>(
@@ -638,7 +639,7 @@ export function checkInScanShareTicket(
       method: "POST",
       // Server locks the ticket; identical retries preserve the original check-in.
       idempotencyKey,
-      body: JSON.stringify({ counter: counter.trim() }),
+      body: JSON.stringify({ counter }),
     },
   );
 }

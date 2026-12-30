@@ -438,6 +438,9 @@ export default function Page() {
                       <td className="px-4 py-3">
                         <span className="block font-medium text-foreground">{v.patient_name}</span>
                         <span className="font-mono text-xs text-muted-foreground">{v.uhid ?? v.thid ?? t("receptionist.noUhid")}</span>
+                        {v.reception_counter ? (
+                          <span className="block text-xs text-muted-foreground">{t("counter.at", { counter: v.reception_counter })}</span>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">{localizeField(v.department_name ?? t("receptionist.generalClinic"), v.department_name_hi)}</td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">{formatDateTime(v.visit_date)}</td>
@@ -816,7 +819,7 @@ export default function Page() {
               {t("receptionist.queueRosterHeading", { count: tokens.waiting_count })}
             </h2>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground">{t("receptionist.currentCounter")}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t("receptionist.nowServingLabel")}</span>
               <span className="rounded bg-primary px-2.5 py-1 font-mono text-xs font-bold text-primary-foreground shadow-xs">
                 {tokens.now_serving ?? "—"}
               </span>
@@ -852,6 +855,9 @@ export default function Page() {
                         <span className="font-mono text-xs text-muted-foreground">
                           {tokenRow.patient_identifier ?? t("receptionist.noIdentifier")}
                         </span>
+                        {tokenRow.reception_counter ? (
+                          <span className="block text-xs text-muted-foreground">{t("counter.at", { counter: tokenRow.reception_counter })}</span>
+                        ) : null}
                       </td>
                       <td className="px-5 py-3.5 text-xs">
                         <span className="inline-flex items-center rounded-full px-2.5 py-0.5 font-semibold capitalize bg-muted text-muted-foreground">

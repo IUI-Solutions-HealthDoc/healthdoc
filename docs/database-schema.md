@@ -249,6 +249,7 @@ do not merge out of order.**
 | 0128 | order_requested_item | ALTER orders ADD requested_item text NULL | An order for an outside lab has no lab or imaging row, so the name of the test was lost. |
 | 0129 | procedure_consent_purposes | SEED consent_purposes: surgery, anaesthesia, blood_transfusion | Clinical review was the only purpose, so consent for an operation could not be recorded. |
 | 0130 | mch_high_risk_by | ALTER mch_pregnancies ADD high_risk_at timestamptz, high_risk_by → users (both nullable) | Who marked a pregnancy as high risk and when. Rows marked earlier stay null; the audit trail has them. |
+| 0131 | hospital_rule_decisions | lab_result_corrections; ALTER prescription_items ADD stopped_at, stopped_by, stop_reason, CHECK on status gains `stopped`; ALTER beds ADD department_id; ALTER facilities ADD reception_counters; ALTER visits ADD reception_counter | The hospital owner's decisions of 30 Dec 2026: stop a prescribed medicine, a second person for a changed lab result, a department per bed, counters only where a hospital uses them. |
 
 Because you're working in parallel: if the previous migration isn't merged yet, set
 `down_revision` to its number anyway and coordinate merge order in the team channel.
@@ -360,6 +361,7 @@ timezone        varchar(50) NOT NULL DEFAULT 'Asia/Kolkata'  -- IANA tz; drives 
 is_active       boolean NOT NULL DEFAULT true
 publish_availability boolean NOT NULL DEFAULT false  -- 0101: list free beds and blood on public /availability
 publish_pharmacy_stock boolean NOT NULL DEFAULT false  -- 0105: list pharmacy stock on public /pharmacy-stock/<facility id>
+reception_counters jsonb NOT NULL DEFAULT '[]'   -- 0131: counter names, listed by the admin; empty = no counters
 ```
 
 **users** (credentials live in Keycloak — this row is the app-side profile)
@@ -676,6 +678,7 @@ department_id UUID NULL → departments
 visit_type    varchar(50) NOT NULL               -- VisitType enum: opd|ipd|emergency|teleconsult
 status        varchar(50) NOT NULL DEFAULT 'registered'  -- VisitStatus enum
 visit_date    timestamptz NOT NULL
+reception_counter varchar(50) NULL               -- 0131: the counter it was opened at, as named then
 INDEX ix_visits_patient_id_visit_date (patient_id, visit_date)
 ```
 
@@ -835,6 +838,9 @@ INDEX ix_prescription_items_prescription_id (prescription_id)
 
 allergy_override_by     UUID NULL → users       -- 0031. Prescribing against a recorded allergy is
 allergy_override_reason text NULL               -- 0031. permitted but never silent.
+stopped_at timestamptz NULL                     -- 0131. All three are set with status 'stopped' and
+stopped_by UUID NULL → users                    -- 0131. only then (CHECK). Doses already given stay
+stop_reason text NULL                           -- 0131. in medication_administrations.
 ```
 
 ### 0009 — rosters, queues, queue_tokens (B4, Suprita's design + parent queues table)
@@ -995,6 +1001,21 @@ status      varchar(50) NOT NULL                 -- ResultStatus: pending|prelim
 created_by  UUID NOT NULL → users
 UNIQUE (lab_order_item_id, version)
 UNIQUE INDEX uq_lab_results_current ON (lab_order_item_id) WHERE is_current
+```
+
+**lab_result_corrections**: a change to a released result, waiting for a second person (0131)
+```
+lab_order_item_id UUID NOT NULL → lab_order_items
+base_result_id    UUID NOT NULL → lab_results    -- the released version it changes
+result_data       jsonb NOT NULL                 -- proposed; not in lab_results until approved
+remarks           text NULL
+amendment_reason  text NOT NULL
+status            varchar(50) NOT NULL DEFAULT 'pending'  -- pending|approved|rejected
+requested_by      UUID NOT NULL → users
+decided_by        UUID NULL → users              -- never the requester when approved (CHECK)
+decided_at        timestamptz NULL · decision_note text NULL
+result_id         UUID NULL → lab_results        -- the corrected version that approval made
+UNIQUE INDEX uq_lab_result_corrections_pending (lab_order_item_id) WHERE status = 'pending'
 ```
 
 **radiology_order_items** `[Blame]`
@@ -1201,7 +1222,7 @@ UNIQUE (facility_id, counter_type, counter_date)`; allocate with
 ### 0015 — wards, beds, admissions, discharges (B3)
 
 **wards** — `name text NOT NULL · name_hi text NULL · department_id UUID NULL → departments · facility_id UUID NOT NULL → facilities · is_active bool · ward_type varchar(50) NULL · min_age_years int NULL · max_age_years int NULL · allowed_sex varchar(50) NULL`
-**beds** — `ward_id UUID NOT NULL → wards · bed_number varchar(20) NOT NULL · status varchar(30) DEFAULT 'vacant' (BedStatus; `cleaning` from 0104: vacated, awaiting housekeeping, not admittable) · UNIQUE (ward_id, bed_number)`
+**beds** — `ward_id UUID NOT NULL → wards · bed_number varchar(20) NOT NULL · department_id UUID NULL → departments · status varchar(30) DEFAULT 'vacant' (BedStatus; `cleaning` from 0104: vacated, awaiting housekeeping, not admittable) · UNIQUE (ward_id, bed_number)`; `department_id` from 0131, NULL = the ward's own
 
 **admissions** `[Blame]` — (Aditya: no ward/room/bed varchars — real FKs)
 ```

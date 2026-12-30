@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.common.idempotency import (
     record_idempotent_response,
 )
 from app.common.patient_scope import require_patient_access
+from app.common.reception_counters import checked_counter, uses_counters
 from app.consent.models import DataAccessLog
 from app.integrations.abdm.models import ScanShareTicket
 from app.integrations.abdm.profile_share import day_start
@@ -69,21 +70,14 @@ class ScanShareTicketItem(BaseModel):
 
 class ScanShareCheckInPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    counter: str = Field(min_length=1, max_length=50, description="Actual reception counter label")
-
-    @field_validator("counter")
-    @classmethod
-    def valid_counter(cls, value: str) -> str:
-        value = value.strip()
-        if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
-            raise ValueError("Enter a valid reception counter")
-        return value
+    counter: str | None = Field(
+        default=None, max_length=50, description="One of the hospital's counters; none if it uses none")
 
 
 class ScanShareCheckInResponse(BaseModel):
     ticket_id: uuid.UUID
     token_number: str
-    counter: str
+    counter: str | None
     patient_id: uuid.UUID | None
     patient_uhid: str | None
     patient_name: str | None
@@ -247,8 +241,13 @@ async def check_in_scan_share_ticket(
     elif ticket.status != "active":
         raise HTTPException(409, {"code": "ticket_not_active", "message": "Reception ticket is not active"})
     else:
+        counter = await checked_counter(db, current_user.facility_id, payload.counter)
+        if counter is None and await uses_counters(db, current_user.facility_id):
+            raise HTTPException(422, {
+                "code": "counter_required", "message": "Choose your counter at the top, then check in again.",
+            })
         ticket.status = "checked_in"
-        ticket.counter = payload.counter
+        ticket.counter = counter
         ticket.checked_in_at = datetime.now(UTC)
         await db.flush()
     result = ScanShareCheckInResponse(

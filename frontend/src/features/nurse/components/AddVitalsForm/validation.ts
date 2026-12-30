@@ -6,6 +6,12 @@ const READINGS = [
   "bp_systolic", "bp_diastolic", "spo2_pct", "pain_score",
 ] as const;
 
+function possible(low: number, high: number, whole = false) {
+  const error = () => translate("doctor.vitalAllowed", undefined, { range: `${low}–${high}` });
+  const number = z.number({ error }).min(low, { error }).max(high, { error });
+  return (whole ? number.int({ error: () => translate("vitals.wholeNumber") }) : number).optional();
+}
+
 export const addVitalsSchema = z
   .object({
     patient_id: z.string().trim().min(1, { error: () => translate("nurse.msg.patientIsRequired") }),
@@ -28,45 +34,15 @@ export const addVitalsSchema = z
     waist_cm: z.number().positive().optional(),
     hip_cm: z.number().positive().optional(),
 
-    temp_c: z
-      .number()
-      .min(30, { error: () => translate("nurse.msg.temperatureMustBeAtLeast30") })
-      .max(45, { error: () => translate("nurse.msg.temperatureCannotExceed45C") })
-      .optional(),
-
-    pulse_bpm: z
-      .number()
-      .int()
-      .min(30, { error: () => translate("nurse.msg.pulseMustBeAtLeast30") })
-      .max(220, { error: () => translate("nurse.msg.pulseCannotExceed220Bpm") })
-      .optional(),
-
-    resp_rate: z
-      .number()
-      .int()
-      .min(5, { error: () => translate("nurse.msg.respiratoryRateMustBeAtLeast") })
-      .max(60, { error: () => translate("nurse.msg.respiratoryRateCannotExceed60") })
-      .optional(),
-
-    bp_systolic: z
-      .number()
-      .int()
-      .min(50, { error: () => translate("nurse.msg.systolicBpMustBeAtLeast") })
-      .max(250, { error: () => translate("nurse.msg.systolicBpCannotExceed250") })
-      .optional(),
-
-    bp_diastolic: z
-      .number()
-      .int()
-      .min(30, { error: () => translate("nurse.msg.diastolicBpMustBeAtLeast") })
-      .max(150, { error: () => translate("nurse.msg.diastolicBpCannotExceed150") })
-      .optional(),
-
-    spo2_pct: z
-      .number()
-      .min(50, "SpO₂ must be at least 50%")
-      .max(100, "SpO₂ cannot exceed 100%")
-      .optional(),
+    // Only what no patient can have is refused, with the server's own limits
+    // (VitalsCreate). What is unusual for the patient's age is a warning
+    // beside the field: see lib/vital-ranges.ts.
+    temp_c: possible(20, 45),
+    pulse_bpm: possible(0, 350, true),
+    resp_rate: possible(0, 120, true),
+    bp_systolic: possible(0, 350, true),
+    bp_diastolic: possible(0, 250, true),
+    spo2_pct: possible(0, 100, true),
 
     pain_score: z
       .number()

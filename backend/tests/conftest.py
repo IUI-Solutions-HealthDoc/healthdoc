@@ -75,6 +75,15 @@ def fake_role_directory(monkeypatch):
     monkeypatch.setattr("app.users.directory.controlled_drug_witness_subs", everyone)
 
 
+@pytest.fixture
+def outbox_on(monkeypatch):
+    """Outbox events are off by default since 30 Dec 2026. Without this, a test
+    that looks for an event finds none, and one that looks for none proves nothing."""
+    from app.common.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "outbox_events_enabled", True)
+
+
 @pytest.fixture(autouse=True)
 def fake_business_date(monkeypatch):
     """The facility's date in its own timezone, as production computes it."""

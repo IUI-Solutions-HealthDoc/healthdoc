@@ -37,6 +37,8 @@ class VisitCreate(BaseModel):
     #: Ignored; the server stamps the visit with its own clock. Accepted so
     #: existing callers that still send it keep validating.
     visit_date: datetime | None = None
+    #: The desk it was registered at, from the hospital's own list of counters.
+    reception_counter: str | None = Field(default=None, max_length=50)
 
 
 class VisitTypeUpdate(BaseModel):

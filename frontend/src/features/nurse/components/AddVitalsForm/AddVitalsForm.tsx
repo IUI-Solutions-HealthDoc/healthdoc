@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import FormSection from "../../../../components/forms/FormSection";
@@ -18,6 +18,7 @@ import { DEFAULT_VALUES, PAIN_SCORE_OPTIONS } from "./constants";
 import { addVitalsSchema, type AddVitalsSchema } from "./validation";
 import { localDateTimeNow } from "@/lib/dates";
 import { useLocale } from "@/lib/i18n";
+import { unusualVitals, vitalAgeGroup, VITAL_AGE_GROUP_KEYS, type RangedVital } from "@/lib/vital-ranges";
 
 /**
  * An empty number input reports `valueAsNumber` as NaN, not undefined. Passed
@@ -33,6 +34,7 @@ export default function AddVitalsForm({
   patientId,
   admissionId,
   encounterId,
+  age,
   isSubmitting = false,
   onSubmit,
 }: AddVitalsFormProps) {
@@ -42,6 +44,7 @@ export default function AddVitalsForm({
     handleSubmit,
     reset,
     setValue,
+    control,
     formState: { errors },
   } = useForm<AddVitalsSchema>({
     resolver: zodResolver(addVitalsSchema),
@@ -54,6 +57,11 @@ export default function AddVitalsForm({
       encounter_id: encounterId,
     },
   });
+
+  const readings = useWatch({ control });
+  const ageGroup = vitalAgeGroup(age);
+  const unusual = unusualVitals(readings, ageGroup);
+  const warning = (vital: RangedVital) => (unusual[vital] ? t("vitals.unusual", { range: unusual[vital] }) : undefined);
 
   useEffect(() => {
     if (patientId) {
@@ -92,6 +100,10 @@ export default function AddVitalsForm({
           <p className="text-sm text-danger">{errors.admission_id.message}</p>
         )}
 
+        <p className="text-xs text-muted-foreground">
+          {ageGroup ? t("vitals.comparedWith", { group: t(VITAL_AGE_GROUP_KEYS[ageGroup]) }) : t("vitals.ageUnknown")}
+        </p>
+
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {/* The schema has always required `measured_at`, and nothing rendered
               it or set it, so zodResolver rejected every submission and
@@ -114,6 +126,7 @@ export default function AddVitalsForm({
             placeholder="36.8"
             registration={register("temp_c", optionalNumber)}
             error={errors.temp_c}
+            warning={warning("temp_c")}
           />
 
           <NumberField
@@ -121,6 +134,7 @@ export default function AddVitalsForm({
             placeholder="72"
             registration={register("pulse_bpm", optionalNumber)}
             error={errors.pulse_bpm}
+            warning={warning("pulse_bpm")}
           />
 
           <NumberField
@@ -128,6 +142,7 @@ export default function AddVitalsForm({
             placeholder="18"
             registration={register("resp_rate", optionalNumber)}
             error={errors.resp_rate}
+            warning={warning("resp_rate")}
           />
 
           <NumberField
@@ -135,6 +150,7 @@ export default function AddVitalsForm({
             placeholder="120"
             registration={register("bp_systolic", optionalNumber)}
             error={errors.bp_systolic}
+            warning={warning("bp_systolic")}
           />
 
           <NumberField
@@ -142,6 +158,7 @@ export default function AddVitalsForm({
             placeholder="80"
             registration={register("bp_diastolic", optionalNumber)}
             error={errors.bp_diastolic}
+            warning={warning("bp_diastolic")}
           />
 
           <NumberField
@@ -149,6 +166,7 @@ export default function AddVitalsForm({
             placeholder="98"
             registration={register("spo2_pct", optionalNumber)}
             error={errors.spo2_pct}
+            warning={warning("spo2_pct")}
           />
 
           <NumberField

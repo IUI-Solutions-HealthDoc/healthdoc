@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.admissions.models import Admission, Bed, Discharge, Ward
 from app.auth.deps import DbUser
@@ -580,6 +580,9 @@ async def test_abdm_m1_scan_and_share_reception_ticket_flow(db, suite_9_seed):
     facility_id = ctx["facility_id"]
     patient = ctx["patient"]
     receptionist = ctx["receptionist_caller"]
+    await db.execute(
+        update(Facility).where(Facility.id == facility_id).values(reception_counters=["Counter 4"])
+    )
 
     # 1. Create active ScanShareTicket
     ticket = ScanShareTicket(

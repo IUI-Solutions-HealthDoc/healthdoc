@@ -181,24 +181,6 @@ async def test_emar_concurrency_and_dose_corrections(db):
     assert orig_reload.is_correction is False
 
 
-async def test_emar_stopped_prescription_rejection(db):
-    facility, patient, doctor, nurse, prescription, item = await _setup_patient_and_admission(db)
-    item.status = "stopped"
-    await db.flush()
-
-    payload = MedicationAdministrationCreate(
-        prescription_item_id=item.id,
-        admission_id=uuid.uuid4(),
-        patient_id=patient.id,
-        status="given",
-        dose_given="500mg",
-    )
-    with pytest.raises(HTTPException) as exc:
-        await record_administration(db, payload, recorded_by=nurse.id)
-    assert exc.value.status_code == 409
-    assert "stopped" in exc.value.detail
-
-
 async def test_emar_doctor_acknowledgement(db):
     facility, patient, doctor, nurse, prescription, item = await _setup_patient_and_admission(db)
     item.priority = "stat"

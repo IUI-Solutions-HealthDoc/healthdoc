@@ -14,6 +14,7 @@ import type { EncounterContext } from "@/features/doctor/types";
 import { api } from "@/lib/api";
 import { listEmergencyWorklist } from "@/features/emergency/api";
 import { getMe } from "@/features/session/api";
+import { ageInDays } from "@/lib/vital-ranges";
 import { useAuth } from "@/providers/auth-provider";
 import { usePageTitle } from "@/lib/use-page-title";
 
@@ -86,6 +87,7 @@ export default function Page() {
             patient_name: token.full_name,
             uhid: token.uhid,
             age_years: token.age_years,
+            age_days: token.age_days ?? null,
             sex: token.sex,
             provider_user_id: token.provider_user_id || me.id,
             provider_name: token.provider_name || me.full_name || translate("doctor.msg.assignedDoctor"),
@@ -122,6 +124,7 @@ export default function Page() {
             patient_name: patient.full_name,
             uhid: patient.uhid || patient.thid || translate("receptionist.noIdentifier"),
             age_years: patient.age_years ?? null,
+            age_days: ageInDays(patient.dob),
             sex: patient.sex || "unknown",
             provider_user_id: me.id,
             provider_name: me.full_name || translate("doctor.msg.attendingDoctor"),

@@ -1,4 +1,17 @@
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.common.db import Base
@@ -89,6 +102,47 @@ class LabResult(Base, UUIDPk, Timestamps):
     # UNIQUE(lab_order_item_id, version) + partial unique index WHERE is_current
     # Declared in Alembic migration (0010_lab.py), not here because
     # SQLAlchemy cannot define PostgreSQL partial unique indexes portably.
+
+
+class LabResultCorrection(Base, UUIDPk, Timestamps):
+    """A change to a released result, waiting for a second person (§3 0131).
+
+    The proposed values stay here until a pathologist or lab supervisor approves
+    them; only then does LabResult get its next version. Nothing that reads
+    lab_results can show a correction that nobody has countersigned.
+    """
+
+    __tablename__ = "lab_result_corrections"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','approved','rejected')", name="status"),
+        CheckConstraint(
+            "(status = 'pending') = (decided_by IS NULL) AND (decided_by IS NULL) = (decided_at IS NULL) "
+            "AND (status = 'approved') = (result_id IS NOT NULL)",
+            name="decided",
+        ),
+        CheckConstraint("status <> 'approved' OR decided_by <> requested_by", name="second_person"),
+        Index(
+            "uq_lab_result_corrections_pending", "lab_order_item_id", unique=True,
+            postgresql_where=text("status = 'pending'"), sqlite_where=text("status = 'pending'"),
+        ),
+    )
+
+    lab_order_item_id = Column(UUID(as_uuid=True), ForeignKey("lab_order_items.id", ondelete="RESTRICT"),
+                               nullable=False, index=True)
+    base_result_id = Column(UUID(as_uuid=True), ForeignKey("lab_results.id", ondelete="RESTRICT"),
+                            nullable=False, index=True)
+    result_data = Column(JSONB, nullable=False)
+    remarks = Column(Text, nullable=True)
+    amendment_reason = Column(Text, nullable=False)
+    status = Column(String(50), nullable=False, default="pending", server_default=text("'pending'"))
+    requested_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"),
+                          nullable=False, index=True)
+    decided_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"),
+                        nullable=True, index=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+    decision_note = Column(Text, nullable=True)
+    result_id = Column(UUID(as_uuid=True), ForeignKey("lab_results.id", ondelete="RESTRICT"),
+                       nullable=True, index=True)
 
 
 class LabAnalyte(Base, UUIDPk):

@@ -17,7 +17,7 @@ export default function BedGrid({
   onBedClick,
   wardNames,
 }: BedGridProps) {
-  const { t } = useLocale();
+  const { t, localizeField } = useLocale();
   if (beds.length === 0) {
     return (
       <div className="surface-card p-6">
@@ -77,6 +77,9 @@ export default function BedGrid({
               <div className="min-w-0">
                 <h3 className="text-base font-semibold">{bed.bed_number}</h3>
                 {wardOf(bed) ? <p className="break-words text-xs text-muted-foreground">{wardOf(bed)}</p> : null}
+                {bed.department_name ? (
+                  <p className="break-words text-xs text-muted-foreground">{localizeField(bed.department_name, bed.department_name_hi)}</p>
+                ) : null}
               </div>
 
               <span

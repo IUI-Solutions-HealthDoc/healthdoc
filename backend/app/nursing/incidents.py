@@ -11,17 +11,20 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKey, Index, String, Text, select,
+    CheckConstraint, ColumnElement, DateTime, ForeignKey, Index, String, Text, false, or_, select,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.admissions.models import Admission, Bed, Ward
+from app.auth.deps import DbUser
 from app.common.db import Base
 from app.common.enums import (
     ClinicalIncidentSeverity, ClinicalIncidentStatus, ClinicalIncidentType,
 )
 from app.common.models import Blame, Timestamps, UUIDPk
+from app.wards.scope import is_department_scoped
 
 
 class ClinicalIncident(Base, UUIDPk, Timestamps, Blame):
@@ -116,15 +119,38 @@ async def report_incident(
     return incident
 
 
+def department_clause(user: DbUser) -> ColumnElement[bool] | None:
+    """The part of the register a head of department works with: their own
+    department's, by what the report says, its ward, or the patient's bed. None
+    for everyone who sees the whole register. An incident tied to no ward or
+    department is the admin's to review."""
+    if not is_department_scoped(user):
+        return None
+    if user.department_id is None:
+        return false()
+    return or_(
+        ClinicalIncident.department_id == user.department_id,
+        ClinicalIncident.ward_id.in_(select(Ward.id).where(Ward.department_id == user.department_id)),
+        ClinicalIncident.admission_id.in_(
+            select(Admission.id)
+            .join(Bed, Bed.id == Admission.bed_id)
+            .join(Ward, Ward.id == Bed.ward_id)
+            .where(or_(Bed.department_id == user.department_id, Ward.department_id == user.department_id))),
+    )
+
+
 async def list_incidents(
     db: AsyncSession,
     facility_id: uuid.UUID,
     *,
     status: str | None = None,
     patient_id: uuid.UUID | None = None,
+    scope: ColumnElement[bool] | None = None,
 ) -> list[ClinicalIncident]:
     """The register for one facility, most recent occurrence first."""
     stmt = select(ClinicalIncident).where(ClinicalIncident.facility_id == facility_id)
+    if scope is not None:
+        stmt = stmt.where(scope)
     if status is not None:
         stmt = stmt.where(ClinicalIncident.status == status)
     if patient_id is not None:
@@ -142,6 +168,7 @@ async def review_incident(
     root_cause: str | None = None,
     corrective_action: str | None = None,
     caller_facility_id: uuid.UUID | None = None,
+    scope: ColumnElement[bool] | None = None,
 ) -> ClinicalIncident:
     """Advance an incident through review.
 
@@ -161,6 +188,10 @@ async def review_incident(
     # the incident exists.
     if caller_facility_id is not None and incident.facility_id != caller_facility_id:
         raise IncidentNotFound(incident_id)
+    if scope is not None and not await db.scalar(
+        select(ClinicalIncident.id).where(ClinicalIncident.id == incident_id, scope)
+    ):
+        raise IncidentNotFound(incident_id)
 
     if status == ClinicalIncidentStatus.CLOSED.value:
         effective_cause = root_cause or incident.root_cause
@@ -168,7 +199,7 @@ async def review_incident(
         if not (effective_cause and effective_cause.strip()) or not (
                 effective_action and effective_action.strip()):
             raise IncidentClosureIncomplete(
-                "closing an incident requires both root_cause and corrective_action")
+                "To close an incident, write both its cause and what was changed.")
 
     incident.status = status
     if root_cause is not None:

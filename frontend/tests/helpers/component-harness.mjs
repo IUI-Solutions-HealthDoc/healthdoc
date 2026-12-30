@@ -4,14 +4,23 @@ import ts from "typescript";
 import { i18nStub } from "./i18n-stub.mjs";
 
 /**
- * Two plain building blocks used on many screens. The search bar runs as it
- * is; a window is reduced to its box, because the real one draws itself at the
+ * Building blocks used on many screens. The search bar and the stop on a
+ * medicine run as they are; a window is reduced to its box, because the real one draws itself at the
  * end of the page, which this harness doesn't have.
  */
 const sharedParts = {
   "@/components/common/PatientSearchBar": (dependencies) => compile(
     new URL("../../src/components/common/PatientSearchBar.tsx", import.meta.url),
     { "react/jsx-runtime": dependencies["react/jsx-runtime"], "lucide-react": { AlertCircle: "icon", Search: "icon" } },
+  ),
+  "@/features/prescriptions/StopMedicine": (dependencies) => compile(
+    new URL("../../src/features/prescriptions/StopMedicine.tsx", import.meta.url),
+    {
+      react: dependencies.react, "react/jsx-runtime": dependencies["react/jsx-runtime"],
+      "@/components/common/ReasonDialog": { ReasonDialog: "ReasonDialog" },
+      "@/components/ui/toast": { toast: { success() {} } },
+      "@/lib/api": { formatDateTime: String, ...dependencies["@/lib/api"] },
+    },
   ),
   "@/components/ui/Overlay": () => ({
     Overlay: ({ onClose, children }) => ({ type: "section", props: { role: "dialog", onClose, children } }),
