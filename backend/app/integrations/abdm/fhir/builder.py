@@ -409,7 +409,8 @@ def _medication(
         "id": _rid("medication", item.get("id") or f"{patient['id']}:{index}:{item['name']}"),
         "meta": _meta("MedicationRequest"),
         "text": _narrative(f"Medication request: {item['name']}"),
-        "status": "active",
+        # A medicine stopped since is shared as stopped, never as one to go on taking.
+        "status": item["status"] if item.get("status") in ("stopped", "cancelled") else "active",
         "intent": "order",
         # HealthDoc stores the prescribed product name but not a SNOMED drug
         # concept.  Use the truthful generic Medicinal product concept and

@@ -294,6 +294,7 @@ def _mount_hospital_api(*, with_control_room: bool) -> None:
         # facility_modules (0027) had no ORM model and no write path at all — module
         # gating was configurable only by direct SQL. See app/common/facility_modules.py.
         "app.common.facility_modules",
+        "app.common.reception_counters",
         "app.integrations.abdm.identity.router",  # ABHA capture (W6-01)
         "app.integrations.abdm.identity.registration_router",  # ABHA before registration (M1 VRFY_ABHA_301-308)
         # ABDM M2/M3. Mounted even though the gateway credentials are absent:

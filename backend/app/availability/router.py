@@ -168,6 +168,10 @@ async def public_pharmacy_stock(facility_id: uuid.UUID, db: AsyncSession = Depen
     Only for a facility whose owner turned publish_pharmacy_stock on; any other
     id is 404, the same as one that does not exist. Medicine names, usable
     quantity, nearest expiry and MRP: no patient, prescriber or purchase price.
+
+    Controlled medicines are left out altogether. Telling the public that a
+    hospital stocks narcotics or psychotropics, even without a quantity,
+    invites theft and diversion.
     """
     facility = await db.get(Facility, facility_id)
     if facility is None or not facility.is_active or not facility.publish_pharmacy_stock:
@@ -193,6 +197,7 @@ async def public_pharmacy_stock(facility_id: uuid.UUID, db: AsyncSession = Depen
                 StockLocation.facility_id == facility.id,
                 StockLocation.location_type == "pharmacy",
                 InventoryItem.is_active.is_(True),
+                InventoryItem.is_controlled_drug.is_(False),
             )
             .group_by(InventoryItem.id, InventoryItem.name, InventoryItem.form, InventoryItem.reorder_level)
             .order_by(InventoryItem.name)

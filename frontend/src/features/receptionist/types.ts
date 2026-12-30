@@ -70,6 +70,7 @@ export interface VisitWithoutToken {
   department_name_hi?: string | null;
   visit_type: string;
   visit_date: string;
+  reception_counter?: string | null;
 }
 
 /** POST /patients/search — at least one criterion required. */
@@ -307,6 +308,8 @@ export interface VisitCreate {
   patient_id: string;
   visit_type: VisitType;
   department_id?: string | null;
+  /** One of the hospital's counters; left out when it uses none. */
+  reception_counter?: string;
 }
 
 export interface Visit {
@@ -393,6 +396,7 @@ export interface QueueTokenListItem extends QueueToken {
   room_number: string | null;
   patient_name: string | null;
   patient_identifier: string | null;
+  reception_counter?: string | null;
 }
 
 export interface TokenPriorityUpdate {

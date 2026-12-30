@@ -39,6 +39,8 @@ class OutboxDeadLetterOut(BaseModel):
 
 
 class OutboxMetricsOut(BaseModel):
+    #: False: no new events are written, and those listed as waiting stay unsent.
+    events_enabled: bool
     pending_count: int
     in_flight_count: int
     sent_count: int

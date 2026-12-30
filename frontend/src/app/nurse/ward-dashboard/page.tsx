@@ -609,6 +609,7 @@ export default function Page() {
               <AddVitalsForm
                 patientId={occupant.patient_id}
                 admissionId={occupant.admission_id}
+                age={{ days: occupant.patient_age_days, years: occupant.patient_age }}
                 isSubmitting={isSubmittingVitals}
                 onSubmit={async (data) => {
                   const ok = await submitVitals(data);

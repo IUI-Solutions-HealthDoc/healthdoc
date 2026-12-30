@@ -317,3 +317,36 @@ def test_a_reused_key_does_not_approve_a_different_record():
     first, second = uuid.uuid4(), uuid.uuid4()
     assert hash_request_body(body, first) == hash_request_body(body, first)
     assert hash_request_body(body, first) != hash_request_body(body, second)
+
+
+async def _stop(db, seed):
+    await db.execute(
+        text(
+            "UPDATE prescription_items SET status = 'stopped', stopped_at = now(), stopped_by = :by, "
+            "stop_reason = 'Rash' WHERE id = :id"
+        ),
+        {"id": seed["prescription_item_id"], "by": seed["pharmacist_id"]},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_medicine_is_not_handed_out(db_session, pharmacy_seed):
+    await _prescribe(db_session, pharmacy_seed)
+    await _stop(db_session, pharmacy_seed)
+    with pytest.raises(HTTPException) as refused:
+        await _dispense(db_session, pharmacy_seed, "10")
+    assert (refused.value.status_code, refused.value.detail["code"]) == (409, "medicine_stopped")
+
+
+@pytest.mark.asyncio
+async def test_nothing_more_is_owed_on_a_medicine_stopped_halfway(db_session, pharmacy_seed):
+    from app.pharmacy.service import _recompute_dispense_status
+
+    await _prescribe(db_session, pharmacy_seed)
+    part = await _dispense(db_session, pharmacy_seed, "4", allow_partial=True)
+    await _stop(db_session, pharmacy_seed)
+    await _recompute_dispense_status(db_session, str(part.id))
+    status = await db_session.scalar(
+        text("SELECT status FROM pharmacy_dispenses WHERE id = :id"), {"id": part.id}
+    )
+    assert status == "dispensed"

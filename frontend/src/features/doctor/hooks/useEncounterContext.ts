@@ -82,6 +82,7 @@ function toContext(token: QueueToken): EncounterContext | null {
     patient_name: token.full_name,
     uhid: token.uhid,
     age_years: token.age_years,
+    age_days: token.age_days ?? null,
     sex: token.sex,
     provider_user_id: token.provider_user_id,
     provider_name: token.provider_name,

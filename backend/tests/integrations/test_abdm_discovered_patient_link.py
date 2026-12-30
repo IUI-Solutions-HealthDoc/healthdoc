@@ -155,6 +155,7 @@ async def _confirm(db, link):
     await external_router.link_confirm(payload, callback(), db)
 
 
+@pytest.mark.usefixtures("outbox_on")
 async def test_a_confirmed_link_shows_the_proven_abha_on_the_chart(db, discovered):
     patient, contexts, transaction_id = discovered
     await external_router.link_init(_init(transaction_id, patient, contexts), callback(), db)

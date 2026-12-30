@@ -246,6 +246,8 @@ const ROLE_DASHBOARDS = [
     landingPath: "/hod",
     dashboards: [
       { path: "/hod/doctors", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/doctor-view/doctors" }] },
+      { path: "/hod/inpatients", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/admissions" }] },
+      { path: "/hod/incidents", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/nursing/incidents" }] },
       { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
       { path: "/admin/maintenance", expectCalls: true },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },
@@ -276,6 +278,7 @@ const ROLE_DASHBOARDS = [
     username: "dev.admin",
     landingPath: "/admin",
     dashboards: [
+      { path: "/hod/incidents", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/nursing/incidents" }] },
       { path: "/pharmacy/stock-qr", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/users/me" }] },
       { path: "/equipment", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/equipment" }] },
       { path: "/kitchen", expectCalls: true, requiredRequests: [{ method: "GET", path: "/api/v1/dietary/board" }] },

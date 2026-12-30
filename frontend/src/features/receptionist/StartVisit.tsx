@@ -12,6 +12,8 @@ import { useLocale, type MessageKey } from "@/lib/i18n";
 import { useAuth } from "@/providers/auth-provider";
 
 import { createVisit, getVisit, issueToken, listQueues } from "./api";
+import { DeskCounterSelect } from "./DeskCounterSelect";
+import { useDeskCounter } from "./useDeskCounter";
 import {
   BED_OCCUPYING_VISIT_TYPES,
   TOKEN_ISSUING_VISIT_TYPES,
@@ -61,6 +63,7 @@ function existingOpenVisitId(reason: unknown): string | null {
 export function StartVisit({ patient }: { patient: VisitPatient }) {
   const { t } = useLocale();
   const { user } = useAuth();
+  const { counter } = useDeskCounter();
   const canAccessBilling = canRoleAccessPath(user?.role ?? null, "/billing");
   const canAccessEmergency = canRoleAccessPath(user?.role ?? null, "/emergency");
   const canAccessIpd = canRoleAccessPath(user?.role ?? null, "/ipd");
@@ -140,8 +143,13 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
       // and registration invoice (QA 15 Dec 2026).
       const department = needsToken ? queues?.find((q) => q.id === queueId)?.department_id : undefined;
       return await createVisit(
-        { patient_id: patient.id, visit_type: visitType, ...(department ? { department_id: department } : {}) },
-        keyFor("visit", visitType, department ?? ""),
+        {
+          patient_id: patient.id,
+          visit_type: visitType,
+          ...(department ? { department_id: department } : {}),
+          ...(counter ? { reception_counter: counter } : {}),
+        },
+        keyFor("visit", visitType, department ?? "", counter ?? ""),
       );
     } catch (reason) {
       const existingId = existingOpenVisitId(reason);
@@ -279,6 +287,7 @@ export function StartVisit({ patient }: { patient: VisitPatient }) {
           <span className="block text-xs text-muted-foreground">{t("startVisit.bedOccupyingHint")}</span>
         )}
       </label>
+      <DeskCounterSelect id="visit-desk-counter" className="block text-sm text-muted-foreground" />
       <p className="text-sm text-muted-foreground">{t("startVisit.counterFlowHint")}</p>
 
       {visit ? (

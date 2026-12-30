@@ -28,7 +28,7 @@ from app.common.idempotency import (
 from app.common.patient_scope import facility_today
 from app.dietary import service
 from app.dietary.models import DIET_TYPES, MEAL_STATUSES, MEALS
-from app.wards.scope import ensure_ward_in_scope, ward_filter
+from app.wards.scope import admission_filter, ensure_bed_in_scope, ensure_ward_in_scope
 
 _VIEW = ("doctor", "nurse", "admin", "hod", "supervisor")
 _ORDER = ("doctor", "nurse")
@@ -199,7 +199,7 @@ async def kitchen_board(
 ) -> KitchenBoard:
     day = service_date or await facility_today(db, current_db_user.facility_id)
     rows = await service.kitchen_board(
-        db, current_db_user.facility_id, day, ward_id, ward_clause=ward_filter(current_db_user)
+        db, current_db_user.facility_id, day, ward_id, ward_clause=admission_filter(current_db_user)
     )
     diet_tally, ward_tally = service.build_tallies(rows)
     return KitchenBoard(
@@ -220,7 +220,7 @@ async def production_sheet(
 ) -> ProductionSheetOut:
     day = service_date or await facility_today(db, current_db_user.facility_id)
     rows = await service.kitchen_board(
-        db, current_db_user.facility_id, day, ward_id, ward_clause=ward_filter(current_db_user)
+        db, current_db_user.facility_id, day, ward_id, ward_clause=admission_filter(current_db_user)
     )
     diet_tally, ward_tally = service.build_tallies(rows)
     return ProductionSheetOut(
@@ -239,7 +239,7 @@ async def _readable_admission(db: AsyncSession, admission_id: uuid.UUID, current
         admission = await service.scoped_admission(db, admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
-    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    await ensure_bed_in_scope(db, current_db_user, admission.ward_id, admission.bed_id)
 
 
 @router.get("/admissions/{admission_id}/orders", response_model=list[DietHistoryOut])
@@ -288,7 +288,7 @@ async def order_diet(
         admission = await service.scoped_admission(db, payload.admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
-    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    await ensure_bed_in_scope(db, current_db_user, admission.ward_id, admission.bed_id)
     try:
         order = await service.order_diet(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, **payload.model_dump()
@@ -317,7 +317,7 @@ async def stop_diet(
         admission = await service.scoped_admission(db, existing.admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
-    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    await ensure_bed_in_scope(db, current_db_user, admission.ward_id, admission.bed_id)
     try:
         order = await service.stop_diet(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, order_id=order_id,
@@ -345,7 +345,7 @@ async def record_meal(
         admission = await service.scoped_admission(db, payload.admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
-    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    await ensure_bed_in_scope(db, current_db_user, admission.ward_id, admission.bed_id)
     try:
         meal = await service.record_meal(
             db, facility_id=current_db_user.facility_id, user_id=current_db_user.id, **payload.model_dump()
@@ -369,7 +369,7 @@ async def correct_meal(
         admission = await service.scoped_admission(db, existing.admission_id, current_db_user.facility_id)
     except service.DietError as exc:
         raise _refused(exc) from None
-    await ensure_ward_in_scope(db, current_db_user, admission.ward_id)
+    await ensure_bed_in_scope(db, current_db_user, admission.ward_id, admission.bed_id)
     try:
         meal = await service.correct_meal(
             db,

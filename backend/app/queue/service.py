@@ -93,6 +93,12 @@ def _patient_age(dob: date | None, age_years: int | None, today: date) -> int | 
     return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
 
 
+def _patient_age_days(dob: date | None, today: date) -> int | None:
+    """Only from a date of birth. In years, a day-old baby and an eleven-month
+    old are both 0, and their normal pulse and blood pressure differ."""
+    return (today - dob).days if dob is not None else None
+
+
 async def get_doctor_worklist(
     db: AsyncSession,
     caller_user_id: uuid.UUID,
@@ -167,6 +173,7 @@ async def get_doctor_worklist(
             "full_name": full_name,
             "uhid": uhid or thid or "—",
             "age_years": _patient_age(dob, age_years, today),
+            "age_days": _patient_age_days(dob, today),
             "sex": sex,
             "provider_user_id": doctor_user_id,
             "provider_name": provider_name,
@@ -545,6 +552,7 @@ async def list_visits_without_tokens(
             Department.name_hi.label("department_name_hi"),
             Visit.visit_type,
             Visit.visit_date,
+            Visit.reception_counter,
         )
         .join(Patient, Patient.id == Visit.patient_id)
         .outerjoin(Department, Department.id == Visit.department_id)
@@ -1353,6 +1361,7 @@ async def list_queue_tokens(
                 Patient.full_name,
                 Patient.uhid,
                 Patient.thid,
+                Visit.reception_counter,
             )
             .outerjoin(Visit, Visit.id == QueueToken.visit_id)
             .outerjoin(Patient, Patient.id == Visit.patient_id)
@@ -1403,8 +1412,9 @@ async def list_queue_tokens(
             "room_number": room_number,
             "patient_name": patient_name,
             "patient_identifier": uhid or thid,
+            "reception_counter": counter,
         }
-        for t, patient_name, uhid, thid in token_rows
+        for t, patient_name, uhid, thid, counter in token_rows
     ]
 
     return {"waiting_count": waiting_count, "now_serving": now_serving, "items": items}

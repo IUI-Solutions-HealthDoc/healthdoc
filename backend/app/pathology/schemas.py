@@ -4,9 +4,11 @@ JSON field names = column names, snake_case, no renaming layer (Master Schema §
 """
 import uuid
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
 
-from app.common.given_reason import GivenReason
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+from app.common.given_reason import GivenReason, clinical_text
 
 
 class LabOrderItemCreate(BaseModel):
@@ -101,13 +103,53 @@ class LabResultOut(BaseModel):
     created_by: uuid.UUID
     created_at: datetime
     tat_minutes: int | None = None
+    created_by_name: str | None = None
+    #: Who approved it, for a corrected result.
+    approved_by_name: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
+class LabCorrectionOut(BaseModel):
+    """A change to a released result: waiting for, or decided by, a second person."""
+    id: uuid.UUID
+    lab_order_item_id: uuid.UUID
+    accession_number: str
+    test_name: str
+    test_code: str | None = None
+    patient_name: str | None = None
+    patient_uhid: str | None = None
+    status: str
+    amendment_reason: str
+    requested_at: datetime
+    requested_by_name: str | None = None
+    decided_at: datetime | None = None
+    decided_by_name: str | None = None
+    decision_note: str | None = None
+    #: None outside the lab: the released value stands until the change is approved.
+    released_data: dict | None = None
+    proposed_data: dict | None = None
+    remarks: str | None = None
+    can_approve: bool = False
+    can_reject: bool = False
+    #: False when nobody else here has a title that may approve it.
+    approver_exists: bool = True
+
+
+class LabCorrectionListOut(BaseModel):
+    items: list[LabCorrectionOut]
+
+
+class LabCorrectionReject(BaseModel):
+    """Body for POST /pathology/result-corrections/{correction_id}/reject."""
+    reason: GivenReason = Field(min_length=1, max_length=500)
+
+
 class LabResultHistoryOut(BaseModel):
     """Response for GET /pathology/order-items/{item_id}/results/history (#218)."""
-    items: list[LabResultOut] 
+    items: list[LabResultOut]
+    pending_correction: LabCorrectionOut | None = None
+
 
 class TATByTestOut(BaseModel):
     test_name: str
@@ -262,7 +304,13 @@ class CriticalAlertOut(BaseModel):
 
 class CriticalAlertAcknowledgeRequest(BaseModel):
     """Body for POST /pathology/critical-alerts/{alert_id}/acknowledge."""
-    acknowledgement_note: str | None = None
+    #: What was done about the value. An alert closed without a word leaves the
+    #: next shift guessing whether anybody acted on it.
+    acknowledgement_note: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=10, max_length=500),
+        AfterValidator(clinical_text),
+    ]
 
 
 class CriticalAlertListOut(BaseModel):

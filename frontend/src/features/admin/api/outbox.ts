@@ -34,6 +34,8 @@ export interface OutboxMetrics {
   dead_letter_count: number;
   total_events: number;
   delivery_lag_seconds: number;
+  /** False while no outside system receives the events: nothing new is queued or sent. */
+  events_enabled: boolean;
 }
 
 export function fetchOutboxMetrics(): Promise<OutboxMetrics> {

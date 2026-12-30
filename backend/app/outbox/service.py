@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.config import get_settings
 from app.outbox.models import OutboxDeadLetter, OutboxEvent
 
 MAX_ATTEMPTS = 5
@@ -57,7 +58,12 @@ async def enqueue(
     sensitivity: str = "normal",
     facility_id: uuid.UUID | str | None = None,
 ) -> None:
-    """Call inside the SAME transaction as the business write."""
+    """Call inside the SAME transaction as the business write.
+
+    Writes nothing while OUTBOX_EVENTS_ENABLED is off.
+    """
+    if not get_settings().outbox_events_enabled:
+        return
     # CAST(... AS jsonb) is Postgres-only. Under SQLite it silently
     # coerces the JSON text to 0 (no numeric prefix -> NUMERIC affinity
     # -> 0), so this is dialect-gated rather than a bare literal.
@@ -372,6 +378,7 @@ async def get_metrics(db: AsyncSession, facility_id: uuid.UUID | None = None) ->
         lag_seconds = max(0.0, (now_dt - oldest_pending).total_seconds())
 
     return {
+        "events_enabled": get_settings().outbox_events_enabled,
         "pending_count": pending_count,
         "in_flight_count": in_flight_count,
         "sent_count": sent_count,

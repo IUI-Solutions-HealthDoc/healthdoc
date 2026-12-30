@@ -17,7 +17,7 @@ import { meridian } from "@/styles/theme";
 import { getEncounterDispositions, type ClinicalDisposition } from "@/features/ipd/api/ipd";
 import { listDiagnoses } from "../api/consultation";
 import { listOrders } from "../api/orders";
-import { listPrescriptions, type SavedPrescription } from "../api/prescriptions";
+import { listPrescriptions, withItem, type SavedPrescription } from "../api/prescriptions";
 import { useConsultation } from "../hooks/useConsultation";
 import { formatDateTime } from "../lib/formatters";
 import { doctorButtonSx, doctorPanelSx } from "../panelSx";
@@ -149,7 +149,11 @@ function CompletedEncounterSummary({ context, encounter }: { context: EncounterC
                 {t("doctor.completed.noPrescriptions")}
               </Typography>
             ) : (
-              <SavedPrescriptions prescriptions={prescriptions} context={context} />
+              <SavedPrescriptions
+                prescriptions={prescriptions}
+                context={context}
+                onItemStopped={(item) => setPrescriptions((prev) => withItem(prev, item))}
+              />
             )}
           </Box>
 
@@ -275,7 +279,7 @@ export function ConsultationWorkspace({ context }: ConsultationWorkspaceProps) {
       <SoapNotePanel value={soap} noteStatus={noteStatus} onChange={patchSoap} readOnly={ended} />
       {canWriteChildren && encounter ? (
         <>
-          <VitalsPanel encounter={encounter} />
+          <VitalsPanel encounter={encounter} age={{ days: context.age_days, years: context.age_years }} />
           <DiagnosesPanel encounter={encounter} />
           <SpecialtyEncounterPanel encounter={encounter} ageYears={context.age_years} sex={context.sex} />
           <OrdersPanel encounter={encounter} patientLabel={`${context.patient_name} · ${context.uhid || context.patient_id}`} />

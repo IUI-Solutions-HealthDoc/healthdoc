@@ -94,6 +94,7 @@ def _client(db, *routers, actor: User | None = None, roles: list[str]) -> httpx.
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("outbox_on")
 async def test_outbox_strict_facility_isolation_hides_null_and_foreign_rows(db) -> None:
     fac_a = await _make_facility(db, code_prefix="OA")
     fac_b = await _make_facility(db, code_prefix="OB")

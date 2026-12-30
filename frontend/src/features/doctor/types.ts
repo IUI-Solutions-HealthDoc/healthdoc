@@ -58,6 +58,8 @@ export interface QueueToken {
   uhid: string;
   /** null when neither an age nor a DOB was recorded. Never shown as 0. */
   age_years: number | null;
+  /** From the date of birth; null when only an age in years is on file. */
+  age_days?: number | null;
   sex: Sex;
   provider_user_id?: string;
   provider_name?: string;
@@ -78,6 +80,7 @@ export interface Patient {
   thid?: string;
   full_name: string;
   sex: Sex;
+  dob?: string | null;
   /** null when neither an age nor a DOB was recorded. Never shown as 0. */
   age_years: number | null;
   mobile?: string;
@@ -153,6 +156,8 @@ export interface EncounterContext {
   uhid: string;
   /** null when neither an age nor a DOB was recorded. Never shown as 0. */
   age_years: number | null;
+  /** From the date of birth; null when only an age in years is on file. */
+  age_days?: number | null;
   sex: string;
   provider_user_id: string;
   provider_name: string;
@@ -559,6 +564,8 @@ export interface LabResult {
   created_by: string;
   /** Joined display name for created_by — not a column. */
   created_by_name?: string;
+  /** Who approved it, for a corrected result. */
+  approved_by_name?: string | null;
   created_at: string;
 }
 

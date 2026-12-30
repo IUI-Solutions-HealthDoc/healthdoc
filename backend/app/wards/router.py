@@ -33,7 +33,7 @@ from app.wards.schemas import (
     WardOut,
     WardRules,
 )
-from app.wards.scope import ensure_ward_in_scope, natural_bed_sort_key, ward_filter
+from app.wards.scope import bed_filter, natural_bed_sort_key, ward_filter, ward_or_beds_filter
 
 router = APIRouter(prefix="/wards", tags=["wards"])
 
@@ -117,7 +117,7 @@ async def list_wards(
     # Female Ward, Surgical Ward) rather than only their own department's
     # wards; department-scoped HOD management screens keep the default scope.
     allow_facility_wards = scope == "all" and "doctor" in set(current_db_user.roles)
-    if not allow_facility_wards and (clause := ward_filter(current_db_user)) is not None:
+    if not allow_facility_wards and (clause := ward_or_beds_filter(current_db_user)) is not None:
         query = query.where(clause)
     query = query.order_by(Ward.name)
     rows = (await db.execute(query)).scalars().all()
@@ -236,9 +236,13 @@ async def get_ward_bed_grid(
     current_db_user: CurrentDbUser,
     db: AsyncSession = Depends(get_db),
 ) -> BedGridOut:
-    await ensure_ward_in_scope(db, current_db_user, ward_id)
+    if (clause := ward_or_beds_filter(current_db_user)) is not None and not await db.scalar(
+        select(Ward.id).where(Ward.id == ward_id, Ward.facility_id == current_db_user.facility_id, clause)
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "ward_not_found", "message": "Ward not found"})
     try:
-        grid = await service.get_ward_bed_grid(db, ward_id, current_db_user.facility_id)
+        grid = await service.get_ward_bed_grid(
+            db, ward_id, current_db_user.facility_id, bed_clause=bed_filter(current_db_user))
     except service.WardNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Ward not found")
 
@@ -249,6 +253,9 @@ async def get_ward_bed_grid(
                 bed_id=item["bed_id"],
                 bed_number=item["bed_number"],
                 status=item["status"],
+                department_id=item["department_id"],
+                department_name=item["department_name"],
+                department_name_hi=item["department_name_hi"],
                 occupant=BedOccupantOut(**item["occupant"]) if item["occupant"] else None,
             )
             for item in grid
@@ -285,6 +292,7 @@ class BedOut(BaseModel):
     ward_id: uuid.UUID
     bed_number: str
     status: str
+    department_id: uuid.UUID | None = None
 
 
 async def _scoped_ward(
@@ -463,6 +471,64 @@ async def rename_bed(
         reason=payload.reason,
     )
     return BedOut.model_validate(bed)
+
+
+class BedDepartmentChange(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    #: None puts the bed back with its ward's own department.
+    department_id: uuid.UUID | None
+    reason: OptionalReason = Field(default=None, max_length=300)
+
+
+@router.patch(
+    "/{ward_id}/beds/{bed_id}/department",
+    response_model=BedOut,
+    dependencies=[Depends(require_roles("admin"))],
+)
+async def set_bed_department(
+    ward_id: uuid.UUID, bed_id: uuid.UUID, payload: BedDepartmentChange, current_db_user: CurrentDbUser,
+    db: AsyncSession = Depends(get_db),
+) -> BedOut:
+    """Which department a bed belongs to, when that isn't its ward's. That
+    department's HOD and consultants then cover the patient in it. The ward's
+    own department is stored as none, so a bed follows its ward when the ward
+    moves. Setting the same value again changes nothing and records nothing."""
+    ward = await _scoped_ward(db, ward_id, current_db_user.facility_id)
+    bed = (
+        await db.execute(select(Bed).where(Bed.id == bed_id, Bed.ward_id == ward_id).with_for_update())
+    ).scalar_one_or_none()
+    if bed is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Bed not found")
+    if payload.department_id is not None and payload.department_id != bed.department_id:
+        await _active_department(db, payload.department_id, current_db_user.facility_id)
+    wanted = None if payload.department_id == ward.department_id else payload.department_id
+    before = bed.department_id
+    if before != wanted:
+        bed.department_id = wanted
+        await db.flush()
+        await write_audit_log(
+            db, facility_id=current_db_user.facility_id, action=AuditAction.UPDATE, resource_type="beds",
+            user_id=current_db_user.id, resource_id=bed.id,
+            old_value={"ward": ward.name, "bed_number": bed.bed_number,
+                       "department": await _department_name(db, before or ward.department_id)},
+            new_value={"ward": ward.name, "bed_number": bed.bed_number,
+                       "department": await _department_name(db, wanted or ward.department_id)},
+            reason=payload.reason,
+        )
+    return BedOut.model_validate(bed)
+
+
+async def _active_department(db: AsyncSession, department_id: uuid.UUID, facility_id: uuid.UUID) -> None:
+    from app.departments.models import Department
+
+    department = await db.get(Department, department_id)
+    if department is None or department.facility_id != facility_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "department_not_found",
+                            "message": "Department not found"})
+    if not department.is_active:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "invalid_department",
+                            "message": "Select an active department in your facility."})
 
 
 class WardDepartmentChange(BaseModel):

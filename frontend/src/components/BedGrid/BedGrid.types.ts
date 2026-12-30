@@ -27,6 +27,8 @@ export interface BedOccupant {
   patient_name: string | null;
   uhid: string | null;
   patient_age?: number | null;
+  /** From the date of birth; null when only an age in years is on file. */
+  patient_age_days?: number | null;
   patient_sex?: string | null;
   admitted_at: string;
 }
@@ -37,6 +39,11 @@ export interface Bed {
   status: BedStatus;
   /** null when the bed is not occupied. */
   occupant: BedOccupant | null;
+
+  /** Only for a bed that belongs to another department than its ward. */
+  department_id?: string | null;
+  department_name?: string | null;
+  department_name_hi?: string | null;
 
   /**
    * NOT sent per bed by the API — `GET /wards/{ward_id}/beds` is already scoped

@@ -29,6 +29,7 @@ import { formatDate } from "@/lib/dates";
 import { formatQuantity } from "@/lib/format-quantity";
 import { PatientAllergyBanner } from "@/features/doctor/components/PatientAllergyBanner";
 import { frequencyLabel, routeLabel } from "@/features/doctor/lib/formatters";
+import { medicineEnded, StoppedNote } from "@/features/prescriptions/StopMedicine";
 import { dispenseStatusKey } from "@/features/pharmacy/dispense-status";
 import { useLocale, translate } from "@/lib/i18n";
 import { medicineWithStrength } from "@/lib/medicine-name";
@@ -472,7 +473,9 @@ function Dispense() {
   }, [load]);
 
   const latestHistoryStatus = history?.dispenses[0]?.status ?? null;
+  const allStopped = Boolean(prescription?.items.length) && prescription!.items.every(medicineEnded);
   const isPrescriptionClosed =
+    allStopped ||
     latestHistoryStatus === "dispensed" ||
     latestHistoryStatus === "cancelled" ||
     result?.status === "dispensed";
@@ -679,12 +682,22 @@ function Dispense() {
 
           {isPrescriptionClosed ? (
             <p role="status" className="rounded-md border border-success/30 bg-success-muted/40 p-3 text-sm text-success">
-              {t("pharmacy.dispense.alreadyClosedNotice")}
+              {t(allStopped ? "medicineStop.nothingLeft" : "pharmacy.dispense.alreadyClosedNotice")}
             </p>
           ) : null}
 
           <div className="space-y-4">
-            {prescription.items.map((item) => {
+            {prescription.items.filter(medicineEnded).map((item) => (
+              <div key={item.id} className="surface-card p-5 text-sm">
+                <p className="font-medium text-muted-foreground line-through">
+                  {item.medicine_name}
+                  {item.dosage ? ` · ${item.dosage}` : ""}
+                </p>
+                <StoppedNote medicine={item} />
+                <p className="mt-1 text-xs text-muted-foreground">{t("medicineStop.notHandedOut")}</p>
+              </div>
+            ))}
+            {prescription.items.filter((item) => !medicineEnded(item)).map((item) => {
               const priorQty = history?.dispensed_by_item[item.id];
               const itemClosed =
                 isPrescriptionClosed ||

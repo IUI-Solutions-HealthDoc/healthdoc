@@ -129,7 +129,8 @@ async def build_encounter_close_bundles(db: AsyncSession, visit: Visit) -> list[
     if prescription_ids:
         items = (await db.execute(
             select(PrescriptionItem).where(
-                PrescriptionItem.prescription_id.in_(prescription_ids)
+                PrescriptionItem.prescription_id.in_(prescription_ids),
+                PrescriptionItem.status.notin_(("cancelled", "stopped")),
             )
         )).scalars().all()
 

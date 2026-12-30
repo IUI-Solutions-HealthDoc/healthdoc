@@ -35,6 +35,7 @@ from sqlalchemy import true as sa_true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.patient_scope import require_current_patient
+from app.common.reception_counters import checked_counter
 from app.departments.models import Department
 from app.opd import visit_number
 from app.opd.models import Visit
@@ -135,6 +136,8 @@ async def create_visit(
                 detail={"code": "department_not_found", "message": "Department not found"},
             )
 
+    counter = await checked_counter(db, facility_id, payload.reception_counter)
+
     existing = await find_open_visit_today(
         db,
         facility_id=facility_id,
@@ -169,6 +172,7 @@ async def create_visit(
         # The server's clock, not the browser's: a desk PC with a wrong clock
         # or a stale form must not backdate a visit and its invoice.
         visit_date=now,
+        reception_counter=counter,
         created_by=created_by,
     )
     db.add(visit)

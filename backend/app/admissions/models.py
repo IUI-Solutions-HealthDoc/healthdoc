@@ -35,8 +35,13 @@ class Bed(Base, UUIDPk, Timestamps):
     ward_id = Column(UUID(as_uuid=True), ForeignKey("wards.id", ondelete="RESTRICT"), nullable=False)
     bed_number = Column(String(20), nullable=False)
     status = Column(String(50), nullable=False, server_default=BedStatus.VACANT.value)
+    #: 0131: a bed kept for another department than its ward. NULL is the ward's own.
+    department_id = Column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), nullable=True
+    )
 
     __table_args__ = (
+        Index("ix_beds_department_id", "department_id"),
         UniqueConstraint("ward_id", "bed_number", name="uq_beds_ward_id_bed_number"),
         CheckConstraint(BedStatus.sql_check("status"), name="status"),
     )

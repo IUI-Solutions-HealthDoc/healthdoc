@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import CurrentDbUser, DbSession, require_roles
+from app.common.config import get_settings
 from app.outbox import service
 from app.outbox.schemas import OutboxDeadLetterOut, OutboxEventOut, OutboxMetricsOut
 
@@ -67,6 +68,10 @@ async def replay_dead_letter_event(
     db: DbSession,
 ) -> OutboxEventOut:
     """Replay an exhausted dead-letter event by re-enqueuing into outbox_events with status='pending'."""
+    if not get_settings().outbox_events_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "outbox_off", "message": "Sending to other systems is switched off on this server.",
+        })
     try:
         ev = await service.replay_dead_letter(
             db,

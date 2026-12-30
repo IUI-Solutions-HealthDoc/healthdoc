@@ -23,6 +23,7 @@ import { PharmacyStockPanel } from "./PharmacyStockPanel";
 import { PrescriptionItemRow } from "./PrescriptionItemRow";
 import { PrescriptionPrintView } from "./PrescriptionPrintView";
 import { SafetyBanner } from "./SafetyBanner";
+import { medicineEnded } from "@/features/prescriptions/StopMedicine";
 import { SavedPrescriptions } from "./SavedPrescriptions";
 import { ALLERGY_OVERRIDE_REASON_MIN } from "../constants";
 import { useLocale } from "@/lib/i18n";
@@ -52,6 +53,7 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
     overrideOk,
     saving,
     savedPrescriptions,
+    itemStopped,
     interactionWarnings,
     addMedicine,
     replaceMedicine,
@@ -82,7 +84,7 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
     const ids = new Set<string>();
     for (const rx of savedPrescriptions) {
       for (const i of rx.items) {
-        if (i.status !== "cancelled" && i.medicine_item_id) {
+        if (!medicineEnded(i) && i.medicine_item_id) {
           ids.add(i.medicine_item_id);
         }
       }
@@ -240,7 +242,7 @@ export function PrescriptionWorkspace({ context, encounter }: PrescriptionWorksp
           <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>
             {t("doctor.savedPrescriptions.title", { count: savedPrescriptions.length })}
           </Typography>
-          <SavedPrescriptions prescriptions={savedPrescriptions} context={context} onPrinting={setPrintingSaved} />
+          <SavedPrescriptions prescriptions={savedPrescriptions} context={context} onPrinting={setPrintingSaved} onItemStopped={itemStopped} />
         </Box>
       )}
 

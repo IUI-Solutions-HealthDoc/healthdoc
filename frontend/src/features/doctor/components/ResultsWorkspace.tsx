@@ -56,6 +56,7 @@ function LocalResultsWorkspace() {
     radReport,
     labVersions,
     radVersions,
+    pendingCorrection,
     viewingVersion,
     setViewingVersion,
     viewingIsCurrent,
@@ -118,6 +119,7 @@ function LocalResultsWorkspace() {
             labResult={labResult}
             radReport={radReport}
             versions={versions}
+            pendingCorrection={pendingCorrection}
             viewingVersion={viewingVersion}
             onVersionChange={setViewingVersion}
             viewingIsCurrent={viewingIsCurrent}

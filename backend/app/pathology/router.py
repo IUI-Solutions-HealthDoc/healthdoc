@@ -27,7 +27,8 @@ import json
 import uuid
 from datetime import UTC, datetime
 from statistics import mean, median
-from typing import Annotated
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
@@ -46,13 +47,19 @@ from app.common.sse import (
     HEARTBEAT_FRAME, HEARTBEAT_SECONDS, LiveStream, counted_stream, refuse_too_many_streams,
 )
 from app.diagnostics.service import resolve_processing
-from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
+from app.common.idempotency import (
+    RequiredIdempotencyKey,
+    check_idempotency,
+    hash_request_body,
+    record_idempotent_response,
+)
 from app.orders.models import Order
 from app.orders.progress import close_order_if_fulfilled
 from app.orders.worklist_order import urgent_first
 from app.patients.models import Patient
 from app.pathology.models import CriticalAlert, LabAnalyte, LabOrderItem, LabResult, LabSpecimenEvent
 from app.users.models import User
+from app.pathology import corrections
 from app.pathology.analyte_service import evaluate_result_analytes, get_analytes_for_test
 from app.pathology.result_rows import result_rows
 from app.pathology.test_codes import derive_test_code, resolve_test_code
@@ -64,6 +71,9 @@ from app.pathology.schemas import (
     LabAnalyteListOut,
     LabAnalyteOut,
     LabAnalyteUpdate,
+    LabCorrectionListOut,
+    LabCorrectionOut,
+    LabCorrectionReject,
     LabMISSummaryOut,
     LabOrderItemCreate,
     LabOrderItemListOut,
@@ -942,7 +952,8 @@ async def return_result_for_correction(
 
 @router.put(
     "/order-items/{item_id}/results/amend",
-    response_model=LabResultOut,
+    response_model=LabCorrectionOut,
+    status_code=202,
 )
 async def amend_result(
     current_db_user: CurrentDbUser,
@@ -952,6 +963,8 @@ async def amend_result(
     current_user=Depends(require_roles("lab_tech")),
 
 ):
+    """Enter a change to a released result. It takes effect once a pathologist
+    or lab supervisor other than the person asking has approved it."""
     item = await _get_scoped_lab_item(
         db, item_id, current_db_user.facility_id, for_update=True
     )
@@ -968,7 +981,7 @@ async def amend_result(
     raw_next = payload.result_data if payload.result_data is not None else current.result_data
     p_sex, p_age_days, prior_analytes = await _patient_demo_and_prior(db, item)
     try:
-        evaluated_data, flagged = await evaluate_result_analytes(
+        evaluated_data, _ = await evaluate_result_analytes(
             db,
             item.test_code or derive_test_code(item.test_name),
             dict(raw_next),
@@ -982,35 +995,80 @@ async def amend_result(
             detail={"code": "invalid_result_value", "message": str(e)},
         )
 
-    current.is_current = False
-    await db.flush()
-
-    amended = LabResult(
-        id=uuid.uuid4(),
-        lab_order_item_id=item_id,
-        version=current.version + 1,
-        is_current=True,
-        result_data=evaluated_data,
+    row = await corrections.request_correction(
+        db, item=item, current=current, result_data=evaluated_data,
         remarks=payload.remarks if payload.remarks is not None else current.remarks,
-        status="corrected",
-        amendment_reason=payload.amendment_reason,
-        created_by=current_db_user.id,
+        reason=payload.amendment_reason, user=current_db_user,
     )
-    db.add(amended)
+    return (await corrections.describe(db, [row], user=current_db_user))[0]
 
-    if flagged:
-        await _publish_critical_alert(db, item, flagged, evaluated_data)
 
-    await _write_audit_log(db, table_name="lab_results", row_id=amended.id,
-                            action="create", actor_id=current_db_user.id,
-                            facility_id=current_db_user.facility_id)
-    await db.flush()
-    await db.refresh(amended)
+@router.get(
+    "/result-corrections",
+    response_model=LabCorrectionListOut,
+    dependencies=[Depends(require_roles("lab_tech", "doctor"))],
+)
+async def list_result_corrections(
+    current_db_user: CurrentDbUser,
+    status: Annotated[Literal["pending", "approved", "rejected"] | None, Query()] = None,
+    db: AsyncSession = Depends(get_db),
+) -> LabCorrectionListOut:
+    return LabCorrectionListOut(items=await corrections.list_corrections(db, user=current_db_user, status=status))
+
+
+@router.post(
+    "/result-corrections/{correction_id}/approve",
+    response_model=LabResultOut,
+    dependencies=[Depends(require_roles("lab_tech", "doctor"))],
+)
+async def approve_result_correction(
+    correction_id: uuid.UUID, current_db_user: CurrentDbUser,
+    idempotency_key: RequiredIdempotencyKey, db: AsyncSession = Depends(get_db),
+) -> LabResultOut:
+    """The second signature. The corrected values become the result, and the
+    released ones stay in its history."""
+    item_id = await corrections.scoped_correction(db, correction_id, current_db_user.facility_id)
+    item = await _get_scoped_lab_item(db, item_id, current_db_user.facility_id, for_update=True)
+    endpoint = "POST /pathology/result-corrections/{correction_id}/approve"
+    cached = await check_idempotency(db, idempotency_key, endpoint, str(correction_id), current_db_user.id)
+    if cached is not None:
+        return LabResultOut.model_validate(cached.response_body)
+    result = await corrections.approve(db, correction_id=correction_id, user=current_db_user)
+    if flagged := _check_critical(result.result_data):
+        await _publish_critical_alert(db, item, flagged, result.result_data)
+    await db.refresh(result)
     from app.integrations.abdm.hip.publisher import publish_order_document
 
-    await publish_order_document(db, kind="lab-result", source_id=amended.id,
+    await publish_order_document(db, kind="lab-result", source_id=result.id,
                                  order_id=item.order_id, actor_id=current_db_user.id)
-    return amended
+    out = LabResultOut.model_validate(result)
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 200, out.model_dump(mode="json"), current_db_user.id)
+    return out
+
+
+@router.post(
+    "/result-corrections/{correction_id}/reject",
+    response_model=LabCorrectionOut,
+    dependencies=[Depends(require_roles("lab_tech", "doctor"))],
+)
+async def reject_result_correction(
+    correction_id: uuid.UUID, payload: LabCorrectionReject, current_db_user: CurrentDbUser,
+    idempotency_key: RequiredIdempotencyKey, db: AsyncSession = Depends(get_db),
+) -> LabCorrectionOut:
+    """Refuse a change, or take back your own. The released result stands."""
+    item_id = await corrections.scoped_correction(db, correction_id, current_db_user.facility_id)
+    await _get_scoped_lab_item(db, item_id, current_db_user.facility_id, for_update=True)
+    endpoint = "POST /pathology/result-corrections/{correction_id}/reject"
+    cached = await check_idempotency(
+        db, idempotency_key, endpoint, hash_request_body(payload, correction_id), current_db_user.id)
+    if cached is not None:
+        return LabCorrectionOut.model_validate(cached.response_body)
+    row = await corrections.reject(db, correction_id=correction_id, user=current_db_user, note=payload.reason)
+    out = (await corrections.describe(db, [row], user=current_db_user))[0]
+    await record_idempotent_response(
+        db, idempotency_key, endpoint, 200, out.model_dump(mode="json"), current_db_user.id)
+    return out
 
 
 @router.get(
@@ -1032,7 +1090,17 @@ async def get_result_history(
     rows = result.scalars().all()
     if not rows:
         raise HTTPException(status_code=404, detail="No results found for this item")
-    return LabResultHistoryOut(items=rows)
+    entered, approved = await corrections.history_names(db, rows)
+    pending = await corrections.pending_for(db, item_id)
+    return LabResultHistoryOut(
+        items=[
+            LabResultOut.model_validate(row).model_copy(update={
+                "created_by_name": entered.get(row.created_by), "approved_by_name": approved.get(row.id)})
+            for row in rows
+        ],
+        pending_correction=(
+            (await corrections.describe(db, [pending], user=current_db_user))[0] if pending is not None else None),
+    )
 
 
 @router.post(
@@ -1110,6 +1178,39 @@ async def ingest_lis_result(
     return result
 
 
+async def _correction_notice(db: AsyncSession, current: LabResult, timezone: str) -> str:
+    """What a corrected report has to say: that it was changed, why, by whom,
+    and what the report that is already in somebody's hands says instead."""
+    entered, approved = await corrections.history_names(db, [current])
+    earlier = (
+        await db.execute(
+            select(LabResult).where(
+                LabResult.lab_order_item_id == current.lab_order_item_id,
+                LabResult.version < current.version,
+                LabResult.status.in_(("final", "corrected")),
+            ).order_by(LabResult.version.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    when = current.created_at.astimezone(ZoneInfo(timezone)).strftime("%d %b %Y, %I:%M %p")
+    people = [f"entered by {entered[current.created_by]}"] if current.created_by in entered else []
+    if current.id in approved:
+        people.append(f"approved by {approved[current.id]}")
+    values = "; ".join(
+        " ".join(filter(None, [f"{row['name']}: {row['value'] or '—'}", row["unit"]]))
+        for row in result_rows(earlier.result_data)
+    ) if earlier is not None else ""
+    lines = [
+        f"<strong>CORRECTED REPORT</strong> · {html_escape(', '.join([when, *people]))}",
+        f"<strong>Reason:</strong> {html_escape(current.amendment_reason or '—')}",
+    ]
+    if values:
+        lines.append(f"<strong>Earlier released result (no longer valid):</strong> {html_escape(values)}")
+    return (
+        '<div style="margin-top:14px;font-size:13px;border:2px solid #111;padding:10px">'
+        + "<br>".join(lines) + "</div>"
+    )
+
+
 @router.get(
     "/order-items/{item_id}/report",
     response_class=HTMLResponse,
@@ -1149,6 +1250,10 @@ async def get_printable_lab_report(
             f"<td>{html_escape(row['reference_range'] or '—')}</td></tr>"
         )
 
+    correction_html = ""
+    if current.status == "corrected":
+        correction_html = await _correction_notice(db, current, facility.timezone if facility else "Asia/Kolkata")
+
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Lab Report {html_escape(item.accession_number)}</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:780px;margin:24px auto;color:#111}}
@@ -1165,6 +1270,7 @@ th{{background:#f3f4f6}}.meta{{display:grid;grid-template-columns:1fr 1fr;gap:6p
 </div>
 <table><thead><tr><th>Parameter</th><th>Result</th><th>Unit</th><th>Reference Range</th></tr></thead>
 <tbody>{''.join(rows_html)}</tbody></table>
+{correction_html}
 <p style="margin-top:14px;font-size:13px"><strong>Remarks:</strong> {html_escape(current.remarks or 'None')}</p>
 </body></html>"""
     return HTMLResponse(content=html)

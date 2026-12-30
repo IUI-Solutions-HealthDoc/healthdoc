@@ -15,6 +15,7 @@ import { useFacilityModules } from "../hooks/useFacilityModules";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { FacilityModulesPanel } from "./FacilityModulesPanel";
 import { RealmRolesMatrixPanel } from "./RealmRolesMatrixPanel";
+import { ReceptionCountersPanel } from "./ReceptionCountersPanel";
 import { useLocale } from "@/lib/i18n";
 
 type PermTab = "modules" | "roles";
@@ -164,12 +165,15 @@ export function PermissionsWorkspace() {
       </Tabs>
 
       {tab === "modules" ? (
-        <FacilityModulesPanel
-          modules={modules}
-          loading={loading}
-          busyCode={busyCode}
-          onToggle={toggle}
-        />
+        <>
+          <FacilityModulesPanel
+            modules={modules}
+            loading={loading}
+            busyCode={busyCode}
+            onToggle={toggle}
+          />
+          <ReceptionCountersPanel />
+        </>
       ) : (
         <RealmRolesMatrixPanel />
       )}

@@ -141,7 +141,7 @@ def summary_html(
         )
         + "</tr>"
         for m in chart["medications"]
-        if m["status"] != "stopped"
+        if m["status"] not in ("stopped", "cancelled")
     )
     follow_up = discharge.follow_up_date.strftime("%d %b %Y") if discharge.follow_up_date else None
     place = ", ".join(part for part in (facility.block, facility.district) if part)

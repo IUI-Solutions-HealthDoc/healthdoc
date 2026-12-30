@@ -126,6 +126,11 @@ async def get_prescription_queue(
     elif status is None:
         # default view: exclude fully dispensed/cancelled prescriptions
         where.append("(pd.status IS NULL OR pd.status NOT IN ('dispensed', 'cancelled'))")
+        # Nothing is left to hand out once every medicine on it was stopped.
+        where.append(
+            "EXISTS (SELECT 1 FROM prescription_items pi WHERE pi.prescription_id = p.id "
+            "AND pi.status NOT IN ('cancelled', 'stopped'))"
+        )
 
     where_clause = " AND ".join(where)
 
@@ -154,7 +159,8 @@ async def get_prescription_queue(
             e.visit_id,
             p.encounter_id,
             p.created_at AS prescribed_at,
-            (SELECT count(*) FROM prescription_items pi WHERE pi.prescription_id = p.id) AS item_count,
+            (SELECT count(*) FROM prescription_items pi WHERE pi.prescription_id = p.id
+                AND pi.status NOT IN ('cancelled', 'stopped')) AS item_count,
             pd.status AS dispense_status
         FROM prescriptions p
         JOIN encounters e ON e.id = p.encounter_id
@@ -790,7 +796,7 @@ async def create_dispense(
                 SELECT id
                 FROM prescription_items
                 WHERE prescription_id = :id
-                  AND status <> 'cancelled'
+                  AND status NOT IN ('cancelled', 'stopped')
                   AND medicine_item_id IS NOT NULL
             """),
             {"id": str(payload.prescription_id)},
@@ -901,7 +907,7 @@ async def create_dispense(
             await db.execute(
                 text("""
                     SELECT pi.medicine_item_id, pi.dosage, pi.frequency, pi.duration_days,
-                           ii.form, ii.strength, ii.ingredient_code, ii.name AS item_name,
+                           pi.status, pi.medicine_name, ii.form, ii.strength, ii.ingredient_code, ii.name AS item_name,
                            COALESCE(ii.is_controlled_drug, false) AS is_controlled_drug
                     FROM prescription_items pi
                     LEFT JOIN inventory_items ii ON ii.id = pi.medicine_item_id
@@ -919,6 +925,16 @@ async def create_dispense(
                 detail={
                     "code": "prescription_item_mismatch",
                     "prescription_item_id": str(item.prescription_item_id),
+                },
+            )
+        if prescribed_row["status"] in ("cancelled", "stopped"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "medicine_stopped",
+                    "prescription_item_id": str(item.prescription_item_id),
+                    "message": f"{prescribed_row['medicine_name']} was stopped by the doctor and "
+                    "can't be handed out.",
                 },
             )
         prescribed_item_ids[item.prescription_item_id] = prescribed_row["medicine_item_id"]
@@ -1829,12 +1845,22 @@ async def _recompute_dispense_status(db: AsyncSession, dispense_id: str) -> None
                 SELECT id
                 FROM prescription_items
                 WHERE prescription_id = :pid
-                  AND status <> 'cancelled'
+                  AND status NOT IN ('cancelled', 'stopped')
                   AND medicine_item_id IS NOT NULL
             """),
             {"pid": str(prescription_id)},
         )
     ).mappings().all()
+    # A stopped medicine is owed nothing more, however little of it was handed out.
+    stopped_ids = {
+        str(row["id"])
+        for row in (
+            await db.execute(
+                text("SELECT id FROM prescription_items WHERE prescription_id = :pid AND status = 'stopped'"),
+                {"pid": str(prescription_id)},
+            )
+        ).mappings()
+    }
 
     rows = (
         await db.execute(
@@ -1856,6 +1882,8 @@ async def _recompute_dispense_status(db: AsyncSession, dispense_id: str) -> None
     }
     for r in rows:
         key = str(r["prescription_item_id"])
+        if key in stopped_ids:
+            continue
         agg = by_item.setdefault(key, {"prescribed": Decimal("0"), "dispensed": Decimal("0")})
         if r["approval_status"] != "rejected":
             agg["prescribed"] = max(agg["prescribed"], r["quantity_prescribed"] or Decimal("0"))
@@ -1863,6 +1891,10 @@ async def _recompute_dispense_status(db: AsyncSession, dispense_id: str) -> None
 
     if any(r["approval_status"] == "pending" for r in rows):
         new_status = DispenseStatus.DOCTOR_APPROVAL_REQUIRED
+    elif not by_item and stopped_ids:
+        # Everything left on it was stopped: done if some was handed out, else called off.
+        handed_out = any((r["quantity_dispensed"] or Decimal("0")) > Decimal("0") for r in rows)
+        new_status = DispenseStatus.DISPENSED if handed_out else DispenseStatus.CANCELLED
     elif by_item and all(
         agg["dispensed"] > Decimal("0") and agg["dispensed"] >= agg["prescribed"]
         for agg in by_item.values()

@@ -455,6 +455,7 @@ VAC-SAFE-1,Safe Hepatitis Vaccine,Hepatitis,2,30,intramuscular,left_upper_arm,0.
 # 5. HD-31: SAFE TRANSACTIONAL OUTBOX & DEAD-LETTER QUEUE
 # ==============================================================================
 
+@pytest.mark.usefixtures("outbox_on")
 async def test_outbox_dlq_redaction_replay_and_metrics(db):
     facility, staff, _, adult = await _setup_suite_8_fixture(db)
 

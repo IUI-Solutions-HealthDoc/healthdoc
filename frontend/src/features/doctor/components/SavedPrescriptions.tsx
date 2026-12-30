@@ -11,6 +11,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import { Button } from "@/components/ui/Button";
+import { medicineEnded, StopMedicineButton, StoppedNote } from "@/features/prescriptions/StopMedicine";
 import { useCurrentUser } from "@/features/session/useCurrentUser";
 import { useLocale } from "@/lib/i18n";
 import { meridian } from "@/styles/theme";
@@ -37,11 +38,13 @@ export function SavedPrescriptions({
   prescriptions,
   context,
   onPrinting,
+  onItemStopped,
 }: {
   prescriptions: SavedPrescription[];
   context: EncounterContext;
   /** True while one of these is on its way to the printer; the page then hides its own print view. */
   onPrinting?: (printing: boolean) => void;
+  onItemStopped: (item: SavedPrescriptionItem) => void;
 }) {
   const { t, localizeField } = useLocale();
   const { user } = useCurrentUser();
@@ -76,7 +79,7 @@ export function SavedPrescriptions({
                 variant="outlined"
                 size="small"
                 sx={doctorButtonSx}
-                disabled={!user?.facility.name}
+                disabled={!user?.facility.name || rx.items.every(medicineEnded)}
                 onClick={() => {
                   onPrinting?.(true);
                   setPrinting(rx);
@@ -87,11 +90,23 @@ export function SavedPrescriptions({
             </Stack>
             <Stack spacing={0.5}>
               {rx.items.map((item) => (
-                <Typography key={item.id} sx={{ fontSize: "0.8125rem" }}>
-                  <strong>{item.medicine_name}</strong>
-                  {directions(item) ? ` — ${directions(item)}` : ""}
-                  {item.instructions ? ` (${item.instructions})` : ""}
-                </Typography>
+                <Stack key={item.id} direction="row" spacing={1.5} sx={{ alignItems: "center", justifyContent: "space-between" }}>
+                  <Typography component="div" sx={{ fontSize: "0.8125rem" }}>
+                    <span className={medicineEnded(item) ? "line-through opacity-70" : undefined}>
+                      <strong>{item.medicine_name}</strong>
+                      {directions(item) ? ` — ${directions(item)}` : ""}
+                      {item.instructions ? ` (${item.instructions})` : ""}
+                    </span>
+                    <StoppedNote medicine={item} />
+                  </Typography>
+                  {rx.can_stop && !medicineEnded(item) ? (
+                    <StopMedicineButton<SavedPrescriptionItem>
+                      itemId={item.id}
+                      medicineName={item.medicine_name}
+                      onStopped={onItemStopped}
+                    />
+                  ) : null}
+                </Stack>
               ))}
             </Stack>
             {rx.notes ? (
@@ -109,7 +124,7 @@ export function SavedPrescriptions({
           writtenAt={printing.created_at}
           registration={registration}
           items={printing.items
-            .filter((item) => item.status !== "cancelled")
+            .filter((item) => !medicineEnded(item))
             .map((item) => ({
               tempId: item.id,
               medicine_name: item.medicine_name,

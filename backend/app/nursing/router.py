@@ -10,6 +10,7 @@ through a new entry, so the original and the correction are both visible.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
@@ -22,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admissions.models import Admission, Bed, Ward
 from app.common.enums import AdmissionStatus
 from app.departments.models import Department
-from app.auth.deps import CurrentDbUser, require_roles
+from app.auth.deps import CurrentDbUser, DbUser, require_roles
 from app.common.db import get_db
+from app.common.patient_brief import patient_briefs
 from app.common.idempotency import check_idempotency, hash_request_body, record_idempotent_response
 from app.nursing import incidents, service
 from app.nursing.schemas import (
@@ -549,14 +551,41 @@ async def list_incidents(
     db: AsyncSession = Depends(get_db),
 ) -> list[IncidentOut]:
     rows = await incidents.list_incidents(
-        db, current_db_user.facility_id, status=status, patient_id=patient_id)
-    names = dict((await db.execute(
-        select(User.id, User.full_name).where(User.id.in_({r.reported_by for r in rows}))
-    )).all()) if rows else {}
-    return [
-        IncidentOut.model_validate(r).model_copy(update={"reported_by_name": names.get(r.reported_by)})
-        for r in rows
-    ]
+        db, current_db_user.facility_id, status=status, patient_id=patient_id,
+        scope=incidents.department_clause(current_db_user))
+    return await _describe_incidents(db, rows, current_db_user)
+
+
+async def _describe_incidents(
+    db: AsyncSession, rows: Sequence[incidents.ClinicalIncident], user: DbUser
+) -> list[IncidentOut]:
+    """The names behind the ids: people, ward, department and patient."""
+    if not rows:
+        return []
+    names = dict((await db.execute(select(User.id, User.full_name).where(
+        User.id.in_({r.reported_by for r in rows} | {r.reviewed_by for r in rows if r.reviewed_by})))).all())
+    wards = {w.id: w for w in (await db.scalars(
+        select(Ward).where(Ward.id.in_({r.ward_id for r in rows if r.ward_id})))).all()}
+    departments = {d.id: d for d in (await db.scalars(
+        select(Department).where(Department.id.in_({r.department_id for r in rows if r.department_id})))).all()}
+    clinical = bool({"nurse", "doctor", "hod", "admin"} & set(user.roles))
+    briefs = await patient_briefs(
+        db, [r.patient_id for r in rows if r.patient_id], user.facility_id) if clinical else {}
+    out = []
+    for row in rows:
+        ward, department = wards.get(row.ward_id), departments.get(row.department_id)
+        patient = briefs.get(row.patient_id)
+        out.append(IncidentOut.model_validate(row).model_copy(update={
+            "reported_by_name": names.get(row.reported_by),
+            "reviewed_by_name": names.get(row.reviewed_by),
+            "ward_name": ward.name if ward else None,
+            "ward_name_hi": ward.name_hi if ward else None,
+            "department_name": department.name if department else None,
+            "department_name_hi": department.name_hi if department else None,
+            "patient_name": patient.patient_name if patient else None,
+            "patient_identifier": patient.patient_uhid if patient else None,
+        }))
+    return out
 
 
 @router.patch(
@@ -580,6 +609,7 @@ async def review_incident(
             root_cause=payload.root_cause,
             corrective_action=payload.corrective_action,
             caller_facility_id=current_db_user.facility_id,
+            scope=incidents.department_clause(current_db_user),
         )
     except incidents.IncidentNotFound:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "incident_not_found")
@@ -588,7 +618,7 @@ async def review_incident(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "closure_incomplete", "message": str(exc)},
         ) from exc
-    return IncidentOut.model_validate(incident)
+    return (await _describe_incidents(db, [incident], current_db_user))[0]
 
 
 @router.post(
