@@ -26,6 +26,13 @@ from app.allergies.service import (
 from app.common.enums import AllergenType, AllergySeverity, AllergyStatus
 
 
+@pytest.fixture(autouse=True)
+def _a_hospital_for_patients_without_a_row(monkeypatch):
+    """These tests use bare patient ids. The real lookup is covered by the audit
+    trail tests in tests/integration/test_role_walkthrough.py."""
+    monkeypatch.setattr("app.audit.listeners._hospital_of_patient", lambda _session, _patient: uuid.UUID(int=1))
+
+
 def _payload(patient_id: uuid.UUID, **over) -> AllergyCreate:
     base = dict(
         patient_id=patient_id,
