@@ -128,6 +128,11 @@ export function ResultsWorklistPanel({
             <StatusChip status={row.status} />
           )}
           {row.is_critical && <CriticalBadge />}
+          {row.cancel_reason ? (
+            <Typography sx={{ fontSize: "0.75rem", color: meridian.textSecondary, overflowWrap: "anywhere" }}>
+              {row.cancel_reason}
+            </Typography>
+          ) : null}
         </Stack>
       ),
     },

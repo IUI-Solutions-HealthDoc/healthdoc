@@ -660,6 +660,17 @@ function Dispense() {
                   <li key={d.dispense_id}>
                     {t("pharmacy.dispense.supplyNumber", { number: d.version })} · {t(dispenseStatusKey(d.status))} ·{" "}
                     {formatDateTime(d.created_at)}
+                    {d.items
+                      .filter((line) => line.approval_status === "rejected")
+                      .map((line) => (
+                        <span key={line.prescription_item_id} className="block text-danger">
+                          {t("pharmacy.dispense.substituteRefused", {
+                            medicine:
+                              prescription.items.find((item) => item.id === line.prescription_item_id)?.medicine_name ?? "—",
+                            reason: line.rejection_reason ?? "—",
+                          })}
+                        </span>
+                      ))}
                   </li>
                 ))}
               </ul>

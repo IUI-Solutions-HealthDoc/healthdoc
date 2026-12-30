@@ -98,7 +98,7 @@ function CustomTooltip({ active, payload, label }: TipProps) {
             <Typography
               sx={{ m: 0, fontSize: "0.8125rem", fontWeight: 700, color: meridian.textPrimary }}
             >
-              {formatKpiValue(Number(entry.value))}
+              {formatKpiValue(Number(entry.value), code)}
               {unit ? ` ${unit}` : ""}
             </Typography>
           </Box>
