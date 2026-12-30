@@ -29,6 +29,8 @@ from typing import Any, Literal
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.models import AuditLog
+
 # Ranking is server-side (see the ORDER BY below) and deliberately not re-sorted
 # by the client. STAT before urgent before routine, then most-recently-reported
 # first; items with no result yet sort last within their priority via NULLS
@@ -183,4 +185,31 @@ async def get_results_worklist(
         _PAGE_SQL, {**scope, "view": view, "limit": limit, "offset": offset},
     )).mappings().all()
     counts = (await db.execute(_COUNT_SQL, scope)).mappings().one()
-    return [dict(row) for row in rows], dict(counts)
+    reasons = await _cancel_reasons(db, facility_id, [
+        row["id"] for row in rows if row["order_type"] == "radiology" and row["status"] == "cancelled"
+    ])
+    return [{**row, "cancel_reason": reasons.get(str(row["id"]))} for row in rows], dict(counts)
+
+
+async def _cancel_reasons(
+    db: AsyncSession, facility_id: uuid.UUID, scan_ids: list[Any],
+) -> dict[str, str]:
+    """Why radiology cancelled these scans.
+
+    The reason is stored in the audit trail alone, so the doctor who had
+    ordered the scan saw "cancelled" and had to ring the department.
+    """
+    if not scan_ids:
+        return {}
+    found = await db.execute(
+        sa.select(AuditLog.resource_id, AuditLog.reason)
+        .where(
+            AuditLog.facility_id == facility_id,
+            AuditLog.resource_type == "radiology_order_items",
+            AuditLog.resource_id.in_(scan_ids),
+            AuditLog.action == "cancel",
+            AuditLog.reason.is_not(None),
+        )
+        .order_by(AuditLog.created_at)
+    )
+    return {str(scan_id): reason for scan_id, reason in found}

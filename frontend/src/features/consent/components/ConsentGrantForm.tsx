@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, api } from "@/lib/api";
 import { FACILITY_TIME_ZONE, localToday } from "@/lib/dates";
@@ -75,9 +75,6 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
     return ids;
   }, [existingRecords, mountedAt]);
 
-  const activeGrantedRef = useRef(activeGrantedPurposeIds);
-  activeGrantedRef.current = activeGrantedPurposeIds;
-
   const selectedAlreadyActive = Boolean(purposeId && activeGrantedPurposeIds.has(purposeId));
 
   useEffect(() => {
@@ -108,17 +105,9 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
         const active = rows.filter(
           (row) => row.is_active && (mayRecordTreatment || !isTreatmentConsent(row.purpose_code)),
         );
+        // No purpose is chosen for the user: one that nobody had asked the
+        // patient about could be saved with a single click.
         setPurposes(active);
-        const alreadyActive = activeGrantedRef.current;
-        const preferred =
-          active.find((row) => row.purpose_code === "clinical_review" && !alreadyActive.has(row.id)) ??
-          active.find((row) => !alreadyActive.has(row.id)) ??
-          active.find((row) => row.purpose_code === "clinical_review") ??
-          active[0];
-        if (preferred) {
-          setPurposeId(preferred.id);
-          setExpiresOn(defaultExpiry(preferred.default_expiry_days));
-        }
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -192,6 +181,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
           onClick={() => {
             setCreated(null);
             setError(null);
+            changePurpose("");
           }}
         >{t("consent.ui.recordAnotherConsent")}</button>
       </section>
@@ -220,6 +210,7 @@ export function ConsentGrantForm({ patientId, existingRecords = [], onCreated }:
               onChange={(event) => changePurpose(event.target.value)}
               className="w-full rounded-md border border-border bg-background px-3 py-2"
             >
+              <option value="" disabled>{t("consent.ui.choosePurpose")}</option>
               {purposes.map((purpose) => {
                 const alreadyActive = activeGrantedPurposeIds.has(purpose.id);
                 return (

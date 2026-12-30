@@ -103,11 +103,14 @@ export function AuditLogTable({ rows, total, loading, filters, onChange, resourc
           sx={{ width: 190 }}
         >
           <MenuItem value="all">{t("common.all")}</MenuItem>
-          {(resourceTypes.length > 0 ? resourceTypes : COMMON_RESOURCE_TYPES).map((type) => (
-            <MenuItem key={type} value={type}>
-              {resourceLabel(type)}
-            </MenuItem>
-          ))}
+          {(resourceTypes.length > 0 ? resourceTypes : COMMON_RESOURCE_TYPES)
+            .map((type) => ({ type, label: resourceLabel(type) }))
+            .sort((a, b) => a.label.localeCompare(b.label))
+            .map(({ type, label }) => (
+              <MenuItem key={type} value={type}>
+                {label}
+              </MenuItem>
+            ))}
         </TextField>
         <LogDateFields from={filters.from} to={filters.to} onChange={onChange} />
         <Button

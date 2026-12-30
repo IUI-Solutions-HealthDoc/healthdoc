@@ -15,6 +15,7 @@ from app.pharmacy.service import (
     get_decided_substitutions,
     get_pending_substitutions,
     get_prescription_queue,
+    list_dispenses_for_prescription,
     list_medicine_alternatives,
     search_medicines,
 )
@@ -155,6 +156,49 @@ async def test_substitution_approval_debits_split_batches_and_recomputes_status(
         "SELECT count(*) FROM stock_ledger WHERE reference_id = :id"
     ), {"id": pending.id})).scalar_one()
     assert ledger_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_dispense_page_gets_the_doctors_reason_for_refusing_a_substitute(
+    db_session, pharmacy_seed, monkeypatch
+):
+    async def no_notification(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(pharmacy_service, "_notify_substitution_stakeholders", no_notification)
+    pending = await create_dispense(
+        db_session,
+        DispenseCreate(
+            prescription_id=pharmacy_seed["prescription_id"],
+            items=[DispenseItemCreate(
+                prescription_item_id=pharmacy_seed["prescription_item_id"],
+                quantity_dispensed=Decimal("10"),
+                substitute_item_id=pharmacy_seed["substitute_medicine_id"],
+                substitute_reason="Prescribed brand is out of stock",
+            )],
+        ),
+        current_user_id=pharmacy_seed["pharmacist_id"],
+        facility_id=pharmacy_seed["facility_id"],
+    )
+    refused = await approve_substitution(
+        db_session,
+        SubstitutionApprovalRequest(approved=False, rejection_reason="The patient is allergic to it"),
+        item_row_id=(await db_session.execute(text(
+            "SELECT id FROM pharmacy_dispense_items WHERE dispense_id = :id"
+        ), {"id": pending.id})).scalar_one(),
+        approving_user_id=pharmacy_seed["doctor_id"],
+        facility_id=pharmacy_seed["facility_id"],
+    )
+    history = await list_dispenses_for_prescription(
+        db_session,
+        prescription_id=pharmacy_seed["prescription_id"],
+        facility_id=pharmacy_seed["facility_id"],
+    )
+    [line] = history.dispenses[0].items
+
+    assert refused.rejection_reason == "The patient is allergic to it"
+    assert (line.approval_status, line.rejection_reason) == ("rejected", "The patient is allergic to it")
+    assert line.substitute_reason == "Prescribed brand is out of stock"
 
 
 @pytest.mark.asyncio

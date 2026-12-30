@@ -129,6 +129,7 @@ export interface DispenseItemResult {
   substitute_reason: string | null;
   is_partial: boolean;
   approval_status: "not_required" | "pending" | "approved" | "rejected";
+  rejection_reason?: string | null;
   batches: BatchAllocation[];
 }
 

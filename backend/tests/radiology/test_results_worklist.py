@@ -314,6 +314,14 @@ def test_unperformed_scan_can_be_cancelled_but_completed_work_cannot(
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["data"]["status"] == "cancelled"
 
+    # The doctor reads why, and only on the scan that was cancelled.
+    doc = client_as(DOCTOR)
+    other = _new_scan(doc, _new_order(doc), scan_type="MRI Hip")
+    reasons = {row["id"]: row["cancel_reason"] for row in _worklist(doc)}
+    assert reasons[item["id"]] == "Patient withdrew consent before imaging"
+    assert reasons[other["id"]] is None
+
+    tech = client_as(RADIOLOGY_TECH)
     complete = tech.put(
         f"/api/v1/radiology/order-items/{item['id']}/scan-complete", json={}
     )

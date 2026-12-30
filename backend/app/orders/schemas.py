@@ -305,6 +305,8 @@ class ResultWorklistItemOut(BaseModel):
     reported_at: datetime | None
     review_status: str | None
     is_critical: bool = False
+    #: Why radiology cancelled the scan; null for everything else.
+    cancel_reason: str | None = None
 
 
 class ResultWorklistCountsOut(BaseModel):

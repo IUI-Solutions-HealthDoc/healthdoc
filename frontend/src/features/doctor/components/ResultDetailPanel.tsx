@@ -114,6 +114,9 @@ export function ResultDetailPanel({
       ) : !item.result_status ? (
         <Typography sx={{ fontSize: "0.875rem", color: meridian.textSecondary, py: 2 }}>{t("doctor.ui.noResultHasBeenReportedYet")}{" "}
           <strong>{item.status.replace(/_/g, " ")}</strong>.
+          {item.cancel_reason ? (
+            <span className="mt-1 block">{t("doctor.results.cancelReason", { reason: item.cancel_reason })}</span>
+          ) : null}
         </Typography>
       ) : labResult ? (
         <LabResultViewer result={labResult} />
